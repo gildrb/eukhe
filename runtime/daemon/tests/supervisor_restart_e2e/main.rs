@@ -1,0 +1,172 @@
+#![allow(clippy::large_futures)]
+#![allow(
+  clippy::cast_possible_truncation,
+  clippy::cast_possible_wrap,
+  clippy::cast_sign_loss,
+  clippy::cast_precision_loss
+)]
+// The fn-length threshold is a style gate, not correctness; the structure
+// campaign owns the god-fn splits as a follow-up.
+#![allow(clippy::too_many_lines)]
+// API-shape opinions, not defects; the surfaces are deliberate.
+#![allow(
+  clippy::unnecessary_wraps,
+  clippy::zero_sized_map_values,
+  clippy::struct_excessive_bools,
+  clippy::struct_field_names
+)]
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
+
+use serde_json::{json, Value};
+
+#[path = "../support/process_table.rs"]
+mod process_table;
+#[path = "../support/supervisor.rs"]
+mod supervisor;
+use process_table::{child_pids_of, process_alive};
+use supervisor::process::Daemon;
+use supervisor::spawn_listening as spawn_supervisor;
+
+#[path = "../support/command_client.rs"]
+mod command_client;
+type Client = command_client::Client<20, 20>;
+
+#[path = "../support/buffered_lines.rs"]
+mod buffered_lines;
+
+#[path = "../support/worker_frames.rs"]
+mod worker_frames;
+type WorkerClient = worker_frames::WorkerClient<10>;
+
+impl WorkerClient {
+  fn connect(socket: &Path) -> (Self, Value) {
+    let stream = eukhe_platform::transport::connect_std(socket).expect("connect worker socket");
+    stream
+      .set_read_timeout(Some(Duration::from_millis(100)))
+      .expect("set timeout");
+    let mut client = WorkerClient { stream };
+    let (header, payload) = client.read_frame();
+    assert_eq!(header["outboundType"], "daemon_hello", "worker hello");
+    let hello: Value = serde_json::from_slice(&payload).expect("hello payload");
+    (client, hello)
+  }
+
+  fn request(&mut self, command_type: &str, payload: &Value) -> Value {
+    static NEXT_REQUEST: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+    let request_id = format!(
+      "req-{}",
+      NEXT_REQUEST.fetch_add(1, std::sync::atomic::Ordering::SeqCst)
+    );
+    self.send_frame(
+      &json!({
+          "kind": "command",
+          "requestId": request_id,
+          "commandType": command_type,
+      }),
+      payload,
+    );
+    loop {
+      let (header, body) = self.read_frame();
+      if header["outboundType"].as_str() == Some("response")
+        && header["requestId"].as_str() == Some(request_id.as_str())
+      {
+        let mut value: Value = serde_json::from_slice(&body).expect("response body");
+        value["id"] = json!(request_id);
+        return value;
+      }
+    }
+  }
+}
+
+#[derive(Clone)]
+struct WorkerDescriptor {
+  worker_id: String,
+  pid: u32,
+  socket_path: PathBuf,
+  token: String,
+}
+
+fn wait_for_busy_journal_evidence(agent_dir: &Path, socket: &Path, session_id: &str) {
+  let journal_path = eukhe_daemon::descriptor::descriptor_dir(agent_dir, socket)
+    .join(format!("{session_id}.recovery.jsonl"));
+  let deadline = Instant::now() + Duration::from_secs(15);
+  loop {
+    let evidence = std::fs::read_to_string(&journal_path).is_ok_and(|content| {
+      content.lines().any(|line| {
+        let Ok(record) = serde_json::from_str::<Value>(line) else {
+          return false;
+        };
+        record["activeSessionId"].as_str() == Some(session_id)
+          && record["busy"].as_bool() == Some(true)
+      })
+    });
+    if evidence {
+      return;
+    }
+    assert!(
+      Instant::now() < deadline,
+      "busy journal evidence never landed"
+    );
+    std::thread::sleep(Duration::from_millis(50));
+  }
+}
+
+fn load_worker_descriptor(agent_dir: &Path, socket: &Path, worker_id: &str) -> WorkerDescriptor {
+  let descriptor_dir = eukhe_daemon::descriptor::descriptor_dir(agent_dir, socket);
+  let content = std::fs::read_to_string(descriptor_dir.join(format!("{worker_id}.json")))
+    .expect("descriptor file");
+  let value: Value = serde_json::from_str(&content).expect("descriptor json");
+  WorkerDescriptor {
+    worker_id: worker_id.to_string(),
+    pid: value["pid"].as_u64().expect("pid") as u32,
+    socket_path: PathBuf::from(value["socketPath"].as_str().expect("socket path")),
+    token: value["authenticationToken"]
+      .as_str()
+      .expect("token")
+      .to_string(),
+  }
+}
+
+fn workers_registered_since(log_path: &Path, since: &str) -> Vec<String> {
+  let Ok(content) = std::fs::read_to_string(log_path) else {
+    return Vec::new();
+  };
+  let mut ids = Vec::new();
+  for line in content.lines() {
+    let Some(rest) = line.strip_prefix('[') else {
+      continue;
+    };
+    let Some((timestamp, message)) = rest.split_once(']') else {
+      continue;
+    };
+    if timestamp < since {
+      continue;
+    }
+    let message = message.trim();
+    if let Some(id) = message.strip_prefix("session worker ") {
+      if let Some((worker_id, tail)) = id.split_once(" re-registered (epoch") {
+        if tail.contains(')') {
+          ids.push(worker_id.to_string());
+        }
+      } else if let Some((worker_id, tail)) = id.split_once(" registered (epoch") {
+        if tail.contains(')') {
+          ids.push(worker_id.to_string());
+        }
+      }
+    }
+  }
+  ids
+}
+
+fn distinct(values: Vec<String>) -> Vec<String> {
+  let mut values = values;
+  values.sort();
+  values.dedup();
+  values
+}
+
+mod boot_cleanup;
+mod plain_boot;
+mod restart;
+mod revival;

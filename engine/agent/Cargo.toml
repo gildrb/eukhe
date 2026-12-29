@@ -1,0 +1,67 @@
+[package]
+name = "eukhe-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "Session engine: tools, skills, prompts, kernel, subagents, settings."
+
+[features]
+default = ["desktop"]
+desktop = ["dep:eukhe-desktop"]
+
+[dependencies]
+anyhow.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+futures.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+eukhe-types.workspace = true
+eukhe-platform.workspace = true
+eukhe-bend.workspace = true
+eukhe-theme = { path = "../../protocol/theme" }
+eukhe-models = { path = "../../integrations/models" }
+eukhe-durable.workspace = true
+eukhe-ai.workspace = true
+eukhe-chord.workspace = true
+eukhe-tokens.workspace = true
+eukhe-docs = { path = "../../runtime/docs" }
+eukhe-shell.workspace = true
+eukhe-desktop = { path = "../../integrations/desktop", optional = true }
+eukhe-budget.workspace = true
+eukhe-tiny = { path = "../../integrations/tiny" }
+eukhe-jj = { path = "../../integrations/jj" }
+base64 = "0.22"
+fancy-regex = "0.14"
+libc = "0.2"
+nix = { version = "0.29", features = ["signal", "process", "user", "fs", "dir", "resource"] }
+tokio-util = "0.7"
+uuid = { version = "1", features = ["v4", "v7"] }
+sha1 = "0.10"
+sha2 = "0.10"
+getrandom = "0.3"
+url = "2"
+toml.workspace = true
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "json", "stream"] }
+flate2 = "1"
+tar = { version = "0.4", default-features = false }
+unicode-normalization = "0.1"
+serde-saphyr = { version = "1.3", default-features = false, features = ["deserialize"] }
+ignore = "0.4"
+tempfile = "3"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+rustix = { version = "1", features = ["fs"] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+rustix = { version = "1", features = ["fs"] }
+
+[dev-dependencies]
+proptest = { workspace = true }
+tokio = { workspace = true, features = ["test-util"] }
+socket2 = "0.6"
+
+[lints]
+workspace = true

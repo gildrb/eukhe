@@ -1,0 +1,501 @@
+#![allow(clippy::large_futures)]
+#![allow(
+  clippy::cast_possible_truncation,
+  clippy::cast_possible_wrap,
+  clippy::cast_sign_loss,
+  clippy::cast_precision_loss
+)]
+// The fn-length threshold is a style gate, not correctness; the structure
+// campaign owns the god-fn splits as a follow-up.
+#![allow(clippy::too_many_lines)]
+// API-shape opinions, not defects; the surfaces are deliberate.
+#![allow(
+  clippy::unnecessary_wraps,
+  clippy::zero_sized_map_values,
+  clippy::struct_excessive_bools,
+  clippy::struct_field_names
+)]
+use std::io::{BufRead, BufReader, Write};
+use std::os::unix::net::UnixStream;
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
+
+use eukhe_chord::context::BACKGROUND_CONTEXT;
+use eukhe_core::storage::{read_main_transcript, SessionLocation};
+use serde_json::{json, Value};
+
+#[path = "support/supervisor.rs"]
+mod supervisor;
+use supervisor::process::Daemon;
+use supervisor::spawn_supervisor;
+
+struct Client {
+  reader: BufReader<UnixStream>,
+  writer: UnixStream,
+  roster_updates: Vec<Value>,
+}
+
+impl Client {
+  fn connect(socket: &Path) -> Client {
+    let stream = eukhe_platform::transport::connect_std(socket).expect("connect");
+    let writer = stream.try_clone().expect("clone");
+    let mut client = Client {
+      reader: BufReader::new(stream),
+      writer,
+      roster_updates: Vec::new(),
+    };
+    let hello = client.read_line();
+    assert_eq!(hello["type"], "daemon_hello");
+    client
+  }
+
+  fn read_line(&mut self) -> Value {
+    let mut line = String::new();
+    let deadline = Instant::now() + Duration::from_mins(1);
+    self
+      .reader
+      .get_mut()
+      .set_read_timeout(Some(Duration::from_millis(100)))
+      .expect("set timeout");
+    loop {
+      match self.reader.read_line(&mut line) {
+        Ok(0) => panic!("supervisor closed the connection"),
+        Ok(_) if line.trim().is_empty() => line.clear(),
+        Ok(_) => return serde_json::from_str(line.trim()).expect("parse line"),
+        Err(error) => {
+          assert!(Instant::now() < deadline, "timed out reading: {error}");
+        }
+      }
+    }
+  }
+
+  fn try_read_line(&mut self) -> Option<Value> {
+    let mut line = String::new();
+    self
+      .reader
+      .get_mut()
+      .set_read_timeout(Some(Duration::from_millis(100)))
+      .expect("set timeout");
+    loop {
+      line.clear();
+      match self.reader.read_line(&mut line) {
+        Ok(0) => panic!("supervisor closed the connection"),
+        Ok(_) if line.trim().is_empty() => {}
+        Ok(_) => return serde_json::from_str(line.trim()).ok(),
+        Err(_) => return None,
+      }
+    }
+  }
+
+  fn send_command(&mut self, id: &str, command: &Value) {
+    let envelope = json!({
+        "type": "command",
+        "id": id,
+        "protocol": { "name": "eukhe.daemon", "version": 7 },
+        "command": command,
+    });
+    let mut line = serde_json::to_string(&envelope).expect("serialize");
+    line.push('\n');
+    self
+      .writer
+      .write_all(line.as_bytes())
+      .unwrap_or_else(|error| panic!("write command {id}: {error}"));
+  }
+
+  fn request(&mut self, id: &str) -> Value {
+    let deadline = Instant::now() + Duration::from_mins(2);
+    loop {
+      assert!(Instant::now() < deadline, "no response for id {id}");
+      let line = self.read_line();
+      if line["type"] == "roster_update" {
+        self.roster_updates.push(line);
+        continue;
+      }
+      if line.get("id").and_then(Value::as_str) == Some(id) {
+        return line;
+      }
+    }
+  }
+
+  fn next_roster_update<F>(&mut self, accept: F) -> Value
+  where
+    F: Fn(&Value) -> bool,
+  {
+    if let Some(index) = self.roster_updates.iter().position(&accept) {
+      return self.roster_updates.remove(index);
+    }
+    let deadline = Instant::now() + Duration::from_secs(30);
+    loop {
+      assert!(
+        Instant::now() < deadline,
+        "no matching roster_update arrived (the roster push never carried the change)"
+      );
+      if let Some(line) = self.try_read_line() {
+        if line["type"] == "roster_update" {
+          if accept(&line) {
+            return line;
+          }
+          self.roster_updates.push(line);
+        }
+      }
+    }
+  }
+
+  fn drain_roster_pushes(&mut self, quiet: Duration) {
+    self.roster_updates.clear();
+    let mut last_line = Instant::now();
+    let deadline = Instant::now() + Duration::from_secs(30);
+    while Instant::now() < deadline {
+      if self.try_read_line().is_some() {
+        last_line = Instant::now();
+      } else if last_line.elapsed() >= quiet {
+        return;
+      }
+    }
+  }
+
+  fn roster_pushes_within(&mut self, window: Duration) -> Vec<Value> {
+    let mut seen = Vec::new();
+    seen.append(&mut self.roster_updates);
+    let deadline = Instant::now() + window;
+    while Instant::now() < deadline {
+      if let Some(line) = self.try_read_line() {
+        if line["type"] == "roster_update" {
+          seen.push(line);
+        }
+      }
+    }
+    seen
+  }
+}
+
+struct Harness {
+  #[allow(dead_code)]
+  dir: tempfile::TempDir,
+  agent_dir: PathBuf,
+  session_dir: PathBuf,
+  #[allow(dead_code)]
+  supervisor: Daemon,
+  client: Client,
+  session_id: String,
+  persisted_id: String,
+}
+
+fn setup(name: &str) -> Harness {
+  let dir = tempfile::TempDir::new().expect("temp dir");
+  let agent_dir = dir.path().join("agent");
+  let session_dir = agent_dir.join("sessions");
+  std::fs::create_dir_all(&session_dir).expect("session dir");
+  std::fs::write(
+    agent_dir.join("models.json"),
+    json!({
+        "providers": {
+            "battery": {
+                "api": "openai-completions",
+                "baseUrl": "http://127.0.0.1:9/v1",
+                "apiKey": "sk-battery",
+                "models": [
+                    {
+                        "id": "mock-1",
+                        "name": "Mock 1",
+                        "api": "openai-completions",
+                        "reasoning": true,
+                        "contextWindow": 128_000,
+                        "maxTokens": 4096
+                    },
+                    {
+                        "id": "mock-2",
+                        "name": "Mock 2",
+                        "api": "openai-completions",
+                        "reasoning": false,
+                        "contextWindow": 128_000,
+                        "maxTokens": 4096
+                    }
+                ]
+            }
+        }
+    })
+    .to_string(),
+  )
+  .expect("write models.json");
+  let socket = dir.path().join(format!("{name}.sock"));
+  let supervisor = spawn_supervisor(&socket, &agent_dir);
+  let mut client = Client::connect(&socket);
+  client.send_command(
+    "c1",
+    &json!({
+        "type": "create",
+        "config": {
+            "cwd": dir.path().to_string_lossy(),
+            "sessionDir": session_dir.to_string_lossy(),
+            "provider": "battery",
+            "model": "mock-1",
+            "thinking": "low",
+        },
+    }),
+  );
+  let created = client.request("c1");
+  assert_eq!(created["success"], true, "create failed: {created}");
+  assert_eq!(
+    created["data"]["thinkingLevel"],
+    json!("low"),
+    "the parent starts at low: {created}"
+  );
+  let session_id = created["data"]["id"]
+    .as_str()
+    .or_else(|| created["data"]["activeSessionId"].as_str())
+    .expect("session id")
+    .to_string();
+  let persisted_id = created["data"]["sessionId"]
+    .as_str()
+    .expect("persisted session id")
+    .to_string();
+  Harness {
+    dir,
+    agent_dir,
+    session_dir,
+    supervisor,
+    client,
+    session_id,
+    persisted_id,
+  }
+}
+
+impl Harness {
+  fn session_file(&self) -> PathBuf {
+    std::fs::read_dir(&self.session_dir)
+      .expect("read session dir")
+      .flatten()
+      .map(|entry| entry.path())
+      .find(|path| path.join("main.jsonl").is_file())
+      .expect("the parent session storage (create persists it)")
+  }
+}
+
+#[test]
+fn thinking_level_changes_reach_the_roster_push() {
+  let mut harness = setup("thinking-roster");
+  let parent_id = harness.session_id.clone();
+  let session_file = harness.session_file();
+
+  let child_dir = harness.agent_dir.join("subagents");
+  std::fs::create_dir_all(&child_dir).expect("child dir");
+  harness.client.send_command(
+    "cc",
+    &json!({
+        "type": "create",
+        "name": "roster-child",
+        "config": {
+            "cwd": harness.dir.path().to_string_lossy(),
+            "sessionDir": child_dir.to_string_lossy(),
+            "provider": "battery",
+            "model": "mock-1",
+            "thinking": "low",
+            "rlmDepth": 1,
+            "parentSessionPath": session_file.to_string_lossy(),
+        },
+        "runtimeMetadata": {
+            "kind": "subagent",
+            "rlmChildId": "child-1",
+            "rlmDepth": 1,
+            "parentSessionFile": session_file.to_string_lossy(),
+            "parentSessionId": harness.persisted_id,
+            "parentActiveSessionId": parent_id,
+        },
+    }),
+  );
+  let child_created = harness.client.request("cc");
+  assert_eq!(
+    child_created["success"], true,
+    "subagent create failed: {child_created}"
+  );
+  assert_eq!(
+    child_created["data"]["thinkingLevel"],
+    json!("low"),
+    "the child spawns at low: {child_created}"
+  );
+  let child_id = child_created["data"]["id"]
+    .as_str()
+    .or_else(|| child_created["data"]["activeSessionId"].as_str())
+    .expect("child active session id")
+    .to_string();
+
+  harness.client.send_command(
+    "gs-child",
+    &json!({ "type": "get_state", "activeSessionId": child_id }),
+  );
+  let probed = harness.client.request("gs-child");
+  assert_eq!(probed["success"], true, "child get_state failed: {probed}");
+
+  harness
+    .client
+    .send_command("rs", &json!({ "type": "roster_subscribe" }));
+  let subscribed = harness.client.request("rs");
+  assert_eq!(
+    subscribed["success"], true,
+    "subscribe failed: {subscribed}"
+  );
+  let child_row = subscribed["data"]["roster"]
+    .as_array()
+    .cloned()
+    .unwrap_or_default()
+    .into_iter()
+    .find(|entry| entry["summary"]["rlmChildId"] == json!("child-1"))
+    .expect("the child row in the roster snapshot");
+  assert_eq!(
+    child_row["summary"]["thinkingLevel"],
+    json!("low"),
+    "the snapshot child row is at low: {child_row}"
+  );
+  let parent_row = subscribed["data"]["roster"]
+    .as_array()
+    .cloned()
+    .unwrap_or_default()
+    .into_iter()
+    .find(|entry| entry["summary"]["activeSessionId"] == parent_id.as_str())
+    .expect("the parent row in the roster snapshot");
+  assert_eq!(
+    parent_row["summary"]["thinkingLevel"],
+    json!("low"),
+    "the snapshot parent row is at low: {parent_row}"
+  );
+
+  harness.client.send_command(
+    "stl-child",
+    &json!({ "type": "set_thinking_level", "activeSessionId": child_id, "level": "high" }),
+  );
+  let raised = harness.client.request("stl-child");
+  assert_eq!(
+    raised["success"], true,
+    "child set_thinking_level failed: {raised}"
+  );
+  let update = harness.client.next_roster_update(|line| {
+    line["changed"].as_array().is_some_and(|entries| {
+      entries.iter().any(|entry| {
+        entry["summary"]["rlmChildId"] == json!("child-1")
+          && entry["summary"]["thinkingLevel"] == json!("high")
+      })
+    })
+  });
+  assert!(
+    update["changed"]
+      .as_array()
+      .is_some_and(|entries| entries.iter().all(|entry| {
+        entry["summary"]["rlmChildId"] != json!("child-1") || entry["status"] == json!("idle")
+      })),
+    "the raised child stays idle in the roster push: {update}"
+  );
+
+  harness.client.send_command(
+    "stl-parent",
+    &json!({ "type": "set_thinking_level", "activeSessionId": parent_id, "level": "high" }),
+  );
+  let raised = harness.client.request("stl-parent");
+  assert_eq!(
+    raised["success"], true,
+    "parent set_thinking_level failed: {raised}"
+  );
+  harness.client.next_roster_update(|line| {
+    line["changed"].as_array().is_some_and(|entries| {
+      entries.iter().any(|entry| {
+        entry["summary"]["activeSessionId"] == parent_id.as_str()
+          && entry["summary"]["thinkingLevel"] == json!("high")
+      })
+    })
+  });
+  let raised_agent = persisted_agent(&session_file);
+
+  harness.client.send_command(
+    "sm",
+    &json!({
+        "type": "set_model",
+        "activeSessionId": parent_id,
+        "provider": "battery",
+        "modelId": "mock-2",
+    }),
+  );
+  let switched = harness.client.request("sm");
+  assert_eq!(switched["success"], true, "set_model failed: {switched}");
+  let update = harness.client.next_roster_update(|line| {
+    line["changed"].as_array().is_some_and(|entries| {
+      entries.iter().any(|entry| {
+        entry["summary"]["activeSessionId"] == parent_id.as_str()
+          && entry["summary"]["model"]["id"] == json!("mock-2")
+          && entry["summary"]["thinkingLevel"] == json!("off")
+      })
+    })
+  });
+  assert!(
+    update["changed"]
+      .as_array()
+      .is_some_and(|entries| entries.iter().all(|entry| {
+        entry["summary"]["activeSessionId"] != parent_id.as_str()
+          || entry["status"] == json!("idle")
+      })),
+    "the switched parent stays idle in the roster push: {update}"
+  );
+
+  let switched_agent = persisted_agent(&session_file);
+  assert_eq!(
+    (
+      &raised_agent["thinkingLevel"],
+      &switched_agent["model"],
+      &switched_agent["thinkingLevel"]
+    ),
+    (
+      &json!("high"),
+      &json!({ "provider": "battery", "modelId": "mock-2" }),
+      &json!("off")
+    ),
+    "the raise, then the switch, persisted the session's agent"
+  );
+}
+
+fn persisted_agent(storage: &Path) -> Value {
+  let transcript = tokio::runtime::Builder::new_current_thread()
+    .enable_all()
+    .build()
+    .expect("runtime")
+    .block_on(read_main_transcript(
+      &SessionLocation::Durable(storage.to_path_buf()),
+      &BACKGROUND_CONTEXT,
+    ))
+    .expect("read the main transcript");
+  serde_json::to_value(&transcript.agent).expect("agent JSON")
+}
+
+#[test]
+fn unchanged_thinking_level_answers_without_a_roster_push() {
+  let mut harness = setup("thinking-roster-quiet");
+  let parent_id = harness.session_id.clone();
+
+  harness
+    .client
+    .send_command("rs", &json!({ "type": "roster_subscribe" }));
+  let subscribed = harness.client.request("rs");
+  assert_eq!(
+    subscribed["success"], true,
+    "subscribe failed: {subscribed}"
+  );
+
+  harness
+    .client
+    .drain_roster_pushes(Duration::from_millis(600));
+
+  harness.client.send_command(
+    "stl-same",
+    &json!({ "type": "set_thinking_level", "activeSessionId": parent_id, "level": "low" }),
+  );
+  let applied = harness.client.request("stl-same");
+  assert_eq!(
+    applied["success"], true,
+    "unchanged set_thinking_level failed: {applied}"
+  );
+  let pushed = harness
+    .client
+    .roster_pushes_within(Duration::from_millis(1500));
+  assert!(
+    pushed.is_empty(),
+    "an unchanged level must not flush the roster (only effective changes do): {pushed:?}"
+  );
+}

@@ -5,7 +5,7 @@ models.dev (https://github.com/anomalyco/models.dev, MIT) publishes model
 facts per host: limits, costs, modalities and reasoning controls. Eukhe
 ships a pinned projection of it and maps it to its own catalog entries
 (the strict `catalog.v1` shape `models.bundled.json` carries). Three files
-under crates/eukhe-models/catalog/:
+under integrations/models/catalog/:
 
   models-dev.json      the snapshot: models.dev's v1 API (`api.json`) at one
                        commit, cut to the providers the overrides name and
@@ -55,7 +55,7 @@ The mapping, per models.dev provider model (see `map_model`):
              host); only from overrides
 
 The bundle carries only models the compiled catalog lacks (the eukhe-ai
-provider data under crates/eukhe-ai/src/providers/data): a compiled model
+provider data under integrations/ai/src/providers/data): a compiled model
 keeps its compiled entry everywhere, and models.dev fills in the rest.
 Then overrides.json `models["<provider>/<id>"]` replaces or removes fields
 (`null` deletes a field; `{"skip": true}` drops the entry).
@@ -67,7 +67,7 @@ Usage:
     python3 .github/scripts/release/models_dev.py priority
 
 `check` fails unless the committed catalog fixture
-(crates/eukhe-models/tests/fixtures/catalog.v1.json) is what `generate`
+(integrations/models/tests/fixtures/catalog.v1.json) is what `generate`
 writes. `refresh` needs git and bun: it checks models.dev out at REF
 (default main), builds its v1 API with the repository's own generator,
 projects it and rewrites the snapshot and the pin. Review the diff, then
@@ -87,12 +87,12 @@ import tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[3]
-CATALOG_DIR = ROOT / "crates" / "eukhe-models" / "catalog"
+CATALOG_DIR = ROOT / "integrations/models" / "catalog"
 SNAPSHOT = CATALOG_DIR / "models-dev.json"
 PIN = CATALOG_DIR / "models-dev.pin.json"
 OVERRIDES = CATALOG_DIR / "overrides.json"
-COMPILED_DATA = ROOT / "crates" / "eukhe-ai" / "src" / "providers" / "data"
-FIXTURE = ROOT / "crates" / "eukhe-models" / "tests" / "fixtures" / "catalog.v1.json"
+COMPILED_DATA = ROOT / "integrations/ai" / "src" / "providers" / "data"
+FIXTURE = ROOT / "integrations/models" / "tests" / "fixtures" / "catalog.v1.json"
 REPOSITORY = "anomalyco/models.dev"
 REPOSITORY_URL = f"https://github.com/{REPOSITORY}.git"
 PUBLISHED = "https://models.dev/api.json"

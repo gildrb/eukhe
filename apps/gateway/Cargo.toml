@@ -1,0 +1,22 @@
+[package]
+name = "eukhe-gateway"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "Signal gateway for Eukhe: chat with the CLI session from a phone."
+
+[dependencies]
+eukhe-types = { path = "../../protocol/types" }
+eukhe-bend.workspace = true
+eukhe-client = { path = "../../protocol/client" }
+eukhe-tui = { path = "../tui" }
+serde = { workspace = true }
+serde_json = { workspace = true }
+anyhow = { workspace = true }
+tokio = { workspace = true }
+tracing = { workspace = true }
+uuid = { version = "1", features = ["v4"] }
+
+[lints]
+workspace = true

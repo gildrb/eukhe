@@ -6,6 +6,7 @@ Run: python3 .github/scripts/test_check_crate_layers.py
 
 from __future__ import annotations
 
+import json
 import subprocess
 import sys
 import unittest
@@ -13,7 +14,17 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from check_crate_layers import graph_of, violations  # noqa: E402  (the tool under test)
+from check_crate_layers import (  # noqa: E402  (the tool under test)
+  CRATE_UNIVERSE_FACTS,
+  OWNERS,
+  bazel_mismatches,
+  desktop_mismatches,
+  graph_of,
+  member_mismatches,
+  ownership_mismatches,
+  violations,
+  workspace_metadata,
+)
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -40,6 +51,37 @@ def with_edges(**extra: set[tuple[str, str]]) -> dict[str, set[tuple[str, str]]]
   for crate, dependencies in extra.items():
     graph.setdefault(crate.replace("_", "-"), set()).update(dependencies)
   return graph
+
+
+MEMBERS = {"eukhe-a": ("0.1.0", "apps/a"), "eukhe-b": ("0.1.0", "engine/b")}
+
+
+def metadata_of(members: dict[str, tuple[str, str]]) -> dict:
+  return {
+    "packages": [
+      {
+        "name": name,
+        "version": version,
+        "manifest_path": f"/ws/{path}/Cargo.toml",
+      }
+      for name, (version, path) in members.items()
+    ]
+  }
+
+
+def lock_of(members: dict[str, tuple[str, str]]) -> dict:
+  return {
+    "facts": {
+      CRATE_UNIVERSE_FACTS: {
+        "crates": {
+          "workspace_members": {
+            f"{name} {version}": json.dumps(path)
+            for name, (version, path) in members.items()
+          }
+        }
+      }
+    }
+  }
 
 
 class LayersTestCase(unittest.TestCase):
@@ -85,7 +127,9 @@ class LayersTestCase(unittest.TestCase):
     )
 
   def test_a_dependencys_dev_dependency_is_not_linked(self) -> None:
-    graph = with_edges(eukhe_types={("eukhe-core", "dev")})
+    graph = with_edges(
+      eukhe_client={("eukhe-helper", "normal")}, eukhe_helper={("eukhe-core", "dev")}
+    )
     self.assertEqual(violations(graph), [])
 
   def test_the_metadata_graph_keeps_workspace_edges_and_kinds(self) -> None:
@@ -110,6 +154,77 @@ class LayersTestCase(unittest.TestCase):
       },
     )
 
+  def test_platform_owns_host_operations_not_the_wire_types(self) -> None:
+    for kind in ("normal", "build", "dev"):
+      with self.subTest(kind=kind):
+        graph = with_edges(eukhe_types={("eukhe-platform", kind)})
+        self.assertIn(f"eukhe-types -> eukhe-platform ({kind})", violations(graph)[0])
+    graph = with_edges(
+      eukhe_platform={("eukhe-types", "normal")},
+      eukhe_bend={("eukhe-platform", "dev")},
+    )
+    self.assertEqual(violations(graph), [])
+    graph["eukhe-bend"].add(("eukhe-platform", "normal"))
+    self.assertIn("eukhe-bend -> eukhe-platform (normal)", violations(graph)[0])
+
+  def test_cli_must_go_through_core_for_desktop(self) -> None:
+    graph = with_edges(eukhe_cli={("eukhe-desktop", "normal")})
+    self.assertIn("only core can enable desktop", violations(graph)[0])
+
+  def test_engine_cannot_use_the_daemon_wire_client_even_in_tests(self) -> None:
+    graph = with_edges(eukhe_core={("eukhe-client", "dev")})
+    self.assertIn("only apps use the wire client", violations(graph)[0])
+
+  def test_relocking_a_crate_in_the_wrong_area_cannot_hide_a_move(self) -> None:
+    members = {name: ("1", path) for name, path in OWNERS.items()}
+    members["eukhe-theme"] = ("1", "apps/theme")
+    metadata = metadata_of(members)
+    for package in metadata["packages"]:
+      package["dependencies"] = []
+    self.assertEqual(member_mismatches(metadata, Path("/ws"), lock_of(members)), [])
+    self.assertEqual(
+      ownership_mismatches(metadata, Path("/ws")),
+      ["eukhe-theme: expected owner protocol/theme, found apps/theme"],
+    )
+
+  def test_a_registry_namesake_cannot_replace_the_workspace_owner(self) -> None:
+    metadata = workspace_metadata(ROOT)
+    client = next(p for p in metadata["packages"] if p["name"] == "eukhe-client")
+    types = next(d for d in client["dependencies"] if d["name"] == "eukhe-types")
+    del types["path"]
+    self.assertIn(
+      "eukhe-client -> eukhe-types: not the workspace owner",
+      ownership_mismatches(metadata, ROOT),
+    )
+
+  def test_a_bazel_consumer_cannot_outlive_its_cargo_edge(self) -> None:
+    graph = graph_of(workspace_metadata(ROOT))
+    graph["eukhe-client"].remove(("eukhe-platform", "normal"))
+    problems = bazel_mismatches(ROOT, graph)
+    self.assertIn(
+      "//protocol/client:eukhe_client deps: unexpected //runtime/platform:eukhe_platform",
+      problems,
+    )
+    self.assertIn(
+      "//runtime/platform:eukhe_platform visibility: unexpected //protocol/client",
+      problems,
+    )
+
+  def test_desktop_is_enabled_by_default_but_not_forced_on_embedders(self) -> None:
+    metadata = workspace_metadata(ROOT)
+    packages = {package["name"]: package for package in metadata["packages"]}
+    packages["eukhe-core"]["features"]["default"].remove("desktop")
+    sdk = packages["eukhe-sdk"]
+    core = next(d for d in sdk["dependencies"] if d["name"] == "eukhe-core")
+    core["uses_default_features"] = True
+    self.assertEqual(
+      desktop_mismatches(metadata),
+      [
+        "eukhe-core: default desktop feature must enable dep:eukhe-desktop",
+        "eukhe-sdk: eukhe-core would force desktop without defaults",
+      ],
+    )
+
   def test_this_workspace_passes(self) -> None:
     result = subprocess.run(
       [
@@ -122,6 +237,80 @@ class LayersTestCase(unittest.TestCase):
       check=False,
     )
     self.assertEqual((result.returncode, result.stderr), (0, ""), result.stdout)
+
+
+class LockMembersTestCase(unittest.TestCase):
+  def test_matching_members_pass(self) -> None:
+    self.assertEqual(
+      member_mismatches(metadata_of(MEMBERS), Path("/ws"), lock_of(MEMBERS)), []
+    )
+
+  def test_a_current_entry_cannot_hide_a_second_locked_version(self) -> None:
+    lock = lock_of(MEMBERS)
+    crates = lock["facts"][CRATE_UNIVERSE_FACTS]["crates"]
+    stale = {"eukhe-a 0.0.9": json.dumps("old/a")}
+    current = crates["workspace_members"]
+    for entries in (stale | current, current | stale):
+      crates["workspace_members"] = entries
+      with self.subTest(entries=entries):
+        self.assertEqual(
+          member_mismatches(metadata_of(MEMBERS), Path("/ws"), lock),
+          ["eukhe-a 0.0.9: extra in MODULE.bazel.lock workspace_members (old/a)"],
+        )
+
+  def test_a_crate_moved_without_a_lock_update_is_a_wrong_path(self) -> None:
+    moved = {**MEMBERS, "eukhe-a": ("0.1.0", "apps/a-new")}
+    self.assertEqual(
+      member_mismatches(metadata_of(moved), Path("/ws"), lock_of(MEMBERS)),
+      [
+        "eukhe-a 0.1.0: wrong path in MODULE.bazel.lock workspace_members: "
+        "apps/a, workspace has apps/a-new"
+      ],
+    )
+
+  def test_a_workspace_member_absent_from_the_lock_is_missing(self) -> None:
+    lock = lock_of(
+      {name: member for name, member in MEMBERS.items() if name != "eukhe-b"}
+    )
+    self.assertEqual(
+      member_mismatches(metadata_of(MEMBERS), Path("/ws"), lock),
+      ["eukhe-b 0.1.0: missing from MODULE.bazel.lock workspace_members (engine/b)"],
+    )
+
+  def test_a_lock_member_absent_from_the_workspace_is_extra(self) -> None:
+    lock = lock_of({**MEMBERS, "eukhe-old": ("0.0.9", "old/place")})
+    self.assertEqual(
+      member_mismatches(metadata_of(MEMBERS), Path("/ws"), lock),
+      ["eukhe-old 0.0.9: extra in MODULE.bazel.lock workspace_members (old/place)"],
+    )
+
+  def test_a_stale_lock_version_fails(self) -> None:
+    lock = lock_of({**MEMBERS, "eukhe-a": ("0.0.9", "apps/a")})
+    self.assertEqual(
+      member_mismatches(metadata_of(MEMBERS), Path("/ws"), lock),
+      ["eukhe-a 0.1.0: MODULE.bazel.lock workspace_members names 0.0.9 at apps/a"],
+    )
+
+  def test_every_workspace_member_is_bound_to_its_path_in_this_workspace(
+    self,
+  ) -> None:
+    metadata = workspace_metadata(ROOT)
+    lock = json.loads((ROOT / "MODULE.bazel.lock").read_text())
+    self.assertEqual(member_mismatches(metadata, ROOT, lock), [])
+    facts = lock["facts"][CRATE_UNIVERSE_FACTS]["crates"]["workspace_members"]
+    stale = {
+      "facts": {
+        CRATE_UNIVERSE_FACTS: {
+          "crates": {
+            "workspace_members": {
+              member: json.dumps(f"old/{json.loads(path)}")
+              for member, path in facts.items()
+            }
+          }
+        }
+      }
+    }
+    self.assertEqual(len(member_mismatches(metadata, ROOT, stale)), len(facts))
 
 
 if __name__ == "__main__":

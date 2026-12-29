@@ -1,0 +1,104 @@
+pub mod acceptance;
+pub mod access;
+pub mod agent_tree;
+pub mod ai;
+pub mod autoresearch;
+pub mod budget;
+pub mod budget_input;
+pub mod calendar;
+pub mod computer;
+pub mod cron;
+pub mod custom_type;
+pub mod cvar;
+pub mod daemon;
+pub mod effects;
+pub mod heartbeat_command;
+pub mod incident;
+pub mod input_origin;
+pub mod job;
+pub mod loop_mode;
+pub mod model_roles;
+pub mod models_refresh;
+pub mod output;
+pub mod path_policy;
+pub mod pi_ai;
+pub mod quota;
+pub mod refinement;
+pub mod session;
+pub mod shell;
+pub mod skill_blocks;
+pub mod slash_arguments;
+pub mod slash_commands;
+pub mod undo;
+pub mod usage;
+pub mod workflow;
+
+use serde::{Deserialize, Serialize};
+
+pub type JsonMap = serde_json::Map<String, serde_json::Value>;
+
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct JsNumber(pub f64);
+
+impl JsNumber {
+  #[must_use]
+  pub fn as_f64(self) -> f64 {
+    self.0
+  }
+}
+
+impl From<f64> for JsNumber {
+  fn from(v: f64) -> Self {
+    JsNumber(v)
+  }
+}
+
+impl From<i64> for JsNumber {
+  // TS number parity: JavaScript numbers are f64 by definition.
+  #[allow(clippy::cast_precision_loss)]
+  fn from(v: i64) -> Self {
+    JsNumber(v as f64)
+  }
+}
+
+impl From<u64> for JsNumber {
+  // TS number parity: JavaScript numbers are f64 by definition.
+  #[allow(clippy::cast_precision_loss)]
+  fn from(v: u64) -> Self {
+    JsNumber(v as f64)
+  }
+}
+
+impl Serialize for JsNumber {
+  fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+    match pi_ai::js_number::finite_form(self.0) {
+      pi_ai::js_number::FiniteForm::Integer(whole) => serializer.serialize_i64(whole),
+      pi_ai::js_number::FiniteForm::Float(value) => serializer.serialize_f64(value),
+    }
+  }
+}
+
+impl<'de> Deserialize<'de> for JsNumber {
+  fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+    struct V;
+    // TS number parity: u64/i64 JSON numbers deserialize as f64, the
+    // single JavaScript number type.
+    #[allow(clippy::cast_precision_loss)]
+    impl serde::de::Visitor<'_> for V {
+      type Value = JsNumber;
+      fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("a JSON number")
+      }
+      fn visit_u64<E: serde::de::Error>(self, v: u64) -> Result<Self::Value, E> {
+        Ok(JsNumber(v as f64))
+      }
+      fn visit_i64<E: serde::de::Error>(self, v: i64) -> Result<Self::Value, E> {
+        Ok(JsNumber(v as f64))
+      }
+      fn visit_f64<E: serde::de::Error>(self, v: f64) -> Result<Self::Value, E> {
+        Ok(JsNumber(v))
+      }
+    }
+    deserializer.deserialize_any(V)
+  }
+}

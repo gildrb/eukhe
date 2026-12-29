@@ -726,6 +726,7 @@ dependencies = [
  "crc32fast",
  "eukhe-bend",
  "eukhe-chord",
+ "eukhe-platform",
  "eukhe-tokens",
  "eukhe-types",
  "futures",
@@ -761,6 +762,7 @@ name = "eukhe-bend"
 version = "0.10.0"
 dependencies = [
  "cc",
+ "eukhe-platform",
  "eukhe-theme",
  "eukhe-types",
  "serde_json",
@@ -823,6 +825,7 @@ dependencies = [
  "eukhe-gateway",
  "eukhe-jj",
  "eukhe-models",
+ "eukhe-platform",
  "eukhe-theme",
  "eukhe-tiny",
  "eukhe-tiny-onnx",
@@ -857,6 +860,7 @@ dependencies = [
  "anyhow",
  "eukhe-bend",
  "eukhe-build-info",
+ "eukhe-platform",
  "eukhe-types",
  "serde",
  "serde_json",
@@ -881,6 +885,7 @@ dependencies = [
  "eukhe-durable",
  "eukhe-jj",
  "eukhe-models",
+ "eukhe-platform",
  "eukhe-shell",
  "eukhe-theme",
  "eukhe-tiny",
@@ -891,7 +896,6 @@ dependencies = [
  "futures",
  "getrandom 0.3.4",
  "ignore",
- "jiff 0.2.38",
  "libc",
  "nix",
  "proptest",
@@ -903,7 +907,6 @@ dependencies = [
  "sha1",
  "sha2 0.10.9",
  "socket2",
- "sysctl",
  "tar",
  "tempfile",
  "thiserror",
@@ -928,6 +931,7 @@ dependencies = [
  "eukhe-core",
  "eukhe-docs",
  "eukhe-durable",
+ "eukhe-platform",
  "eukhe-theme",
  "eukhe-tiny",
  "eukhe-tiny-onnx",
@@ -982,6 +986,7 @@ version = "0.10.0"
 dependencies = [
  "atspi",
  "block2",
+ "eukhe-types",
  "libc",
  "objc2",
  "objc2-app-kit",
@@ -1003,6 +1008,7 @@ name = "eukhe-docs"
 version = "0.10.0"
 dependencies = [
  "eukhe-bend",
+ "eukhe-platform",
  "eukhe-types",
  "globset",
  "grep-regex",
@@ -1025,6 +1031,7 @@ dependencies = [
  "eukhe-bend",
  "eukhe-chord",
  "eukhe-durable",
+ "eukhe-platform",
  "eukhe-tokens",
  "eukhe-types",
  "futures",
@@ -1088,6 +1095,28 @@ dependencies = [
 ]
 
 [[package]]
+name = "eukhe-platform"
+version = "0.10.0"
+dependencies = [
+ "anyhow",
+ "eukhe-types",
+ "jiff 0.2.38",
+ "libc",
+ "libproc",
+ "nix",
+ "rustix 1.1.6",
+ "serde",
+ "serde_json",
+ "signal-hook",
+ "socket2",
+ "sysctl",
+ "tempfile",
+ "tokio",
+ "tracing",
+ "uuid",
+]
+
+[[package]]
 name = "eukhe-sdk"
 version = "0.10.0"
 dependencies = [
@@ -1109,6 +1138,7 @@ name = "eukhe-shell"
 version = "0.10.0"
 dependencies = [
  "eukhe-bend",
+ "eukhe-platform",
  "eukhe-types",
  "globset",
  "grep-regex",
@@ -1137,7 +1167,7 @@ version = "0.10.0"
 dependencies = [
  "eukhe-bend",
  "eukhe-build-info",
- "eukhe-types",
+ "eukhe-platform",
  "reqwest",
  "serde",
  "serde_json",
@@ -1193,6 +1223,7 @@ dependencies = [
  "eukhe-bend",
  "eukhe-build-info",
  "eukhe-client",
+ "eukhe-platform",
  "eukhe-theme",
  "eukhe-tokens",
  "eukhe-types",
@@ -1220,17 +1251,9 @@ version = "0.10.0"
 dependencies = [
  "anyhow",
  "indexmap",
- "libc",
- "libproc",
- "nix",
  "serde",
  "serde_json",
- "signal-hook",
- "socket2",
- "tempfile",
  "thiserror",
- "tokio",
- "tracing",
 ]
 
 [[package]]

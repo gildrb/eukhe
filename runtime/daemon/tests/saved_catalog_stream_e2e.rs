@@ -1,0 +1,242 @@
+#![allow(clippy::large_futures)]
+#![allow(
+  clippy::cast_possible_truncation,
+  clippy::cast_possible_wrap,
+  clippy::cast_sign_loss,
+  clippy::cast_precision_loss
+)]
+// The fn-length threshold is a style gate, not correctness; the structure
+// campaign owns the god-fn splits as a follow-up.
+#![allow(clippy::too_many_lines)]
+// API-shape opinions, not defects; the surfaces are deliberate.
+#![allow(
+  clippy::unnecessary_wraps,
+  clippy::zero_sized_map_values,
+  clippy::struct_excessive_bools,
+  clippy::struct_field_names
+)]
+use std::fmt::Write as _;
+use std::io::{BufRead, BufReader, Write};
+use std::os::unix::net::UnixStream;
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant, SystemTime};
+
+#[path = "support/supervisor.rs"]
+mod supervisor;
+use supervisor::spawn_daemon;
+
+struct Client {
+  reader: BufReader<UnixStream>,
+  writer: UnixStream,
+}
+
+impl Client {
+  fn connect(socket: &std::path::Path) -> Self {
+    let stream = eukhe_platform::transport::connect_std(socket).expect("connect supervisor");
+    let write_stream = stream.try_clone().expect("clone socket");
+    let mut client = Client {
+      reader: BufReader::new(stream),
+      writer: write_stream,
+    };
+    let _ = client.read_line();
+    client
+  }
+
+  fn send_command(&mut self, id: &str, command: &serde_json::Value) {
+    let value = serde_json::json!({
+        "type": "command",
+        "id": id,
+        "protocol": { "name": "eukhe.daemon", "version": 7 },
+        "command": command,
+    });
+    let mut line = serde_json::to_string(&value).expect("serialize command");
+    line.push('\n');
+    self.writer.write_all(line.as_bytes()).expect("send");
+    self.writer.flush().expect("flush");
+  }
+
+  fn read_line(&mut self) -> serde_json::Value {
+    let mut line = String::new();
+    let deadline = Instant::now() + Duration::from_secs(20);
+    self
+      .reader
+      .get_mut()
+      .set_read_timeout(Some(Duration::from_millis(100)))
+      .expect("set timeout");
+    loop {
+      match self.reader.read_line(&mut line) {
+        Ok(0) => panic!("supervisor closed the connection"),
+        Ok(_) if line.trim().is_empty() => line.clear(),
+        Ok(_) => {
+          return serde_json::from_str(line.trim()).expect("parse response line");
+        }
+        Err(error) => {
+          assert!(
+            Instant::now() < deadline,
+            "timed out waiting for supervisor line: {error}"
+          );
+        }
+      }
+    }
+  }
+}
+
+fn write_fixture(
+  dir: &Path,
+  id: &str,
+  name: &str,
+  grown_lines: usize,
+  modified: SystemTime,
+) -> PathBuf {
+  let path = dir.join(format!("{id}.jsonl"));
+  let mut content = format!(
+        "{{\"type\":\"session\",\"version\":3,\"id\":\"{id}\",\"timestamp\":\"2024-01-01T00:00:00.000Z\",\"cwd\":\"/tmp\",\"rlmDepth\":0}}\n"
+    );
+  let _ = writeln!(
+        content,
+        "{{\"type\":\"session_info\",\"id\":\"{id}-info\",\"timestamp\":\"2024-01-01T00:00:00.000Z\",\"name\":\"{name}\"}}"
+    );
+  let _ = writeln!(
+        content,
+        "{{\"type\":\"message\",\"id\":\"{id}-mu\",\"timestamp\":\"2024-01-01T00:00:00.000Z\",\"message\":{{\"role\":\"user\",\"content\":\"run the drill\",\"timestamp\":0}}}}"
+    );
+  for index in 0..grown_lines {
+    let _ = writeln!(
+            content,
+            "{{\"type\":\"message\",\"id\":\"{id}-m{index}a\",\"timestamp\":\"2024-01-01T00:00:01.000Z\",\"message\":{{\"role\":\"assistant\",\"content\":[{{\"type\":\"text\",\"text\":\"{}\"}}],\"provider\":\"p\",\"model\":\"m\",\"timestamp\":{}}}}}",
+            "grown line of transcript text ".repeat(6),
+            index as u64
+        );
+  }
+  std::fs::write(&path, content).expect("write fixture");
+  let file = std::fs::File::options()
+    .write(true)
+    .open(&path)
+    .expect("open for mtime");
+  file
+    .set_times(
+      std::fs::FileTimes::new()
+        .set_modified(modified)
+        .set_accessed(modified),
+    )
+    .expect("stamp mtime");
+  path
+}
+
+#[test]
+fn the_saved_catalog_streams_per_file_during_the_scan() {
+  const SMALL_FILES: usize = 30;
+  let dir = tempfile::TempDir::new().expect("temp dir");
+  let agent_dir = dir.path().join("agent");
+  let sessions_dir = agent_dir.join("sessions");
+  std::fs::create_dir_all(&sessions_dir).expect("sessions dir");
+
+  let base = SystemTime::now() - Duration::from_hours(24);
+  write_fixture(&sessions_dir, "grown-store", "grown store", 60_000, base);
+  for index in 0..SMALL_FILES {
+    write_fixture(
+      &sessions_dir,
+      &format!("alpha-{index:02}"),
+      &format!("alpha row {index:02}"),
+      0,
+      base + Duration::from_secs(60 + index as u64),
+    );
+  }
+  std::fs::write(
+    sessions_dir.join("foreign.jsonl"),
+    "{\"type\":\"message\",\"id\":\"x\"}\n",
+  )
+  .expect("write the invalid file");
+
+  let socket = dir.path().join("daemon.sock");
+  let _daemon = spawn_daemon(&socket, &agent_dir);
+  let mut client = Client::connect(&socket);
+
+  let started = Instant::now();
+  client.send_command(
+    "s1",
+    &serde_json::json!({ "type": "list_saved_sessions", "cwd": "/tmp" }),
+  );
+
+  let mut first_item: Option<Duration> = None;
+  let mut items = 0usize;
+  let mut progress = 0usize;
+  let mut progress_reached: Option<(u64, u64)> = None;
+  let mut response_at: Option<Duration> = None;
+  let mut sessions: Option<Vec<serde_json::Value>> = None;
+  while response_at.is_none() {
+    let line = client.read_line();
+    match line.get("type").and_then(serde_json::Value::as_str) {
+      Some("session_list_item") => {
+        assert_eq!(
+          line.get("command").and_then(serde_json::Value::as_str),
+          Some("list_saved_sessions")
+        );
+        if first_item.is_none() {
+          first_item = Some(started.elapsed());
+        }
+        items += 1;
+        if items == 1 {
+          let name = line["session"]["name"]
+            .as_str()
+            .unwrap_or_default()
+            .to_string();
+          assert_eq!(
+            name, "alpha row 29",
+            "the first streamed row is the newest session: {line}"
+          );
+        }
+      }
+      Some("session_list_progress") => {
+        progress += 1;
+        let loaded = line["loaded"].as_u64().unwrap_or_default();
+        let total = line["total"].as_u64().unwrap_or_default();
+        let reached = progress_reached.unwrap_or((0, 0));
+        if loaded >= reached.0 {
+          progress_reached = Some((loaded, total));
+        }
+      }
+      Some("response") => {
+        assert_eq!(
+          line.get("command").and_then(serde_json::Value::as_str),
+          Some("list_saved_sessions")
+        );
+        assert_eq!(line["success"], true, "list failed: {line}");
+        response_at = Some(started.elapsed());
+        sessions = line["data"]["sessions"].as_array().cloned();
+      }
+      _ => {}
+    }
+  }
+
+  let first_item = first_item.expect("at least one session_list_item frame");
+  let response_at = response_at.expect("the final response");
+  let sessions = sessions.expect("the response carries the sessions");
+
+  assert_eq!(items, SMALL_FILES + 1, "every row streamed as an item");
+  assert!(
+    progress >= SMALL_FILES,
+    "the per-file progress frames streamed"
+  );
+  assert_eq!(
+    sessions.len(),
+    SMALL_FILES + 1,
+    "the final response carries the whole catalog (the invalid file stays out)"
+  );
+  let (reached_loaded, reached_total) =
+    progress_reached.expect("at least one progress frame streamed");
+  assert_eq!(
+    reached_total,
+    (SMALL_FILES + 2) as u64,
+    "the progress totals count the directory's files (valid and invalid)"
+  );
+  assert_eq!(
+        reached_loaded, reached_total,
+        "the completion frame names the scan's end: loaded reaches the total even though the invalid file streams no row"
+    );
+
+  assert!(
+        first_item.as_millis() * 3 < response_at.as_millis().max(1),
+        "the first streamed row landed at {first_item:?} but the response at {response_at:?}: the catalog streamed after the whole scan, not per file"
+    );
+}

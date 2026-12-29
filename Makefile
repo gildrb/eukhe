@@ -8,8 +8,8 @@ check: fmt
 
 fmt:
 	cargo fmt --all --check
-	git ls-files -z '*.py' | xargs -0 ruff format --check
-	git ls-files -z '*.py' | xargs -0 ruff check
+	ruff format --check --config 'include = ["*.py"]' .
+	ruff check --config 'include = ["*.py"]' .
 
 ci-fast:
 	@python3 .github/scripts/ci_local.py fast
@@ -61,16 +61,16 @@ bend-core:
 bend-core-check:
 	BEND_BIN="$$(python3 .github/scripts/pinned_bend.py)" && export BEND_BIN && python3 .github/scripts/bend_core.py check
 
-EMBEDDED_JS_DEPS = crates/eukhe-dashboard/ui/node_modules/.package-lock.json
+EMBEDDED_JS_DEPS = apps/dashboard/ui/node_modules/.package-lock.json
 
-$(EMBEDDED_JS_DEPS): crates/eukhe-dashboard/ui/package-lock.json
-	cd crates/eukhe-dashboard/ui && npm ci --no-audit --no-fund
+$(EMBEDDED_JS_DEPS): apps/dashboard/ui/package-lock.json
+	cd apps/dashboard/ui && npm ci --no-audit --no-fund
 
 embedded-js: $(EMBEDDED_JS_DEPS)
-	cd crates/eukhe-dashboard/ui && node scripts/embedded-js.ts generate
+	cd apps/dashboard/ui && node scripts/embedded-js.ts generate
 
 embedded-js-check: $(EMBEDDED_JS_DEPS)
-	cd crates/eukhe-dashboard/ui && node scripts/embedded-js.ts check && npx vp test run scripts/
+	cd apps/dashboard/ui && node scripts/embedded-js.ts check && npx vp test run scripts/
 
 dashboard-tokens:
 	cargo test -p eukhe-bend --lib rules::tokens::tests::regenerate_dashboard_tokens -- --ignored --exact
@@ -185,7 +185,7 @@ runtime-lock-check:
 	python3 .github/scripts/release/test_runtime_lock.py
 
 dashboard-ui:
-	cd crates/eukhe-dashboard/ui && npm ci --no-audit --no-fund && npx vp check && npx vp test run && npx vp build
+	cd apps/dashboard/ui && npm ci --no-audit --no-fund && npx vp check && npx vp test run && npx vp build
 
 SDK_TS_VENV = $(CURDIR)/target/sdk-ts-venv
 

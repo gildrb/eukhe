@@ -3,6 +3,8 @@ build --repo_env=CC=cc
 build --host_compilation_mode=fastbuild
 test --test_env=PATH
 
+build:no-desktop --define=eukhe_desktop=off
+
 build:remote --remote_cache=http://127.0.0.1:8080
 build:remote --remote_timeout=30
 

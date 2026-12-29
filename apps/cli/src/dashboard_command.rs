@@ -1,0 +1,166 @@
+use anyhow::Context;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Browser {
+  Open,
+  Skip,
+}
+
+struct Args<'a> {
+  daemon_socket: Option<&'a str>,
+  port: eukhe_dashboard::Port,
+  browser: Browser,
+  allowed_hosts: Vec<String>,
+  rotation: eukhe_dashboard::Rotation,
+}
+
+fn usage() -> String {
+  format!(
+        "Usage: {} dashboard [--port <port>] [--no-open] [--allow-host <name>]... [--rotate-token] [--daemon-socket <path>]",
+        crate::config::APP_NAME
+    )
+}
+
+#[derive(Debug, PartialEq, Eq, thiserror::Error)]
+enum DashboardUsageError {
+  #[error(transparent)]
+  MissingValue(#[from] crate::public_command::ArgumentError),
+  #[error("--port takes a port number (1-65535), not {0}")]
+  Port(String),
+  #[error("--allow-host takes a host name such as box.tail1234.ts.net, not {0}")]
+  Host(String),
+  #[error("unknown argument: {0}")]
+  UnknownArgument(String),
+}
+
+fn parse_args(args: &[String]) -> Result<Args<'_>, DashboardUsageError> {
+  let missing = |flag: &str| {
+    DashboardUsageError::MissingValue(crate::public_command::ArgumentError::MissingValue(
+      flag.to_owned(),
+    ))
+  };
+  let mut parsed = Args {
+    daemon_socket: None,
+    port: eukhe_dashboard::Port::Free,
+    browser: Browser::Open,
+    allowed_hosts: Vec::new(),
+    rotation: eukhe_dashboard::Rotation::Keep,
+  };
+  let mut rest = args.iter();
+  while let Some(arg) = rest.next() {
+    match arg.as_str() {
+      "--no-open" => parsed.browser = Browser::Skip,
+      "--rotate-token" => parsed.rotation = eukhe_dashboard::Rotation::Rotate,
+      "--port" => {
+        let Some(value) = rest.next() else {
+          return Err(::core::convert::Into::into(missing("--port")));
+        };
+        let Some(port) = value.parse::<u16>().ok().filter(|port| *port != 0) else {
+          return Err(::core::convert::Into::into(DashboardUsageError::Port(
+            value.clone(),
+          )));
+        };
+        parsed.port = eukhe_dashboard::Port::Fixed(port);
+      }
+      "--allow-host" => {
+        let Some(value) = rest.next() else {
+          return Err(::core::convert::Into::into(missing("--allow-host")));
+        };
+        // A bare host name: no scheme, port, path, or brackets
+        // (the port does not matter; the Origin check pins it).
+        let valid = !value.is_empty()
+          && value
+            .chars()
+            .all(|char| char.is_ascii_alphanumeric() || matches!(char, '.' | '-'));
+        if !valid {
+          return Err(DashboardUsageError::Host(value.clone()));
+        }
+        parsed.allowed_hosts.push(value.to_ascii_lowercase());
+      }
+      "--daemon-socket" | "--socket" => {
+        parsed.daemon_socket = Some(rest.next().ok_or_else(|| missing(arg))?);
+      }
+      other => return Err(DashboardUsageError::UnknownArgument(other.to_owned())),
+    }
+  }
+  Ok(parsed)
+}
+
+pub fn run_dashboard_command(args: &[String]) -> i32 {
+  let args = match parse_args(args) {
+    Ok(args) => args,
+    Err(error) => return crate::public_command::usage_failure_line(error, usage()),
+  };
+  let Some(config) =
+    crate::public_command::reported(dashboard_config(args.daemon_socket, args.allowed_hosts))
+  else {
+    return 1;
+  };
+  let Some((runtime, launcher)) = crate::public_command::foreground_service(
+    "dashboard",
+    &config.socket_path,
+    &config.new_session_cwd,
+  ) else {
+    return 1;
+  };
+  let Some(token) = crate::public_command::reported(eukhe_dashboard::pairing_token(
+    &config.token_path,
+    args.rotation,
+  )) else {
+    return 1;
+  };
+  let served = runtime.block_on(async move {
+        let listener = eukhe_dashboard::bind(args.port).await?;
+        let fragment = format!("#token={}", token.secret_hex());
+        let url = format!("http://{}/{fragment}", listener.local_addr()?);
+        println!("{url}");
+        eprintln!("Serving on loopback only. Press Ctrl+C to stop.");
+        eprintln!(
+            "The {fragment} part pairs a browser: keep it private. Through a forwarder (porthmeus, tailscale serve), add it to the forwarder's URL. `--rotate-token` replaces it."
+        );
+        for host in &config.allowed_hosts {
+            eprintln!("Also answering to {host} (through your forwarder): https://{host}/{fragment}");
+        }
+        if args.browser == Browser::Open {
+            let opener = config.token_path.with_file_name("dashboard-open.html");
+            eukhe_dashboard::opener_page(&opener, &url)?;
+            eukhe_platform::browser::open_in_browser(&opener.display().to_string());
+        }
+        tokio::select! {
+            served = eukhe_dashboard::serve(listener, config, launcher) => served,
+            signal = tokio::signal::ctrl_c() => signal.context("wait for Ctrl+C"),
+        }
+    });
+  crate::public_command::finish(served)
+}
+
+fn dashboard_config(
+  daemon_socket: Option<&str>,
+  allowed_hosts: Vec<String>,
+) -> anyhow::Result<eukhe_dashboard::DashboardConfig> {
+  let agent_dir = crate::config::get_agent_dir();
+  let home = eukhe_platform::home_dir().context("HOME is not set")?;
+  let settings = eukhe_core::settings::SettingsManager::create(&home, &agent_dir);
+  if let Some(error) = settings.global_load_error() {
+    anyhow::bail!(
+      "could not read {}: {error}",
+      agent_dir.join("settings.json").display()
+    );
+  }
+  let session_dir = eukhe_core::settings::resolve_session_dir(None, &settings, &agent_dir)?.path;
+  let create_config = crate::public_command::service_create_config();
+  Ok(eukhe_dashboard::DashboardConfig {
+    socket_path: eukhe_client::paths::resolve_daemon_socket_path(
+      daemon_socket.map(std::path::Path::new),
+    ),
+    session_dir,
+    new_session_cwd: home,
+    create_config,
+    allowed_hosts,
+    token_path: agent_dir.join(eukhe_core::state_list::DASHBOARD_TOKEN_FILE),
+  })
+}
+
+#[cfg(test)]
+#[path = "dashboard_command_tests.rs"]
+mod tests;

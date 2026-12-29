@@ -1,0 +1,87 @@
+use std::io::Write as _;
+use std::path::{Path, PathBuf};
+
+use eukhe_docs::{SeenJournal, SeenRecord};
+use serde::{Deserialize, Serialize};
+
+pub(super) const SEEN_LOG_FILE: &str = "seen-lines.jsonl";
+
+pub(super) struct SeenLog {
+  path: PathBuf,
+}
+
+impl SeenLog {
+  pub(super) fn in_storage(storage_dir: &Path) -> Self {
+    Self {
+      path: storage_dir.join(SEEN_LOG_FILE),
+    }
+  }
+}
+
+#[derive(Serialize, Deserialize)]
+struct Line {
+  path: String,
+  tag: String,
+  digest: String,
+  runs: Vec<(u32, u32)>,
+}
+
+impl SeenJournal for SeenLog {
+  fn load(&self) -> Vec<SeenRecord> {
+    let contents = match std::fs::read(&self.path) {
+      Ok(contents) => contents,
+      Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Vec::new(),
+      Err(error) => {
+        tracing::warn!(path = %self.path.display(), %error, "seen-line journal unreadable: no seen lines restored");
+        return Vec::new();
+      }
+    };
+    let mut skipped = 0usize;
+    let records: Vec<SeenRecord> = contents
+      .split(|byte| *byte == b'\n')
+      .filter(|line| !line.is_empty())
+      .filter_map(|line| {
+        let parsed = serde_json::from_slice::<Line>(line).ok();
+        skipped += usize::from(parsed.is_none());
+        parsed
+      })
+      .map(|line| SeenRecord {
+        path: PathBuf::from(line.path),
+        tag: line.tag,
+        digest: line.digest,
+        runs: line.runs,
+      })
+      .collect();
+    if skipped > 0 {
+      tracing::warn!(path = %self.path.display(), skipped, "seen-line journal lines skipped");
+    }
+    records
+  }
+
+  fn append(&self, record: &SeenRecord) {
+    let Some(path) = record.path.to_str() else {
+      return;
+    };
+    let line = Line {
+      path: path.to_owned(),
+      tag: record.tag.clone(),
+      digest: record.digest.clone(),
+      runs: record.runs.clone(),
+    };
+    let append = || -> std::io::Result<()> {
+      let mut bytes = serde_json::to_vec(&line)?;
+      bytes.push(b'\n');
+      let mut options = std::fs::OpenOptions::new();
+      options.create(true).append(true);
+      eukhe_platform::perms::set_private_mode(&mut options);
+      options.open(&self.path)?.write_all(&bytes)
+    };
+    if let Err(error) = append() {
+      tracing::warn!(path = %self.path.display(), %error, "seen-line journal append failed");
+    }
+  }
+}
+
+#[cfg(test)]
+#[path = "seen_log_tests.rs"]
+mod tests;

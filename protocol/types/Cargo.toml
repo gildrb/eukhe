@@ -1,0 +1,17 @@
+[package]
+name = "eukhe-types"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "Shared domain and wire types for Eukhe."
+
+[dependencies]
+serde = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+anyhow = { workspace = true }
+indexmap = { version = "2", features = ["serde"] }
+
+[lints]
+workspace = true

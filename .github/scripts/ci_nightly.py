@@ -175,7 +175,7 @@ def refresh_catalog(worktree: str) -> bool:
       cwd=worktree,
       check=True,
     )
-  fixture = "crates/eukhe-models/tests/fixtures/catalog.v1.json"
+  fixture = "integrations/models/tests/fixtures/catalog.v1.json"
   if not git("-C", worktree, "diff", "--name-only", "--", fixture):
     return False
   subprocess.run(
@@ -190,8 +190,8 @@ def refresh_catalog(worktree: str) -> bool:
     "-m",
     "models: refresh bundled catalog",
     "--",
-    "crates/eukhe-models/catalog/models-dev.json",
-    "crates/eukhe-models/catalog/models-dev.pin.json",
+    "integrations/models/catalog/models-dev.json",
+    "integrations/models/catalog/models-dev.pin.json",
     fixture,
   )
   return True

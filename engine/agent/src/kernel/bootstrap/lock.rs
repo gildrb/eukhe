@@ -1,0 +1,193 @@
+use std::collections::BTreeMap;
+use std::ffi::OsString;
+use std::path::{Path, PathBuf};
+
+use anyhow::{bail, Context};
+
+use super::toolchain;
+
+pub(crate) const LOCK_FILE: &str = "requirements-kernel.txt";
+const PROJECT_DIR: &str = ".eukhe";
+const PROJECT_LOCK_HEADER: &str = "\
+# This project's kernel package lock, written by `eukhe kernel lock <package>`.
+# The Python kernel installs these exact versions, checked against these
+# hashes, the first time a cell imports them. Commit this file.
+";
+
+#[must_use]
+pub fn project_lock_path(cwd: &Path) -> PathBuf {
+  cwd.join(PROJECT_DIR).join(LOCK_FILE)
+}
+
+fn normalize(name: &str) -> String {
+  let mut normalized = String::with_capacity(name.len());
+  let mut separator = false;
+  for ch in name.chars() {
+    if matches!(ch, '-' | '_' | '.') {
+      separator = true;
+      continue;
+    }
+    if separator && !normalized.is_empty() {
+      normalized.push('-');
+    }
+    separator = false;
+    normalized.extend(ch.to_lowercase());
+  }
+  normalized
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Pinned {
+  pub(crate) name: String,
+  pub(crate) version: String,
+  text: String,
+}
+
+pub(crate) fn parse_lock(text: &str) -> Vec<Pinned> {
+  let mut pins: Vec<Pinned> = Vec::new();
+  let mut open = false;
+  for line in text.lines() {
+    let trimmed = line.trim();
+    if trimmed.is_empty() || trimmed.starts_with('#') {
+      continue;
+    }
+    if line.starts_with([' ', '\t']) {
+      if let Some(pin) = pins.last_mut().filter(|_| open) {
+        pin.text.push('\n');
+        pin.text.push_str(line.trim_end());
+      }
+      continue;
+    }
+    let Some((name, rest)) = trimmed.split_once("==") else {
+      open = false;
+      continue;
+    };
+    let version = rest
+      .split([' ', ';', '\\'])
+      .next()
+      .unwrap_or_default()
+      .to_owned();
+    pins.push(Pinned {
+      name: normalize(name.trim()),
+      version,
+      text: line.trim_end().to_owned(),
+    });
+    open = true;
+  }
+  pins
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProjectLockChange {
+  pub lock: PathBuf,
+  pub added: Vec<String>,
+}
+
+fn merge_project_lock(runtime: &str, project: &str, resolved: &str) -> (String, Vec<String>) {
+  let in_runtime: Vec<String> = parse_lock(runtime)
+    .into_iter()
+    .map(|pin| pin.name)
+    .collect();
+  let mut pins: BTreeMap<(String, String), Pinned> = BTreeMap::new();
+  let key = |pin: &Pinned| {
+    let marker = pin.text.lines().next().unwrap_or_default().to_owned();
+    (pin.name.clone(), marker)
+  };
+  for pin in parse_lock(project) {
+    pins.insert(key(&pin), pin);
+  }
+  let before: Vec<String> = pins.keys().map(|(name, _)| name.clone()).collect();
+  let mut added = Vec::new();
+  for pin in parse_lock(resolved) {
+    if in_runtime.contains(&pin.name) {
+      continue;
+    }
+    if !before.contains(&pin.name) {
+      added.push(format!("{} {}", pin.name, pin.version));
+    }
+    pins.insert(key(&pin), pin);
+  }
+  added.sort();
+  added.dedup();
+  let mut text = String::from(PROJECT_LOCK_HEADER);
+  for pin in pins.values() {
+    text.push_str(&pin.text);
+    text.push('\n');
+  }
+  (text, added)
+}
+
+/// # Errors
+pub async fn lock_project_packages(
+  cwd: &Path,
+  requirements: &[String],
+  report: &(dyn Fn(&str) + Send + Sync),
+) -> anyhow::Result<ProjectLockChange> {
+  if requirements.is_empty() {
+    bail!("name at least one package to lock");
+  }
+  let runtime_lock = super::runtime_lock_file()?;
+  let unwatched: toolchain::Reached = std::sync::Arc::new(|| {});
+  let toolchain = toolchain::ensure(&runtime_lock, report, &unwatched).await?;
+  let project_lock = project_lock_path(cwd);
+  let kernel_dir = toolchain::KernelDir::resolve()?;
+  let token = uuid::Uuid::new_v4();
+  let input = kernel_dir.path().join(format!("lock-{token}.in"));
+  let output = kernel_dir.path().join(format!("lock-{token}.txt"));
+  std::fs::write(&input, requirements.join("\n") + "\n")
+    .with_context(|| format!("writing {}", input.display()))?;
+  let mut args: Vec<OsString> = [
+    "pip",
+    "compile",
+    "--no-config",
+    "--universal",
+    "--generate-hashes",
+    "--no-header",
+    "--no-annotate",
+    "--only-binary",
+    ":all:",
+    "--python",
+  ]
+  .into_iter()
+  .map(OsString::from)
+  .collect();
+  args.push(toolchain.python.clone().into_os_string());
+  args.extend(["-c".into(), runtime_lock.clone().into_os_string()]);
+  if project_lock.is_file() {
+    args.extend(["-c".into(), project_lock.clone().into_os_string()]);
+  }
+  args.extend([
+    input.clone().into_os_string(),
+    "-o".into(),
+    output.clone().into_os_string(),
+  ]);
+  report(&format!("Resolving {}...", requirements.join(", ")));
+  let compiled = toolchain::run_uv(&toolchain.uv, &args).await;
+  let resolved = std::fs::read_to_string(&output);
+  for scratch in [&input, &output] {
+    let _best_effort = std::fs::remove_file(scratch);
+  }
+  compiled?;
+  let resolved = resolved.context("reading uv's resolution")?;
+  let runtime = std::fs::read_to_string(&runtime_lock)
+    .with_context(|| format!("reading {}", runtime_lock.display()))?;
+  let project = eukhe_platform::fs::missing(std::fs::read_to_string(&project_lock))
+    .with_context(|| format!("reading {}", project_lock.display()))?
+    .unwrap_or_default();
+  let (text, added) = merge_project_lock(&runtime, &project, &resolved);
+  if !added.is_empty() {
+    if let Some(parent) = project_lock.parent() {
+      std::fs::create_dir_all(parent).with_context(|| format!("creating {}", parent.display()))?;
+    }
+    std::fs::write(&project_lock, text)
+      .with_context(|| format!("writing {}", project_lock.display()))?;
+  }
+  Ok(ProjectLockChange {
+    lock: project_lock,
+    added,
+  })
+}
+
+#[cfg(test)]
+#[path = "lock_tests.rs"]
+mod tests;

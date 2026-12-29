@@ -5,7 +5,7 @@ The asset is the client's no-cold-start layer 2 (spec §3.2):
 
   models.bundled.json  Eukhe's model catalog ({schemaVersion, models}),
                        mapped from the pinned models.dev snapshot in
-                       crates/eukhe-models/catalog (models_dev.py)
+                       integrations/models/catalog (models_dev.py)
 
 It is generated offline at BUILD time from the committed snapshot and its
 overrides, and never committed.

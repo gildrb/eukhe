@@ -1,0 +1,294 @@
+use std::collections::HashSet;
+use std::path::{Path, PathBuf};
+
+use serde::Deserialize;
+
+use super::service::ImportItem;
+use super::{labeled, Kind, Memory};
+
+const PASTE_CHARS: usize = 280;
+const BATCH_ITEMS: usize = 500;
+const BATCH_BYTES: usize = 8 * 1024 * 1024;
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ImportReport {
+  pub first: Option<u64>,
+  pub count: u64,
+  pub sessions: u64,
+  pub skipped: u64,
+}
+
+/// # Errors
+pub async fn import_sessions(memory: &Memory, paths: &[PathBuf]) -> anyhow::Result<ImportReport> {
+  let mut files = Vec::new();
+  for path in paths {
+    collect_session_files(path, &mut files)?;
+  }
+  let mut sessions = Vec::new();
+  let mut report = ImportReport::default();
+  for file in files {
+    if let Some(session) = parse_session(&file)? {
+      sessions.push(session);
+    } else {
+      report.skipped += 1;
+    }
+  }
+  sessions.sort_by(|left, right| {
+    left
+      .start
+      .cmp(&right.start)
+      .then(left.path.cmp(&right.path))
+  });
+  let mut seen_pastes: HashSet<String> = HashSet::new();
+  let mut items: Vec<ImportItem> = Vec::new();
+  for session in sessions {
+    report.sessions += 1;
+    for item in session.items {
+      if item.kind == Kind::User
+        && item.text.chars().count() > PASTE_CHARS
+        && !seen_pastes.insert(item.text.clone())
+      {
+        report.skipped += 1;
+        continue;
+      }
+      items.push(ImportItem {
+        kind: Kind::Note,
+        text: labeled(item.kind, &item.text),
+        date: item.date,
+      });
+    }
+  }
+  let mut batch: Vec<ImportItem> = Vec::new();
+  let mut batch_bytes = 0;
+  for item in items {
+    if !batch.is_empty()
+      && (batch.len() >= BATCH_ITEMS || batch_bytes + item.text.len() > BATCH_BYTES)
+    {
+      write_batch(memory, std::mem::take(&mut batch), &mut report).await?;
+      batch_bytes = 0;
+    }
+    batch_bytes += item.text.len();
+    batch.push(item);
+  }
+  if !batch.is_empty() {
+    write_batch(memory, batch, &mut report).await?;
+  }
+  Ok(report)
+}
+
+async fn write_batch(
+  memory: &Memory,
+  batch: Vec<ImportItem>,
+  report: &mut ImportReport,
+) -> anyhow::Result<()> {
+  let (first, count) = memory.import(batch).await?;
+  report.first.get_or_insert(first);
+  report.count += count;
+  Ok(())
+}
+
+fn collect_session_files(path: &Path, files: &mut Vec<PathBuf>) -> anyhow::Result<()> {
+  let metadata = std::fs::metadata(path)
+    .map_err(|error| anyhow::anyhow!("cannot read {}: {error}", path.display()))?;
+  if metadata.is_file() {
+    files.push(path.to_path_buf());
+    return Ok(());
+  }
+  let mut entries: Vec<PathBuf> = std::fs::read_dir(path)?
+    .map(|entry| entry.map(|entry| entry.path()))
+    .collect::<Result<_, _>>()?;
+  entries.sort();
+  for entry in entries {
+    if entry.is_dir() {
+      collect_session_files(&entry, files)?;
+    } else if entry
+      .extension()
+      .is_some_and(|extension| extension == "jsonl")
+    {
+      files.push(entry);
+    }
+  }
+  Ok(())
+}
+
+struct Session {
+  path: PathBuf,
+  start: String,
+  items: Vec<ImportItem>,
+}
+
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum Field<T> {
+  Typed(T),
+  Other(serde::de::IgnoredAny),
+}
+
+impl<T> Field<T> {
+  fn typed(field: Option<Self>) -> Option<T> {
+    if let Some(Self::Typed(value)) = field {
+      Some(value)
+    } else {
+      None
+    }
+  }
+}
+
+#[derive(Deserialize, Clone, Copy, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+enum RowKind {
+  Session,
+  Message,
+  #[serde(other)]
+  Other,
+}
+
+#[derive(Deserialize, Clone, Copy, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+enum Role {
+  User,
+  Assistant,
+  #[serde(other)]
+  Other,
+}
+
+#[derive(Deserialize, Clone, Copy, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+enum BlockKind {
+  Text,
+  #[serde(other)]
+  Other,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct HeaderRow {
+  #[serde(rename = "type")]
+  kind: Option<Field<RowKind>>,
+  rlm_depth: Option<Field<u64>>,
+  timestamp: Option<Field<String>>,
+}
+
+#[derive(Deserialize)]
+struct EntryRow {
+  #[serde(rename = "type")]
+  kind: Option<Field<RowKind>>,
+  message: Option<Field<MessageRow>>,
+  timestamp: Option<Field<String>>,
+}
+
+#[derive(Deserialize)]
+struct MessageRow {
+  role: Option<Field<Role>>,
+  content: Option<Field<Content>>,
+}
+
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum Content {
+  Text(String),
+  Blocks(Vec<Field<Block>>),
+}
+
+#[derive(Deserialize)]
+struct Block {
+  #[serde(rename = "type")]
+  kind: Option<Field<BlockKind>>,
+  text: Option<Field<String>>,
+}
+
+fn parse_session(path: &Path) -> anyhow::Result<Option<Session>> {
+  let text = std::fs::read_to_string(path)
+    .map_err(|error| anyhow::anyhow!("cannot read {}: {error}", path.display()))?;
+  let mut lines = text.lines().filter(|line| !line.trim().is_empty());
+  let Some(header) = lines
+    .next()
+    .and_then(|line| serde_json::from_str::<HeaderRow>(line).ok())
+  else {
+    return Ok(None);
+  };
+  if Field::typed(header.kind) != Some(RowKind::Session)
+    || Field::typed(header.rlm_depth).unwrap_or(0) > 0
+  {
+    return Ok(None);
+  }
+  let start = Field::typed(header.timestamp).unwrap_or_default();
+  let mut items = Vec::new();
+  let mut reply: Option<ImportItem> = None;
+  for line in lines {
+    let Ok(entry) = serde_json::from_str::<EntryRow>(line) else {
+      continue;
+    };
+    if Field::typed(entry.kind) != Some(RowKind::Message) {
+      continue;
+    }
+    let Some(message) = entry.message else {
+      continue;
+    };
+    let date = Field::typed(entry.timestamp)
+      .as_deref()
+      .map(local_date)
+      .transpose()?
+      .unwrap_or_default();
+    let Some(message) = Field::typed(Some(message)) else {
+      continue;
+    };
+    let text = message_text(Field::typed(message.content));
+    let has_text = !text.trim().is_empty();
+    match Field::typed(message.role) {
+      Some(Role::User) => {
+        items.extend(reply.take());
+        if has_text {
+          items.push(ImportItem {
+            kind: Kind::User,
+            text,
+            date,
+          });
+        }
+      }
+      Some(Role::Assistant) if has_text => {
+        reply = Some(ImportItem {
+          kind: Kind::Eukhe,
+          text,
+          date,
+        });
+      }
+      Some(Role::Assistant | Role::Other) | None => {}
+    }
+  }
+  items.extend(reply);
+  Ok(Some(Session {
+    path: path.to_path_buf(),
+    start,
+    items,
+  }))
+}
+
+fn message_text(content: Option<Content>) -> String {
+  match content {
+    Some(Content::Text(text)) => text,
+    Some(Content::Blocks(blocks)) => blocks
+      .into_iter()
+      .filter_map(|block| match block {
+        Field::Typed(block) if matches!(block.kind, Some(Field::Typed(BlockKind::Text))) => {
+          Field::typed(block.text)
+        }
+        Field::Typed(_) | Field::Other(_) => None,
+      })
+      .collect::<Vec<String>>()
+      .join("\n"),
+    None => String::new(),
+  }
+}
+
+fn local_date(timestamp: &str) -> anyhow::Result<String> {
+  if let Some(instant) = eukhe_platform::parse_utc_iso(timestamp) {
+    Ok(eukhe_platform::local_time(instant)?.rfc3339())
+  } else {
+    Ok(timestamp.to_string())
+  }
+}
+
+#[cfg(test)]
+#[path = "import_tests.rs"]
+mod tests;

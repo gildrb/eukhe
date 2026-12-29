@@ -29,7 +29,7 @@
 # tag=jammy-<YYYYMMDD>` and pin the digest its merge job prints; rustup-init is
 # a pinned version checked against committed sha256; the bundled models
 # come from the committed models.dev snapshot (sha256-pinned in
-# crates/eukhe-models/catalog/models-dev.pin.json);
+# integrations/models/catalog/models-dev.pin.json);
 # builds set SOURCE_DATE_EPOCH and remap the workspace and cargo home
 # paths; crates are fetched first (registry crates checked against the
 # Cargo.lock checksums, the crossterm fork at its locked commit) and the
@@ -79,7 +79,7 @@ jobs:
           ref: main
           fetch-depth: 0
           persist-credentials: false
-      # The release rule runs as compiled Bend (crates/eukhe-bend, called by
+      # The release rule runs as compiled Bend (verification/bend, called by
       # eukhe-next-version). The runner image ships rustup; refusing to
       # continue without it keeps the job off any curl | sh install path.
       - name: Install Rust (runner rustup; toolchain from rust-toolchain.toml)

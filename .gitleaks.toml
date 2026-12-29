@@ -4,7 +4,7 @@ useDefault = true
 [[allowlists]]
 description = "Test fixtures: fake keys and tokens"
 paths = [
-  '''^crates/eukhe-ai/src/api/bedrock_converse_stream/credentials/tests\.rs$''',
+  '''^integrations/ai/src/api/bedrock_converse_stream/credentials/tests\.rs$''',
   '''^rlm/test/test_bash\.py$''',
 ]
 
@@ -17,8 +17,8 @@ paths = [
 [[allowlists]]
 description = "eukhe-tokens catalog tests: (provider, model id) pairs such as \"xai-oauth\", \"grok-4.20-0309-non-reasoning\" that generic-api-key reads as keys"
 paths = [
-  '''^crates/eukhe-tokens/tests/fixtures/reference_(model_tokenizers|image_rules)\.json$''',
-  '''^crates/eukhe-tokens/src/policy/image_tests\.rs$''',
+  '''^engine/tokens/tests/fixtures/reference_(model_tokenizers|image_rules)\.json$''',
+  '''^engine/tokens/src/policy/image_tests\.rs$''',
 ]
 
 [[allowlists]]

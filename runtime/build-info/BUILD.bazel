@@ -1,0 +1,15 @@
+load("//bazel:defs.bzl", "eukhe_build_script", "eukhe_rust_library")
+
+eukhe_build_script(
+    deps = ["//verification/bend:eukhe_bend"],
+    data = ["//:build_inputs", "src/identity.rs"],
+    compile_data = ["src/identity.rs"],
+)
+
+eukhe_rust_library(
+    name = "eukhe_build_info",
+    visibility = ["//bazel:build_info_consumers"],
+    deps = ["//verification/bend:eukhe_bend"],
+    build_script = True,
+    unit_tests = True,
+)

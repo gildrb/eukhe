@@ -1,0 +1,763 @@
+use std::sync::Arc;
+
+use eukhe_ai::typebox::Type;
+use eukhe_bend::rules::worker::forward_pick;
+use eukhe_chord::context::{await_with_context, Context};
+use eukhe_durable::entries::{UserData, USER_ENTRY};
+use eukhe_durable::harness::define::define_tool;
+use eukhe_durable::harness::types::{
+  ToolExecutionApi, ToolExecutionApiExt, ToolExecutionResult, ToolRegistration,
+};
+use eukhe_durable::harness::{ConversationEntryQuery, Harness};
+use eukhe_durable::session::{CommitListener, SessionError, SessionResult, Unsubscribe};
+use eukhe_durable::types::{
+  ConversationId, DocumentReader, EntryData, EntryId, EntryRecord, ScanOrder, TaskId,
+};
+use eukhe_types::daemon::{SessionWorker, WorkerRunState};
+use eukhe_types::input_origin::InputOrigin;
+use eukhe_types::pi_ai::{ImageContent, TextContent, UserContentBlock};
+use serde_json::{json, Map, Value};
+use tokio::sync::mpsc;
+use tokio::task::JoinHandle;
+
+use super::assign::{assign, Assignment};
+use super::budget::relend;
+use super::host::{
+  ChildMessageKind, PauseAction, RlmChildCommandRequest, RlmChildPauseRequest,
+  RlmChildPromptRequest, RlmSubagentHost,
+};
+use super::notice::rlm_child_label;
+use super::pause::RunPause;
+use super::registry::{read_children, ChildRow, ChildStatus, CHILDREN_DOC};
+use super::spawn::wait_for_admission;
+use super::worker_queue::{
+  self, read_state, set_paused, tx_hand_over, OfferOutcome, QueueTarget, WORKERS_DOC,
+};
+use super::Children;
+use crate::execution::rlm::optional;
+use crate::execution::tool_contract;
+use crate::orchestration::autonomous::conversation_of;
+use crate::orchestration::optchat::{user_images, user_text};
+use crate::storage::entries::user_contents;
+
+pub const WORKER_ASSIGN: &str = "worker_assign";
+pub const WORKER_FORWARD: &str = "worker_forward";
+pub const WORKER_STATUS: &str = "worker_status";
+
+const DEFAULT_WORKER: &str = "worker";
+const ASSIGN_VERSION: &str = "worker_assign@1";
+const FORWARD_VERSION: &str = "worker_forward@1";
+const STATUS_VERSION: &str = "worker_status@1";
+const MESSAGES_PAGE: usize = 64;
+
+const ASSIGN_DESCRIPTION: &str = "Hand work to your worker as a new task. The user's \
+messages since your last hand-over go to the worker word for word (you do not repeat \
+them); `note` adds your own words, labeled as yours. The first call creates the worker; \
+a busy worker queues the task until a worker is free (pass `fresh: true` to start another \
+worker at once for unrelated work). `items`: the ids of the task's work list; the worker \
+accounts for each, and hands back stopped, naming the items left, unless every one is done.";
+const FORWARD_DESCRIPTION: &str = "Send the user's latest messages, word for word, to \
+the worker's running task, placed between its tool calls (never interrupting one). \
+`kind`: `context` (information or an idea to fold in; the worker keeps its course) or \
+`redirect` (a change of course; the worker re-plans). `note` adds your own words, \
+labeled as yours. A paused worker wakes for it.";
+const STATUS_DESCRIPTION: &str = "Where each worker stands: running, paused, finished, \
+failed, cancelled, stopped or idle, its task, its last answer, and how many queued \
+assignments wait for it, with the queue in arrival order. Read the worker's whole chat \
+with `zoom(\"worker\")`.";
+
+struct UserWords {
+  entry: u64,
+  text: String,
+  images: Vec<ImageContent>,
+}
+
+pub(super) fn entry_images(entry: &EntryRecord) -> impl Iterator<Item = ImageContent> + '_ {
+  user_contents(entry).flat_map(user_images)
+}
+
+async fn user_messages(
+  harness: &Harness,
+  conversation_id: ConversationId,
+  cursor: u64,
+  cx: &Context,
+) -> SessionResult<Vec<UserWords>> {
+  let conversation = conversation_of(harness, conversation_id, cx).await?;
+  let mut messages = Vec::new();
+  let mut pages = conversation.entry_pages(
+    ConversationEntryQuery {
+      min_entry_id: Some(EntryId::from_number(cursor.saturating_add(1))),
+      max_entry_id: None,
+      order: Some(ScanOrder::Ascending),
+    },
+    MESSAGES_PAGE,
+    cx,
+  );
+  while let Some(entries) = pages.next_page().await? {
+    for entry in &entries {
+      if entry.kind != USER_ENTRY.kind() {
+        continue;
+      }
+      if UserData::decode(entry.data.as_ref())?.origin != InputOrigin::User {
+        continue;
+      }
+      messages.extend(user_contents(entry).map(|content| UserWords {
+        entry: entry.id.get(),
+        text: user_text(content),
+        images: user_images(content),
+      }));
+    }
+  }
+  Ok(messages)
+}
+
+struct HandOver {
+  body: String,
+  messages: Vec<String>,
+  images: Vec<ImageContent>,
+  entries: Vec<u64>,
+  note: Option<String>,
+  from: u64,
+  cursor: u64,
+}
+
+impl HandOver {
+  fn assignment(
+    self,
+    kind: ChildMessageKind,
+    details: &Map<String, Value>,
+    items: Vec<String>,
+  ) -> Assignment {
+    Assignment {
+      prompt: self.body,
+      kind,
+      details: details.clone(),
+      user_entries: self.entries,
+      forward_cursor: self.cursor,
+      items,
+    }
+  }
+
+  fn details(&self, kind: ChildMessageKind, worker: Option<&str>) -> Map<String, Value> {
+    let mut details = Map::new();
+    details.insert("deliveryKind".to_owned(), json!(kind.as_str()));
+    details.insert("userMessages".to_owned(), json!(self.messages));
+    if !self.images.is_empty() {
+      details.insert("images".to_owned(), json!(self.images.len()));
+    }
+    if let Some(note) = &self.note {
+      details.insert("note".to_owned(), json!(note));
+    }
+    if let Some(worker) = worker {
+      details.insert("worker".to_owned(), json!(worker));
+    }
+    details
+  }
+}
+
+async fn hand_over(
+  harness: &Harness,
+  api: &dyn ToolExecutionApi,
+  note: Option<String>,
+  cx: &Context,
+) -> SessionResult<HandOver> {
+  let conversation_id = api.conversation_id();
+  let state = read_state(api, conversation_id, cx).await?;
+  let messages = user_messages(harness, conversation_id, state.cursor, cx).await?;
+  let pairs: Vec<(u64, &str)> = messages
+    .iter()
+    .map(|words| (words.entry, words.text.as_ref()))
+    .collect();
+  let pick = forward_pick(state.cursor, &pairs, note.as_deref())
+    .map_err(|error| SessionError::error(format!("{error:#}")))?;
+  if pick.picked.is_empty() && note.is_none() {
+    return Err(SessionError::error(
+            "No new message from the user since the last hand-over, and no note: there is nothing to send",
+        ));
+  }
+  let mut handed = HandOver {
+    body: pick.body,
+    messages: Vec::new(),
+    images: Vec::new(),
+    entries: Vec::new(),
+    note,
+    from: state.cursor,
+    cursor: pick.cursor,
+  };
+  for words in messages
+    .into_iter()
+    .filter(|words| pick.picked.contains(&words.entry))
+  {
+    if handed.entries.last() != Some(&words.entry) {
+      handed.entries.push(words.entry);
+    }
+    handed.messages.push(words.text);
+    handed.images.extend(words.images);
+  }
+  Ok(handed)
+}
+
+async fn worker_rows(
+  reader: &(impl DocumentReader + ?Sized),
+  conversation_id: ConversationId,
+  cx: &Context,
+) -> SessionResult<Vec<ChildRow>> {
+  Ok(
+    read_children(reader, conversation_id, cx)
+      .await?
+      .children
+      .into_values()
+      .filter(|row| row.worker && !row.is_deleted())
+      .collect(),
+  )
+}
+
+/// The run state each child status reports to main.
+const RUN_STATES: [(ChildStatus, WorkerRunState); 6] = [
+  (ChildStatus::Spawning, WorkerRunState::Running),
+  (ChildStatus::Running, WorkerRunState::Running),
+  (ChildStatus::Done, WorkerRunState::Finished),
+  (ChildStatus::Stopped, WorkerRunState::Stopped),
+  (ChildStatus::Error, WorkerRunState::Failed),
+  (ChildStatus::Cancelled, WorkerRunState::Cancelled),
+];
+
+/// Where a worker row stands, `paused` when main paused the tree.
+fn run_state(row: &ChildRow, paused: bool) -> WorkerRunState {
+  if paused && !row.status().is_terminal() {
+    return WorkerRunState::Paused;
+  }
+  RUN_STATES
+    .iter()
+    .find(|(status, _)| *status == row.status())
+    .map_or(WorkerRunState::Running, |(_, state)| *state)
+}
+
+/// The worker main works with: the active named default, any active
+/// worker, the named default, else the first created.
+fn preferred_worker(rows: &[ChildRow]) -> Option<&ChildRow> {
+  let active = || rows.iter().filter(|row| !row.idle());
+  active()
+    .find(|row| row.session_name == DEFAULT_WORKER)
+    .or_else(|| active().next())
+    .or_else(|| rows.iter().find(|row| row.session_name == DEFAULT_WORKER))
+    .or_else(|| rows.first())
+}
+
+fn session_worker(row: &ChildRow, paused: bool) -> SessionWorker {
+  SessionWorker {
+    active_session_id: row
+      .active_session_id
+      .clone()
+      .unwrap_or_else(|| row.session_id.clone()),
+    session_id: row.session_id.clone(),
+    name: row.session_name.clone(),
+    state: run_state(row, paused),
+  }
+}
+
+/// # Errors
+pub async fn list_workers(
+  reader: &(impl DocumentReader + ?Sized),
+  conversation_id: ConversationId,
+  cx: &Context,
+) -> SessionResult<Vec<SessionWorker>> {
+  let paused = read_state(reader, conversation_id, cx).await?.paused;
+  Ok(
+    worker_rows(reader, conversation_id, cx)
+      .await?
+      .iter()
+      .map(|row| session_worker(row, paused))
+      .collect(),
+  )
+}
+
+pub struct WorkerUpdates {
+  receiver: mpsc::UnboundedReceiver<Vec<SessionWorker>>,
+  unsubscribe: Unsubscribe,
+  task: JoinHandle<()>,
+}
+
+impl WorkerUpdates {
+  pub async fn next(&mut self) -> Option<Vec<SessionWorker>> {
+    self.receiver.recv().await
+  }
+}
+
+impl Drop for WorkerUpdates {
+  fn drop(&mut self) {
+    self.unsubscribe.unsubscribe();
+    self.task.abort();
+  }
+}
+
+async fn worker_snapshot(
+  reader: &Harness,
+  conversation_id: ConversationId,
+  cx: &Context,
+) -> SessionResult<(Vec<SessionWorker>, super::registry::ChildActivity)> {
+  let state = read_children(reader, conversation_id, cx).await?;
+  let activity = super::registry::activity_of(&state);
+  let workers = if state.live().any(|row| row.worker) {
+    let paused = read_state(reader, conversation_id, cx).await?.paused;
+    state
+      .live()
+      .filter(|row| row.worker)
+      .map(|row| session_worker(row, paused))
+      .collect()
+  } else {
+    Vec::new()
+  };
+  Ok((workers, activity))
+}
+
+/// # Errors
+pub fn watch_workers(
+  harness: &Harness,
+  conversation_id: ConversationId,
+  cx: &Context,
+) -> SessionResult<WorkerUpdates> {
+  let (ticks, mut ticked) = mpsc::unbounded_channel::<()>();
+  let listener: CommitListener = Arc::new(move |publication, _| {
+    if crate::storage::document_updates::changes_document(
+      &[
+        CHILDREN_DOC.definition().kind,
+        WORKERS_DOC.definition().kind,
+      ],
+      publication,
+      conversation_id,
+    ) {
+      let _ = ticks.send(());
+    }
+  });
+  let unsubscribe = harness.subscribe_commits(listener)?;
+  let (sender, receiver) = mpsc::unbounded_channel();
+  let reader = harness.clone();
+  let cx = cx.clone();
+  let task = tokio::spawn(async move {
+    let mut last = None;
+    loop {
+      let Ok(snapshot) = worker_snapshot(&reader, conversation_id, &cx).await else {
+        return;
+      };
+      if last.as_ref() != Some(&snapshot) {
+        if sender.send(snapshot.0.clone()).is_err() {
+          return;
+        }
+        last = Some(snapshot);
+      }
+      let Ok(Some(())) = await_with_context(ticked.recv(), &cx).await else {
+        return;
+      };
+      while ticked.try_recv().is_ok() {}
+    }
+  });
+  Ok(WorkerUpdates {
+    receiver,
+    unsubscribe,
+    task,
+  })
+}
+
+/// # Errors
+pub async fn pause_workers(
+  harness: &Harness,
+  host: &dyn RlmSubagentHost,
+  conversation_id: ConversationId,
+  action: PauseAction,
+  cx: &Context,
+) -> anyhow::Result<Vec<SessionWorker>> {
+  let rows = worker_rows(harness, conversation_id, cx).await?;
+  set_paused(harness, conversation_id, action == PauseAction::Pause, cx).await?;
+  pause_rows(host, rows.iter(), action).await?;
+  if action == PauseAction::Resume {
+    worker_queue::dispatch_queued(harness, conversation_id, cx).await?;
+  }
+  Ok(list_workers(harness, conversation_id, cx).await?)
+}
+
+/// # Errors
+pub async fn pause_own_tree(
+  harness: &Harness,
+  host: &dyn RlmSubagentHost,
+  pause: &RunPause,
+  conversation_id: ConversationId,
+  action: PauseAction,
+  cx: &Context,
+) -> anyhow::Result<()> {
+  pause.set(action, cx).await?;
+  let state = read_children(harness, conversation_id, cx).await?;
+  pause_rows(host, state.live(), action).await
+}
+
+async fn pause_rows(
+  host: &dyn RlmSubagentHost,
+  rows: impl Iterator<Item = &ChildRow>,
+  action: PauseAction,
+) -> anyhow::Result<()> {
+  for row in rows.filter(|row| !row.settled()) {
+    host
+      .pause(RlmChildPauseRequest {
+        session_id: row.session_id.clone(),
+        action,
+      })
+      .await?;
+  }
+  Ok(())
+}
+
+/// # Errors
+pub async fn worker_session_command(
+  reader: &(impl DocumentReader + ?Sized),
+  host: &dyn RlmSubagentHost,
+  conversation_id: ConversationId,
+  text: &str,
+  cx: &Context,
+) -> anyhow::Result<Option<String>> {
+  let rows = worker_rows(reader, conversation_id, cx).await?;
+  let Some(row) = preferred_worker(&rows) else {
+    return Ok(None);
+  };
+  host
+    .session_command(RlmChildCommandRequest {
+      session_id: row.session_id.clone(),
+      text: text.to_owned(),
+    })
+    .await?;
+  Ok(Some(row.session_name.clone()))
+}
+
+fn optional_text(params: &Value, key: &str) -> SessionResult<Option<String>> {
+  optional(params.get(key), Value::as_str, || {
+    SessionError::type_error(format!("`{key}` must be a string"))
+  })
+  .map(|text| text.map(str::to_owned))
+}
+
+fn result(text: String, mut details: Map<String, Value>, version: &str) -> ToolExecutionResult {
+  details.insert("version".to_owned(), json!(version));
+  ToolExecutionResult {
+    output: Some(vec![UserContentBlock::Text(TextContent::new(text))]),
+    details: Some(Value::Object(details).into()),
+    ..ToolExecutionResult::default()
+  }
+}
+
+async fn assign_call(
+  children: Arc<Children>,
+  params: Value,
+  api: Arc<dyn ToolExecutionApi>,
+  cx: Context,
+) -> SessionResult<ToolExecutionResult> {
+  let note = optional_text(&params, "note")?;
+  let items = super::spawn::item_list(params.get("items"), WORKER_ASSIGN)
+    .map_err(|error| SessionError::type_error(format!("{error:#}")))?;
+  let fresh = params
+    .get("fresh")
+    .and_then(Value::as_bool)
+    .unwrap_or(false);
+  let harness = children.harness.require()?;
+  let requested = optional_text(&params, "worker")?;
+  let target = requested.map_or_else(
+    || {
+      if fresh {
+        QueueTarget::Fresh
+      } else {
+        QueueTarget::Any
+      }
+    },
+    |name| QueueTarget::Worker { name },
+  );
+  let handed = hand_over(&harness, &*api, note, &cx).await?;
+  let from = handed.from;
+  let count = handed.messages.len();
+  let queue_bound = children
+    .services
+    .settings
+    .manager()
+    .get_worker_queue_bound();
+  let base_details = handed.details(ChildMessageKind::Task, None);
+  let assignment = handed.assignment(ChildMessageKind::Task, &base_details, items);
+  let outcome =
+    worker_queue::offer_assignment(&children, &api, target, assignment, from, &cx).await?;
+  if let OfferOutcome::Assigned {
+    task_id,
+    created: true,
+    ..
+  } = &outcome
+  {
+    wait_for_admission(
+      &harness,
+      api.conversation_id(),
+      TaskId::from_number(*task_id),
+    )
+    .await
+    .map_err(|error| SessionError::error(format!("{error:#}")))?;
+  }
+  let mut details = base_details;
+  let text = match outcome {
+    OfferOutcome::Assigned { name, created, .. } => {
+      details.insert("worker".to_owned(), json!(name));
+      let task = if created {
+        "created it"
+      } else {
+        "re-tasked it"
+      };
+      format!(
+        "Handed {count} user message(s) to {name} as a new task ({task}); its report comes back as a message."
+      )
+    }
+    OfferOutcome::Queued {
+      position,
+      length,
+      target,
+    } => {
+      let place = format!("for {}", target.described());
+      if let QueueTarget::Worker { name } = &target {
+        details.insert("worker".to_owned(), json!(name));
+      }
+      details.insert("queued".to_owned(), json!(true));
+      details.insert("queuePosition".to_owned(), json!(position));
+      details.insert("queueLength".to_owned(), json!(length));
+      details.insert("queueBound".to_owned(), json!(queue_bound));
+      format!(
+        "Queued {count} user message(s) {place} as a new task (position {position} of {length}, bound {queue_bound}); it starts when a worker is free and its report comes back as a message."
+      )
+    }
+  };
+  Ok(result(text, details, ASSIGN_VERSION))
+}
+
+async fn forward_call(
+  children: Arc<Children>,
+  params: Value,
+  api: Arc<dyn ToolExecutionApi>,
+  cx: Context,
+) -> SessionResult<ToolExecutionResult> {
+  const KINDS: [(&str, ChildMessageKind); 2] = [
+    ("context", ChildMessageKind::Context),
+    ("redirect", ChildMessageKind::Redirect),
+  ];
+  let Some(kind) = params.get("kind").and_then(Value::as_str).and_then(|kind| {
+    KINDS
+      .iter()
+      .find(|(name, _)| *name == kind)
+      .map(|(_, kind)| *kind)
+  }) else {
+    return Err(SessionError::type_error(
+      "`kind` must be \"context\" or \"redirect\"",
+    ));
+  };
+  let note = optional_text(&params, "note")?;
+  let harness = children.harness.require()?;
+  let conversation_id = api.conversation_id();
+  let rows = worker_rows(&*api, conversation_id, &cx).await?;
+  let requested = optional_text(&params, "worker")?;
+  let name = if let Some(name) = requested {
+    name
+  } else {
+    preferred_worker(&rows)
+      .map_or_else(|| DEFAULT_WORKER.to_owned(), |row| row.session_name.clone())
+  };
+  let Some(row) = rows.iter().find(|row| row.session_name == name) else {
+    return Err(SessionError::error(format!(
+      "No worker named \"{name}\" yet: hand work over with {WORKER_ASSIGN}"
+    )));
+  };
+  let handed = hand_over(&harness, &*api, note, &cx).await?;
+  let base_details = handed.details(kind, None);
+  let mut details = base_details.clone();
+  details.insert("worker".to_owned(), json!(name));
+  let count = handed.messages.len();
+  if row.available() {
+    assign(
+      &children,
+      &api,
+      row.session_id.clone(),
+      handed.assignment(kind, &base_details, Vec::new()),
+    )
+    .await?;
+    if read_state(&*api, conversation_id, &cx).await?.paused {
+      pause_workers(
+        &harness,
+        children.services.host.as_ref(),
+        conversation_id,
+        PauseAction::Resume,
+        &cx,
+      )
+      .await
+      .map_err(|error| SessionError::error(format!("{error:#}")))?;
+    }
+  } else {
+    let call_id = api.call_id();
+    relend(&children.services.budget, &row.session_id).await?;
+    children
+      .services
+      .host
+      .prompt(RlmChildPromptRequest {
+        idempotency_key: format!("rlm:forward:{call_id}"),
+        session_id: row.session_id.clone(),
+        rlm_child_id: row.rlm_child_id.clone(),
+        prompt: handed.body,
+        kind,
+        row_id: format!("forward:{call_id}"),
+        details: Some(details.clone()),
+        images: handed.images,
+      })
+      .await
+      .map_err(|error| SessionError::error(format!("{error:#}")))?;
+    let cursor = handed.cursor;
+    api
+      .commit(
+        move |tx| async move { tx_hand_over(&tx, conversation_id, cursor).await },
+        &cx,
+      )
+      .await?;
+    if read_state(&*api, conversation_id, &cx).await?.paused {
+      pause_workers(
+        &harness,
+        children.services.host.as_ref(),
+        conversation_id,
+        PauseAction::Resume,
+        &cx,
+      )
+      .await
+      .map_err(|error| SessionError::error(format!("{error:#}")))?;
+    }
+  }
+  Ok(result(
+    format!(
+      "Sent {count} user message(s) to {name} as {}.",
+      kind.as_str()
+    ),
+    details,
+    FORWARD_VERSION,
+  ))
+}
+
+async fn status_call(
+  children: Arc<Children>,
+  params: Value,
+  api: Arc<dyn ToolExecutionApi>,
+  cx: Context,
+) -> SessionResult<ToolExecutionResult> {
+  let only = optional_text(&params, "worker")?;
+  let queue_bound = children
+    .services
+    .settings
+    .manager()
+    .get_worker_queue_bound();
+  let conversation_id = api.conversation_id();
+  let state = read_state(&*api, conversation_id, &cx).await?;
+  let paused = state.paused;
+  let rows = worker_rows(&*api, conversation_id, &cx).await?;
+  let queued_for = |name: &str| {
+    state
+      .queue
+      .iter()
+      .filter(|item| {
+        if let QueueTarget::Worker { name: target } = &item.target {
+          target == name
+        } else {
+          matches!(&item.target, QueueTarget::Any)
+        }
+      })
+      .count()
+  };
+  let workers: Vec<Value> = rows
+    .iter()
+    .filter(|row| only.as_deref().is_none_or(|name| row.session_name == name))
+    .map(|row| {
+      json!({
+          "name": row.session_name,
+          "state": run_state(row, paused),
+          "task": row.label,
+          "lastAnswer": row.run.answer_preview(),
+          "error": row.run.error(),
+          "queued": queued_for(&row.session_name),
+      })
+    })
+    .collect();
+  let waiting: Vec<Value> = state
+    .queue
+    .iter()
+    .enumerate()
+    .map(|(index, item)| {
+      let target = if let QueueTarget::Worker { name } = &item.target {
+        name.clone()
+      } else if let QueueTarget::Any = &item.target {
+        "any".to_owned()
+      } else {
+        "fresh".to_owned()
+      };
+      json!({
+          "id": item.id,
+          "position": index + 1,
+          "target": target,
+          "task": rlm_child_label(&item.assignment.prompt),
+      })
+    })
+    .collect();
+  let queue = json!({
+      "paused": paused,
+      "bound": queue_bound,
+      "length": waiting.len(),
+      "waiting": waiting,
+  });
+  let text = if workers.is_empty() && state.queue.is_empty() {
+    format!("No worker yet: {WORKER_ASSIGN} creates one.")
+  } else {
+    serde_json::to_string_pretty(&json!({ "workers": workers, "queue": queue }))
+      .map_err(|error| SessionError::error(format!("{error}")))?
+  };
+  let mut details = Map::new();
+  details.insert("workers".to_owned(), Value::Array(workers));
+  details.insert("queue".to_owned(), queue);
+  Ok(result(text, details, STATUS_VERSION))
+}
+
+pub(super) fn worker_tools(children: &Arc<Children>) -> Vec<Arc<ToolRegistration>> {
+  let assign_children = Arc::clone(children);
+  let forward_children = Arc::clone(children);
+  let status_children = Arc::clone(children);
+  let note = || Type::optional(Type::string());
+  let worker = || Type::optional(Type::string());
+  vec![
+    define_tool(ToolRegistration::new(
+      WORKER_ASSIGN,
+      ASSIGN_DESCRIPTION,
+      tool_contract::parameters(
+        1,
+        [
+          ("note", note()),
+          ("worker", worker()),
+          ("fresh", Type::optional(Type::boolean())),
+          ("items", Type::optional(Type::array(Type::string()))),
+        ],
+      ),
+      move |params, api, cx| assign_call(Arc::clone(&assign_children), params, api, cx),
+    )),
+    define_tool(ToolRegistration::new(
+      WORKER_FORWARD,
+      FORWARD_DESCRIPTION,
+      tool_contract::parameters(
+        1,
+        [
+          (
+            "kind",
+            Type::union([Type::literal("context"), Type::literal("redirect")]),
+          ),
+          ("note", note()),
+          ("worker", worker()),
+        ],
+      ),
+      move |params, api, cx| forward_call(Arc::clone(&forward_children), params, api, cx),
+    )),
+    define_tool(ToolRegistration::new(
+      WORKER_STATUS,
+      STATUS_DESCRIPTION,
+      tool_contract::parameters(1, [("worker", worker())]),
+      move |params, api, cx| status_call(Arc::clone(&status_children), params, api, cx),
+    )),
+  ]
+}

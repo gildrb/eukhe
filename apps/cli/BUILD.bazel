@@ -1,0 +1,41 @@
+load("//bazel:defs.bzl", "eukhe_rust_binary", "eukhe_rust_library")
+
+eukhe_rust_library(
+    name = "eukhe_cli",
+    visibility = ["//visibility:private"],
+    deps = [
+        "//protocol/types:eukhe_types",
+        "//runtime/platform:eukhe_platform",
+        "//verification/bend:eukhe_bend",
+        "//protocol/theme:eukhe_theme",
+        "//runtime/build-info:eukhe_build_info",
+        "//engine/agent:eukhe_core",
+        "//integrations/models:eukhe_models",
+        "//runtime/daemon:eukhe_daemon",
+        "//protocol/client:eukhe_client",
+        "//apps/tui:eukhe_tui",
+        "//apps/gateway:eukhe_gateway",
+        "//apps/dashboard:eukhe_dashboard",
+        "//integrations/tiny:eukhe_tiny",
+        "//integrations/tiny-onnx:eukhe_tiny_onnx",
+        "//integrations/jj:eukhe_jj",
+        "//engine/session:eukhe_durable",
+        "//integrations/ai:eukhe_ai",
+        "//runtime/chord:eukhe_chord",
+    ],
+    dev_deps = ["//runtime/docs:eukhe_docs"],
+    unit_tests = True,
+)
+
+eukhe_rust_binary(
+    name = "eukhe",
+    srcs = ["src/main.rs"],
+    crate_name = "eukhe",
+    deps = [
+        ":eukhe_cli",
+        "//engine/agent:eukhe_core",
+        "//runtime/daemon:eukhe_daemon",
+        "//runtime/platform:eukhe_platform",
+        "//apps/tui:eukhe_tui",
+    ],
+)

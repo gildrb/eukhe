@@ -1,0 +1,443 @@
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+
+use eukhe_bend::rules::cron::{self as rule, Back, Hold, Reading, Slot, Took};
+use serde_json::Value;
+use uuid::Uuid;
+
+use super::facts::{fact_of, next_text, next_text_at};
+use super::owner::ClaimOwner;
+use super::{
+  iso_from_millis, now_millis, AgentCronDispatch, AgentCronDispatchRecord, AgentCronJob,
+  AgentCronJobStore, CronJobsState,
+};
+use crate::cron::parse_iso_millis;
+use eukhe_platform::lock_dir::LockDir;
+
+const LOCK_STALE_MS: u64 = 30_000;
+
+impl AgentCronJobStore {
+  pub(crate) fn read_jobs(&self) -> Vec<AgentCronJob> {
+    self
+      .read_states()
+      .into_iter()
+      .flat_map(|state| state.jobs)
+      .collect()
+  }
+
+  pub(crate) fn read_states(&self) -> Vec<CronJobsState> {
+    self
+      .files()
+      .into_iter()
+      .map(|(_, path)| read_jobs_state(&path))
+      .collect()
+  }
+
+  fn files(&self) -> Vec<(Option<String>, PathBuf)> {
+    if self.file_path.is_none() {
+      return self
+        .session_artifact_files
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .iter()
+        .map(|(session_id, path)| (Some(session_id.clone()), path.clone()))
+        .collect();
+    }
+    vec![(None, self.require_file_path())]
+  }
+
+  /// # Errors
+  fn update_files<T>(
+    &self,
+    change: impl FnOnce(&[Option<String>], &mut [CronJobsState]) -> anyhow::Result<T>,
+  ) -> anyhow::Result<T> {
+    let (sessions, paths): (Vec<Option<String>>, Vec<PathBuf>) = self.files().into_iter().unzip();
+    let guards = lock_states(&paths)?;
+    let mut states = paths
+      .iter()
+      .map(|path| load_jobs_state(path))
+      .collect::<anyhow::Result<Vec<_>>>()?;
+    let before: Vec<String> = states
+      .iter()
+      .map(|state| serde_json::to_string(state).unwrap_or_default())
+      .collect();
+    let heartbeats_before = Self::heartbeat_catalog_signature(&states);
+    let result = change(&sessions, &mut states)?;
+    let mut changed = false;
+    for ((path, state), before) in paths.iter().zip(&states).zip(&before) {
+      if serde_json::to_string(state).unwrap_or_default() != *before {
+        guards.iter().try_for_each(LockDir::ensure_owned)?;
+        write_jobs_state(path, state)?;
+        changed = true;
+      }
+    }
+    drop(guards);
+    if changed {
+      self.notify_job_change();
+      if Self::heartbeat_catalog_signature(&states) != heartbeats_before {
+        self.notify_heartbeat_change();
+      }
+    }
+    Ok(result)
+  }
+
+  /// # Errors
+  pub(crate) fn mutate_states(
+    &self,
+    mut mutator: impl FnMut(&mut CronJobsState) -> Vec<AgentCronDispatch>,
+  ) -> anyhow::Result<Vec<AgentCronDispatch>> {
+    self.update_files(|_, states| Ok(states.iter_mut().flat_map(&mut mutator).collect()))
+  }
+
+  /// # Errors
+  pub(crate) fn mutate_jobs<T>(
+    &self,
+    change: impl FnOnce(&mut Vec<AgentCronJob>) -> anyhow::Result<T>,
+  ) -> anyhow::Result<T> {
+    self.update_files(|sessions, states| {
+      if self.file_path.is_some() {
+        return change(&mut states[0].jobs);
+      }
+      let mut jobs: Vec<AgentCronJob> = states
+        .iter_mut()
+        .flat_map(|state| std::mem::take(&mut state.jobs))
+        .collect();
+      let result = change(&mut jobs)?;
+      partition_by_session(sessions, states, jobs)?;
+      Ok(result)
+    })
+  }
+
+  pub(crate) fn require_file_path(&self) -> PathBuf {
+    self
+      .file_path
+      .clone()
+      .expect("Cron job store requires a file path")
+  }
+}
+
+/// # Errors
+fn partition_by_session(
+  sessions: &[Option<String>],
+  states: &mut [CronJobsState],
+  jobs: Vec<AgentCronJob>,
+) -> anyhow::Result<()> {
+  let file_of = |session_id: &str| {
+    sessions
+      .iter()
+      .position(|session| session.as_deref() == Some(session_id))
+  };
+  let mut job_file: HashMap<String, usize> = HashMap::new();
+  for job in &jobs {
+    let Some(file) = file_of(&job.session_id) else {
+      anyhow::bail!(
+        "cron job session artifact not registered: {}",
+        job.session_id
+      );
+    };
+    job_file.insert(job.id.clone(), file);
+  }
+  for job in jobs {
+    let file = job_file[&job.id];
+    states[file].jobs.push(job);
+  }
+  let mut moved: Vec<Vec<AgentCronDispatchRecord>> = vec![Vec::new(); states.len()];
+  for (from, state) in states.iter_mut().enumerate() {
+    for dispatch in std::mem::take(&mut state.dispatches) {
+      let to = job_file.get(&dispatch.job_id).copied().unwrap_or(from);
+      moved[to].push(dispatch);
+    }
+  }
+  for (state, dispatches) in states.iter_mut().zip(moved) {
+    state.dispatches = dispatches;
+  }
+  Ok(())
+}
+
+pub(crate) fn resolve_path(path: &str) -> String {
+  Path::new("/")
+    .join(eukhe_docs::lexical_normalize(Path::new(path)))
+    .to_string_lossy()
+    .into_owned()
+}
+
+pub(crate) fn normalize_optional_label(label: Option<&str>) -> Option<String> {
+  let trimmed = label.map(str::trim).filter(|label| !label.is_empty());
+  trimmed.map(std::string::ToString::to_string)
+}
+
+pub(crate) fn heartbeat_of<'a>(
+  jobs: &'a [AgentCronJob],
+  active_session_id: &str,
+) -> Option<(usize, &'a AgentCronJob)> {
+  jobs
+    .iter()
+    .enumerate()
+    .filter(|(_, job)| job.is_session_heartbeat(active_session_id) && job.is_live())
+    .max_by_key(|(_, job)| parse_iso_millis(&job.updated_at).unwrap_or(0))
+}
+
+impl CronJobsState {
+  pub(super) fn project<T>(
+    &self,
+    claim: impl Fn(Option<u64>, &AgentCronDispatchRecord) -> T,
+    unread: impl Iterator<Item = T>,
+  ) -> (Vec<Slot>, Vec<T>) {
+    let mut keys = HashMap::with_capacity(self.jobs.len());
+    let slots = (0u64..)
+      .zip(&self.jobs)
+      .map(|(index, job)| Slot {
+        key: *keys.entry(job.id.as_str()).or_insert(index),
+        fact: fact_of(job),
+      })
+      .collect();
+    let claims = self
+      .dispatches
+      .iter()
+      .map(|record| claim(keys.get(record.job_id.as_str()).copied(), record))
+      .chain(unread)
+      .collect();
+    (slots, claims)
+  }
+
+  pub(super) fn apply_keep(
+    &mut self,
+    keep: Vec<bool>,
+    cleared: impl FnMut(AgentCronDispatchRecord),
+  ) {
+    let mut keep = keep.into_iter();
+    self
+      .dispatches
+      .extract_if(.., |_| !keep.next().unwrap_or(true))
+      .for_each(cleared);
+    self
+      .unread_dispatches
+      .retain(|_| keep.next().unwrap_or(true));
+  }
+}
+
+pub(crate) fn claim_due_in_state(
+  state: &mut CronJobsState,
+  due_at: u64,
+  claimed_at: u64,
+  owner: &ClaimOwner,
+) -> Vec<AgentCronDispatch> {
+  let claimed_iso = iso_from_millis(claimed_at);
+  let answers = {
+    let (slots, claims) = state.project(|key, _| key, std::iter::empty());
+    rule::take_all(&slots, &claims, due_at, claimed_at)
+  };
+  let mut dispatches = Vec::new();
+  for (job, took) in state.jobs.iter_mut().zip(answers) {
+    let (next, claim) = match took {
+      Took::Keep => continue,
+      Took::Roll(next) => (next, false),
+      Took::Claim(next) => (next, true),
+    };
+    let next_run_at = next_text(job, next, claimed_at).ok().flatten();
+    let scheduled_for = std::mem::replace(&mut job.next_run_at, next_run_at);
+    job.updated_at.clone_from(&claimed_iso);
+    if !claim {
+      job.last_skipped_at = Some(claimed_iso.clone());
+      continue;
+    }
+    let dispatch = AgentCronDispatchRecord {
+      id: Uuid::new_v4().to_string(),
+      job_id: job.id.clone(),
+      claimed_at: claimed_iso.clone(),
+      scheduled_for: scheduled_for.unwrap_or_default(),
+      owner: owner.identity().clone(),
+    };
+    owner.start_running(&dispatch.id);
+    dispatches.push(AgentCronDispatch {
+      id: dispatch.id.clone(),
+      job: job.clone(),
+    });
+    state.dispatches.push(dispatch);
+  }
+  dispatches
+}
+
+pub(crate) fn recover_interrupted_in_state(
+  state: &mut CronJobsState,
+  now: u64,
+  recovered: &mut Vec<AgentCronJob>,
+  owner: &ClaimOwner,
+) {
+  let swept = {
+    let (slots, claims) = state.project(
+      |key, dispatch| Hold::Held {
+        key,
+        who: owner.who(&dispatch.owner, &dispatch.id),
+      },
+      state.unread_dispatches.iter().map(|_| Hold::Unheld),
+    );
+    rule::recover_all(&slots, &claims)
+  };
+  let mut cleared = Vec::new();
+  state.apply_keep(swept.keep, |dispatch| cleared.push(dispatch));
+  for (job, back) in state.jobs.iter_mut().zip(swept.jobs) {
+    match back {
+      Back::Kept => continue,
+      Back::Interrupted { status, next } => {
+        job.status = status;
+        job.next_run_at = next_text_at(job, next);
+      }
+      Back::Refire => {
+        job.status = crate::cron::JobStatus::Active;
+        job.next_run_at = cleared
+          .iter()
+          .find(|dispatch| dispatch.job_id == job.id)
+          .map(|dispatch| dispatch.scheduled_for.clone());
+      }
+    }
+    job.last_error = Some("Interrupted before scheduled operation completion".to_string());
+    job.updated_at = iso_from_millis(now);
+    recovered.push(job.clone());
+  }
+}
+
+/// # Errors
+fn lock_states(paths: &[PathBuf]) -> anyhow::Result<Vec<LockDir>> {
+  let mut unique: Vec<&PathBuf> = paths.iter().collect();
+  unique.sort();
+  unique.dedup();
+  let mut guards = Vec::with_capacity(unique.len());
+  for path in unique {
+    if let Some(parent) = path.parent() {
+      let _ = std::fs::create_dir_all(parent);
+    }
+    let guard = LockDir::acquire_owned_retrying(
+      path,
+      std::time::Duration::from_millis(LOCK_STALE_MS),
+      100,
+      std::time::Duration::from_millis(10),
+    )
+    .map_err(|error| {
+      tracing::warn!(
+        error = %error,
+        path = %path.display(),
+        "cron jobs state lock not acquired; skipped"
+      );
+      anyhow::anyhow!("cron jobs state lock not acquired; skipped")
+    })?;
+    guards.push(guard);
+  }
+  Ok(guards)
+}
+
+fn record_list(value: Option<Value>) -> Option<Vec<Value>> {
+  match value {
+    None => Some(Vec::new()),
+    Some(Value::Array(records)) => Some(records),
+    Some(Value::Null | Value::Bool(_) | Value::Number(_) | Value::String(_) | Value::Object(_)) => {
+      None
+    }
+  }
+}
+
+fn split_records<T: serde::de::DeserializeOwned>(records: Vec<Value>) -> (Vec<T>, Vec<Value>) {
+  let mut read = Vec::new();
+  let mut unread = Vec::new();
+  for record in records {
+    if let Ok(parsed) = T::deserialize(&record) {
+      read.push(parsed);
+    } else {
+      unread.push(record);
+    }
+  }
+  (read, unread)
+}
+
+fn read_state_file(path: &Path, reading: Reading) -> anyhow::Result<CronJobsState> {
+  let raw = match eukhe_platform::fs::missing(std::fs::read_to_string(path)) {
+    Ok(Some(raw)) => raw,
+    Ok(None) => return Ok(CronJobsState::default()),
+    Err(error) => return open_corrupt(path, &format!("cannot be read: {error}"), reading),
+  };
+  let Ok(Value::Object(mut object)) = serde_json::from_str::<Value>(&raw) else {
+    return open_corrupt(path, "is not a JSON object", reading);
+  };
+  let (Some(jobs), Some(dispatches)) = (
+    record_list(object.shift_remove("jobs")),
+    record_list(object.shift_remove("dispatches")),
+  ) else {
+    return open_corrupt(path, "has jobs or dispatches that are not a list", reading);
+  };
+  let (jobs, unread_jobs) = split_records(jobs);
+  let (dispatches, unread_dispatches) = split_records(dispatches);
+  Ok(CronJobsState {
+    jobs,
+    dispatches,
+    unread_jobs,
+    unread_dispatches,
+    other_keys: object,
+  })
+}
+
+/// # Errors
+fn open_corrupt(path: &Path, reason: &str, reading: Reading) -> anyhow::Result<CronJobsState> {
+  if !rule::moves_aside(reading) {
+    tracing::warn!(path = %path.display(), %reason, "cron jobs file is corrupt; read as no jobs");
+    return Ok(CronJobsState::default());
+  }
+  let name = path
+    .file_name()
+    .map_or_default(|name| name.to_string_lossy().into_owned());
+  let aside = path.with_file_name(format!(
+    "{name}.corrupt-{}-{}",
+    now_millis(),
+    Uuid::new_v4().simple()
+  ));
+  std::fs::rename(path, &aside).map_err(|error| {
+    anyhow::anyhow!(
+      "cron jobs file {} {reason} and cannot be moved aside: {error}",
+      path.display()
+    )
+  })?;
+  tracing::warn!(
+      path = %path.display(),
+      aside = %aside.display(),
+      %reason,
+      "cron jobs file is corrupt; moved aside"
+  );
+  Ok(CronJobsState::default())
+}
+
+pub(crate) fn read_jobs_state(path: &Path) -> CronJobsState {
+  read_state_file(path, Reading::Read).unwrap_or_else(|error| {
+    tracing::warn!(%error, "cron jobs file is corrupt; read as no jobs");
+    CronJobsState::default()
+  })
+}
+
+/// # Errors
+pub(crate) fn load_jobs_state(path: &Path) -> anyhow::Result<CronJobsState> {
+  let state = read_state_file(path, Reading::Update)?;
+  let unread = state.unread_jobs.len() + state.unread_dispatches.len();
+  if unread > 0 {
+    tracing::warn!(
+        path = %path.display(),
+        unread,
+        "cron jobs file holds records this build cannot read; they are kept unchanged"
+    );
+  }
+  Ok(state)
+}
+
+pub(crate) fn write_jobs_state(path: &Path, state: &CronJobsState) -> anyhow::Result<()> {
+  if let Some(parent) = path.parent() {
+    std::fs::create_dir_all(parent)?;
+  }
+  let mut serialized = serde_json::to_string_pretty(state)?;
+  serialized.push('\n');
+  crate::settings::storage::atomic_write_with(
+    path,
+    &serialized,
+    crate::settings::storage::AtomicWriteOptions { fsync: true },
+  )
+}
+
+#[cfg(test)]
+#[path = "state_tests.rs"]
+mod tests;

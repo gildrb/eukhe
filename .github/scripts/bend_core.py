@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""bend_core.py generate|check: the compiled Bend core (crates/eukhe-bend).
+"""bend_core.py generate|check: the compiled Bend core (verification/bend).
 
 Every `bend/ffi_<area>.bend` is one entry of the core. Its id is the line
 `<id> <area>` of bend/core_entries.txt: ids are explicit, so adding an area
@@ -16,8 +16,8 @@ never renumbers the others. An area file defines a call, a stepper or both:
   & String`, `def close(state: State) -> Unit`, and a debugging CLI `main`
   (`bend bend/core.bend call <entry> <input>`, `bend bend/core.bend open
   <entry> <input> [<event>...]`);
-- crates/eukhe-bend/src/entries.rs: `pub enum Entry` with the same ids;
-- crates/eukhe-bend/c/core.c: `bend bend/core.bend -o <it>`.
+- verification/bend/src/entries.rs: `pub enum Entry` with the same ids;
+- verification/bend/c/core.c: `bend bend/core.bend -o <it>`.
 `check` regenerates them in a temporary directory and exits 1 when a
 committed file differs or when `bend version` is not the BEND_VERSION of
 .github/scripts/toolchain.env.
@@ -42,8 +42,8 @@ ROOT = Path(__file__).resolve().parents[2]
 BEND = ROOT / "bend"
 MANIFEST = BEND / "core_entries.txt"
 CORE_BEND = "bend/core.bend"
-ENTRIES_RS = "crates/eukhe-bend/src/entries.rs"
-CORE_C = "crates/eukhe-bend/c/core.c"
+ENTRIES_RS = "verification/bend/src/entries.rs"
+CORE_C = "verification/bend/c/core.c"
 TOOLCHAIN = ROOT / ".github" / "scripts" / "toolchain.env"
 BEND_BIN = os.environ.get("BEND_BIN") or "bend"
 SEGMENTS = ("FID_ffi", "FID_open", "FID_step", "FID_close")

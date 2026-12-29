@@ -1,0 +1,275 @@
+use std::io::{IsTerminal as _, Read as _};
+use std::path::Path;
+
+use eukhe_tui::auth_panel::AuthPanelHandle;
+use eukhe_tui::provider_auth::{AuthStatusStyle, AuthType, ProviderAuthOutcome, ProviderRow};
+use serde_json::{json, Value};
+
+use crate::json_out::Format;
+use crate::provider_login::{login_blocking, ProviderAuth};
+use crate::subscription_login::{run_subscription_login, BrowserOpener, LoginMethod, LoginSurface};
+use crate::table::format_pad_end_table;
+
+mod terminal_panel;
+
+const API_KEY_ENV: &str = "EUKHE_LOGIN_API_KEY";
+
+const DEVICE_CODE_PROVIDERS: [&str; 3] = ["openai-codex", "github-copilot", "xai"];
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Credential {
+  Default,
+  ApiKey,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Browser {
+  Open,
+  Skip,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum LoginCommand {
+  List {
+    output: Format,
+  },
+  Login {
+    provider: String,
+    credential: Credential,
+    method: LoginMethod,
+    browser: Browser,
+  },
+}
+
+#[derive(Debug, PartialEq, Eq, thiserror::Error)]
+enum LoginUsageError {
+  #[error("unknown option: {0}")]
+  UnknownOption(String),
+  #[error(
+    "Usage: eukhe login [--json] | eukhe login <provider> [--key | --device] [--no-browser]"
+  )]
+  Usage,
+  #[error("Unknown provider: {0}. \"eukhe login\" lists the providers.")]
+  UnknownProvider(String),
+  #[error("{0} has no API-key login.")]
+  NoApiKeyLogin(String),
+  #[error("{0} has no device-code login.")]
+  NoDeviceCodeLogin(String),
+}
+
+pub fn run_login_command(args: &[String]) -> i32 {
+  let command = match parse_login_command(args) {
+    Ok(command) => command,
+    Err(error) => return crate::public_command::usage_failure("login", error),
+  };
+  let agent_dir = crate::config::get_agent_dir();
+  let rows = ProviderAuth::new(std::env::current_dir().unwrap_or_default(), &agent_dir)
+    .login_rows_blocking();
+  match command {
+    LoginCommand::List { output } => print_listing(&rows, output),
+    LoginCommand::Login {
+      provider,
+      credential,
+      method,
+      browser,
+    } => {
+      let outcome = match chosen_row(rows, &provider, credential, method) {
+        Ok(row) => match row.auth_type {
+          AuthType::Oauth => run_subscription(&row, &agent_dir, method, browser),
+          AuthType::ApiKey => store_api_key(&row, &agent_dir),
+        },
+        Err(error) => return crate::public_command::usage_failure("login", error),
+      };
+      crate::public_command::report_auth_outcome(outcome, Some("login cancelled"))
+    }
+  }
+}
+
+fn parse_login_command(args: &[String]) -> Result<LoginCommand, LoginUsageError> {
+  let mut output = Format::Text;
+  let mut credential = Credential::Default;
+  let mut method = LoginMethod::Default;
+  let mut browser = Browser::Open;
+  let mut operands: Vec<String> = Vec::new();
+  for arg in args {
+    match arg.as_str() {
+      "--json" => output = Format::Json,
+      "--key" => credential = Credential::ApiKey,
+      "--device" => method = LoginMethod::DeviceCode,
+      "--no-browser" => browser = Browser::Skip,
+      other if other.starts_with('-') => {
+        return Err(LoginUsageError::UnknownOption(other.to_owned()));
+      }
+      other => operands.push(other.to_owned()),
+    }
+  }
+  match (operands.as_slice(), output, credential, method, browser) {
+    ([], output, Credential::Default, LoginMethod::Default, Browser::Open) => {
+      Ok(LoginCommand::List { output })
+    }
+    ([provider], Format::Text, Credential::ApiKey, LoginMethod::Default, browser)
+    | (
+      [provider],
+      Format::Text,
+      Credential::Default,
+      LoginMethod::Default | LoginMethod::DeviceCode,
+      browser,
+    ) => Ok(LoginCommand::Login {
+      provider: provider.clone(),
+      credential,
+      method,
+      browser,
+    }),
+    _ => Err(LoginUsageError::Usage),
+  }
+}
+
+fn chosen_row(
+  rows: Vec<ProviderRow>,
+  provider: &str,
+  credential: Credential,
+  method: LoginMethod,
+) -> Result<ProviderRow, LoginUsageError> {
+  let (oauth, api_key): (Vec<ProviderRow>, Vec<ProviderRow>) = rows
+    .into_iter()
+    .filter(|row| row.id == provider)
+    .partition(|row| row.auth_type == AuthType::Oauth);
+  let row = match (
+    credential,
+    oauth.into_iter().next(),
+    api_key.into_iter().next(),
+  ) {
+    (_, None, None) => return Err(LoginUsageError::UnknownProvider(provider.to_owned())),
+    (Credential::ApiKey, Some(_), None) => {
+      return Err(LoginUsageError::NoApiKeyLogin(provider.to_owned()));
+    }
+    (Credential::ApiKey | Credential::Default, None, Some(row))
+    | (Credential::ApiKey, Some(_), Some(row))
+    | (Credential::Default, Some(row), _) => row,
+  };
+  let device_code = row.auth_type == AuthType::Oauth && DEVICE_CODE_PROVIDERS.contains(&provider);
+  if method == LoginMethod::DeviceCode && !device_code {
+    return Err(LoginUsageError::NoDeviceCodeLogin(provider.to_owned()));
+  }
+  Ok(row)
+}
+
+fn logged_in(row: &ProviderRow) -> bool {
+  matches!(
+    row.status.as_ref().map(|status| status.style),
+    Some(AuthStatusStyle::Success)
+  )
+}
+
+fn print_listing(rows: &[ProviderRow], output: Format) -> i32 {
+  match output {
+    Format::Text => println!("{}", listing_table(rows)),
+    Format::Json => {
+      if let Err(error) = crate::json_out::print_json_document(&listing_json(rows)) {
+        return crate::public_command::fail(error);
+      }
+    }
+  }
+  i32::from(!rows.iter().any(logged_in))
+}
+
+fn listing_table(rows: &[ProviderRow]) -> String {
+  const HEADERS: [&str; 4] = ["provider", "login", "status", "name"];
+  let cells: Vec<[&str; 4]> = rows
+    .iter()
+    .map(|row| {
+      [
+        row.id.as_str(),
+        row.auth_type.label(),
+        row
+          .status
+          .as_ref()
+          .map_or("-", |status| status.label.as_str()),
+        row.name.as_str(),
+      ]
+    })
+    .collect();
+  format_pad_end_table(&HEADERS, &cells)
+}
+
+fn listing_json(rows: &[ProviderRow]) -> Value {
+  let providers: Vec<Value> = rows
+    .iter()
+    .map(|row| {
+      json!({
+          "provider": row.id,
+          "name": row.name,
+          "method": match row.auth_type {
+              AuthType::Oauth => "oauth",
+              AuthType::ApiKey => "api_key",
+          },
+          "loggedIn": logged_in(row),
+          "status": row.status.as_ref().map(|status| status.label.clone()),
+      })
+    })
+    .collect();
+  json!({ "providers": providers })
+}
+
+fn run_subscription(
+  row: &ProviderRow,
+  agent_dir: &Path,
+  method: LoginMethod,
+  browser: Browser,
+) -> ProviderAuthOutcome {
+  let Some(flow) = eukhe_core::auth::subscription_oauth_flow(&row.id) else {
+    return ProviderAuthOutcome::Error(format!("{} has no subscription login", row.name));
+  };
+  let runtime = match crate::public_command::current_thread_runtime() {
+    Ok(runtime) => runtime,
+    Err(error) => {
+      return ProviderAuthOutcome::Error(format!("Failed to login to {}: {error}", row.name));
+    }
+  };
+  let open_browser: BrowserOpener = match browser {
+    Browser::Open => eukhe_platform::browser::open_in_browser,
+    Browser::Skip => |_url| {},
+  };
+  runtime.block_on(async {
+    let (requests_tx, requests) = tokio::sync::mpsc::unbounded_channel();
+    let surface = LoginSurface::with(AuthPanelHandle::new(requests_tx), open_browser, method);
+    let login = async move {
+      run_subscription_login(agent_dir, &row.id, &row.name, flow.as_ref(), &surface).await
+    };
+    let (outcome, _stderr) = tokio::join!(
+      login,
+      terminal_panel::serve(requests, terminal_panel::stdin_lines(), std::io::stderr())
+    );
+    outcome
+  })
+}
+
+fn store_api_key(row: &ProviderRow, agent_dir: &Path) -> ProviderAuthOutcome {
+  api_key_input(&row.name).map_or_else(
+    |error| ProviderAuthOutcome::Error(format!("could not read the API key: {error}")),
+    |key| {
+      key.map_or(ProviderAuthOutcome::Cancelled, |key| {
+        login_blocking(row, agent_dir, Some(key))
+      })
+    },
+  )
+}
+
+fn api_key_input(provider_name: &str) -> std::io::Result<Option<String>> {
+  if let Some(key) = std::env::var(API_KEY_ENV)
+    .ok()
+    .filter(|key| !key.trim().is_empty())
+  {
+    return Ok(Some(key.trim().to_owned()));
+  }
+  let mut stdin = std::io::stdin();
+  if stdin.is_terminal() {
+    return terminal_panel::hidden_line(&format!("Enter API key for {provider_name}: "));
+  }
+  let mut key = String::new();
+  stdin.read_to_string(&mut key)?;
+  Ok(Some(key.trim().to_owned()))
+}
+
+#[cfg(test)]
+mod tests;

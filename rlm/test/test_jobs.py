@@ -167,6 +167,20 @@ class JobsApiTest(unittest.TestCase):
       ),
     )
 
+  def test_a_deferred_follow_up_does_not_promise_an_immediate_message(self) -> None:
+    output = "A user follow-up is queued for after this turn."
+    host_request = _host(
+      {
+        "jobs.wait": {"end": "message", "output": output},
+        "rlm.collect": {"end": "message", "output": output},
+      }
+    )
+    with patch.object(rlm_module, "host_request", host_request):
+      named = asyncio.run(rlm_module.jobs.wait("cell-1"))
+      child = asyncio.run(rlm_module.jobs.wait(_child("child-1")))
+    self.assertEqual(named.output, output)
+    self.assertEqual(child.output, output)
+
   def test_a_queued_message_ends_a_wait_on_a_subagent(self) -> None:
     running = {"rlm_child_id": "child-1", "status": "running", "settled": False}
     host_request = _host(

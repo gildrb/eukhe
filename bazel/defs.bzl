@@ -13,13 +13,13 @@ load("@rules_rust//rust:defs.bzl", "rust_binary", "rust_library", "rust_test")
 
 VERSION = "0.10.0"
 
-_SRC_EXCLUDE = [
-    "src/main.rs",
-    "src/bin/**",
+_TEST_SRC_EXCLUDE = [
     "src/**/tests.rs",
     "src/**/tests/**",
     "src/**/*_tests.rs",
 ]
+
+_SRC_EXCLUDE = ["src/main.rs", "src/bin/**"] + _TEST_SRC_EXCLUDE
 
 _COMPILE_DATA_EXCLUDE = [
     "src/**/*.rs",
@@ -29,14 +29,35 @@ _COMPILE_DATA_EXCLUDE = [
     "BUILD.bazel",
 ]
 
-_TEST_SUPPORT = "tests/support/**"
-
 def _package():
     return native.package_name()
 
-def eukhe_rust_library(name, deps = [], dev_deps = [], test_features = [], compile_data = None, extra_compile_data = [], extra_data = [], build_script = False, unit_tests = False, relative_manifest_dir = True, **kwargs):
+def _rust_sources(exclude, optional):
+    srcs = native.glob(["src/**/*.rs"], exclude = exclude + optional.values())
+    for disabled, pattern in optional.items():
+        srcs = srcs + select({
+            disabled: [],
+            "//conditions:default": native.glob([pattern], exclude = exclude, allow_empty = False),
+        })
+    return srcs
+
+def eukhe_rust_library(name, visibility, deps = [], dev_deps = [], test_features = [], compile_data = None, extra_compile_data = [], test_compile_data = [], extra_data = [], build_script = False, unit_tests = False, relative_manifest_dir = True, desktop_srcs = None, **kwargs):
     """Build a workspace Rust library from its production sources."""
     package = _package()
+    if (desktop_srcs != None) != (name == "eukhe_core"):
+        fail("only eukhe_core owns the desktop integration and must declare desktop_srcs")
+    optional_srcs = {}
+    crate_features = []
+    if desktop_srcs != None:
+        optional_srcs = {"//bazel:no_desktop": desktop_srcs}
+        crate_features = select({
+            "//bazel:no_desktop": [],
+            "//conditions:default": ["desktop"],
+        })
+        deps = deps + select({
+            "//bazel:no_desktop": [],
+            "//conditions:default": ["//integrations/desktop:eukhe_desktop"],
+        })
     all_deps = deps + ([":build_script"] if build_script else []) + all_crate_deps(
         normal = True,
         package_name = package,
@@ -46,41 +67,56 @@ def eukhe_rust_library(name, deps = [], dev_deps = [], test_features = [], compi
     compile_data = compile_data + extra_compile_data
     rust_library(
         name = name,
-        srcs = native.glob(["src/**/*.rs"], exclude = _SRC_EXCLUDE),
+        srcs = _rust_sources(_SRC_EXCLUDE, optional_srcs),
+        crate_features = crate_features,
         crate_name = name,
         version = VERSION,
         edition = crate_edition(package_name = package),
         deps = all_deps,
         compile_data = compile_data,
-        visibility = ["//visibility:public"],
+        visibility = visibility,
         **kwargs
     )
     native.filegroup(
         name = "test_support",
         srcs = native.glob(["tests/**"], allow_empty = True),
-        visibility = ["//visibility:public"],
+        visibility = visibility,
     )
     native.filegroup(
         name = "source_files",
         srcs = native.glob(["src/**"], allow_empty = True),
-        visibility = ["//visibility:public"],
+        visibility = ["//:__pkg__"],
+    )
+    native.filegroup(
+        name = "build_inputs",
+        srcs = native.glob(
+            ["**/*"],
+            exclude = _TEST_SRC_EXCLUDE + [
+                "tests/**",
+                "benches/**",
+                "examples/**",
+                "**/target/**",
+                "**/node_modules/**",
+            ],
+        ),
+        visibility = ["//:__pkg__"],
     )
     if unit_tests:
         rust_test(
             name = "unit_tests",
-            srcs = native.glob(["src/**/*.rs"], exclude = ["src/main.rs", "src/bin/**"]),
+            srcs = _rust_sources(["src/main.rs", "src/bin/**"], optional_srcs),
             crate_root = "src/lib.rs",
             crate_name = name,
             version = VERSION,
             edition = crate_edition(package_name = package),
-            crate_features = test_features,
+            crate_features = crate_features + test_features,
             rustc_env = {"CARGO_MANIFEST_DIR": package} if relative_manifest_dir else {},
             deps = all_deps + dev_deps + all_crate_deps(normal_dev = True, package_name = package),
             compile_data = native.glob(
                 ["**/*"],
                 exclude = ["src/**/*.rs", "build.rs", "BUILD.bazel"],
                 allow_empty = True,
-            ) + extra_compile_data,
+            ) + extra_compile_data + test_compile_data,
             data = native.glob(
                 ["**/*"],
                 exclude = ["BUILD.bazel"],
@@ -88,7 +124,7 @@ def eukhe_rust_library(name, deps = [], dev_deps = [], test_features = [], compi
             ) + extra_data,
             size = "large",
             tags = ["manual"],
-            visibility = ["//visibility:public"],
+            visibility = ["//visibility:private"],
         )
 
 def eukhe_rust_binary(name, srcs, deps = [], crate_name = None, **kwargs):
@@ -100,7 +136,7 @@ def eukhe_rust_binary(name, srcs, deps = [], crate_name = None, **kwargs):
         crate_name = crate_name,
         edition = crate_edition(package_name = package),
         deps = deps + all_crate_deps(normal = True, package_name = package),
-        visibility = ["//visibility:public"],
+        visibility = ["//bazel:embedders"],
         **kwargs
     )
 

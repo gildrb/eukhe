@@ -1,0 +1,1039 @@
+#![allow(clippy::large_futures)]
+#![allow(
+  clippy::cast_possible_truncation,
+  clippy::cast_possible_wrap,
+  clippy::cast_sign_loss,
+  clippy::cast_precision_loss
+)]
+// The fn-length threshold is a style gate, not correctness; the structure
+// campaign owns the god-fn splits as a follow-up.
+#![allow(clippy::too_many_lines)]
+// API-shape opinions, not defects; the surfaces are deliberate.
+#![allow(
+  clippy::unnecessary_wraps,
+  clippy::zero_sized_map_values,
+  clippy::struct_excessive_bools,
+  clippy::struct_field_names
+)]
+use std::path::{Path, PathBuf};
+use std::process::Stdio;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use eukhe_core::agent_messaging::{
+  register_agent_message_host_handlers, AgentFamilyRelationship, AgentMessageController,
+};
+use eukhe_core::kernel::shared::{HostRequestHandlers, HostRequestPayload};
+use eukhe_core::orchestration::children::{
+  RlmChildIdentity, RlmChildPromptRequest, RlmChildRunState, RlmChildSession, RlmChildSpawnRequest,
+  RlmChildWaitRequest, RlmRenameRequest, RlmRenameTarget, RlmSubagentHost,
+};
+use eukhe_daemon::agent_messaging::LinkAgentMessageController;
+use eukhe_daemon::rlm_children::{
+  ParentIdentity, RlmChildIdentity as FamilyChild, SupervisorChildSessions,
+};
+use eukhe_daemon::supervisor_link::SupervisorLink;
+use serde_json::{json, Value};
+
+#[path = "support/command_client.rs"]
+mod command_client;
+#[path = "support/daemon.rs"]
+mod daemon;
+#[path = "support/process.rs"]
+mod process;
+use daemon::supervisor_command;
+use process::Daemon;
+
+fn parent_worker_token(agent_dir: &Path, active_session_id: &str) -> String {
+  let instances = std::fs::read_dir(agent_dir.join("daemon-workers")).expect("daemon-workers");
+  for instance in instances.flatten() {
+    let descriptor_path = instance.path().join(format!("{active_session_id}.json"));
+    let Ok(content) = std::fs::read_to_string(&descriptor_path) else {
+      continue;
+    };
+    let Ok(descriptor) = serde_json::from_str::<Value>(&content) else {
+      continue;
+    };
+    if let Some(token) = descriptor
+      .get("authenticationToken")
+      .and_then(Value::as_str)
+      .filter(|token| !token.is_empty())
+    {
+      return token.to_string();
+    }
+  }
+  panic!("parent worker descriptor not found");
+}
+
+fn spawn_supervisor(socket: &Path, agent_dir: &Path) -> Daemon {
+  let log_file = std::fs::File::create(socket.with_extension("daemon.log")).expect("log file");
+  let log_err = log_file.try_clone().expect("clone log file");
+  Daemon::spawn_listening(
+    supervisor_command(socket, agent_dir)
+      .stderr(Stdio::from(log_err))
+      .env(
+        eukhe_daemon::worker::WORKER_SUPERVISOR_LOST_EXIT_MS_ENV,
+        "15000",
+      ),
+    socket,
+    Duration::from_secs(15),
+  )
+}
+
+type Client = command_client::Client<30, 60>;
+
+impl Client {
+  fn wait_idle(&mut self, id: &str, active_session_id: &str) {
+    self.send_command(
+      id,
+      &json!({ "type": "wait_for_idle", "activeSessionId": active_session_id }),
+    );
+    let response = self.read_response(id);
+    assert_eq!(
+      response["success"], true,
+      "wait_for_idle failed: {response}"
+    );
+  }
+
+  fn messages(&mut self, id: &str, active_session_id: &str) -> String {
+    self.send_command(
+      id,
+      &json!({ "type": "get_messages", "activeSessionId": active_session_id }),
+    );
+    let response = self.read_response(id);
+    assert_eq!(response["success"], true, "get_messages failed: {response}");
+    serde_json::to_string(&response["data"]).expect("messages json")
+  }
+}
+
+fn child_cell(receipts_dir: &Path) -> String {
+  let receipt_path = receipts_dir.join("child-reply.json").display().to_string();
+  let error_path = receipts_dir.join("child-reply.error").display().to_string();
+  format!(
+        "from rlm import host_request\nimport json, traceback\ntry:\n    receipt = await host_request(\"agent_message.send\", {{\"message\": \"kid reply\", \"receiver_role\": \"parent\"}})\n    open({receipt_path:?}, \"w\").write(json.dumps(receipt))\nexcept Exception:\n    open({error_path:?}, \"w\").write(traceback.format_exc())\n    raise",
+    )
+}
+
+fn child_responses(receipts_dir: &Path) -> Value {
+  let cell = child_cell(receipts_dir);
+  let reply = json!([
+      { "content": [
+          { "type": "toolCall", "name": "python", "arguments": { "code": cell } },
+      ] },
+      { "text": "kid turn done" },
+  ]);
+  json!([
+      { "text": "kid spawned" },
+      reply[0].clone(),
+      reply[1].clone(),
+      reply[0].clone(),
+      reply[1].clone(),
+      reply[0].clone(),
+      reply[1].clone(),
+  ])
+}
+
+fn write_faux_script(dir: &Path, name: &str, responses: &Value) -> PathBuf {
+  let path = dir.join(format!("{name}.json"));
+  std::fs::write(
+    &path,
+    json!({ "engine": "faux", "responses": responses }).to_string(),
+  )
+  .expect("write faux script");
+  path
+}
+
+fn receipt_listing(dir: &Path) -> String {
+  let mut names: Vec<String> = std::fs::read_dir(dir).map_or_default(|entries| {
+    entries
+      .filter_map(std::result::Result::ok)
+      .map(|entry| entry.file_name().to_string_lossy().to_string())
+      .collect()
+  });
+  names.sort();
+  names.join(", ")
+}
+
+fn daemon_log_tail(receipts_dir: &Path) -> String {
+  let root = receipts_dir.parent().unwrap_or(receipts_dir);
+  std::fs::read_to_string(root.join("daemon.sock").with_extension("daemon.log"))
+    .unwrap_or_else(|_| "<no daemon log>".to_string())
+    .chars()
+    .rev()
+    .take(4000)
+    .collect::<String>()
+    .chars()
+    .rev()
+    .collect()
+}
+
+fn child_id(index: u32) -> String {
+  format!("sub-0000000{index}")
+}
+
+async fn spawn_settled_child(
+  children: &SupervisorChildSessions,
+  index: u32,
+  name: &str,
+  prompt: &str,
+  depth: u32,
+  receipts_dir: &Path,
+) -> RlmChildSession {
+  let rlm_child_id = child_id(index);
+  let child = children
+    .spawn(RlmChildSpawnRequest {
+      idempotency_key: format!("rlm:{index}:spawn"),
+      child: RlmChildIdentity {
+        rlm_child_id: rlm_child_id.clone(),
+        session_id: format!("0{index}000000-0000-4000-8000-00000000000{index}"),
+      },
+      name: name.to_string(),
+      prompt: prompt.to_string(),
+      model: None,
+      thinking: None,
+      depth,
+      max_depth: 2,
+      spawned_by_request_id: None,
+      parent_task_id: index.to_string(),
+      workspace: eukhe_core::child_workspace::WorkspaceMode::Shared,
+      worker: false,
+      acceptance: None,
+      tree: None,
+    })
+    .await
+    .expect("spawn the child");
+  children
+    .prompt(RlmChildPromptRequest::task(
+      format!("rlm:{index}:prompt"),
+      child.session_id.clone(),
+      rlm_child_id.clone(),
+      prompt.to_string(),
+    ))
+    .await
+    .expect("prompt the child");
+  let deadline = Instant::now() + Duration::from_secs(60);
+  loop {
+    let observation = children
+      .wait_settled(RlmChildWaitRequest {
+        session_id: child.session_id.clone(),
+        rlm_child_id: rlm_child_id.clone(),
+        timeout_ms: 2_000,
+      })
+      .await
+      .expect("wait for the child");
+    match observation.state.run_state() {
+      RlmChildRunState::Answered { .. } => return child,
+      RlmChildRunState::Failed { failure, error } => panic!(
+        "child {name} spawn turn failed ({failure}): {error}; daemon log tail: {}",
+        daemon_log_tail(receipts_dir)
+      ),
+      RlmChildRunState::Running | RlmChildRunState::Idle { .. } => assert!(
+        Instant::now() < deadline,
+        "child {name} spawn turn never settled; daemon log tail: {}",
+        daemon_log_tail(receipts_dir)
+      ),
+    }
+  }
+}
+
+fn read_recorded(dir: &Path, name: &str) -> Value {
+  let path = dir.join(name);
+  let deadline = Instant::now() + Duration::from_secs(30);
+  loop {
+    if let Ok(content) = std::fs::read_to_string(&path) {
+      if let Ok(value) = serde_json::from_str(&content) {
+        return value;
+      }
+    }
+    assert!(
+      Instant::now() < deadline,
+      "record {name} never appeared or never parsed in {}: existing: {}; \
+kernel error record: {}; daemon log tail: {}",
+      dir.display(),
+      receipt_listing(dir),
+      std::fs::read_to_string(dir.join(format!("{name}.error")))
+        .unwrap_or_else(|_| "<none>".to_string()),
+      daemon_log_tail(dir)
+    );
+    std::thread::sleep(Duration::from_millis(50));
+  }
+}
+
+async fn send_agent_message(
+  handlers: &HostRequestHandlers,
+  receiver_name: &str,
+) -> anyhow::Result<Value> {
+  let send = handlers.get("agent_message.send").expect("send handler");
+  send(HostRequestPayload {
+    data: json!({
+        "message": "hello there",
+        "receiver_role": "child",
+        "receiver_name": receiver_name,
+    }),
+    cell_source_code: None,
+  })
+  .await
+}
+
+#[tokio::test]
+async fn parent_child_agent_message_round_trip_end_to_end() {
+  let dir = tempfile::TempDir::new().expect("temp dir");
+  let socket = dir.path().join("daemon.sock");
+  let agent_dir = dir.path().join("agent");
+  let sessions_dir = agent_dir.join("sessions");
+  std::fs::create_dir_all(&sessions_dir).expect("sessions dir");
+  let receipts_dir = dir.path().join("receipts");
+  std::fs::create_dir_all(&receipts_dir).expect("receipts dir");
+
+  let parent_script = write_faux_script(
+    dir.path(),
+    "parent",
+    &json!([
+        { "text": "parent turn done" },
+        { "text": "parent turn done" },
+        { "text": "parent turn done" },
+        { "text": "parent turn done" },
+    ]),
+  );
+  let child_script = write_faux_script(dir.path(), "child", &child_responses(&receipts_dir));
+
+  let _daemon = spawn_supervisor(&socket, &agent_dir);
+  let (mut client, hello) = Client::connect(&socket);
+  assert_eq!(hello["type"], "daemon_hello");
+
+  client.send_command(
+    "create-parent",
+    &json!({
+        "type": "create",
+        "name": "parent",
+        "config": {
+            "cwd": dir.path().to_string_lossy(),
+            "sessionDir": sessions_dir.to_string_lossy(),
+            "script": parent_script.to_string_lossy(),
+        },
+    }),
+  );
+  let created = client.read_response("create-parent");
+  assert_eq!(created["success"], true, "create parent failed: {created}");
+  let parent = &created["data"];
+  let parent_active_session_id = parent["activeSessionId"]
+    .as_str()
+    .or_else(|| parent["id"].as_str())
+    .expect("parent active session id")
+    .to_string();
+  let parent_session_id = parent["sessionId"].as_str().expect("parent session id");
+  let parent_session_file = parent["sessionFile"]
+    .as_str()
+    .expect("parent session file")
+    .to_string();
+
+  let link = Arc::new(SupervisorLink::new(socket.clone()));
+  let children = SupervisorChildSessions::new(
+    Arc::clone(&link),
+    agent_dir.clone(),
+    parent_active_session_id.clone(),
+  );
+  children.set_identity(ParentIdentity {
+    rlm_depth: 0,
+    rlm_max_depth: 2,
+    model: Some("faux/faux-1".to_string()),
+    cwd: Some(dir.path().to_string_lossy().to_string()),
+    session_id: Some(parent_session_id.to_string()),
+    session_file: Some(parent_session_file),
+    thinking: None,
+    child_script: Some(child_script.to_string_lossy().to_string()),
+  });
+  let child = spawn_settled_child(&children, 1, "kid", "work on the lane", 1, &receipts_dir).await;
+  assert_eq!(child.session_name, "kid");
+  let child_id = child_id(1);
+  let child_active_session_id = child.active_session_id.clone();
+  let child_session_id = child.session_id.clone();
+  let family_child = FamilyChild {
+    rlm_child_id: child_id.clone(),
+    active_session_id: child_active_session_id.clone(),
+    session_id: Some(child_session_id.clone()),
+    session_name: child.session_name.clone(),
+  };
+  children.set_durable_children_source(Arc::new(move || {
+    let family_child = family_child.clone();
+    Box::pin(async move { Ok(vec![family_child]) })
+  }));
+
+  let own_summary = json!({
+      "activeSessionId": parent_active_session_id,
+      "sessionId": parent_session_id,
+      "sessionName": "parent",
+      "runtimeKind": "top-level",
+  });
+  let children = Arc::new(children);
+  let controller = Arc::new(LinkAgentMessageController::new(
+    Arc::clone(&link),
+    parent_active_session_id.clone(),
+    parent_worker_token(&agent_dir, &parent_active_session_id),
+    Arc::new(std::sync::Mutex::new(Some(own_summary.clone()))),
+    Some(Arc::clone(&children)),
+  ));
+  let family_controller = LinkAgentMessageController::new(
+    Arc::clone(&link),
+    parent_active_session_id.clone(),
+    parent_worker_token(&agent_dir, &parent_active_session_id),
+    Arc::new(std::sync::Mutex::new(Some(own_summary))),
+    Some(children),
+  );
+  let mut handlers = HostRequestHandlers::default();
+  register_agent_message_host_handlers(Arc::clone(&controller) as Arc<_>, &mut handlers);
+
+  let family = family_controller.family().await.expect("family");
+  let child_members: Vec<_> = family
+    .iter()
+    .filter(|member| member.relationship == AgentFamilyRelationship::Child)
+    .collect();
+  assert_eq!(child_members.len(), 1, "{family:?}");
+  let child_member = child_members[0];
+  assert_eq!(child_member.id, child_active_session_id);
+  assert_eq!(child_member.name.as_deref(), Some("kid"));
+  assert!(child_member.aliases.contains(&child_id), "{child_member:?}");
+  assert!(
+    child_member.aliases.contains(&child_session_id),
+    "{child_member:?}"
+  );
+
+  let mut expected_cards = 0;
+  for selector in ["kid", &child_id, &child_session_id] {
+    let receipt = send_agent_message(&handlers, selector)
+      .await
+      .unwrap_or_else(|error| panic!("child send by {selector} failed: {error:#}"));
+    let status = receipt["deliveryStatus"].as_str().expect("status");
+    assert!(
+      status == "delivered" || status == "queued",
+      "the send by {selector} must reach the child: {receipt}"
+    );
+    assert_eq!(
+      receipt["target"]["activeSessionId"], child_active_session_id,
+      "the send by {selector} targets the child: {receipt}"
+    );
+    assert_eq!(receipt["receiverRole"], "child", "{receipt}");
+    assert!(receipt["id"].as_str().unwrap().starts_with("agentmsg_"));
+    expected_cards += 1;
+    let card_deadline = Instant::now() + Duration::from_secs(20);
+    loop {
+      client.wait_idle("w-parent", &parent_active_session_id);
+      if client
+        .messages("gm-parent", &parent_active_session_id)
+        .matches("[agent-message from child:kid]")
+        .count()
+        >= expected_cards
+      {
+        break;
+      }
+      assert!(
+                Instant::now() < card_deadline,
+                "the parent never rendered the child's reply to the {selector} send: {}\nchild transcript: {}",
+                client.messages("gm-parent", &parent_active_session_id),
+                client.messages("gm-child", &child_active_session_id),
+            );
+      std::thread::sleep(Duration::from_millis(200));
+    }
+    client.wait_idle("w-child-turn", &child_active_session_id);
+  }
+
+  client.wait_idle("w-child", &child_active_session_id);
+  let child_messages = client.messages("gm-child", &child_active_session_id);
+  assert_eq!(
+    child_messages.matches("hello there").count(),
+    6,
+    "the child rendered every delivered message once: {child_messages}"
+  );
+  if let Ok(error) = std::fs::read_to_string(receipts_dir.join("child-reply.error")) {
+    panic!("child kernel cell failed: {error}");
+  }
+  let child_receipt = read_recorded(&receipts_dir, "child-reply.json");
+  let reply_status = child_receipt["deliveryStatus"].as_str().expect("status");
+  assert!(
+    reply_status == "delivered" || reply_status == "queued",
+    "the child's parent send must reach the parent: {child_receipt}"
+  );
+  assert_eq!(
+    child_receipt["target"]["activeSessionId"], parent_active_session_id,
+    "the child's send targets the parent: {child_receipt}"
+  );
+  assert_eq!(child_receipt["receiverRole"], "parent", "{child_receipt}");
+
+  client.wait_idle("w-parent", &parent_active_session_id);
+  let parent_messages = client.messages("gm-parent", &parent_active_session_id);
+  assert_eq!(
+    parent_messages
+      .matches("[agent-message from child:kid]")
+      .count(),
+    3,
+    "the parent rendered every child reply: {parent_messages}"
+  );
+  assert_eq!(
+    parent_messages.matches("kid reply").count(),
+    6,
+    "the reply bodies rendered in the parent: {parent_messages}"
+  );
+}
+
+fn record_cell(request: &str, name: &str, receipts_dir: &Path) -> String {
+  let receipt_path = receipts_dir
+    .join(format!("{name}.json"))
+    .display()
+    .to_string();
+  let error_path = receipts_dir
+    .join(format!("{name}.error"))
+    .display()
+    .to_string();
+  format!(
+        "from rlm import host_request\nimport json, traceback\ntry:\n    result = await host_request({request})\n    open({receipt_path:?}, \"w\").write(json.dumps(result))\nexcept Exception:\n    open({error_path:?}, \"w\").write(traceback.format_exc())\n    raise",
+    )
+}
+
+fn cell_turn(code: &str) -> Value {
+  json!([
+      { "content": [
+          { "type": "toolCall", "name": "python", "arguments": { "code": code } },
+      ] },
+      { "text": "cell turn done" },
+  ])
+}
+
+#[tokio::test]
+async fn family_edges_never_cross_families_end_to_end() {
+  let dir = tempfile::TempDir::new().expect("temp dir");
+  let socket = dir.path().join("daemon.sock");
+  let agent_dir = dir.path().join("agent");
+  let sessions_dir = agent_dir.join("sessions");
+  std::fs::create_dir_all(&sessions_dir).expect("sessions dir");
+  let receipts_dir = dir.path().join("receipts");
+  std::fs::create_dir_all(&receipts_dir).expect("receipts dir");
+
+  let parent_a_cell = format!(
+    "{}\n{}",
+    record_cell(r#""agent_observe.list""#, "parent-observe", &receipts_dir),
+    record_cell(
+      r#""agent_message.send", {"message": "parent broadcast", "target": "all"}"#,
+      "parent-broadcast",
+      &receipts_dir
+    )
+  );
+  let parent_a_script = write_faux_script(
+    dir.path(),
+    "parent-a",
+    &json!([
+        { "content": [
+            { "type": "toolCall", "name": "python", "arguments": { "code": parent_a_cell } },
+        ] },
+        { "text": "parent-a turn done" },
+        { "text": "parent-a turn done" },
+        { "text": "parent-a turn done" },
+    ]),
+  );
+  let sibling_root_script = write_faux_script(
+    dir.path(),
+    "parent-b",
+    &json!([{ "text": "parent-b turn done" }]),
+  );
+  let kid_cells = [
+    record_cell(
+      r#""agent_message.send", {"message": "hello sibling", "receiver_name": "kid-b"}"#,
+      "kid-sibling-cross",
+      &receipts_dir,
+    ),
+    record_cell(
+      r#""agent_message.send", {"message": "parent update", "receiver_role": "parent"}"#,
+      "kid-parent-reply",
+      &receipts_dir,
+    ),
+    record_cell(
+      r#""agent_message.send", {"message": "kid broadcast", "target": "all"}"#,
+      "kid-broadcast",
+      &receipts_dir,
+    ),
+    record_cell(r#""agent_observe.list""#, "kid-observe", &receipts_dir),
+  ];
+  let mut kid_responses = vec![
+    json!({ "text": "kid spawned" }),
+    json!({ "text": "kid absorbed the broadcast" }),
+  ];
+  for cell in &kid_cells {
+    let turn = cell_turn(cell);
+    kid_responses.push(turn[0].clone());
+    kid_responses.push(turn[1].clone());
+  }
+  let kid_script = write_faux_script(dir.path(), "kid", &json!(kid_responses));
+
+  let _daemon = spawn_supervisor(&socket, &agent_dir);
+  let (mut client, hello) = Client::connect(&socket);
+  assert_eq!(hello["type"], "daemon_hello");
+
+  let mut roots = Vec::new();
+  for (name, script) in [
+    ("parent-a", parent_a_script),
+    ("parent-b", sibling_root_script),
+  ] {
+    client.send_command(
+      &format!("create-{name}"),
+      &json!({
+          "type": "create",
+          "name": name,
+          "config": {
+              "cwd": dir.path().to_string_lossy(),
+              "sessionDir": sessions_dir.to_string_lossy(),
+              "script": script.to_string_lossy(),
+          },
+      }),
+    );
+    let created = client.read_response(&format!("create-{name}"));
+    assert_eq!(created["success"], true, "create {name} failed: {created}");
+    roots.push((
+      created["data"]["activeSessionId"]
+        .as_str()
+        .or_else(|| created["data"]["id"].as_str())
+        .expect("active session id")
+        .to_string(),
+      created["data"]["sessionId"]
+        .as_str()
+        .expect("session id")
+        .to_string(),
+      created["data"]["sessionFile"]
+        .as_str()
+        .expect("session file")
+        .to_string(),
+    ));
+  }
+  let (parent_a_active, parent_a_session, _parent_a_file) = &roots[0];
+  let (sibling_root_active, _parent_b_session, _parent_b_file) = &roots[1];
+
+  let link = Arc::new(SupervisorLink::new(socket.clone()));
+  let mut kids = Vec::new();
+  for (index, (active, session, file)) in roots.iter().enumerate() {
+    let kid_name = if index == 0 { "kid" } else { "kid-b" };
+    let children =
+      SupervisorChildSessions::new(Arc::clone(&link), agent_dir.clone(), active.clone());
+    children.set_identity(ParentIdentity {
+      rlm_depth: 0,
+      rlm_max_depth: 2,
+      model: Some("faux/faux-1".to_string()),
+      cwd: Some(dir.path().to_string_lossy().to_string()),
+      session_id: Some(session.clone()),
+      session_file: Some(file.clone()),
+      thinking: None,
+      child_script: Some(kid_script.to_string_lossy().to_string()),
+    });
+    let child_index = u32::try_from(index).expect("two roots") + 1;
+    let child = spawn_settled_child(
+      &children,
+      child_index,
+      kid_name,
+      "work on the lane",
+      1,
+      &receipts_dir,
+    )
+    .await;
+    assert_eq!(child.session_name, kid_name);
+    let kid_session_id = child.session_id.clone();
+    let artifact_dir = agent_dir
+      .join("session-artifacts")
+      .join(session)
+      .join(child_id(child_index));
+    let expected_storage = artifact_dir.join(&kid_session_id);
+    let artifact_deadline = Instant::now() + Duration::from_secs(15);
+    while !expected_storage.join("main.jsonl").is_file() {
+      assert!(
+        Instant::now() < artifact_deadline,
+        "kid session storage never appeared: {}",
+        expected_storage.display()
+      );
+      std::thread::sleep(Duration::from_millis(50));
+    }
+    let kid_sessions: Vec<std::path::PathBuf> = std::fs::read_dir(&artifact_dir)
+      .expect("kid artifact dir")
+      .flatten()
+      .map(|entry| entry.path())
+      .filter(|path| path.join("main.jsonl").is_file())
+      .collect();
+    assert_eq!(kid_sessions.len(), 1, "one kid session: {kid_sessions:?}");
+    kids.push((
+      child.active_session_id.clone(),
+      child.session_id,
+      kid_sessions[0].to_string_lossy().to_string(),
+    ));
+  }
+  let (kid_a_active, kid_a_session, kid_a_file) = &kids[0];
+  let second_kid_active = &kids[1].0;
+
+  client.send_command(
+    "sibling-root-to-parent-a",
+    &json!({
+        "type": "send_message",
+        "targetActiveSessionId": parent_a_active,
+        "message": "hello sibling root",
+        "fromActiveSessionId": sibling_root_active,
+        "agentOrigin": true,
+    }),
+  );
+  let refused = client.read_response("sibling-root-to-parent-a");
+  assert_eq!(refused["success"], false, "{refused}");
+  assert!(
+    refused["error"].as_str().is_some_and(
+      |error| error.ends_with("agents message only their parent and their own children")
+    ),
+    "a sibling root's message is refused: {refused}"
+  );
+
+  client.send_command(
+    "to-parent-a-cells",
+    &json!({
+        "type": "send_message",
+        "targetActiveSessionId": parent_a_active,
+        "message": "drive the parent cell turn",
+    }),
+  );
+  let response = client.read_response("to-parent-a-cells");
+  assert_eq!(
+    response["success"], true,
+    "send to-parent-a-cells failed: {response}"
+  );
+  client.wait_idle("w-parent-a-cells", parent_a_active);
+  let _parent_broadcast = read_recorded(&receipts_dir, "parent-broadcast.json");
+
+  let drive_kid_turn = |client: &mut Client, id: &str, message: &str| {
+    client.send_command(
+      id,
+      &json!({
+          "type": "send_message",
+          "targetActiveSessionId": kid_a_active,
+          "message": message,
+          "fromActiveSessionId": parent_a_active,
+          "agentOrigin": true,
+      }),
+    );
+    let response = client.read_response(id);
+    assert_eq!(response["success"], true, "send {id} failed: {response}");
+    client.wait_idle(id, kid_a_active);
+  };
+  for (id, message) in [
+    ("to-kid-1", "drive the name probe"),
+    ("to-kid-2", "drive the parent reply"),
+    ("to-kid-3", "drive the broadcast"),
+  ] {
+    drive_kid_turn(&mut client, id, message);
+  }
+
+  let kid_children =
+    SupervisorChildSessions::new(Arc::clone(&link), agent_dir.clone(), kid_a_active.clone());
+  kid_children.set_identity(ParentIdentity {
+    rlm_depth: 1,
+    rlm_max_depth: 2,
+    model: Some("faux/faux-1".to_string()),
+    cwd: Some(dir.path().to_string_lossy().to_string()),
+    session_id: Some(kid_a_session.clone()),
+    session_file: Some(kid_a_file.clone()),
+    thinking: None,
+    child_script: Some(kid_script.to_string_lossy().to_string()),
+  });
+  let grandkid = spawn_settled_child(
+    &kid_children,
+    3,
+    "grandkid",
+    "grandkid work",
+    2,
+    &receipts_dir,
+  )
+  .await;
+  assert_eq!(grandkid.session_name, "grandkid");
+  let grandkid_active = grandkid.active_session_id;
+
+  drive_kid_turn(&mut client, "to-kid-4", "drive the kid observe");
+  let Ok(crossed) = std::fs::read_to_string(receipts_dir.join("kid-sibling-cross.error")) else {
+    let transcript = client.messages("gm-kid-debug", kid_a_active);
+    eprintln!("KEEP-DIR {}", dir.path().display());
+    if std::env::var_os("EUKHE_E2E_KEEP_DIR").is_some() {
+      std::mem::forget(dir);
+    }
+    panic!(
+      "no name-probe record: success receipt: {:?}; kid-a transcript: {}; daemon log tail: {}",
+      std::fs::read_to_string(receipts_dir.join("kid-sibling-cross.json")).ok(),
+      transcript,
+      daemon_log_tail(&receipts_dir)
+    );
+  };
+  assert!(
+    crossed.contains("No child of this agent matches"),
+    "a cross-family name send must fail closed: {crossed}"
+  );
+  if let Ok(error) = std::fs::read_to_string(receipts_dir.join("kid-parent-reply.error")) {
+    panic!("kid kernel cell failed: {error}");
+  }
+  let parent_reply = read_recorded(&receipts_dir, "kid-parent-reply.json");
+  assert_eq!(
+    parent_reply["target"]["activeSessionId"], *parent_a_active,
+    "the parent reply reaches the true parent: {parent_reply}"
+  );
+  assert_eq!(parent_reply["receiverRole"], "parent", "{parent_reply}");
+  if let Ok(error) = std::fs::read_to_string(receipts_dir.join("kid-broadcast.error")) {
+    panic!("kid kernel cell failed: {error}");
+  }
+  let kid_broadcast = read_recorded(&receipts_dir, "kid-broadcast.json");
+  let kid_targets: Vec<&str> = kid_broadcast["receipts"]
+    .as_array()
+    .expect("receipts")
+    .iter()
+    .map(|receipt| {
+      receipt["target"]["activeSessionId"]
+        .as_str()
+        .or_else(|| receipt["target"].as_str())
+        .expect("receipt target")
+    })
+    .collect();
+  assert!(
+    kid_targets
+      .iter()
+      .all(|target| *target == grandkid_active.as_str()),
+    "the child's broadcast reaches only its own children: {kid_broadcast}"
+  );
+  if let Ok(error) = std::fs::read_to_string(receipts_dir.join("kid-observe.error")) {
+    panic!("kid kernel cell failed: {error}");
+  }
+  let kid_roster = read_recorded(&receipts_dir, "kid-observe.json");
+  let kid_roster = kid_roster
+    .get("agents")
+    .and_then(Value::as_array)
+    .expect("the observe roster is a list of summaries");
+  assert_eq!(
+    kid_roster.len(),
+    3,
+    "kid-a's observe roster is its family: {kid_roster:?}"
+  );
+  let kid_self = kid_roster
+    .iter()
+    .find(|summary| summary["activeSessionId"] == kid_a_active.as_str())
+    .expect("kid-a's own row");
+  assert!(kid_self["isCurrent"] == true, "{kid_self:?}");
+  assert_eq!(kid_self["relationship"], Value::Null, "{kid_self:?}");
+  let kid_parent_row = kid_roster
+    .iter()
+    .find(|summary| summary["sessionId"] == parent_a_session.as_str())
+    .expect("the parent's row");
+  assert_eq!(
+    kid_parent_row["relationship"], "parent",
+    "{kid_parent_row:?}"
+  );
+  let grandkid_row = kid_roster
+    .iter()
+    .find(|summary| {
+      summary["activeSessionId"] == grandkid_active.as_str()
+        || summary["rlmChildId"] == child_id(3).as_str()
+    })
+    .expect("the grandchild nests under its parent");
+  assert_eq!(grandkid_row["relationship"], "child", "{grandkid_row:?}");
+  assert!(
+    !kid_roster.iter().any(
+      |summary| summary["activeSessionId"] == second_kid_active.as_str()
+        || summary["activeSessionId"] == sibling_root_active.as_str()
+    ),
+    "the other family never enters kid-a's roster: {kid_roster:?}"
+  );
+
+  if let Ok(error) = std::fs::read_to_string(receipts_dir.join("parent-observe.error")) {
+    panic!("parent kernel cell failed: {error}");
+  }
+  let roster = read_recorded(&receipts_dir, "parent-observe.json");
+  let roster = roster
+    .get("agents")
+    .and_then(Value::as_array)
+    .expect("the observe roster is a list of summaries");
+  assert_eq!(
+        roster.len(),
+        2,
+        "the observe roster is the parent and its child (recorded before the grandkid spawned): {roster:?}"
+    );
+  let by_id = |id: &str| {
+    roster
+      .iter()
+      .find(|summary| {
+        summary["activeSessionId"].as_str() == Some(id) || summary["sessionId"].as_str() == Some(id)
+      })
+      .unwrap_or_else(|| panic!("row {id} missing: {roster:?}"))
+      .clone()
+  };
+  let self_row = by_id(parent_a_session);
+  assert_eq!(self_row["isCurrent"], true, "{self_row:?}");
+  assert_eq!(self_row["relationship"], Value::Null, "{self_row:?}");
+  assert!(
+    !roster
+      .iter()
+      .any(|summary| { summary["activeSessionId"].as_str() == Some(sibling_root_active.as_str()) }),
+    "a sibling root is never in the observe roster: {roster:?}"
+  );
+  let child_row = by_id(kid_a_active);
+  assert_eq!(child_row["relationship"], "child", "{child_row:?}");
+  assert!(
+    !roster
+      .iter()
+      .any(|summary| { summary["activeSessionId"].as_str() == Some(second_kid_active.as_str()) }),
+    "another family's subagent is never in the observe roster: {roster:?}"
+  );
+  assert!(
+    !roster
+      .iter()
+      .any(|summary| summary["activeSessionId"] == grandkid_active.as_str()),
+    "a grandchild is never in the root's roster: {roster:?}"
+  );
+  if let Ok(error) = std::fs::read_to_string(receipts_dir.join("parent-broadcast.error")) {
+    panic!("parent kernel cell failed: {error}");
+  }
+  let parent_broadcast = read_recorded(&receipts_dir, "parent-broadcast.json");
+  let mut parent_targets: Vec<&str> = parent_broadcast["receipts"]
+    .as_array()
+    .expect("receipts")
+    .iter()
+    .map(|receipt| {
+      receipt["target"]["activeSessionId"]
+        .as_str()
+        .or_else(|| receipt["target"].as_str())
+        .expect("receipt target")
+    })
+    .collect();
+  parent_targets.sort_unstable();
+  let mut expected = vec![kid_a_active.as_str()];
+  expected.sort_unstable();
+  assert_eq!(
+    parent_targets, expected,
+    "the parent's broadcast stays inside its family: {parent_broadcast}"
+  );
+
+  client.wait_idle("w-child-transcript", kid_a_active);
+  let parent_messages = client.messages("gm-parent-transcript", parent_a_active);
+  assert!(
+    parent_messages
+      .matches("[agent-message from child:kid]")
+      .count()
+      >= 1,
+    "the true child's reply carries the child label: {parent_messages}"
+  );
+  client.send_command(
+    "probe-from-kid-b",
+    &json!({
+        "type": "send_message",
+        "targetActiveSessionId": parent_a_active,
+        "message": "foreign probe",
+        "fromActiveSessionId": second_kid_active,
+        "agentOrigin": true,
+    }),
+  );
+  let response = client.read_response("probe-from-kid-b");
+  assert_eq!(response["success"], false, "{response}");
+  assert!(
+    response["error"].as_str().is_some_and(
+      |error| error.ends_with("agents message only their parent and their own children")
+    ),
+    "another family's subagent is refused: {response}"
+  );
+  let parent_messages = client.messages("gm-parent-probe", parent_a_active);
+  assert!(
+    !parent_messages.contains("foreign probe"),
+    "the refused probe never reaches the parent: {parent_messages}"
+  );
+}
+
+#[tokio::test]
+async fn parent_renames_a_child_end_to_end() {
+  let dir = tempfile::TempDir::new().expect("temp dir");
+  let socket = dir.path().join("daemon.sock");
+  let agent_dir = dir.path().join("agent");
+  let sessions_dir = agent_dir.join("sessions");
+  std::fs::create_dir_all(&sessions_dir).expect("sessions dir");
+
+  let parent_script = write_faux_script(
+    dir.path(),
+    "parent",
+    &json!([{ "text": "parent turn done" }]),
+  );
+  let child_script = write_faux_script(dir.path(), "child", &json!([{ "text": "kid spawned" }]));
+
+  let _daemon = spawn_supervisor(&socket, &agent_dir);
+  let (mut client, hello) = Client::connect(&socket);
+  assert_eq!(hello["type"], "daemon_hello");
+
+  client.send_command(
+    "create-parent",
+    &json!({
+        "type": "create",
+        "name": "parent",
+        "config": {
+            "cwd": dir.path().to_string_lossy(),
+            "sessionDir": sessions_dir.to_string_lossy(),
+            "script": parent_script.to_string_lossy(),
+        },
+    }),
+  );
+  let created = client.read_response("create-parent");
+  assert_eq!(created["success"], true, "create parent failed: {created}");
+  let parent = &created["data"];
+  let parent_active_session_id = parent["activeSessionId"]
+    .as_str()
+    .or_else(|| parent["id"].as_str())
+    .expect("parent active session id")
+    .to_string();
+  let parent_session_id = parent["sessionId"].as_str().expect("parent session id");
+  let parent_session_file = parent["sessionFile"]
+    .as_str()
+    .expect("parent session file")
+    .to_string();
+
+  let children = SupervisorChildSessions::new(
+    Arc::new(SupervisorLink::new(socket.clone())),
+    agent_dir.clone(),
+    parent_active_session_id.clone(),
+  );
+  children.set_identity(ParentIdentity {
+    rlm_depth: 0,
+    rlm_max_depth: 2,
+    model: Some("faux/faux-1".to_string()),
+    cwd: Some(dir.path().to_string_lossy().to_string()),
+    session_id: Some(parent_session_id.to_string()),
+    session_file: Some(parent_session_file.clone()),
+    thinking: None,
+    child_script: Some(child_script.to_string_lossy().to_string()),
+  });
+  let child = spawn_settled_child(
+    &children,
+    1,
+    "kid",
+    "work on the lane",
+    1,
+    &dir.path().join("receipts"),
+  )
+  .await;
+  let child_active_session_id = child.active_session_id.clone();
+
+  children
+    .rename(RlmRenameRequest {
+      name: "bench-runner".to_string(),
+      target: RlmRenameTarget::Child {
+        session_id: child.session_id.clone(),
+      },
+    })
+    .await
+    .expect("the rename");
+
+  client.wait_idle("w-child-rename", &child_active_session_id);
+  let child_messages = client.messages("gm-child-rename", &child_active_session_id);
+  assert!(
+    child_messages
+      .matches("Session renamed `kid` -> `bench-runner` by parent")
+      .count()
+      >= 1,
+    "the renamed session sees the notice: {child_messages}"
+  );
+
+  let ledger = eukhe_daemon::rlm_ledger::RlmSpawnLedger::new(&agent_dir, &sessions_dir, |_| {});
+  let edges = ledger.edges(true).expect("ledger edges");
+  let edge = edges
+    .iter()
+    .find(|edge| edge.child_id == child_id(1))
+    .expect("the child's ledger edge");
+  assert_eq!(edge.name, "bench-runner", "the ledger rename landed");
+}

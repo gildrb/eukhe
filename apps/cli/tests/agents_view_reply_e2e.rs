@@ -1,0 +1,341 @@
+#![allow(
+  clippy::large_futures,
+  clippy::too_many_lines,
+  clippy::cast_possible_truncation,
+  clippy::cast_possible_wrap,
+  clippy::cast_sign_loss,
+  clippy::cast_precision_loss
+)]
+
+use std::fmt::Write as _;
+use std::io::{BufRead, BufReader, Write};
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+use eukhe_tui::agents_view::{AgentsHeadlessPlan, AgentsStep, AgentsViewOptions, AgentsViewUiMode};
+
+#[path = "support/eukhe.rs"]
+mod eukhe;
+#[path = "../../../runtime/daemon/tests/support/process.rs"]
+mod process;
+#[path = "support/supervisor.rs"]
+mod supervisor;
+use supervisor::spawn_supervisor;
+
+#[path = "support/durable_store.rs"]
+mod durable_store;
+
+use durable_store::{legacy_storage, try_read_transcript};
+
+fn write_fixture(dir: &Path, id: &str, name: &str, turns: &[(&str, &str)]) -> PathBuf {
+  let path = dir.join(format!("{id}.jsonl"));
+  let mut content = format!(
+        "{{\"type\":\"session\",\"version\":3,\"id\":\"{id}\",\"timestamp\":\"2024-01-01T00:00:00.000Z\",\"cwd\":\"/tmp\"}}\n"
+    );
+  let _ = writeln!(content,
+        "{{\"type\":\"session_info\",\"id\":\"{id}-info\",\"timestamp\":\"2024-01-01T00:00:00.000Z\",\"name\":\"{name}\"}}"
+    );
+  for (index, (user, assistant)) in turns.iter().enumerate() {
+    let _ = writeln!(content,
+            "{{\"type\":\"message\",\"id\":\"{id}-m{index}u\",\"timestamp\":\"2024-01-01T00:00:0{index}.000Z\",\"message\":{{\"role\":\"user\",\"content\":\"{user}\",\"timestamp\":{}}}}}",
+            index * 1000
+        );
+    let _ = writeln!(content,
+            "{{\"type\":\"message\",\"id\":\"{id}-m{index}a\",\"timestamp\":\"2024-01-01T00:00:0{index}.000Z\",\"message\":{{\"role\":\"assistant\",\"content\":[{{\"type\":\"text\",\"text\":\"{assistant}\"}}],\"timestamp\":{}}}}}",
+            index * 1000 + 1
+        );
+  }
+  std::fs::write(&path, content).expect("write fixture");
+  path
+}
+
+fn ask(socket: &Path, command: &serde_json::Value) -> Option<serde_json::Value> {
+  let stream = eukhe_platform::transport::connect_std(socket).ok()?;
+  let write_half = stream.try_clone().ok()?;
+  let mut reader = BufReader::new(stream);
+  let mut writer = write_half;
+  let mut hello = String::new();
+  reader.read_line(&mut hello).ok()?;
+  let mut line = serde_json::to_string(&serde_json::json!({
+      "type": "command",
+      "id": "reply-e2e-ask",
+      "protocol": { "name": "eukhe.daemon", "version": 7 },
+      "command": command,
+  }))
+  .ok()?;
+  line.push('\n');
+  writer.write_all(line.as_bytes()).ok()?;
+  writer.flush().ok()?;
+  reader
+    .get_ref()
+    .set_read_timeout(Some(Duration::from_secs(10)))
+    .ok()?;
+  let mut response = String::new();
+  reader.read_line(&mut response).ok()?;
+  serde_json::from_str(&response).ok()
+}
+
+fn faux_engine_config(dir: &Path, responses: &[&str]) -> serde_json::Value {
+  let script = dir.join("faux-engine.json");
+  std::fs::write(
+    &script,
+    serde_json::json!({
+        "engine": "faux",
+        "responses": responses
+            .iter()
+            .map(|text| serde_json::json!({ "text": text }))
+            .collect::<Vec<_>>(),
+    })
+    .to_string(),
+  )
+  .expect("write faux script");
+  serde_json::json!({ "script": script.to_string_lossy(), "cwd": dir.to_string_lossy() })
+}
+
+fn view_options(socket: &Path, session_dir: &Path, config: serde_json::Value) -> AgentsViewOptions {
+  AgentsViewOptions {
+    socket_path: socket.to_path_buf(),
+    cwd: std::env::temp_dir(),
+    session_dir: Some(session_dir.to_path_buf()),
+    theme: eukhe_tui::theme::Theme::builtin("forge", eukhe_tui::theme::ColorMode::TrueColor),
+    version: "0.0.0".to_string(),
+    anchor_session_id: None,
+    return_active_session_id: None,
+    scope: None,
+    query: None,
+    expanded_ancestors: Vec::new(),
+    selected_row_identity: None,
+    selected_key: None,
+    status_message: None,
+    keybindings: eukhe_tui::keybindings::KeybindingsManager::new(),
+    show_hardware_cursor: false,
+    screen_mode: eukhe_tui::screen_mode::ScreenMode::Inline,
+    incident_notice_state: None,
+    create_config: config,
+  }
+}
+
+#[tokio::test]
+async fn reply_to_live_session_delivers_the_prompt() {
+  let dir = tempfile::TempDir::new().expect("temp dir");
+  let agent_dir = dir.path().join("agent");
+  let session_dir = agent_dir.join("sessions");
+  std::fs::create_dir_all(&session_dir).expect("session dir");
+  let supervisor = spawn_supervisor(dir.path());
+  let config = faux_engine_config(dir.path(), &["warm reply", "the reply landed"]);
+
+  let created = ask(
+    &supervisor.0.socket,
+    &serde_json::json!({ "type": "create", "config": config }),
+  )
+  .expect("the create answered")
+  .get("data")
+  .cloned()
+  .expect("the create returned the summary");
+  let active = created
+    .get("activeSessionId")
+    .and_then(serde_json::Value::as_str)
+    .expect("the created session is live")
+    .to_string();
+  let roster_carries = |tries: usize| {
+    (0..tries).any(|attempt| {
+      if attempt > 0 {
+        std::thread::sleep(Duration::from_millis(200));
+      }
+      ask(
+        &supervisor.0.socket,
+        &serde_json::json!({ "type": "roster_subscribe" }),
+      )
+      .is_some_and(|response| {
+        response
+          .get("data")
+          .and_then(|data| data.get("roster"))
+          .and_then(serde_json::Value::as_array)
+          .is_some_and(|roster| {
+            roster.iter().any(|entry| {
+              entry
+                .get("summary")
+                .and_then(|summary| summary.get("activeSessionId"))
+                .and_then(serde_json::Value::as_str)
+                == Some(active.as_str())
+            })
+          })
+      })
+    })
+  };
+  assert!(
+    roster_carries(50),
+    "the raw roster never carried the created session"
+  );
+  let warmed = ask(
+    &supervisor.0.socket,
+    &serde_json::json!({
+        "type": "prompt",
+        "activeSessionId": active,
+        "message": "warm up",
+    }),
+  );
+  assert!(
+    warmed.is_some_and(|r| r.get("success") == Some(&serde_json::json!(true))),
+    "the warm-up prompt ran"
+  );
+  let session_is_live = |tries: usize| {
+    (0..tries).any(|attempt| {
+      if attempt > 0 {
+        std::thread::sleep(Duration::from_millis(200));
+      }
+      ask(
+        &supervisor.0.socket,
+        &serde_json::json!({ "type": "roster_subscribe" }),
+      )
+      .is_some_and(|response| {
+        response
+          .get("data")
+          .and_then(|data| data.get("roster"))
+          .and_then(serde_json::Value::as_array)
+          .is_some_and(|roster| {
+            roster.iter().any(|entry| {
+              entry.get("summary").is_some_and(|summary| {
+                summary
+                  .get("activeSessionId")
+                  .and_then(serde_json::Value::as_str)
+                  == Some(active.as_str())
+                  && summary.get("lifecycle").and_then(serde_json::Value::as_str) == Some("live")
+              })
+            })
+          })
+      })
+    })
+  };
+  assert!(
+    session_is_live(50),
+    "the warm-up never made the session live"
+  );
+
+  let options = view_options(&supervisor.0.socket, &session_dir, config);
+  let plan = AgentsHeadlessPlan {
+    steps: vec![
+      AgentsStep::WaitSettle { timeout_ms: 1000 },
+      AgentsStep::Key("space".to_string()),
+      AgentsStep::Type("ping".to_string()),
+      AgentsStep::Key("enter".to_string()),
+      AgentsStep::WaitRender {
+        needle: "Reply sent".to_string(),
+        timeout_ms: 10_000,
+      },
+    ],
+    width: 120,
+    height: 36,
+  };
+  let outcome =
+    eukhe_tui::agents_view::run_agents_view(options, AgentsViewUiMode::Headless(plan), None)
+      .await
+      .expect("agents view run")
+      .outcome;
+  let rendered = outcome.frames.join("\n");
+  assert!(
+    rendered.contains("Reply sent"),
+    "the send's status rendered ({} frames):\n{rendered}",
+    outcome.frames.len()
+  );
+  let mut last = String::new();
+  let reply_landed = (0..50).any(|attempt| {
+    if attempt > 0 {
+      std::thread::sleep(Duration::from_millis(200));
+    }
+    last = ask(
+      &supervisor.0.socket,
+      &serde_json::json!({ "type": "get_last_assistant_text", "activeSessionId": active }),
+    )
+    .and_then(|response| {
+      response
+        .get("data")
+        .and_then(|data| data.get("text"))
+        .and_then(serde_json::Value::as_str)
+        .map(str::to_string)
+    })
+    .unwrap_or_default();
+    last.contains("the reply landed")
+  });
+  assert!(
+    reply_landed,
+    "the reply delivered to the live session (last assistant: {last:?})"
+  );
+}
+
+#[tokio::test]
+async fn reply_to_saved_session_resumes_and_sends() {
+  let dir = tempfile::TempDir::new().expect("temp dir");
+  let agent_dir = dir.path().join("agent");
+  let session_dir = agent_dir.join("sessions");
+  std::fs::create_dir_all(&session_dir).expect("session dir");
+  let supervisor = spawn_supervisor(dir.path());
+  let config = faux_engine_config(dir.path(), &["resumed and heard"]);
+
+  let fixture = write_fixture(
+    &session_dir,
+    "resume-01",
+    "resume target",
+    &[("first turn", "first reply")],
+  );
+
+  let options = view_options(&supervisor.0.socket, &session_dir, config);
+  let plan = AgentsHeadlessPlan {
+    steps: vec![
+      AgentsStep::WaitSettle { timeout_ms: 1000 },
+      AgentsStep::Key("space".to_string()),
+      AgentsStep::WaitRender {
+        needle: "Write a prompt to resume this session".to_string(),
+        timeout_ms: 5000,
+      },
+      AgentsStep::Type("resume me".to_string()),
+      AgentsStep::Key("enter".to_string()),
+      AgentsStep::WaitRender {
+        needle: "Reply sent".to_string(),
+        timeout_ms: 15_000,
+      },
+    ],
+    width: 120,
+    height: 36,
+  };
+  let outcome =
+    eukhe_tui::agents_view::run_agents_view(options, AgentsViewUiMode::Headless(plan), None)
+      .await
+      .expect("agents view run")
+      .outcome;
+  let rendered = outcome.frames.join("\n");
+  assert!(
+    rendered.contains("Reply sent"),
+    "the resume's status rendered:\n{rendered}"
+  );
+  let storage = legacy_storage(&fixture);
+  let mut texts = Vec::new();
+  let reply_persisted = (0..50).any(|attempt| {
+    if attempt > 0 {
+      std::thread::sleep(Duration::from_millis(200));
+    }
+    texts = try_read_transcript(&storage).map_or_default(|transcript| transcript.message_texts());
+    texts.iter().any(|text| text == "resume me")
+  });
+  assert!(
+    reply_persisted,
+    "the resumed session's storage holds the reply: {texts:?}"
+  );
+  let list = ask(&supervisor.0.socket, &serde_json::json!({ "type": "list" }))
+    .expect("the list answered")
+    .get("data")
+    .and_then(|data| data.get("sessions"))
+    .and_then(serde_json::Value::as_array)
+    .cloned()
+    .unwrap_or_default();
+  let live_for_fixture = list.iter().any(|session| {
+    session
+      .get("sessionFile")
+      .and_then(serde_json::Value::as_str)
+      == Some(storage.to_string_lossy().as_ref())
+  });
+  assert!(
+    live_for_fixture,
+    "the fixture resumed into a live session on its storage (list: {list:?})"
+  );
+}

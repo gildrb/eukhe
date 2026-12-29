@@ -304,7 +304,7 @@ async def _wait(
     handle._note_result_consumed()
     return _bash_job(handle)
   if end == "message":
-    return _message_job()
+    return _message_job(reply)
   if end in ("timeout", "cancelled"):
     return None
   raise RuntimeError("jobs.wait returned an invalid end")
@@ -322,7 +322,7 @@ async def _wait_children(children: list[Any], seconds: int | None) -> Job | None
     },
   )
   if payload.get("end") == "message":
-    return _message_job()
+    return _message_job(payload)
   entries = payload.get("results")
   arrived = payload.get("arrived")
   if not isinstance(entries, list) or not isinstance(arrived, list):
@@ -339,9 +339,13 @@ async def _wait_children(children: list[Any], seconds: int | None) -> Job | None
   return None
 
 
-def _message_job() -> Job:
+def _message_job(reply: dict[str, Any]) -> Job:
   return Job(
-    id="message", kind="message", state="ok", elapsed_ms=0, output=_MESSAGE_TEXT
+    id="message",
+    kind="message",
+    state="ok",
+    elapsed_ms=0,
+    output=reply.get("output", _MESSAGE_TEXT),
   )
 
 

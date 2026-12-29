@@ -9,7 +9,7 @@ gate; releases are explicit via `ci_nightly.py release`.
                         (.github/scripts/check_crate_layers.py), the secrets
                         scan of the staged diff, the embedded JavaScript
                         against its TypeScript sources (when the staged
-                        change touches a .ts or .js file under crates/), and
+                        change touches embedded .ts or .js sources), and
                         clippy on the crates the staged change touches.
   ci_local.py pre-push  the pre-push gate (< 5 min), on the pushed commits
                         (PRE_COMMIT_FROM_REF..PRE_COMMIT_TO_REF, from prek),
@@ -19,7 +19,7 @@ gate; releases are explicit via `ci_nightly.py release`.
                         Bend change can reach (.github/scripts/bend_proofs.py),
                         the embedded JavaScript (as in fast), the dashboard
                         UI (as in full, when they touch
-                        crates/eukhe-dashboard/ui/), and the laws against
+                        apps/dashboard/ui/), and the laws against
                         LAWS.lock. No lock: every worktree pushes at any time.
   ci_local.py full      `make ci-local`, the full gate (< 30 min):
                         everything, on the current tree: every test (nextest
@@ -214,7 +214,7 @@ OUTSIDE_CRATES = (
 def outside_crates(path: str) -> bool:
   if any(fnmatchcase(path, pattern) for pattern in GATE_TOOLING):
     return True
-  if fnmatchcase(path, ".github/scripts/*"):
+  if path in ci_pr_crates.TEST_INPUTS or fnmatchcase(path, ".github/scripts/*"):
     return False
   return path == "" or any(fnmatchcase(path, pattern) for pattern in OUTSIDE_CRATES)
 
@@ -222,7 +222,7 @@ def outside_crates(path: str) -> bool:
 BEND_INPUTS = (
   "*.bend",
   "bend/*",
-  "crates/eukhe-bend/*",
+  "verification/bend/*",
   ".github/scripts/bend_core.py",
   ".github/scripts/bend_proofs.py",
   ".github/scripts/check_laws_wired.py",
@@ -235,7 +235,7 @@ BEND_INPUTS = (
 def select_crates(rows: Rows) -> list[str]:
   """The crates a change touches and their reverse dependencies
   (.github/scripts/ci_pr_crates.py), as cargo arguments: `-p <crate>` each,
-  or `--workspace` for another path outside crates/<crate>/. Empty for no
+  or `--workspace` for a path outside the known package roots. Empty for no
   change, a docs-only change, or paths no crate builds or tests from."""
   if not rows:
     print("no change")
@@ -306,6 +306,25 @@ def tests_touched(rows: Rows) -> None:
     "--no-tests=pass",
     env=clean_env(),
   )
+  if (
+    "--workspace" not in selected
+    and "eukhe-core" not in selected
+    and touched(rows, ("*/*/src/*.rs",))
+  ):
+    run(
+      "cargo",
+      "nextest",
+      "run",
+      "-p",
+      "eukhe-core",
+      "--lib",
+      "--locked",
+      "--profile",
+      "pre-push",
+      "--no-tests=fail",
+      "every_provider_request_path_passes_a_budget_gate",
+      env=clean_env(),
+    )
 
 
 OWN_TYPESCRIPT = ("crates/eukhe-sdk/ts/*",)
@@ -313,15 +332,17 @@ OWN_TYPESCRIPT = ("crates/eukhe-sdk/ts/*",)
 
 def embedded_js(rows: Rows) -> None:
   """The embedded JavaScript against its TypeScript sources (`make
-  embedded-js-check`: crates/eukhe-dashboard/ui/scripts/embedded-js.ts),
-  when a change touches a .ts or .js file under crates/ (outside
+  embedded-js-check`: apps/dashboard/ui/scripts/embedded-js.ts),
+  when a change touches a .ts or .js file in a package area (outside
   OWN_TYPESCRIPT), a tsconfig.json there, or the dashboard UI's locked
   packages (the generator's tools)."""
   sources = (
-    "crates/*.ts",
-    "crates/*.js",
-    "crates/*/tsconfig.json",
-    "crates/eukhe-dashboard/ui/package-lock.json",
+    *(
+      f"{area}/{pattern}"
+      for area in ci_pr_crates.AREAS
+      for pattern in ("*.ts", "*.js", "*/tsconfig.json")
+    ),
+    "apps/dashboard/ui/package-lock.json",
   )
   if not touched(rows, sources, skip=OWN_TYPESCRIPT):
     print("embedded js skipped: no TypeScript source or generated file changed")
@@ -455,17 +476,17 @@ def laws() -> None:
 
 def dashboard_ui() -> None:
   make("dashboard-ui")
-  run("git", "diff", "--exit-code", "--stat", "--", "crates/eukhe-dashboard/web")
-  if output("git", "status", "--porcelain", "--", "crates/eukhe-dashboard/web"):
+  run("git", "diff", "--exit-code", "--stat", "--", "apps/dashboard/web")
+  if output("git", "status", "--porcelain", "--", "apps/dashboard/web"):
     raise Failed(1)
 
 
 def dashboard_ui_changed(rows: Rows) -> None:
   """The dashboard UI gate of full (format, lint, tests, build, and the
   committed web/ matching the build), when a change touches
-  crates/eukhe-dashboard/ui/."""
-  if not touched(rows, ("crates/eukhe-dashboard/ui/*",)):
-    print("dashboard ui skipped: nothing under crates/eukhe-dashboard/ui/ changed")
+  apps/dashboard/ui/."""
+  if not touched(rows, ("apps/dashboard/ui/*", "engine/agent/assets/export-html/*")):
+    print("dashboard ui skipped: no UI inputs changed")
     return
   dashboard_ui()
 

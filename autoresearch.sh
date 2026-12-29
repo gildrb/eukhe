@@ -5,7 +5,7 @@ cd "$(dirname "$0")"
 env -i HOME="$HOME" PATH="$PATH" USER="$USER" LANG=C.UTF-8 CARGO_NET_OFFLINE=true \
   CARGO_BUILD_JOBS="${CARGO_BUILD_JOBS:-3}" CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$PWD/target}" \
   NEXTEST_TEST_THREADS=2 cargo nextest run --locked --no-tests fail \
-  -p eukhe-core --lib -E 'test(durable::optchat::tests::)' >&2
+  -p eukhe-core --lib -E 'test(orchestration::optchat::tests::)' >&2
 
 python3 - <<'PY'
 import re
@@ -14,15 +14,15 @@ from collections import Counter
 from pathlib import Path
 
 excluded = {
-    'crates/eukhe-bend/c/core.c',
-    'crates/eukhe-bend/src/entries.rs',
-    'crates/eukhe-ai/src/models_generated.rs',
+    'verification/bend/c/core.c',
+    'verification/bend/src/entries.rs',
+    'integrations/ai/src/models_generated.rs',
 }
 branch = re.compile(rb'\b(if|else if|match|while|for|catch)\b|=>|&&|\|\||\?')
 files = subprocess.check_output(['git', 'ls-files', '-z', '--cached', '--others', '--exclude-standard'])
 lines = Counter()
 branches = Counter()
-production = re.compile(r'crates/[^/]+/src/.+\.rs$')
+production = re.compile(r'(?:apps|crates|engine|integrations|protocol|runtime|verification)/[^/]+/src/.+\.rs$')
 fixtures = re.compile(r'/(tests|benches|examples)/|/(tests|[^/]+_tests?|[^/]+_generated)\.rs$')
 for name in files.decode().split('\0'):
     path = Path(name)

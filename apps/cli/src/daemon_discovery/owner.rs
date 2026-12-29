@@ -1,0 +1,206 @@
+use std::path::Path;
+use std::time::{Duration, Instant};
+
+use eukhe_platform::process::{is_process_alive, process_start_id};
+use eukhe_platform::subprocess::{kill_pid, Signal};
+
+const FAMILY_NAME: &str = "eukhe";
+
+const TERM_GRACE: Duration = Duration::from_secs(5);
+const KILL_GRACE: Duration = Duration::from_secs(2);
+
+#[derive(Debug, Clone)]
+pub(crate) struct SocketOwner {
+  pub pid: u32,
+  pub argv: Vec<String>,
+  pub same_user: bool,
+  pub start_id: Option<String>,
+}
+
+#[derive(Debug, Clone)]
+pub(crate) enum SocketHolder {
+  Daemon(SocketOwner),
+  Other { owner: SocketOwner, reason: String },
+}
+
+impl SocketOwner {
+  pub(crate) fn command(&self) -> String {
+    self.argv.join(" ")
+  }
+
+  pub(crate) fn terminate(&self) -> bool {
+    let still_same = || {
+      is_process_alive(self.pid).unwrap_or(false)
+        && self
+          .start_id
+          .as_deref()
+          .is_none_or(|start_id| process_start_id(self.pid).as_deref() == Some(start_id))
+    };
+    let wait_gone = |grace: Duration| {
+      let deadline = Instant::now() + grace;
+      while still_same() {
+        if Instant::now() >= deadline {
+          return false;
+        }
+        std::thread::sleep(Duration::from_millis(25));
+      }
+      true
+    };
+    let Ok(pid) = i32::try_from(self.pid) else {
+      return false;
+    };
+    if !still_same() {
+      return true;
+    }
+    let _ = kill_pid(pid, Signal::Term);
+    if wait_gone(TERM_GRACE) {
+      return true;
+    }
+    if still_same() {
+      let _ = kill_pid(pid, Signal::Kill);
+    }
+    wait_gone(KILL_GRACE)
+  }
+
+  fn refusal(&self, socket_path: &Path) -> Option<String> {
+    if !self.same_user {
+      return Some("it belongs to another user".to_string());
+    }
+    let family = |path: &str| {
+      Path::new(path)
+        .file_name()
+        .and_then(|name| name.to_str())
+        .map(|name| name.strip_suffix(" (deleted)").unwrap_or(name))
+        .is_some_and(|name| {
+          name == FAMILY_NAME
+            || name
+              .strip_prefix(FAMILY_NAME)
+              .is_some_and(|rest| rest.starts_with('-'))
+        })
+    };
+    let executable = eukhe_platform::process::process_executable_path(self.pid);
+    let named_family = self.argv.first().is_some_and(|argv0| family(argv0))
+      || executable
+        .as_deref()
+        .and_then(Path::to_str)
+        .is_some_and(family);
+    if !named_family {
+      return Some("it is not an eukhe executable".to_string());
+    }
+    let daemon_mode = self
+      .argv
+      .windows(2)
+      .any(|pair| pair[0] == "--mode" && pair[1] == "daemon")
+      || self.argv.iter().any(|arg| arg == "--mode=daemon");
+    if !daemon_mode {
+      return Some("it is not running in --mode daemon".to_string());
+    }
+    let socket_arg = self
+      .argv
+      .windows(2)
+      .find(|pair| pair[0] == "--daemon-socket")
+      .map(|pair| pair[1].as_str())
+      .or_else(|| {
+        self
+          .argv
+          .iter()
+          .find_map(|arg| arg.strip_prefix("--daemon-socket="))
+      });
+    let on_socket = if let Some(path) = socket_arg {
+      Path::new(path) == socket_path
+    } else {
+      {
+        socket_path == eukhe_platform::daemon_socket::default_daemon_socket_path()
+          || socket_path == eukhe_platform::daemon_socket::legacy_daemon_socket_path()
+      }
+    };
+    if !on_socket {
+      return Some(format!(
+        "its command line does not name --daemon-socket {}",
+        socket_path.display()
+      ));
+    }
+    None
+  }
+}
+
+pub(crate) fn socket_holder(socket_path: &Path) -> Option<SocketHolder> {
+  let owners = listening_owners(socket_path);
+  let mut first_other: Option<(SocketOwner, String)> = None;
+  for owner in owners {
+    {
+      let Some(reason) = owner.refusal(socket_path) else {
+        return Some(SocketHolder::Daemon(owner));
+      };
+      {
+        if first_other.is_none() {
+          first_other = Some((owner, reason));
+        }
+      }
+    }
+  }
+  first_other.map(|(owner, reason)| SocketHolder::Other { owner, reason })
+}
+
+#[cfg(target_os = "linux")]
+fn listening_owners(socket_path: &Path) -> Vec<SocketOwner> {
+  use std::os::unix::fs::MetadataExt as _;
+  let inodes: Vec<String> = eukhe_platform::endpoints::listening()
+    .into_iter()
+    .filter(|listener| listener.path == socket_path)
+    .map(|listener| listener.inode.to_string())
+    .collect();
+  if inodes.is_empty() {
+    return Vec::new();
+  }
+  let own_uid = std::fs::metadata("/proc/self").ok().map(|meta| meta.uid());
+  super::scan::proc_socket_inodes()
+    .into_iter()
+    .filter(|(_, _, held)| inodes.iter().any(|inode| held.contains(inode)))
+    .filter_map(|(pid, _, _)| {
+      let cmdline = std::fs::read(format!("/proc/{pid}/cmdline")).ok()?;
+      let uid = std::fs::metadata(format!("/proc/{pid}")).ok()?.uid();
+      Some(SocketOwner {
+        pid,
+        argv: cmdline
+          .split(|byte| *byte == 0)
+          .filter(|arg| !arg.is_empty())
+          .map(|arg| String::from_utf8_lossy(arg).into_owned())
+          .collect(),
+        same_user: own_uid == Some(uid),
+        start_id: process_start_id(pid),
+      })
+    })
+    .collect()
+}
+
+#[cfg(target_os = "macos")]
+fn listening_owners(socket_path: &Path) -> Vec<SocketOwner> {
+  let Some(stdout) = super::scan::capture_stdout("lsof", &["-nP", "-F", "pn", "-U"]) else {
+    return Vec::new();
+  };
+  let ps_field = |pid: u32, field: &str| {
+    super::scan::capture_stdout("ps", &["-o", field, "-p", &pid.to_string()])
+      .map(|out| out.trim().to_string())
+      .filter(|out| !out.is_empty())
+  };
+  let own_uid = ps_field(std::process::id(), "uid=");
+  super::scan::parse_lsof_listeners(&stdout)
+    .into_iter()
+    .filter(|listener| listener.socket_path == socket_path)
+    .filter_map(|listener| {
+      let pid = listener.pid;
+      let args = ps_field(pid, "args=")?;
+      Some(SocketOwner {
+        pid,
+        argv: args.split_whitespace().map(str::to_string).collect(),
+        same_user: own_uid.is_some() && ps_field(pid, "uid=") == own_uid,
+        start_id: process_start_id(pid),
+      })
+    })
+    .collect()
+}
+
+#[cfg(test)]
+#[path = "owner_tests.rs"]
+mod tests;

@@ -1,30 +1,31 @@
 [workspace]
 resolver = "2"
 members = [
-    "crates/eukhe-build-info",
-    "crates/eukhe-types",
-    "crates/eukhe-tokens",
-    "crates/eukhe-bend",
-    "crates/eukhe-theme",
-    "crates/eukhe-chord",
-    "crates/eukhe-ai",
-    "crates/eukhe-durable",
-    "crates/eukhe-models",
-    "crates/eukhe-docs",
-    "crates/eukhe-budget",
-    "crates/eukhe-shell",
-    "crates/eukhe-desktop",
-    "crates/eukhe-tiny",
-    "crates/eukhe-tiny-onnx",
-    "crates/eukhe-jj",
-    "crates/eukhe-core",
-    "crates/eukhe-sdk",
-    "crates/eukhe-daemon",
-    "crates/eukhe-client",
-    "crates/eukhe-tui",
-    "crates/eukhe-gateway",
-    "crates/eukhe-dashboard",
-    "crates/eukhe-cli",
+    "apps/cli",
+    "apps/dashboard",
+    "apps/gateway",
+    "apps/tui",
+    "engine/budget",
+    "engine/agent",
+    "engine/session",
+    "engine/tokens",
+    "integrations/ai",
+    "integrations/desktop",
+    "integrations/jj",
+    "integrations/models",
+    "integrations/tiny",
+    "integrations/tiny-onnx",
+    "protocol/client",
+    "protocol/sdk",
+    "protocol/theme",
+    "protocol/types",
+    "runtime/build-info",
+    "runtime/chord",
+    "runtime/daemon",
+    "runtime/docs",
+    "runtime/platform",
+    "runtime/shell",
+    "verification/bend",
 ]
 
 [patch.crates-io]
@@ -43,14 +44,15 @@ anyhow = "1"
 tokio = { version = "1", features = ["full"] }
 tokio-util = "0.7"
 tracing = { version = "0.1", features = ["attributes"] }
-eukhe-types = { path = "crates/eukhe-types" }
-eukhe-tokens = { path = "crates/eukhe-tokens" }
-eukhe-bend = { path = "crates/eukhe-bend" }
-eukhe-budget = { path = "crates/eukhe-budget" }
-eukhe-chord = { path = "crates/eukhe-chord" }
-eukhe-ai = { path = "crates/eukhe-ai" }
-eukhe-durable = { path = "crates/eukhe-durable" }
-eukhe-shell = { path = "crates/eukhe-shell" }
+eukhe-types = { path = "protocol/types" }
+eukhe-tokens = { path = "engine/tokens" }
+eukhe-bend = { path = "verification/bend" }
+eukhe-budget = { path = "engine/budget" }
+eukhe-chord = { path = "runtime/chord" }
+eukhe-ai = { path = "integrations/ai" }
+eukhe-durable = { path = "engine/session" }
+eukhe-platform = { path = "runtime/platform" }
+eukhe-shell = { path = "runtime/shell" }
 thiserror = "2"
 futures = "0.3"
 toml = "1"

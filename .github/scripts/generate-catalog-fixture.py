@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""Refresh the catalog fixture (crates/eukhe-models/tests/fixtures/catalog.v1.json).
+"""Refresh the catalog fixture (integrations/models/tests/fixtures/catalog.v1.json).
 
 The fixture is the bundled models asset itself: the pinned models.dev
-snapshot (crates/eukhe-models/catalog/models-dev.json) mapped through
-crates/eukhe-models/catalog/overrides.json by .github/scripts/release/models_dev.py,
+snapshot (integrations/models/catalog/models-dev.json) mapped through
+integrations/models/catalog/overrides.json by .github/scripts/release/models_dev.py,
 the same bytes `bundle_catalog.py generate` writes to models.bundled.json.
 The Rust suites parse this committed copy, so they run against the shipped
 catalog hermetically; .github/scripts/release/test_models_dev.py fails when it

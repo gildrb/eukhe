@@ -1,0 +1,196 @@
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+use crate::session::AgentMessage;
+use crate::JsonMap;
+
+pub const DAEMON_PROTOCOL_NAME: &str = "eukhe.daemon";
+pub const DAEMON_PROTOCOL_VERSION: u64 = 7;
+pub const DAEMON_SCHEMA_REVISION: u64 = 34;
+pub const DAEMON_SCHEMA_ID: &str = "protocol-7-schema-34-fca187ea4b54";
+pub const IDLE_SHUTDOWN_CAPABILITY: &str = "idle_shutdown";
+
+pub type DaemonClientId = String;
+pub type DaemonCommandId = String;
+pub type DaemonEventId = String;
+pub type DaemonEventSequence = u64;
+pub type DaemonClientCapability = String;
+
+crate::pi_ai::open_string_enum! {
+    pub enum DaemonServerCapability {
+        AttachSnapshot => "attach_snapshot",
+        EventSequence => "event_sequence",
+        SlimAttach => "slim_attach",
+        ChunkedSnapshot => "chunked_snapshot",
+        ClientOwnedSessions => "client_owned_sessions",
+        ElideSnapshotImages => "elide_snapshot_images",
+        EditorPermission => "editor_permission",
+        DeleteRlmSubagent => "delete_rlm_subagent",
+        HeartbeatCatalog => "heartbeat_catalog",
+        HeartbeatManagement => "heartbeat_management",
+        ModelCatalog => "model_catalog",
+        SideQuestionTranscript => "side_question_transcript",
+        TransientBash => "transient_bash",
+        KernelBashActivity => "kernel_bash_activity",
+        FactoryActivity => "factory_activity",
+        WorkflowActivity => "workflow_activity",
+        SessionInputAdmission => "session_input_admission",
+        PromptAdmissionCancellation => "prompt_admission_cancellation",
+        OwnedPromptCancellation => "owned_prompt_cancellation",
+        QueueMessageMutation => "queue_message_mutation",
+        AuthoritativeChildRoster => "authoritative_child_roster",
+        OwnedSessionRecoveryContext => "owned_session_recovery_context",
+        RlmQuiescenceBarrier => "rlm_quiescence_barrier",
+        SessionInputPause => "session_input_pause",
+        AcpMcpServers => "acp_mcp_servers",
+        AbortAndSendQueued => "abort_and_send_queued",
+        AgentRoster => "agent_roster",
+        DirectPeerTransport => "direct_peer_transport",
+        ChatView => "chat_view",
+        Memory => "memory",
+        MemoryTree => "memory_tree",
+        StateTree => "state_tree",
+        IdleShutdown => "idle_shutdown",
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DaemonProtocolInfo {
+  pub name: String,
+  pub version: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DaemonEventCursor {
+  pub generation: String,
+  pub sequence: DaemonEventSequence,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DaemonResumeCursor {
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub active_session_id: Option<String>,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub generation: Option<String>,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub sequence: Option<DaemonEventSequence>,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub event_sequence: Option<DaemonEventSequence>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum DaemonReplayStatus {
+  Complete,
+  Partial,
+  Unavailable,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DaemonReplayInfo {
+  pub status: DaemonReplayStatus,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub from_sequence: Option<DaemonEventSequence>,
+  pub to_sequence: DaemonEventSequence,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub from_cursor: Option<DaemonEventCursor>,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub to_cursor: Option<DaemonEventCursor>,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub reason: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DaemonEventMeta {
+  pub id: DaemonEventId,
+  pub protocol: DaemonProtocolInfo,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub active_session_id: Option<String>,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub sequence: Option<DaemonEventSequence>,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub cursor: Option<DaemonEventCursor>,
+  pub emitted_at: String,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub replayed: Option<bool>,
+}
+
+pub mod agent_roster;
+pub mod agent_tree;
+mod budget;
+mod chat_view;
+mod command;
+mod cvar;
+pub mod framing;
+pub mod herdr_env;
+mod memory;
+mod outbound;
+mod plane;
+mod session_event;
+mod session_state;
+mod state_tree;
+pub mod timing;
+mod worker;
+
+pub use budget::{BudgetAudit, BudgetAuditReply, BudgetLimitsReply, BudgetReply};
+pub use chat_view::{ChatViewReply, ChatViewSnapshot, CHAT_VIEW_CAPABILITY};
+pub use command::{
+  command_plane, AdmissionPriority, AgentMessageAudience, AgentPeerScope, CycleDirection,
+  DaemonClientKind, DaemonCommand, DaemonCommandEnvelope, DaemonCommandFrameType,
+  DaemonCommandWire, DaemonSessionLifecycle, DetachReason, ForkPosition, PromptInput,
+  StreamingBehavior,
+};
+pub use cvar::{CvarFailureData, CvarFailureKind, CvarReply, CvarValue};
+pub use memory::{
+  MemoryKindCount, MemoryLine, MemoryReply, MemorySnapshot, MemoryStatusSnapshot, MemoryTree,
+  MemoryTreeLevel, MemoryTreeMessage, MemoryTreeNode, MemoryTreeReply, MemoryUpdate, MemoryZoom,
+  MEMORY_CAPABILITY, MEMORY_TREE_CAPABILITY, MEMORY_VIEW_CEILING, MEMORY_VIEW_FLOOR,
+};
+pub use outbound::{
+  DaemonClosingReason, DaemonErrorInfo, DaemonEventEnvelope, DaemonOutbound,
+  DaemonPeerTransportTicket, DaemonResponse, DaemonRuntimeIdentity, DaemonSavedSessionInfo,
+  DaemonSessionClosedReason, DaemonSessionSnapshot, SnapshotPurpose, SocketIdentity, StopOutcome,
+  KERNEL_NOT_RUNNING_MESSAGE,
+};
+pub use plane::{is_session_plane_daemon_command, DaemonCommandPlane};
+pub use session_event::{
+  BashRun, CompactionReason, CompactionResult, ErrorSeverity, Failover, FailoverReason,
+  SessionEvent, StreamUpdate, ToolOutput, TurnAnswer,
+};
+pub use session_state::{
+  AgentConnectionState, CurrentTool, QueuedItem, QuotaPark, RetryWait, SessionActionActive,
+  SessionActionSnapshot, SessionSummary, SessionWorker, WaitingJob, WaitingJobKind, WaitingOn,
+  WorkerRunState,
+};
+pub use state_tree::{
+  StateRewindPlanReply, StateTreeEffect, StateTreeKind, StateTreeNode, StateTreeNodeRef,
+  StateTreeOp, StateTreeRecord, StateTreeRecords, StateTreeReply, StateTreeSnapshot,
+  STATE_TREE_CAPABILITY,
+};
+pub use worker::{
+  DaemonPeerCommand, DaemonWorkerCommand, DaemonWorkerDescriptor, DaemonWorkerFrameHeader,
+  DaemonWorkerLifecycle, DaemonWorkerPeerGrant, DaemonWorkerRosterOutbound,
+  DurableDaemonCreateCommand, PayloadEncoding, WorkerLiveness,
+};
+
+#[cfg(test)]
+pub(crate) fn rt<T: serde::Serialize + for<'de> serde::Deserialize<'de>>(json: &str) {
+  let original: serde_json::Value = serde_json::from_str(json).unwrap();
+  let parsed: T = serde_json::from_str(json).expect("deserialize");
+  let out = serde_json::to_string(&parsed).expect("serialize");
+  let reparsed: serde_json::Value = serde_json::from_str(&out).unwrap();
+  assert_eq!(original, reparsed, "round trip changed the value: {out}");
+}
+
+#[cfg(test)]
+#[path = "daemon_tests.rs"]
+mod tests;
+
+#[cfg(test)]
+#[path = "daemon_capability_tests_tests.rs"]
+mod capability_tests;

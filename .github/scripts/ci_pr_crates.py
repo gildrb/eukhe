@@ -27,60 +27,27 @@ Tests: python3 .github/scripts/test_ci_pr_crates.py
 from __future__ import annotations
 
 import os
+import subprocess
 import sys
 from pathlib import Path
 
+from check_crate_layers import (
+  AREAS as WORKSPACE_AREAS,
+  OWNERS,
+  graph_of,
+  ownership_mismatches,
+  workspace_metadata,
+)
 
-WORKSPACE_DEPS = {
-  "eukhe-types": set(),
-  "eukhe-build-info": set(),
-  "eukhe-chord": set(),
-  "eukhe-ai": {"eukhe-types", "eukhe-chord"},
-  "eukhe-durable": {"eukhe-types", "eukhe-chord", "eukhe-ai"},
-  "eukhe-models": {"eukhe-types", "eukhe-ai"},
-  "eukhe-docs": set(),
-  "eukhe-desktop": set(),
-  "eukhe-core": {
-    "eukhe-types",
-    "eukhe-chord",
-    "eukhe-ai",
-    "eukhe-durable",
-    "eukhe-models",
-    "eukhe-docs",
-  },
-  "eukhe-sdk": {
-    "eukhe-types",
-    "eukhe-chord",
-    "eukhe-ai",
-    "eukhe-durable",
-    "eukhe-core",
-  },
-  "eukhe-daemon": {
-    "eukhe-build-info",
-    "eukhe-core",
-    "eukhe-durable",
-    "eukhe-ai",
-    "eukhe-chord",
-  },
-  "eukhe-client": {"eukhe-types", "eukhe-build-info"},
-  "eukhe-tui": {"eukhe-types", "eukhe-build-info", "eukhe-core", "eukhe-client"},
-  "eukhe-gateway": {"eukhe-types", "eukhe-client", "eukhe-tui"},
-  "eukhe-dashboard": {"eukhe-types", "eukhe-build-info", "eukhe-client"},
-  "eukhe-cli": {
-    "eukhe-types",
-    "eukhe-build-info",
-    "eukhe-chord",
-    "eukhe-ai",
-    "eukhe-durable",
-    "eukhe-models",
-    "eukhe-docs",
-    "eukhe-core",
-    "eukhe-daemon",
-    "eukhe-client",
-    "eukhe-tui",
-    "eukhe-gateway",
-    "eukhe-dashboard",
-  },
+AREAS = WORKSPACE_AREAS | {"crates"}
+
+ROOT = Path(__file__).resolve().parents[2]
+TEST_INPUTS = {
+  "apps/cli/tests/support/durable_store.rs": "eukhe-daemon",
+  "apps/dashboard/ui/src/tokens.stylex.ts": "eukhe-bend",
+  "integrations/models/catalog/models-dev.json": "eukhe-ai",
+  "integrations/models/tests/fixtures/catalog.v1.json": "eukhe-ai",
+  "laws/dash_policy.bend": "eukhe-dashboard",
 }
 
 
@@ -101,7 +68,7 @@ def select_crates(rows: list[tuple[str, str]]) -> list[str] | None:
   """The touched crates and reverse dependencies, or None for the full
   selection.
 
-  Only known `crates/<pkg>/**` narrows. Everything else (the workflow,
+  Only known workspace package paths narrow. Everything else (the workflow,
   CI tooling, the runtime sidecar, workspace-level Cargo files, install
   scripts, docs) affects more than any crate subset, and a rename
   counts both sides. An undecidable list (empty rows, an empty path or an
@@ -109,6 +76,16 @@ def select_crates(rows: list[tuple[str, str]]) -> list[str] | None:
   """
   if not rows:
     return None
+  try:
+    metadata = workspace_metadata(ROOT)
+    if ownership_mismatches(metadata, ROOT):
+      print("workspace ownership changed: the full selection runs")
+      return None
+  except (OSError, subprocess.CalledProcessError, ValueError) as error:
+    print(f"cannot read workspace: {error}; the full selection runs")
+    return None
+  owners = {path: name for name, path in OWNERS.items()}
+  graph = graph_of(metadata)
   crates: set[str] = set()
   for name, previous in rows:
     if not name:
@@ -117,19 +94,28 @@ def select_crates(rows: list[tuple[str, str]]) -> list[str] | None:
     for candidate in (name, previous):
       if not candidate:
         continue
-      parts = candidate.split("/")
-      if len(parts) >= 2 and parts[0] == "crates" and parts[1]:
-        if parts[1] not in WORKSPACE_DEPS:
-          print(f"unknown crate {parts[1]}: the full selection runs")
+      consumer = TEST_INPUTS.get(candidate)
+      if consumer:
+        if consumer not in graph:
           return None
-        crates.add(parts[1])
-      else:
+        crates.add(consumer)
+      area, _, rest = candidate.partition("/")
+      directory, _, _ = rest.partition("/")
+      if area in AREAS and directory:
+        package = owners.get(f"{area}/{directory}")
+        if not package or ".." in candidate.split("/"):
+          print(f"unknown crate {directory}: the full selection runs")
+          return None
+        crates.add(package)
+      elif not consumer:
         print(f"non-crate path {candidate}: the full selection runs")
         return None
   if "eukhe-types" in crates:
-    return sorted(WORKSPACE_DEPS)
+    return sorted(graph)
   while True:
-    dependents = {crate for crate, deps in WORKSPACE_DEPS.items() if deps & crates}
+    dependents = {
+      crate for crate, deps in graph.items() if any(dep in crates for dep, _ in deps)
+    }
     expanded = crates | dependents
     if expanded == crates:
       return sorted(crates)

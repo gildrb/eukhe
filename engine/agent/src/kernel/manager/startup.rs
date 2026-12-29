@@ -1,0 +1,691 @@
+use std::collections::{BTreeMap, VecDeque};
+use std::ops::ControlFlow;
+
+use super::events::PreparedEvent;
+use super::frames::{
+  Admission, FrameSplitter, Gate, ProtocolFault, Refusal, MAX_PROTOCOL_LINE_BYTES,
+};
+use super::host_requests::HostAttribution;
+use super::{
+  anyhow, live_kernels, lock, oneshot, orphan_journal, Arc, AsyncReadExt, BufReader, ChildHandle,
+  Duration, ExitInfo, HashMap, Inner, KernelShutdownOptions, KernelStartOptions, KernelState,
+  Mutex, Ordering, OrphanReap, Signal, StderrLog, Write, KERNEL_STDERR_LOG_BUDGET_MARKER,
+  MAX_KERNEL_STDERR_CHARS, MAX_KERNEL_STDERR_LOG_BYTES, READY_TIMEOUT_MS, REPL_PROTOCOL_VERSION,
+};
+
+use eukhe_ai::env_api_keys::credential_env_vars;
+use eukhe_bend::wire::{Reader, WireError, Writer};
+use eukhe_bend::{call, expect_core, Entry};
+
+use crate::kernel::shared::{tail_chars, KeptCredentials};
+use crate::kernel::transport::{KernelTransport, KernelWrapper, PathMapError};
+
+pub(super) enum IngressAction {
+  Serve(PreparedEvent),
+  Refuse { id: String, refusal: Refusal },
+  Drop(ProtocolFault),
+  Fail(ProtocolFault),
+}
+
+fn discard_pending_hosts(actions: &mut VecDeque<IngressAction>) {
+  actions.retain(|action| {
+    !matches!(
+      action,
+      IngressAction::Serve(
+        PreparedEvent::HostRequest(_)
+          | PreparedEvent::Event(crate::kernel::protocol::Event::HostRequest { .. })
+      )
+    )
+  });
+}
+
+struct NullOr<T>(Option<T>);
+
+impl<T: std::fmt::Display> std::fmt::Display for NullOr<T> {
+  fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+    if let Some(value) = &self.0 {
+      value.fmt(f)
+    } else {
+      f.write_str("null")
+    }
+  }
+}
+
+static NEXT_ORPHAN_JOURNAL: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+enum Launch<'a> {
+  Local(std::path::PathBuf, Option<crate::kernel::KernelPython>),
+  Wrapped(&'a KernelWrapper),
+}
+
+#[derive(Debug, thiserror::Error)]
+enum SpawnError {
+  #[error("kernel transport: {0}")]
+  Transport(#[source] PathMapError),
+  #[error(transparent)]
+  Spawn(#[from] std::io::Error),
+}
+
+pub(crate) fn local_env(overlay: &HashMap<String, String>) -> HashMap<String, String> {
+  child_env(std::env::vars(), overlay, &KeptCredentials::default())
+}
+
+pub(crate) fn child_env(
+  base: impl IntoIterator<Item = (String, String)>,
+  overlay: &HashMap<String, String>,
+  kept: &KeptCredentials,
+) -> HashMap<String, String> {
+  static LAST: Mutex<Option<(String, String)>> = Mutex::new(None);
+  let base: BTreeMap<String, String> = base.into_iter().collect();
+  let overlay: BTreeMap<&String, &String> = overlay.iter().collect();
+  let mut values: Vec<&str> = Vec::with_capacity(base.len() + overlay.len());
+  let mut w = Writer::new();
+  w.count(credential_env_vars().count());
+  for name in credential_env_vars() {
+    w.str(name);
+  }
+  w.count(kept.0.len());
+  for name in &kept.0 {
+    w.str(name);
+  }
+  w.count(base.len());
+  for (name, value) in &base {
+    w.str(name).str(&values.len().to_string());
+    values.push(value);
+  }
+  w.count(overlay.len());
+  for (name, value) in &overlay {
+    w.str(name).str(&values.len().to_string());
+    values.push(value);
+  }
+  let request = expect_core(Entry::ChildEnv, w.finish());
+  let mut last = lock(&LAST);
+  let reply = if let Some((_, answered)) = last.as_ref().filter(|(asked, _)| *asked == request) {
+    answered.clone()
+  } else {
+    let reply = expect_core(Entry::ChildEnv, call(Entry::ChildEnv, &request));
+    *last = Some((request, reply.clone()));
+    reply
+  };
+  drop(last);
+  expect_core(Entry::ChildEnv, read_env(&reply, &values))
+}
+
+fn read_env(reply: &str, values: &[&str]) -> Result<HashMap<String, String>, WireError> {
+  let mut r = Reader::reply(reply)?;
+  let count = r.count()?;
+  let mut env = HashMap::with_capacity(count);
+  for _ in 0..count {
+    let name = r.str()?;
+    let Some(value) = r.str()?.parse::<usize>().ok().and_then(|at| values.get(at)) else {
+      return Err(::core::convert::Into::into(WireError::Malformed {
+        at: 0,
+        expected: "the number of a value",
+      }));
+    };
+    env.insert(name.to_owned(), (*value).to_owned());
+  }
+  r.end()?;
+  Ok(env)
+}
+
+impl Inner {
+  pub(crate) fn start_stale(&self, generation: u64) -> bool {
+    lock(&self.guarded).start_generation != generation
+  }
+
+  fn startup_stderr(&self) -> String {
+    let g = lock(&self.guarded);
+    if g.kernel_stderr.is_empty() {
+      return "(empty)".to_owned();
+    }
+    tail_chars(&g.kernel_stderr, 1024).to_owned()
+  }
+
+  fn append_kernel_stderr_text(&self, text: &str) {
+    let text = tail_chars(text, MAX_KERNEL_STDERR_CHARS);
+    let mut g = lock(&self.guarded);
+    let stderr = &mut g.kernel_stderr;
+    stderr.push_str(text);
+    let start = stderr.len() - tail_chars(stderr, MAX_KERNEL_STDERR_CHARS).len();
+    stderr.drain(..start);
+  }
+
+  pub(crate) fn append_diagnostic(&self, message: &str) {
+    let ending = if message.ends_with('\n') { "" } else { "\n" };
+    self.append_kernel_stderr_text(&format!("[kernel] {message}{ending}"));
+  }
+
+  fn open_stderr_log(&self) -> Option<Arc<Mutex<StderrLog>>> {
+    let path = self.options.stderr_log_path.as_ref()?;
+    self
+      .open_stderr_log_at(path)
+      .map_err(|error| {
+        self.append_diagnostic(&format!("cannot open kernel stderr log: {error}"));
+      })
+      .ok()
+  }
+
+  fn open_stderr_log_at(&self, path: &std::path::Path) -> anyhow::Result<Arc<Mutex<StderrLog>>> {
+    if let Some(parent) = path.parent() {
+      eukhe_platform::perms::create_dir_all_private(parent)?;
+    }
+    let mut size = path.metadata().map_or(0, |m| m.len());
+    if size > MAX_KERNEL_STDERR_LOG_BYTES {
+      let old = path.with_extension("log.old");
+      if let Err(error) = eukhe_platform::perms::restrict_file(path) {
+        self.append_diagnostic(&format!("cannot rotate kernel stderr log: {error}"));
+      } else {
+        let _ = std::fs::remove_file(&old);
+        if let Err(error) = std::fs::rename(path, &old) {
+          // A failed rotation must not cost the log: keep appending.
+          self.append_diagnostic(&format!("cannot rotate kernel stderr log: {error}"));
+        } else {
+          size = 0;
+        }
+      }
+    }
+    let mut options = std::fs::OpenOptions::new();
+    options.create(true).append(true);
+    eukhe_platform::perms::set_private_mode(&mut options);
+    let file = options.open(path)?;
+    eukhe_platform::perms::restrict_open_file(&file)?;
+    Ok(Arc::new(Mutex::new(StderrLog {
+      file,
+      budget: MAX_KERNEL_STDERR_LOG_BYTES.saturating_sub(size),
+    })))
+  }
+
+  async fn resolve_python(
+    self: &Arc<Self>,
+    options: &KernelStartOptions,
+  ) -> anyhow::Result<(std::path::PathBuf, Option<crate::kernel::KernelPython>)> {
+    if let Some(python) = &self.options.python {
+      return Ok((python.clone(), None));
+    }
+    if let Some(cached) = lock(&self.resolved_python).clone() {
+      return Ok((cached.python.clone(), Some(cached)));
+    }
+    let progress = options.on_bootstrap_progress.clone();
+    let skills = self.options.python_skills.clone();
+    let kernel = crate::kernel::bootstrap::ensure_kernel_python(
+      crate::kernel::bootstrap::EnsureKernelPythonOptions {
+        python_skills: skills,
+        on_progress: progress,
+      },
+      self.options.cwd.as_deref(),
+    )
+    .await?;
+    *lock(&self.resolved_python) = Some(kernel.clone());
+    Ok((kernel.python.clone(), Some(kernel)))
+  }
+
+  pub(crate) async fn do_start(
+    self: &Arc<Self>,
+    options: &KernelStartOptions,
+  ) -> anyhow::Result<()> {
+    {
+      let mut g = lock(&self.guarded);
+      if g.state != KernelState::Idle {
+        return Ok(());
+      }
+      g.start_generation += 1;
+      g.state = KernelState::Starting;
+    }
+    live_kernels::add(self);
+
+    let launch = match &self.options.transport {
+      KernelTransport::Local => match self.resolve_python(options).await {
+        Ok((python, kernel)) => Launch::Local(python, kernel),
+        Err(error) => {
+          if self.start_stale(self.current_generation()) {
+            return Err(error);
+          }
+          live_kernels::remove(self);
+          let mut g = lock(&self.guarded);
+          if g.state != KernelState::Shutdown {
+            g.state = KernelState::Idle;
+          }
+          return Err(error);
+        }
+      },
+      KernelTransport::Wrapped(wrapper) => Launch::Wrapped(wrapper),
+    };
+    let generation = self.current_generation();
+    if self.start_stale(generation) {
+      return Err(anyhow!("Kernel start superseded"));
+    }
+    if lock(&self.guarded).state == KernelState::Shutdown {
+      return Err(anyhow!("Kernel was disposed during startup"));
+    }
+
+    let cwd = self.options.cwd.clone();
+    let (command, orphan_reap, program) = match &launch {
+      Launch::Local(python, kernel) => {
+        let orphan_journal = std::env::temp_dir().join(format!(
+          "eukhe-kernel-orphans-{}-{}.jsonl",
+          std::process::id(),
+          NEXT_ORPHAN_JOURNAL.fetch_add(1, Ordering::Relaxed)
+        ));
+        let mut env = child_env(
+          std::env::vars(),
+          &self.options.env,
+          &self.options.kept_credentials,
+        );
+        if let Some(kernel) = kernel {
+          kernel.apply_env(&mut env);
+        }
+        env.insert(
+          "EUKHE_KERNEL_OWNER_PID".to_string(),
+          std::process::id().to_string(),
+        );
+        env.insert(
+          orphan_journal::ORPHAN_PROCESS_JOURNAL_ENV.to_string(),
+          orphan_journal.to_string_lossy().into_owned(),
+        );
+        let mut command = tokio::process::Command::new(python);
+        command.args(["-P", "-m", "rlm.repl"]);
+        if let Some(cwd) = &cwd {
+          command.current_dir(cwd);
+        }
+        command.env_clear().envs(env);
+        (
+          Ok(command),
+          OrphanReap::Journal(orphan_journal),
+          python.display().to_string(),
+        )
+      }
+      Launch::Wrapped(wrapper) => {
+        let mut kernel_env: Vec<(String, String)> = self
+          .options
+          .env
+          .iter()
+          .map(|(key, value)| (key.clone(), value.clone()))
+          .collect();
+        kernel_env.sort();
+        let python_paths: Vec<std::path::PathBuf> = self
+          .options
+          .python_skills
+          .iter()
+          .flat_map(|skill| [skill.package_path.clone(), skill.package_path.join("src")])
+          .collect();
+        let launch_cwd = cwd
+          .or_else(|| std::env::current_dir().ok())
+          .unwrap_or_default();
+        let started = wrapper
+          .launch(
+            &launch_cwd,
+            &kernel_env,
+            |name| std::env::var(name).ok(),
+            &python_paths,
+          )
+          .map_err(SpawnError::Transport);
+        let program = wrapper.argv_prefix.join(" ");
+        let command = started.map(|launch| {
+          for key in &launch.unmapped_env {
+            self.append_diagnostic(&format!(
+              "kernel transport: {key} left out (its host path is outside every mapped path)"
+            ));
+          }
+          let mut command = tokio::process::Command::new(&launch.argv[0]);
+          command.args(&launch.argv[1..]);
+          command
+        });
+        (command, OrphanReap::Stub, program)
+      }
+    };
+    let spawned = command.and_then(|mut command| {
+      command
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped());
+      command.process_group(0);
+      command.spawn().map_err(SpawnError::from)
+    });
+    let child = match spawned {
+      Ok(child) => child,
+      Err(error) => {
+        lock(&self.resolved_python).take();
+        self.append_diagnostic(&format!("spawn error: {error}"));
+        {
+          let mut g = lock(&self.guarded);
+          g.state = KernelState::Shutdown;
+        }
+        live_kernels::remove(self);
+        self.cleanup_resources(Signal::Term);
+        return Err(anyhow!("failed to spawn kernel {program}: {error}"));
+      }
+    };
+    let (ready_tx, ready_rx) = oneshot::channel::<anyhow::Result<i64>>();
+    {
+      let mut g = lock(&self.guarded);
+      g.startup_protocol_error = None;
+      g.ready_tx = Some(ready_tx);
+    }
+    self.wire_child(child, generation, orphan_reap);
+
+    let protocol = match self.wait_for_ready(ready_rx).await {
+      Ok(protocol) => protocol,
+      Err(error) => {
+        if self.start_stale(generation) {
+          return Err(error);
+        }
+        lock(&self.resolved_python).take();
+        let can_retry_startup = lock(&self.guarded).state != KernelState::Shutdown;
+        let performed = self
+          .perform_shutdown(KernelShutdownOptions::default())
+          .await;
+        if performed && can_retry_startup {
+          lock(&self.guarded).state = KernelState::Idle;
+        }
+        return Err(error);
+      }
+    };
+    if self.start_stale(generation) {
+      return Err(anyhow!("Kernel start superseded"));
+    }
+    if let Some(startup_error) = lock(&self.guarded).startup_protocol_error.clone() {
+      return Err(anyhow!("{startup_error}"));
+    }
+    if protocol != REPL_PROTOCOL_VERSION as i64 {
+      return Err(anyhow!(
+                "Kernel runtime speaks protocol {protocol}, expected {REPL_PROTOCOL_VERSION}. \
+                 Update eukhe-runtime in the kernel Python (EUKHE_KERNEL_PYTHON) to match this eukhe."
+            ));
+    }
+    {
+      let mut g = lock(&self.guarded);
+      g.state = KernelState::Running;
+      g.invalidate_capture();
+    }
+    Ok(())
+  }
+
+  pub(crate) fn current_generation(&self) -> u64 {
+    lock(&self.guarded).start_generation
+  }
+
+  pub(super) fn prepare_protocol_batch(
+    self: &Arc<Self>,
+    splitter: &mut FrameSplitter,
+    gate: &mut Gate,
+    bytes: &[u8],
+    hosts_open: bool,
+  ) -> (VecDeque<IngressAction>, bool) {
+    let mut actions = VecDeque::new();
+    let mut poisoned = false;
+    let mut hosts_open = hosts_open;
+    let mut active_id = lock(&self.guarded)
+      .active_execution
+      .as_ref()
+      .map(|execution| execution.request_id.clone());
+    let serves = |kind: &str| self.options.host_handlers.serves(kind);
+    let _ = splitter.feed(bytes, &mut |frame| {
+      let action = match gate.admit(frame, &serves) {
+        Admission::Serve(event) => {
+          if matches!(&event, crate::kernel::protocol::Event::HostRequest { .. }) && !hosts_open {
+            return ControlFlow::Continue(());
+          }
+          if matches!(&event, crate::kernel::protocol::Event::Done { id, .. }
+            if active_id.as_deref() == Some(id.as_str()))
+          {
+            active_id = None;
+          }
+          let attribution = active_id
+            .as_ref()
+            .map_or(HostAttribution::Settled, |_| HostAttribution::Live);
+          IngressAction::Serve(self.prepare_event(event, attribution))
+        }
+        Admission::Refuse { id, refusal } => IngressAction::Refuse { id, refusal },
+        Admission::Drop(fault) => IngressAction::Drop(fault),
+        Admission::Fail(fault) => {
+          hosts_open = false;
+          poisoned = !matches!(&fault, ProtocolFault::Malformed(_));
+          IngressAction::Fail(fault)
+        }
+      };
+      actions.push_back(action);
+      if poisoned {
+        ControlFlow::Break(())
+      } else {
+        ControlFlow::Continue(())
+      }
+    });
+    (actions, poisoned)
+  }
+
+  pub(super) async fn dispatch_protocol_batch(
+    self: &Arc<Self>,
+    mut actions: VecDeque<IngressAction>,
+    generation: u64,
+    exit: &mut tokio::sync::watch::Receiver<Option<ExitInfo>>,
+  ) {
+    let mut exited = exit.borrow().is_some();
+    if exited {
+      discard_pending_hosts(&mut actions);
+    }
+    while let Some(action) = actions.pop_front() {
+      match action {
+        IngressAction::Serve(event) => {
+          let stream = matches!(
+            &event,
+            PreparedEvent::Event(
+              crate::kernel::protocol::Event::Stdout { .. }
+                | crate::kernel::protocol::Event::Stderr { .. }
+                | crate::kernel::protocol::Event::Display { .. }
+            )
+          );
+          let dispatch = self.handle_prepared_event(event);
+          tokio::pin!(dispatch);
+          if exited {
+            dispatch.await;
+            continue;
+          }
+          tokio::select! {
+            biased;
+            () = async { let _ = exit.wait_for(Option::is_some).await; } => {
+              exited = true;
+              discard_pending_hosts(&mut actions);
+              if stream {
+                dispatch.await;
+              }
+            }
+            () = &mut dispatch => {}
+          }
+        }
+        IngressAction::Refuse { id, refusal } => self.send_host_refusal(&id, &refusal).await,
+        IngressAction::Drop(fault) => {
+          self.append_diagnostic(&format!("dropped kernel frame: {fault}"));
+        }
+        IngressAction::Fail(fault) => {
+          discard_pending_hosts(&mut actions);
+          self.fail_protocol_frame(generation, &fault.to_string());
+        }
+      }
+    }
+  }
+
+  fn wire_child(
+    self: &Arc<Self>,
+    mut child: tokio::process::Child,
+    generation: u64,
+    orphan_reap: OrphanReap,
+  ) {
+    let pid = child.id().map_or(-1, |p| p as i32);
+    let stdin = child.stdin.take();
+    let stdout = child.stdout.take();
+    let stderr = child.stderr.take();
+    let stdin = Arc::new(tokio::sync::Mutex::new(stdin));
+    let (exit_tx, exit_rx) = tokio::sync::watch::channel::<Option<ExitInfo>>(None);
+    *lock(&self.child) = Some(ChildHandle {
+      pid,
+      stdin: stdin.clone(),
+      exit_rx: exit_rx.clone(),
+      orphan_reap,
+    });
+
+    if let Some(stdout) = stdout {
+      let inner = Arc::downgrade(self);
+      let stdin_for_error = stdin;
+      let mut reader_exit = exit_rx;
+      tokio::spawn(async move {
+        let _stdin = stdin_for_error;
+        let mut reader = BufReader::new(stdout);
+        let mut splitter = FrameSplitter::new(MAX_PROTOCOL_LINE_BYTES);
+        let mut gate = Gate::new(MAX_PROTOCOL_LINE_BYTES);
+        let mut poisoned = false;
+        let mut chunk = vec![0u8; 64 * 1024];
+        while let Ok(n @ 1..) = reader.read(&mut chunk).await {
+          if poisoned {
+            continue;
+          }
+          let Some(inner) = inner.upgrade() else {
+            break;
+          };
+          let (actions, failed) = inner.prepare_protocol_batch(
+            &mut splitter,
+            &mut gate,
+            &chunk[..n],
+            reader_exit.borrow().is_none(),
+          );
+          poisoned = failed;
+          inner
+            .dispatch_protocol_batch(actions, generation, &mut reader_exit)
+            .await;
+        }
+      });
+    }
+
+    if let Some(stderr) = stderr {
+      let inner = Arc::downgrade(self);
+      let log = self.open_stderr_log();
+      (*lock(&self.stderr_log)).clone_from(&log);
+      tokio::spawn(async move {
+        let mut reader = BufReader::new(stderr);
+        let mut pending: Vec<u8> = Vec::new();
+        let mut buffer = [0u8; 4096];
+        let decode = |pending: &mut Vec<u8>| {
+          let text = String::from_utf8_lossy(pending);
+          let decoded = text.into_owned();
+          pending.clear();
+          decoded
+        };
+        while let Ok(n @ 1..) = reader.read(&mut buffer).await {
+          pending.extend_from_slice(&buffer[..n]);
+          let decoded = decode(&mut pending);
+          let Some(inner) = inner.upgrade() else {
+            break;
+          };
+          inner.append_kernel_stderr_text(&decoded);
+          if let Some(log) = &log {
+            let mut log = lock(log);
+            if log.budget >= n as u64 {
+              let _ = log.file.write_all(&buffer[..n]);
+              let _ = log.file.flush();
+              log.budget -= n as u64;
+            } else if log.budget > 0 {
+              let _ = log
+                .file
+                .write_all(KERNEL_STDERR_LOG_BUDGET_MARKER.as_bytes());
+              let _ = log.file.flush();
+              log.budget = 0;
+            }
+          }
+        }
+        if let Some(inner) = inner.upgrade() {
+          if !pending.is_empty() {
+            inner.append_kernel_stderr_text(&decode(&mut pending));
+          }
+          inner.stderr_closed_flag.store(true, Ordering::SeqCst);
+          inner.stderr_closed.notify_waiters();
+        }
+      });
+    }
+
+    let inner = Arc::downgrade(self);
+    tokio::spawn(async move {
+      let exit = child.wait().await.map_or_else(
+        |_| ExitInfo {
+          code: None,
+          signal: None,
+        },
+        |status| ExitInfo {
+          code: status.code(),
+          signal: eukhe_platform::subprocess::termination_signal(&status),
+        },
+      );
+      let _ = exit_tx.send(Some(exit));
+      let Some(inner) = inner.upgrade() else {
+        return;
+      };
+      if inner.start_stale(generation) {
+        return;
+      }
+      let was_live = {
+        let mut g = lock(&inner.guarded);
+        let was_live = g.state != KernelState::Shutdown;
+        g.state = KernelState::Shutdown;
+        was_live
+      };
+      if was_live {
+        inner.append_diagnostic(&format!(
+          "unexpected exit code={} signal={}",
+          NullOr(exit.code),
+          NullOr(exit.signal),
+        ));
+      }
+      live_kernels::remove(&inner);
+      let graceful_in_flight = {
+        let g = lock(&inner.guarded);
+        g.graceful_shutdown_generation == Some(g.start_generation)
+      };
+      if graceful_in_flight {
+        return;
+      }
+      inner.cleanup_resources(Signal::Term);
+    });
+  }
+
+  async fn wait_for_ready(
+    &self,
+    mut ready_rx: oneshot::Receiver<anyhow::Result<i64>>,
+  ) -> anyhow::Result<i64> {
+    let mut exit_rx = lock(&self.child)
+      .as_ref()
+      .map(|c| c.exit_rx.clone())
+      .ok_or_else(|| anyhow!("Kernel ready state is missing"))?;
+    let deadline = tokio::time::Instant::now() + Duration::from_millis(READY_TIMEOUT_MS);
+    loop {
+      let timeout = tokio::time::sleep_until(deadline);
+      tokio::select! {
+          ready = &mut ready_rx => {
+              return ready.unwrap_or_else(|_| Err(anyhow!("Kernel ready state is missing")));
+          }
+          _ = exit_rx.changed() => {
+              if exit_rx.borrow().is_some() {
+                  let stderr_drain = async {
+                      loop {
+                          if self.stderr_closed_flag.load(Ordering::SeqCst) {
+                              return;
+                          }
+                          self.stderr_closed.notified().await;
+                      }
+                  };
+                  tokio::select! {
+                      () = stderr_drain => {}
+                      () = tokio::time::sleep_until(deadline) => {}
+                  }
+                  return Err(anyhow!("Kernel exited before ready. stderr:\n{}", self.startup_stderr()));
+              }
+          }
+          () = timeout => {
+              return Err(anyhow!("Kernel did not become ready within {READY_TIMEOUT_MS}ms. stderr tail:\n{}", self.startup_stderr()));
+          }
+      }
+    }
+  }
+}
+
+#[cfg(test)]
+#[path = "startup_tests.rs"]
+mod tests;
