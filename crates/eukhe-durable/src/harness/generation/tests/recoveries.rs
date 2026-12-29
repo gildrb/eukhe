@@ -5,6 +5,10 @@ use eukhe_ai::providers::faux::{
   faux_assistant_message, faux_text, faux_thinking, faux_tool_call, FauxAssistantMessageOptions,
   FauxContentBlock, FauxModelDefinition, FauxResponseStep, RegisterFauxProviderOptions,
 };
+use eukhe_ai::utils::stream_failure::{
+  record_stream_failure, ConnectionErrorKind, ConnectionErrorProfile, ProviderConnectionError,
+  ProviderError,
+};
 use eukhe_chord::json::JsonValue;
 use eukhe_types::pi_ai::{
   Message, ModelThinkingLevel, StopReason, ThinkingLevel, UserContentBlock,
@@ -142,6 +146,64 @@ pub(super) fn seen(seen: &Seen) -> Vec<String> {
 
 pub(super) fn user(text: &str) -> String {
   format!("user:{text}")
+}
+
+#[tokio::test]
+async fn retries_connection_failures_before_and_during_a_tool_call_without_replaying_tools() {
+  let setup = chat_setup(RegisterFauxProviderOptions::default());
+  add_tool(&setup.registry, tool("tick", |n| format!("tick {n}")), None).unwrap();
+  setup.settings.update(|settings| {
+    settings.retry = Some(PartialRetryPolicy {
+      enabled: Some(true),
+      max_retries: Some(0),
+      base_delay_ms: Some(1.0),
+      ..PartialRetryPolicy::default()
+    });
+    settings.stream_retries = Some(2);
+  });
+  let disconnect = |kind, content: Vec<FauxContentBlock>| {
+    let error = ProviderError::Connection(ProviderConnectionError {
+      kind,
+      profile: ConnectionErrorProfile::RawFetch,
+      cause: "connection lost".to_owned(),
+    });
+    let mut message = faux_assistant_message(
+      content,
+      FauxAssistantMessageOptions {
+        stop_reason: Some(StopReason::Error),
+        error_message: Some(error.to_string()),
+        ..FauxAssistantMessageOptions::default()
+      },
+    );
+    record_stream_failure(("faux", "faux-1", "faux"), &mut message, &error);
+    message.into()
+  };
+  let requests = Seen::default();
+  setup.faux.set_responses(vec![
+    reply(&requests, vec![tick("before")], StopReason::ToolUse),
+    disconnect(ConnectionErrorKind::Connect, vec![]),
+    disconnect(
+      ConnectionErrorKind::Reset,
+      vec![faux_thinking(THINKING), tick("partial")],
+    ),
+    reply(&requests, vec![tick("after")], StopReason::ToolUse),
+    reply(&requests, vec![faux_text("done")], StopReason::Stop),
+  ]);
+  let (settled, lines) = settle(&setup).await;
+  assert_eq!(settled, (SubmissionStatus::Done, None, None));
+  assert_eq!(
+    lines,
+    [
+      "user:go",
+      "assistant:",
+      "result:before:false:tick 0",
+      "assistant:",
+      "assistant:",
+      "assistant:",
+      "result:after:false:tick 1",
+      "assistant:done",
+    ]
+  );
 }
 
 fn length_note(attempt: u64, row: u32, cap: u32) -> String {

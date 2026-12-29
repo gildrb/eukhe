@@ -158,7 +158,8 @@ impl FailureFacts {
     let error_type = failure
       .and_then(|details| details.get("providerErrorType")?.as_str())
       .unwrap_or_default();
-    let limit = err_text::holds(Rule::Limit, &[text, error_type]);
+    let evidence = [text, error_type];
+    let limit = err_text::holds(Rule::Limit, &evidence);
     let status = failure
       .and_then(|details| details.get("status")?.as_u64())
       .and_then(|status| u16::try_from(status).ok());
@@ -171,7 +172,7 @@ impl FailureFacts {
       limit,
       status,
       kind,
-      transient_text: err_text::holds(Rule::Transient, &[text]),
+      transient_text: err_text::holds(Rule::Transient, &evidence),
     })
   }
 
