@@ -54,6 +54,7 @@ fn host_of(deps: &Arc<HostDeps>) -> LoopHost {
   LoopHost {
     harness: deps.harness.clone(),
     gates: Arc::new(ShellGateRunner::new(deps.cwd.clone())),
+    settings: Arc::clone(&deps.settings),
     judge: Arc::new(ModelJudge {
       harness: deps.harness.clone(),
       models: deps.models.clone(),

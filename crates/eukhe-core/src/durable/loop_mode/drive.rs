@@ -17,10 +17,10 @@ use eukhe_types::loop_mode::{LoopCondition, LoopEnd, LoopEvidence, LoopLimit, Lo
 use eukhe_types::pi_ai::{AssistantMessage, Message, StopReason, UserContent};
 use serde_json::json;
 
-use super::args::{enabled_message, end_message, EvidenceView, CONDITION_TIMEOUT_MS};
+use super::args::{enabled_message, end_message, EvidenceView};
 use super::docs::{LoopDoc, LoopYield, LOOP_MODE_DOC};
 use super::LOOP_NOTICE_CUSTOM_TYPE;
-use crate::autonomous::{now_millis, GateCommandRunner};
+use crate::autonomous::{now_millis, run_gate_command, GateCommandRunner};
 use crate::durable::acceptance::{
   read_answer, workspace_files, Judge, JudgeQuestion, JudgeReply, JudgeRequest,
 };
@@ -40,6 +40,7 @@ const MAX_FILES_CHARS: usize = 24_000;
 pub(crate) struct LoopHost {
   pub(crate) harness: HarnessCell,
   pub(crate) gates: Arc<dyn GateCommandRunner>,
+  pub(crate) settings: Arc<crate::durable::settings::EukheSettings>,
   pub(crate) judge: Arc<dyn Judge>,
   pub(crate) cwd: PathBuf,
   pub(crate) funded: Arc<dyn Fn() -> bool + Send + Sync>,
@@ -92,6 +93,7 @@ pub(crate) enum Input {
   },
   TurnSettled(TurnOutcome),
   Judged {
+    loop_id: Option<String>,
     iteration: u64,
     evidence: LoopEvidence,
     output: String,
@@ -278,10 +280,17 @@ pub(crate) async fn decide(
             }
           },
           Input::Judged {
+            loop_id,
             iteration,
             evidence,
             output,
           } => {
+            if before.loop_id != loop_id
+              || before.state.iteration != iteration
+              || before.state.phase != LoopPhase::Judging
+            {
+              return Ok((before, LoopAct::Rest));
+            }
             doc.check_output = (!output.trim().is_empty()).then_some(output);
             LoopEvent::Judged {
               iteration,
@@ -376,13 +385,18 @@ impl LoopHost {
   }
 
   async fn check(&self, condition: &LoopCondition) -> (LoopEvidence, String) {
-    match self
-      .gates
-      .run_gate(&condition.command, CONDITION_TIMEOUT_MS)
-      .await
-    {
+    let timeout_ms = self
+      .settings
+      .manager()
+      .cvars()
+      .nat(&crate::settings::cvar::table::LOOP_CONDITION_TIMEOUT_MS);
+    let limit = (timeout_ms != 0).then_some(timeout_ms);
+    match run_gate_command(&condition.command, &self.cwd, limit).await {
       Err(error) => (LoopEvidence::SpawnFailed, format!("{error:#}")),
-      Ok(run) if run.timed_out => (LoopEvidence::TimedOut, String::new()),
+      Ok(run) if run.timed_out => (
+        LoopEvidence::TimedOut,
+        format!("loop.conditionTimeoutMs = {timeout_ms}"),
+      ),
       Ok(run) => {
         let output = if run.stdout.trim().is_empty() {
           run.stderr
@@ -567,10 +581,27 @@ impl LoopHost {
             Some(condition) if condition.stated => {
               self.rule(conversation, condition, answer, cx).await?
             }
-            Some(condition) => self.check(condition).await,
+            Some(condition) => {
+              let mut updates = super::watch_loop_updates(&harness, conversation.id(), cx)?;
+              let current = |status: &eukhe_types::loop_mode::LoopStatus| {
+                status.started_at_ms == doc.started_at_ms
+                  && status.state.iteration == iteration
+                  && status.state.phase == LoopPhase::Judging
+              };
+              if !updates.next().await.as_ref().is_some_and(current) {
+                return Ok(None);
+              }
+              tokio::select! {
+                result = self.check(condition) => result,
+                () = async {
+                  while updates.next().await.as_ref().is_some_and(current) {}
+                } => return Ok(None),
+              }
+            }
             None => (LoopEvidence::SpawnFailed, String::new()),
           };
           input = Input::Judged {
+            loop_id: doc.loop_id,
             iteration,
             evidence,
             output,

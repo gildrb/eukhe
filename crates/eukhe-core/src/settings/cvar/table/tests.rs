@@ -171,6 +171,9 @@ fn populated() -> Settings {
     workflow: Some(crate::settings::types::WorkflowSettings {
       size: Some(eukhe_types::workflow::WorkflowSize::Large),
     }),
+    loop_mode: Some(crate::settings::types::LoopSettings {
+      condition_timeout_ms: Some(60_000),
+    }),
     agent_tree: Some(crate::settings::types::AgentTreeSettings {
       check_command: Some("make check".into()),
       check_timeout_secs: Some(60),

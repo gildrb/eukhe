@@ -169,7 +169,7 @@ async fn run_check(
       format!("{PROGRAM_LABEL}acceptance-break"),
       cx.clone(),
       |cx| async move {
-        await_with_context(run_gate_command(command, dir, timeout_ms), &cx)
+        await_with_context(run_gate_command(command, dir, Some(timeout_ms)), &cx)
           .await
           .map(|result| ran_of(result, timeout_ms))
       },

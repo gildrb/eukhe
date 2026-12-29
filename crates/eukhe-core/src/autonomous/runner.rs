@@ -3,6 +3,8 @@ use std::pin::Pin;
 
 use sha2::{Digest, Sha256};
 
+use crate::platform::process::{signal_process_group, Signal};
+
 const MAX_CHILD_PROCESS_OUTPUT_CHARS: usize = 1024 * 1024;
 const SNAPSHOT_TIMEOUT_MS: u64 = 10_000;
 
@@ -34,7 +36,7 @@ impl GateCommandRunner for ShellGateRunner {
   fn run_gate(&self, command: &str, timeout_ms: u64) -> GateRunFuture<'_> {
     let command = command.to_string();
     let cwd = &self.cwd;
-    Box::pin(async move { run_gate_command(&command, cwd, timeout_ms).await })
+    Box::pin(async move { run_gate_command(&command, cwd, Some(timeout_ms)).await })
   }
 
   fn capture_snapshot(&self) -> SnapshotFuture<'_> {
@@ -117,7 +119,7 @@ async fn run_git(prefix: &[&str], pathspec: &[String], cwd: &Path) -> Option<Str
     .map(std::string::ToString::to_string)
     .collect();
   args.extend(pathspec.iter().cloned());
-  let result = run_child_process("git", &args, cwd, SNAPSHOT_TIMEOUT_MS)
+  let result = run_child_process("git", &args, cwd, Some(SNAPSHOT_TIMEOUT_MS))
     .await
     .ok()?;
   if result.status != Some(0) || result.output_truncated {
@@ -179,94 +181,83 @@ fn hash_untracked_path(path: &Path) -> String {
   }
 }
 
+struct GateChild(tokio::process::Child);
+
+impl Drop for GateChild {
+  fn drop(&mut self) {
+    if let Some(group) = self.0.id().and_then(|pid| i32::try_from(pid).ok()) {
+      let _gone = signal_process_group(group, Signal::Kill);
+    }
+  }
+}
+
 async fn run_child_process(
   program: &str,
   args: &[String],
   cwd: &Path,
-  timeout_ms: u64,
+  timeout_ms: Option<u64>,
 ) -> anyhow::Result<ChildProcessResult> {
-  let mut child = tokio::process::Command::new(program)
+  let child = tokio::process::Command::new(program)
     .args(args)
     .current_dir(cwd)
     .stdin(std::process::Stdio::null())
     .stdout(std::process::Stdio::piped())
     .stderr(std::process::Stdio::piped())
+    .process_group(0)
     .kill_on_drop(true)
     .spawn()?;
-  let stdout = read_pipe_capped(child.stdout.take());
-  let stderr = read_pipe_capped(child.stderr.take());
-  let timeout = tokio::time::Duration::from_millis(timeout_ms.max(1));
-  let wait = async {
-    let status = child.wait().await?;
-    Ok::<_, std::io::Error>(status)
-  };
-  tokio::select! {
-      status = wait => {
-          let status = status.map_err(|error| anyhow::anyhow!("{error}"))?;
-          let (stdout, stdout_truncated) = stdout.await;
-          let (stderr, stderr_truncated) = stderr.await;
-          Ok(ChildProcessResult {
-              status: status.code(),
-              stdout,
-              stderr,
-              error: None,
-              timed_out: false,
-              output_truncated: stdout_truncated || stderr_truncated,
-          })
-      }
-      () = tokio::time::sleep(timeout) => {
-          let _ = child.kill().await;
-          let (stdout, stdout_truncated) = stdout.await;
-          let (stderr, stderr_truncated) = stderr.await;
-          Ok(ChildProcessResult {
-              status: None,
-              stdout,
-              stderr,
-              error: None,
-              timed_out: true,
-              output_truncated: stdout_truncated || stderr_truncated,
-          })
-      }
+  let mut child = GateChild(child);
+  let mut result = ChildProcessResult::default();
+  let run = Box::pin(async {
+    let (stdout, stderr) = tokio::join!(
+      read_pipe_capped(child.0.stdout.take(), &mut result.stdout),
+      read_pipe_capped(child.0.stderr.take(), &mut result.stderr),
+    );
+    result.output_truncated = stdout? | stderr?;
+    child.0.wait().await
+  });
+  if let Some(ms) = timeout_ms {
+    match tokio::time::timeout(tokio::time::Duration::from_millis(ms.max(1)), run).await {
+      Ok(status) => result.status = status?.code(),
+      Err(_) => result.timed_out = true,
+    }
+  } else {
+    result.status = run.await?.code();
   }
+  Ok(result)
 }
 
 pub async fn run_gate_command(
   command: &str,
   cwd: &Path,
-  timeout_ms: u64,
+  timeout_ms: Option<u64>,
 ) -> anyhow::Result<ChildProcessResult> {
   let args = ["-c".to_string(), command.to_string()];
   run_child_process("bash", &args, cwd, timeout_ms).await
 }
 
-async fn read_pipe_capped<R: tokio::io::AsyncRead + Unpin>(mut pipe: Option<R>) -> (String, bool) {
+async fn read_pipe_capped<R: tokio::io::AsyncRead + Unpin>(
+  mut pipe: Option<R>,
+  kept: &mut String,
+) -> std::io::Result<bool> {
   use tokio::io::AsyncReadExt;
-  let cap = MAX_CHILD_PROCESS_OUTPUT_CHARS;
-  let mut kept = String::new();
   let mut truncated = false;
   let mut buffer = [0u8; 8192];
   if let Some(pipe) = pipe.as_mut() {
     loop {
-      match pipe.read(&mut buffer).await {
-        Ok(0) | Err(_) => break,
-        Ok(read) => {
-          let chunk = String::from_utf8_lossy(&buffer[..read]);
-          if kept.len() < cap {
-            let remaining = cap - kept.len();
-            if chunk.len() <= remaining {
-              kept.push_str(&chunk);
-            } else {
-              kept.push_str(&chunk[..remaining]);
-              truncated = true;
-            }
-          } else {
-            truncated = true;
-          }
-        }
+      let read = pipe.read(&mut buffer).await?;
+      if read == 0 {
+        break;
+      }
+      if !truncated {
+        let chunk = String::from_utf8_lossy(&buffer[..read]);
+        let remaining = MAX_CHILD_PROCESS_OUTPUT_CHARS - kept.len();
+        truncated = chunk.len() > remaining;
+        kept.push_str(&chunk[..chunk.floor_char_boundary(remaining)]);
       }
     }
   }
-  (kept, truncated)
+  Ok(truncated)
 }
 
 #[cfg(test)]

@@ -416,6 +416,94 @@ async fn a_judge_that_cannot_decide_ends_the_loop() {
   lab.close().await;
 }
 
+async fn start_build(lab: &Lab, command: &str) -> PathBuf {
+  let cwd = project(lab.dir.path());
+  let prompt = format!("/loop --until \"touch started; {command}\" build");
+  lab.run(&prompt).await;
+  tokio::time::timeout(std::time::Duration::from_secs(5), async {
+    let started = cwd.join("started");
+    while !started.exists() {
+      tokio::task::yield_now().await;
+    }
+  })
+  .await
+  .expect("check started");
+  cwd
+}
+
+#[tokio::test]
+async fn stopping_a_running_check_releases_the_turn_without_a_verdict() {
+  let lab = open(vec![answer("one")]).await;
+  start_build(&lab, "sleep 600").await;
+  lab.run("/loop --stop").await;
+  tokio::time::timeout(std::time::Duration::from_secs(5), lab.idle())
+    .await
+    .expect("stopped the check");
+  let status = lab.status().await;
+  assert!(!status.state.phase.is_on());
+  assert_eq!(status.state.last_check, None);
+  lab.close().await;
+}
+
+#[tokio::test]
+async fn a_verbose_build_can_finish_after_more_than_an_hour() {
+  let lab = open(vec![answer("one")]).await;
+  let check = "while ! test -f release; do sleep 0.01; done; \
+               printf '%2097152s' x; printf '%2097152s' y >&2";
+  let cwd = start_build(&lab, check).await;
+  tokio::time::pause();
+  tokio::time::advance(std::time::Duration::from_secs(7_200)).await;
+  tokio::time::resume();
+  std::fs::write(cwd.join("release"), "").expect("release build");
+  tokio::time::timeout(std::time::Duration::from_secs(5), lab.idle())
+    .await
+    .expect("both pipes drained");
+  assert_eq!(
+    lab.status().await.state.phase,
+    LoopPhase::Ended {
+      end: LoopEnd::Satisfied
+    }
+  );
+  lab.close().await;
+}
+
+#[tokio::test]
+async fn an_explicit_check_timeout_breaks_the_loop_without_repeating() {
+  let lab = open(vec![answer("one"), answer("unused")]).await;
+  std::fs::write(
+    lab.dir.path().join("agent/settings.json"),
+    json!({ "loop": { "conditionTimeoutMs": 150 } }).to_string(),
+  )
+  .expect("set timeout");
+  lab.run("/loop --while 'sleep 600' build").await;
+  tokio::time::timeout(std::time::Duration::from_secs(5), lab.idle())
+    .await
+    .expect("configured timeout");
+  let status = lab.status().await;
+  assert_eq!(
+    status.state.phase,
+    LoopPhase::Ended {
+      end: LoopEnd::CheckBroke
+    }
+  );
+  assert_eq!(
+    status.state.last_check.map(|check| check.evidence),
+    Some(LoopEvidence::TimedOut)
+  );
+  assert_eq!(lab.sent().await, sends("build", &[1]));
+  lab.close().await;
+}
+
+#[tokio::test]
+async fn closing_during_a_failed_turn_check_leaves_it_for_restart() {
+  let lab = open(vec![failure()]).await;
+  start_build(&lab, "sleep 600").await;
+  assert_eq!(lab.status().await.state.phase, LoopPhase::Judging);
+  tokio::time::timeout(std::time::Duration::from_secs(5), lab.close())
+    .await
+    .expect("closing cancels the running check");
+}
+
 #[tokio::test]
 async fn a_loop_repeats_until_its_condition_command_succeeds() {
   let lab = open(vec![

@@ -75,15 +75,14 @@ fn start(
     let harness = opened.harness.clone();
     let main = opened.main.id();
     crate::durable::service_task::start(&opened.harness, [commits], move |task_close| async move {
-      take_up(&host, &harness, main).await;
-      loop {
-        tokio::select! {
-            run = event_rx.recv() => {
-                let Some(run) = run else { break };
-                run_ended(&host, &closing, &harness, run).await;
-            }
-            () = task_close.notified() => break,
-        }
+      tokio::select! {
+        () = task_close.notified() => {}
+        () = async {
+          take_up(&host, &harness, main).await;
+          while let Some(run) = event_rx.recv().await {
+            run_ended(&host, &closing, &harness, run).await;
+          }
+        } => {}
       }
     })
   }

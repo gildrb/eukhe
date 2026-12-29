@@ -10,8 +10,6 @@ const LOOP_USAGE: &str = "Usage: /loop [count|duration] [--while|--until '<comma
 
 const _: () = assert!(NAT_MAX <= 9_007_199_254_740_991);
 
-pub(crate) const CONDITION_TIMEOUT_MS: u64 = 30_000;
-
 const PREVIEW_CHARS: usize = 60;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -438,7 +436,7 @@ pub(crate) fn end_message(doc: &LoopDoc, end: LoopEnd) -> String {
 /// Why a condition command ended the loop without deciding it.
 fn broke_text(head: &str, detail: &str, evidence: Option<LoopEvidence>) -> String {
   if let Some(LoopEvidence::TimedOut) = evidence {
-    format!("{head} timed out after {}s.", CONDITION_TIMEOUT_MS / 1_000)
+    format!("{head} timed out{detail}.")
   } else if let Some(LoopEvidence::SpawnFailed) = evidence {
     format!("{head} could not start{detail}.")
   } else if let Some(LoopEvidence::Exited { code: 127 }) = evidence {

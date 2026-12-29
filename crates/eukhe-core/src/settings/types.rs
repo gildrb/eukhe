@@ -278,6 +278,12 @@ pub struct WorkflowSettings {
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub struct LoopSettings {
+  pub condition_timeout_ms: Option<u64>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct AgentTreeSettings {
   pub check_command: Option<String>,
   pub check_timeout_secs: Option<u64>,
@@ -384,6 +390,8 @@ pub struct Settings {
   pub show_hardware_cursor: Option<bool>,
   pub markdown: Option<MarkdownSettings>,
   pub workflow: Option<WorkflowSettings>,
+  #[serde(rename = "loop")]
+  pub loop_mode: Option<LoopSettings>,
   pub agent_tree: Option<AgentTreeSettings>,
   pub warnings: Option<WarningSettings>,
   pub session_dir: Option<String>,

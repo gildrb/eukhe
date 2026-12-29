@@ -166,6 +166,7 @@ declarations! {
     MARKDOWN_CODE_BLOCK_INDENT: "markdown.codeBlockIndent" Local [persist, replicate] Text("  ");
     MARKDOWN_MERMAID: "markdown.mermaid" Local [persist, replicate] Choice(MERMAID_MODES, "streaming");
     WORKFLOW_SIZE: "workflow.size" Local [persist, replicate] Choice(WORKFLOW_SIZES, "medium");
+    LOOP_CONDITION_TIMEOUT_MS: "loop.conditionTimeoutMs" Local [persist] Nat(0);
     AGENT_TREE_CHECK_COMMAND: "agentTree.checkCommand" Local [] Text("");
     AGENT_TREE_CHECK_TIMEOUT_SECS: "agentTree.checkTimeoutSecs" Local [persist] Nat(900);
     WARNINGS_ANTHROPIC_EXTRA_USAGE: "warnings.anthropicExtraUsage" Local [persist, replicate] Bool(true);
