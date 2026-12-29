@@ -69,7 +69,7 @@ impl Rule {
     let mut rule = Self::build(&fields, body, Source::Markdown)?;
     if let Some(gap) = fields.get("repeatGap") {
       rule.repeat_gap =
-        usize::deserialize(gap).context("repeatGap must be a non-negative message count")?;
+        usize::deserialize(gap).context("repeatGap must be a non-negative turn count")?;
     }
     Ok(rule)
   }

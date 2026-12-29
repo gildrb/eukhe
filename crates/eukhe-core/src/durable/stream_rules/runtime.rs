@@ -6,7 +6,7 @@ use eukhe_ai::utils::json_parse::parse_streaming_json_object;
 use eukhe_chord::context::Context;
 use eukhe_chord::json::from_json;
 use eukhe_durable::harness::define::{define_extension, hook};
-use eukhe_durable::harness::generation::monitor_context;
+use eukhe_durable::harness::generation::{monitor_context, turns_model};
 use eukhe_durable::harness::types::{
   ContextView, Extension, GenerationHooks, HookResult, InterruptResponse, ResponseMonitor,
   ReviewResponse,
@@ -90,10 +90,11 @@ fn apply_gaps(rules: &mut Vec<Rule>, gap: usize, view: &ContextView) {
             .any(|name| name.as_str() == Some(rule.name.as_str()))
       });
     }
-    since += messages
-      .iter()
-      .filter(|message| !matches!(message.as_ref(), Message::System(_)))
-      .count();
+    if messages.iter().any(|message| {
+      matches!(message.as_ref(), Message::Assistant(reply) if turns_model(reply.stop_reason))
+    }) {
+      since += 1;
+    }
     if since >= gap {
       break;
     }

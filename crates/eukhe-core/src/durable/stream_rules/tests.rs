@@ -12,7 +12,7 @@ fn correction(body: &str) -> Rule {
 }
 
 #[test]
-fn repeat_gap_round_trips_as_a_message_count() {
+fn repeat_gap_round_trips_as_a_turn_count() {
   let rule = |gap| {
     Rule::from_markdown(&format!(
       "---\nname: evidence\nrepeatGap: {gap}\ncondition: guess\n---\nMeasure."

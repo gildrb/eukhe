@@ -51,17 +51,25 @@ async fn rules_repairs_a_miss_then_corrects_each_new_turn_without_replaying_the_
 }
 
 #[tokio::test]
-async fn repeat_gap_rearms_after_ten_messages_and_restarts_on_each_injection() {
-  let fixture = open(&["stale"; 9].map(|text| json!(text))).await;
+async fn repeat_gap_counts_tool_rounds_not_results_and_restarts_on_each_injection() {
+  let mut replies = ["stale"; 10].map(|text| json!(text));
+  replies[1] = json!({
+    "content": [
+      {"type":"toolCall", "id":"a", "name":"bash", "arguments":{"script":"echo one"}},
+      {"type":"toolCall", "id":"b", "name":"bash", "arguments":{"script":"echo two"}}
+    ],
+    "stopReason": "toolUse"
+  });
+  let fixture = open(&replies).await;
   let dir = fixture.session.deps().agent_dir.join("rules");
   std::fs::create_dir(&dir).unwrap();
   std::fs::write(
-        dir.join("evidence.md"),
-        "---\nname: evidence\ndescription: Check evidence\ncondition: stale\nscope: text\nrepeatGap: 10\n---\nUse current evidence.\n",
-    )
-    .unwrap();
+    dir.join("evidence.md"),
+    "---\nname: evidence\ndescription: Check evidence\ncondition: stale\nscope: text\nrepeatGap: 3\n---\nUse current evidence.\n",
+  )
+  .unwrap();
 
-  for (turn, expected) in [1, 1, 1, 1, 1, 2, 2].into_iter().enumerate() {
+  for (turn, expected) in [1, 1, 2, 2, 2, 3].into_iter().enumerate() {
     fixture.ask("Check the evidence").await;
     assert_eq!(
       fixture.rows(&["ttsr-injection"]).await.len(),

@@ -272,7 +272,8 @@ struct Polled {
   failures: u32,
 }
 
-fn turns_model(stop_reason: StopReason) -> bool {
+#[must_use]
+pub fn turns_model(stop_reason: StopReason) -> bool {
   matches!(
     stop_reason,
     StopReason::Stop | StopReason::Length | StopReason::ToolUse
