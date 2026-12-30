@@ -175,10 +175,11 @@ fn legacy_read_session_info(path: &Path) -> Option<SessionInfo> {
   })
 }
 
-fn test_dir() -> PathBuf {
-  let dir = std::env::temp_dir().join(format!("session-info-fold-{}", uuid::Uuid::new_v4()));
-  fs::create_dir_all(&dir).unwrap();
-  dir
+fn test_dir() -> tempfile::TempDir {
+  tempfile::Builder::new()
+    .prefix("session-info-fold-")
+    .tempdir()
+    .unwrap()
 }
 
 fn append_rows(path: &Path, rows: &[Value]) {
@@ -199,7 +200,7 @@ fn assert_fold_matches(path: &Path) {
 #[test]
 fn streaming_fold_matches_legacy_across_large_file_and_appends() {
   let dir = test_dir();
-  let path = dir.join("session.jsonl");
+  let path = dir.path().join("session.jsonl");
   append_rows(
     &path,
     &[
@@ -243,14 +244,13 @@ fn streaming_fold_matches_legacy_across_large_file_and_appends() {
   );
   assert_fold_matches(&path);
   assert_ne!(before, read_session_info(&path).unwrap());
-  fs::remove_dir_all(dir).unwrap();
 }
 
 #[test]
 fn cache_rejects_replacement_and_same_length_in_place_rewrite() {
   let dir = test_dir();
-  let path = dir.join("session.jsonl");
-  let replacement = dir.join("replacement.jsonl");
+  let path = dir.path().join("session.jsonl");
+  let replacement = dir.path().join("replacement.jsonl");
   let header =
     json!({"type":"session","id":"s","timestamp":"2026-09-23T00:00:00.000Z","cwd":"/test"});
   let row = |name: &str| json!({"type":"session_info","id":"n","timestamp":"2026-09-23T00:00:00.000Z","name":name});
@@ -275,13 +275,12 @@ fn cache_rejects_replacement_and_same_length_in_place_rewrite() {
     read_session_info(&path).unwrap().name.as_deref(),
     Some("delta")
   );
-  fs::remove_dir_all(dir).unwrap();
 }
 
 #[test]
 fn untimestamped_fallback_is_not_cached() {
   let dir = test_dir();
-  let path = dir.join("session.jsonl");
+  let path = dir.path().join("session.jsonl");
   append_rows(
     &path,
     &[json!({"type":"session","id":"s","timestamp":"2026-09-23T00:00:00.000Z","cwd":"/test"})],
@@ -293,7 +292,6 @@ fn untimestamped_fallback_is_not_cached() {
   newer.modified = previous.modified.clone();
   assert_eq!(newer, previous);
   assert_ne!(modified.len(), 0);
-  fs::remove_dir_all(dir).unwrap();
 }
 
 #[test]
@@ -337,7 +335,7 @@ fn captured_fixture_cold_and_warm_timings() {
 #[test]
 fn a_torn_trailing_line_folds_once_completed() {
   let dir = test_dir();
-  let path = dir.join("torn.jsonl");
+  let path = dir.path().join("torn.jsonl");
   append_rows(
     &path,
     &[json!({"type":"session","id":"t","timestamp":"2026-09-23T00:00:00.000Z","cwd":"/test"})],
@@ -365,7 +363,7 @@ fn a_torn_trailing_line_folds_once_completed() {
 #[test]
 fn a_same_size_rewrite_rescans_from_the_top() {
   let dir = test_dir();
-  let path = dir.join("rewrite.jsonl");
+  let path = dir.path().join("rewrite.jsonl");
   append_rows(
     &path,
     &[
@@ -402,7 +400,7 @@ fn a_same_size_rewrite_rescans_from_the_top() {
 #[test]
 fn multi_round_appends_match_the_legacy_fold() {
   let dir = test_dir();
-  let path = dir.join("rounds.jsonl");
+  let path = dir.path().join("rounds.jsonl");
   append_rows(
     &path,
     &[json!({"type":"session","id":"q","timestamp":"2026-09-23T00:00:00.000Z","cwd":"/test"})],
@@ -425,7 +423,7 @@ fn multi_round_appends_match_the_legacy_fold() {
 #[test]
 fn a_failed_prefix_check_rescans_from_byte_zero() {
   let dir = test_dir();
-  let path = dir.join("grown-rewrite.jsonl");
+  let path = dir.path().join("grown-rewrite.jsonl");
   append_rows(
     &path,
     &[
@@ -468,7 +466,7 @@ fn a_failed_prefix_check_rescans_from_byte_zero() {
 #[test]
 fn a_persisted_scan_state_resumes_like_the_full_fold() {
   let dir = test_dir();
-  let path = dir.join("sidecar.jsonl");
+  let path = dir.path().join("sidecar.jsonl");
   let usage = |cost: f64| {
     json!({
         "input": 100, "output": 10, "cacheRead": 0, "cacheWrite": 0, "totalTokens": 110,
@@ -520,7 +518,7 @@ fn a_persisted_scan_state_resumes_like_the_full_fold() {
     &[attribution("x2", "a2", 0.02, 0.52), assistant("a4", 0.4)],
   );
   assert_fold_matches(&path);
-  let replacement = dir.join("replacement.jsonl");
+  let replacement = dir.path().join("replacement.jsonl");
   append_rows(
     &replacement,
     &[
@@ -534,16 +532,15 @@ fn a_persisted_scan_state_resumes_like_the_full_fold() {
     .unwrap()
     .drop_state(&path);
   assert_fold_matches(&path);
-  fs::remove_dir_all(dir).unwrap();
 }
 
 #[test]
 fn a_symlinked_lease_release_persists_a_sidecar_the_next_read_serves() {
   let dir = test_dir();
-  let real_dir = dir.join("real");
+  let real_dir = dir.path().join("real");
   fs::create_dir_all(&real_dir).unwrap();
-  std::os::unix::fs::symlink(&real_dir, dir.join("linked")).unwrap();
-  let path = dir.join("linked").join("s.jsonl");
+  std::os::unix::fs::symlink(&real_dir, dir.path().join("linked")).unwrap();
+  let path = dir.path().join("linked").join("s.jsonl");
   append_rows(
     &path,
     &[
@@ -552,7 +549,7 @@ fn a_symlinked_lease_release_persists_a_sidecar_the_next_read_serves() {
                 "message":{"role":"user","content":"hi","timestamp":1_790_110_000_000_u64}}),
     ],
   );
-  let lease = crate::lease::acquire_runtime_session_lease(&path, &dir).unwrap();
+  let lease = crate::lease::acquire_runtime_session_lease(&path, dir.path()).unwrap();
   let cold = read_session_info(&path).unwrap();
   drop(lease);
   let sidecar = real_dir.join("s.info-cache.json");
@@ -577,13 +574,12 @@ fn a_symlinked_lease_release_persists_a_sidecar_the_next_read_serves() {
       .drop_state(&path);
     assert_eq!(read_session_info(&path).as_ref(), Some(expected));
   }
-  fs::remove_dir_all(dir).unwrap();
 }
 
 #[test]
 fn a_valid_unterminated_final_line_folds_into_the_snapshot() {
   let dir = test_dir();
-  let path = dir.join("unterminated.jsonl");
+  let path = dir.path().join("unterminated.jsonl");
   append_rows(
     &path,
     &[json!({"type":"session","id":"u","timestamp":"2026-09-23T00:00:00.000Z","cwd":"/test"})],
@@ -609,7 +605,7 @@ fn a_valid_unterminated_final_line_folds_into_the_snapshot() {
 fn zero_usage_states_are_capped_by_count_not_only_the_usage_budget() {
   let dir = test_dir();
   for index in 0..(SESSION_SCAN_MAX_CACHED_STATES + 8) {
-    let path = dir.join(format!("zero-{index}.jsonl"));
+    let path = dir.path().join(format!("zero-{index}.jsonl"));
     append_rows(
       &path,
       &[
@@ -629,9 +625,9 @@ fn zero_usage_states_are_capped_by_count_not_only_the_usage_budget() {
   );
   assert_eq!(cache.order.len(), cache.states.len());
   assert_eq!(cache.ordinal_by_path.len(), cache.states.len());
-  assert!(!cache.states.contains_key(&dir.join("zero-0.jsonl")));
-  assert!(!cache.states.contains_key(&dir.join("zero-7.jsonl")));
-  assert!(cache.states.contains_key(&dir.join(format!(
+  assert!(!cache.states.contains_key(&dir.path().join("zero-0.jsonl")));
+  assert!(!cache.states.contains_key(&dir.path().join("zero-7.jsonl")));
+  assert!(cache.states.contains_key(&dir.path().join(format!(
     "zero-{}.jsonl",
     super::SESSION_SCAN_MAX_CACHED_STATES + 7
   ))));
@@ -641,9 +637,9 @@ fn zero_usage_states_are_capped_by_count_not_only_the_usage_budget() {
 fn scan_cache_recency_tracks_updates_and_removals_without_growth() {
   let dir = test_dir();
   let paths: Vec<PathBuf> = (0..3)
-    .map(|index| dir.join(format!("lru-{index}.jsonl")))
+    .map(|index| dir.path().join(format!("lru-{index}.jsonl")))
     .collect();
-  let generation = SessionInfoGeneration::from_metadata(&fs::metadata(&dir).unwrap());
+  let generation = SessionInfoGeneration::from_metadata(&fs::metadata(dir.path()).unwrap());
   let mut cache = SessionInfoScanCache::default();
   for path in &paths {
     cache.store_state(path, SessionScanState::fresh(generation));
@@ -678,13 +674,12 @@ fn scan_cache_recency_tracks_updates_and_removals_without_growth() {
     vec![&paths[1], &paths[2]]
   );
   assert_eq!(cache.ordinal_by_path.len(), cache.states.len());
-  fs::remove_dir_all(dir).unwrap();
 }
 
 #[test]
 fn no_timestamp_record_modified_is_the_header_time_across_rescans() {
   let dir = test_dir();
-  let path = dir.join("header-only.jsonl");
+  let path = dir.path().join("header-only.jsonl");
   append_rows(
     &path,
     &[
@@ -705,13 +700,12 @@ fn no_timestamp_record_modified_is_the_header_time_across_rescans() {
     "2026-09-20T12:00:00.000Z"
   );
   assert_fold_matches(&path);
-  fs::remove_dir_all(dir).unwrap();
 }
 
 #[test]
 fn unparseable_header_modified_falls_back_to_the_file_mtime() {
   let dir = test_dir();
-  let path = dir.join("legacy-header.jsonl");
+  let path = dir.path().join("legacy-header.jsonl");
   append_rows(
     &path,
     &[json!({"type":"session","id":"legacy","timestamp":"not-a-date","cwd":"/test"})],
@@ -729,13 +723,12 @@ fn unparseable_header_modified_falls_back_to_the_file_mtime() {
     crate::util::iso_from_unix_ms(1_790_120_000_000)
   );
   assert_fold_matches(&path);
-  fs::remove_dir_all(dir).unwrap();
 }
 
 #[test]
 fn message_timestamps_still_win_over_the_header_fallback() {
   let dir = test_dir();
-  let path = dir.join("live.jsonl");
+  let path = dir.path().join("live.jsonl");
   append_rows(
     &path,
     &[
@@ -751,13 +744,12 @@ fn message_timestamps_still_win_over_the_header_fallback() {
     crate::util::iso_from_unix_ms(1_790_110_001_000)
   );
   assert_fold_matches(&path);
-  fs::remove_dir_all(dir).unwrap();
 }
 
 #[test]
 fn impossible_calendar_date_header_falls_back_to_the_file_mtime() {
   let dir = test_dir();
-  let path = dir.join("feb-31.jsonl");
+  let path = dir.path().join("feb-31.jsonl");
   append_rows(
     &path,
     &[json!({"type":"session","id":"feb","timestamp":"2026-02-31T00:00:00.000Z","cwd":"/test"})],
@@ -770,13 +762,12 @@ fn impossible_calendar_date_header_falls_back_to_the_file_mtime() {
     crate::util::iso_from_unix_ms(1_790_110_000_000)
   );
   assert_fold_matches(&path);
-  fs::remove_dir_all(dir).unwrap();
 }
 
 #[test]
 fn epoch_zero_mtime_renders_the_epoch_not_blank() {
   let dir = test_dir();
-  let path = dir.join("epoch.jsonl");
+  let path = dir.path().join("epoch.jsonl");
   append_rows(
     &path,
     &[json!({"type":"session","id":"epoch","timestamp":"not-a-date","cwd":"/test"})],
@@ -785,7 +776,6 @@ fn epoch_zero_mtime_renders_the_epoch_not_blank() {
   let info = read_session_info(&path).unwrap();
   assert_eq!(info.modified, "1970-01-01T00:00:00.000Z");
   assert_fold_matches(&path);
-  fs::remove_dir_all(dir).unwrap();
 }
 
 #[test]
@@ -874,7 +864,7 @@ fn content_borrow_matches_full_parse_across_content_matrix() {
   }
 
   let dir = test_dir();
-  let path = dir.join("session.jsonl");
+  let path = dir.path().join("session.jsonl");
   append_rows(&path, std::slice::from_ref(&header));
   for (entry, _) in &messages {
     append_rows(&path, std::slice::from_ref(entry));
@@ -898,7 +888,7 @@ fn content_borrow_matches_full_parse_across_content_matrix() {
   assert!(info.all_messages_text.chars().count() <= SESSION_LIST_SEARCH_TEXT_MAX_CHARS);
 
   let empty_dir = test_dir();
-  let empty_path = empty_dir.join("session.jsonl");
+  let empty_path = empty_dir.path().join("session.jsonl");
   append_rows(
     &empty_path,
     &[
@@ -914,9 +904,6 @@ fn content_borrow_matches_full_parse_across_content_matrix() {
   assert_fold_matches(&empty_path);
   let empty_info = read_session_info(&empty_path).unwrap();
   assert_eq!(empty_info.first_message, "(no messages)");
-
-  fs::remove_dir_all(dir).unwrap();
-  fs::remove_dir_all(empty_dir).unwrap();
 }
 
 #[test]
@@ -1071,7 +1058,7 @@ fn borrowed_metadata_reads_match_full_parse_across_shape_matrix() {
   let header =
     json!({"type":"session","id":"s","timestamp":"2026-09-23T00:00:00.000Z","cwd":"/test"});
   let dir = test_dir();
-  let path = dir.join("session.jsonl");
+  let path = dir.path().join("session.jsonl");
   append_rows(&path, std::slice::from_ref(&header));
   for (index, row) in rows.iter().enumerate() {
     if matches!(index, 15..=17 | 32) {
@@ -1098,7 +1085,7 @@ fn borrowed_metadata_reads_match_full_parse_across_shape_matrix() {
 
   for aborting in [rows[15], rows[16], rows[17]] {
     let abort_dir = test_dir();
-    let abort_path = abort_dir.join("session.jsonl");
+    let abort_path = abort_dir.path().join("session.jsonl");
     append_rows(
       &abort_path,
       &[
@@ -1108,8 +1095,5 @@ fn borrowed_metadata_reads_match_full_parse_across_shape_matrix() {
     );
     assert_eq!(read_session_info(&abort_path), None);
     assert_fold_matches(&abort_path);
-    fs::remove_dir_all(abort_dir).unwrap();
   }
-
-  fs::remove_dir_all(dir).unwrap();
 }
