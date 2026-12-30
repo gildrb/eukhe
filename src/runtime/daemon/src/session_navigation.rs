@@ -352,6 +352,7 @@ impl Worker {
     let dir = sessions_dir_of(previous.storage_dir.as_deref(), &self.config.agent_dir)?;
     let path = previous.storage_dir.take();
     self.retire_session(&live, &cx).await?;
+    drop(live);
     self.close_hosted_session().await;
     let Err(mut failure) = self.install_replacement(prepared, None, &cx).await else {
       return Ok(());

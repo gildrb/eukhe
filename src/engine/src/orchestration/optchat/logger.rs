@@ -318,6 +318,7 @@ impl Logger {
       }
       self.dirty = false;
     }
+    self.chat.memory.unbind_session();
   }
 
   async fn pass(&mut self, mode: PassMode) -> SessionResult<()> {

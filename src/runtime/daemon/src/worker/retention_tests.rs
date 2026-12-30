@@ -380,6 +380,8 @@ async fn same_session_reopen_releases_old_session_and_keeps_one_memory_owner() {
     .expect("session file")
     .to_owned();
   let old_hosted_strong = worker.session.get().expect("old hosted session");
+  let old_memory = old_hosted_strong.deps().memory.clone().expect("bound chat");
+  assert!(old_memory.owns().await);
   let old_deps = Arc::downgrade(old_hosted_strong.deps());
   let old_session = Arc::downgrade(&old_hosted_strong.session().expect("old session"));
   let old_hosted = Arc::downgrade(&old_hosted_strong);
@@ -389,6 +391,14 @@ async fn same_session_reopen_releases_old_session_and_keeps_one_memory_owner() {
     .dispatch("switch_session", &json!({ "sessionPath": session_path }))
     .await;
   assert!(reopened.success, "same-session reopen failed: {reopened:?}");
+  assert!(
+    !old_memory.owns().await,
+    "closed session retained chat ownership"
+  );
+  assert!(
+    old_memory.status().await.is_err(),
+    "retired chat remained usable"
+  );
   assert!(
     old_hosted.upgrade().is_none(),
     "old hosted session retained"

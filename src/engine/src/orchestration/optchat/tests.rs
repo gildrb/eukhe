@@ -756,10 +756,13 @@ async fn a_copied_session_keeps_its_prefix_but_not_its_namesakes_later_work() {
     copy.memory.zoom(2, 1).await.unwrap().text,
     "2+0|user: copy only"
   );
+  assert!(setup.memory.zoom(2, 1).await.is_err());
+  let reopened = setup.open(setup.jsonl().await, Logging::On).await;
   assert_eq!(
     setup.memory.zoom(2, 1).await.unwrap().text,
     "2+0|user: source only"
   );
+  reopened.close(&setup).await;
   fork.close(&copy).await;
 }
 

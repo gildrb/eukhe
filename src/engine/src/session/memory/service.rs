@@ -284,6 +284,16 @@ impl Memory {
     Ok(())
   }
 
+  pub(crate) fn unbind_session(&self) {
+    if let Some(session) = &self.inner.session {
+      let previous = session
+        .write()
+        .unwrap_or_else(PoisonError::into_inner)
+        .take();
+      drop(previous);
+    }
+  }
+
   pub(crate) fn selected(&self, conversation: Option<ConversationId>) -> anyhow::Result<Self> {
     let Some(session) = &self.inner.session else {
       return Ok(self.clone());
