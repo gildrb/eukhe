@@ -3,7 +3,7 @@ use std::future::Future;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
-use tokio::sync::watch;
+use tokio::sync::{watch, Notify};
 use tokio::time::Instant;
 
 pub(super) const FOLLOWER_CAP: Duration = Duration::from_secs(20);
@@ -17,7 +17,10 @@ pub(super) struct Cohort {
 }
 
 enum Phase {
-  Leading(watch::Receiver<()>),
+  Leading {
+    released: watch::Receiver<()>,
+    demand: Arc<Notify>,
+  },
   Open,
 }
 
@@ -35,6 +38,7 @@ pub(super) enum Turn {
 pub(super) struct Leader {
   gate: FirstPromptGate,
   cohort: Cohort,
+  demand: Arc<Notify>,
   _release: watch::Sender<()>,
 }
 
@@ -51,14 +55,25 @@ impl FirstPromptGate {
   pub(super) fn turn(&self, cohort: Cohort) -> Turn {
     let mut cohorts = self.cohorts.lock().unwrap_or_else(PoisonError::into_inner);
     match cohorts.get(&cohort) {
-      Some(Phase::Leading(released)) => Turn::Follow(Follower(released.clone())),
+      Some(Phase::Leading { released, demand }) => {
+        demand.notify_waiters();
+        Turn::Follow(Follower(released.clone()))
+      }
       Some(Phase::Open) => Turn::Open,
       None => {
         let (release, released) = watch::channel(());
-        cohorts.insert(cohort.clone(), Phase::Leading(released));
+        let demand = Arc::new(Notify::new());
+        cohorts.insert(
+          cohort.clone(),
+          Phase::Leading {
+            released,
+            demand: Arc::clone(&demand),
+          },
+        );
         Turn::Lead(Leader {
           gate: self.clone(),
           cohort,
+          demand,
           _release: release,
         })
       }
@@ -84,7 +99,10 @@ impl Leader {
       if Instant::now() + LANDING_POLL >= until {
         break;
       }
-      tokio::time::sleep(LANDING_POLL).await;
+      tokio::select! {
+        () = tokio::time::sleep(LANDING_POLL) => {}
+        () = self.demand.notified(), if !idle => {}
+      }
     }
   }
 }
