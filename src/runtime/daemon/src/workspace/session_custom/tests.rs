@@ -364,9 +364,11 @@ async fn refine_surfaces_the_refinement_failure() {
     )
     .await;
   assert!(!response.success);
-  let expected =
-    "Local harness refinement requires a session directory; use global refinement instead.";
-  assert_eq!(response.error.as_deref(), Some(expected));
+  let expected = response.error.as_deref().expect("local refinement failure");
+  assert!(
+    expected.contains("session directory") && !expected.contains("global"),
+    "{expected}"
+  );
   let mut failures = Vec::new();
   while let Ok(frame) = subscription.try_recv() {
     if frame.outbound_type == crate::worker::OutboundType::SessionEvent {

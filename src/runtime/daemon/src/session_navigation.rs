@@ -303,12 +303,12 @@ fn replacement_params(
   }
 }
 
-fn reopens_live(params: &CreateParams, live: &HostedSession) -> bool {
+fn needs_exclusive_reopen(params: &CreateParams, live: &HostedSession) -> bool {
   let (Some(path), Some(dir)) = (params.session_path.as_deref(), live.storage_dir()) else {
     return false;
   };
-  let (_, target) = crate::worker::durable_host::storage_for_path(path);
-  canonical_session_path(&target) == canonical_session_path(dir)
+  let (id, target) = crate::worker::durable_host::storage_for_path(path);
+  id == live.session_id() || canonical_session_path(&target) == canonical_session_path(dir)
 }
 
 impl Worker {
@@ -344,15 +344,40 @@ impl Worker {
     prepared: PreparedReplacement,
   ) -> Result<(), CommandFailure> {
     let cx = BACKGROUND_CONTEXT.clone();
-    let mut live = self.session.get();
-    let mut to_retire = live.as_deref();
-    if let Some(reopening) = to_retire.filter(|live| reopens_live(&prepared.params, live)) {
-      self.retire_session(reopening, &cx).await?;
-      self.close_hosted_session().await;
-      live = None;
-      to_retire = live.as_deref();
+    let live = self.ready_session()?;
+    if !needs_exclusive_reopen(&prepared.params, &live) {
+      return self.install_replacement(prepared, Some(&live), &cx).await;
     }
-    let hosted = self.open_hosted(&prepared.params, &cx).await?;
+    let mut previous = self.navigation.live()?;
+    let dir = sessions_dir_of(previous.storage_dir.as_deref(), &self.config.agent_dir)?;
+    let path = previous.storage_dir.take();
+    self.retire_session(&live, &cx).await?;
+    self.close_hosted_session().await;
+    let Err(mut failure) = self.install_replacement(prepared, None, &cx).await else {
+      return Ok(());
+    };
+    if self.session.get().is_none() {
+      let restore = PreparedReplacement {
+        params: replacement_params(previous, path, false, dir, None),
+        agent_cwd: None,
+      };
+      if let Err(restore_error) = self.install_replacement(restore, None, &cx).await {
+        failure.message = format!(
+          "{}; restoring the previous session failed: {}",
+          failure.message, restore_error.message
+        );
+      }
+    }
+    Err(failure)
+  }
+
+  async fn install_replacement(
+    &self,
+    prepared: PreparedReplacement,
+    to_retire: Option<&HostedSession>,
+    cx: &Context,
+  ) -> Result<(), CommandFailure> {
+    let hosted = self.open_hosted(&prepared.params, cx).await?;
     let configured_and_retired = async {
       if let Some(cwd) = prepared.agent_cwd {
         hosted
@@ -362,23 +387,23 @@ impl Worker {
               cwd: FieldChange::Set(cwd),
               ..AgentChange::default()
             },
-            &cx,
+            cx,
           )
           .await?;
       }
       if let Some(live) = to_retire {
-        self.retire_session(live, &cx).await?;
+        self.retire_session(live, cx).await?;
       }
       Ok::<_, CommandFailure>(())
     }
     .await;
     if let Err(error) = configured_and_retired {
-      if let Err(close) = hosted.close(&cx).await {
+      if let Err(close) = hosted.close(cx).await {
         eprintln!("eukhe-daemon worker: closing the unused replacement failed: {close}");
       }
       return Err(error);
     }
-    self.install_hosted(hosted, &prepared.params, &cx).await?;
+    self.install_hosted(hosted, &prepared.params, cx).await?;
     self.reseed_service_tier_for_replacement();
     self.bind_scheduled_jobs().await?;
     let (busy, session_ref) = {

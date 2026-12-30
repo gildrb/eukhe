@@ -505,19 +505,21 @@ async fn compact_admits_a_compaction_task() {
 async fn local_refine_without_a_session_directory_fails() {
   let fixture = open(&[]).await;
   let outcome = fixture.run("/refine").await;
-  let error =
-    "Local harness refinement requires a session directory; use global refinement instead.";
-  assert_eq!(failed(&outcome).as_deref(), Some(error));
+  let error = failed(&outcome).expect("refinement without local storage must fail");
+  assert!(
+    error.contains("session directory") && !error.contains("global"),
+    "{error}"
+  );
   assert_eq!(
     outcome
       .refinement_failed()
       .map(ToString::to_string)
       .as_deref(),
-    Some(error)
+    Some(error.as_str())
   );
   assert_eq!(
     fixture.command_rows().await,
-    vec![echo("/refine"), failure("/refine", error)]
+    vec![echo("/refine"), failure("/refine", &error)]
   );
   fixture.close().await;
 }

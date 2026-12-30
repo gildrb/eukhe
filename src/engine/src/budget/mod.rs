@@ -99,7 +99,9 @@ fn lock(ledger: &Ledger, access: Access) -> Result<File, BudgetError> {
     path: path.clone(),
     source,
   };
-  let file = OpenOptions::new()
+  let mut options = OpenOptions::new();
+  eukhe_platform::perms::set_private_mode(&mut options);
+  let file = options
     .create(true)
     .truncate(false)
     .read(true)
@@ -146,7 +148,7 @@ impl BudgetGate {
         ),
       });
     }
-    std::fs::create_dir_all(&dir).map_err(|source| LedgerError::Io {
+    eukhe_platform::perms::create_dir_all_private(&dir).map_err(|source| LedgerError::Io {
       path: dir.clone(),
       source,
     })?;

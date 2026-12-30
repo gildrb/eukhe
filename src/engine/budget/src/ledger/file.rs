@@ -1,8 +1,10 @@
 use std::fs::{File, OpenOptions};
 use std::io::{Read, Seek, SeekFrom, Write};
+use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use eukhe_types::access::{PRIVATE_DIR_MODE, PRIVATE_FILE_MODE};
 use eukhe_types::budget::{BudgetAmounts, BudgetPhase, BudgetReport};
 use serde::Deserialize;
 
@@ -168,12 +170,17 @@ impl Locked {
       source,
     };
     if let (OpenMode::Create, Some(dir)) = (mode, path.parent()) {
-      std::fs::create_dir_all(dir).map_err(io)?;
+      std::fs::DirBuilder::new()
+        .recursive(true)
+        .mode(PRIVATE_DIR_MODE)
+        .create(dir)
+        .map_err(io)?;
     }
     let opened = OpenOptions::new()
       .read(true)
       .append(true)
       .create(mode == OpenMode::Create)
+      .mode(PRIVATE_FILE_MODE)
       .open(path);
     if mode == OpenMode::Existing
       && opened

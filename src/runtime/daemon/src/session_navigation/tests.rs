@@ -100,6 +100,41 @@ async fn new_session_then_switch_back() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn switching_between_equal_ids_releases_the_ledger_and_restores_on_error(
+) -> anyhow::Result<()> {
+  let dir = tempfile::tempdir()?;
+  let worker = created_worker(dir.path(), dir.path()).await;
+  let before = state(&worker).await;
+  let id = before["sessionId"].as_str().expect("saved id");
+  let other = tempfile::tempdir()?;
+  let target = other.path().join(format!("{id}.jsonl"));
+  std::fs::write(&target, b"not a session\n")?;
+  let switch = json!({ "sessionPath": target });
+  let failed = dispatch(&worker, "switch_session", switch.clone()).await;
+  assert!(!failed.success, "{failed:?}");
+  assert_eq!(state(&worker).await["sessionFile"], before["sessionFile"]);
+  let prompt = dispatch(&worker, "prompt_and_wait", json!({"message":"still here"})).await;
+  assert!(prompt.success, "{prompt:?}");
+  legacy_session(&target, id, other.path());
+  let switched = dispatch(&worker, "switch_session", switch).await;
+  assert!(switched.success, "{switched:?}");
+  let after = state(&worker).await;
+  assert_eq!(after["sessionId"], id);
+  assert_eq!(after["cwd"], json!(other.path()));
+  assert_eq!(message_count(&worker).await, 0);
+  let back = dispatch(
+    &worker,
+    "switch_session",
+    json!({"sessionPath":before["sessionFile"]}),
+  )
+  .await;
+  assert!(back.success, "{back:?}");
+  assert_eq!(message_count(&worker).await, 2);
+  worker.close_hosted_session().await;
+  Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn switch_session_fails_on_missing_targets() {
   let dir = tempfile::tempdir().unwrap();
   let worker = created_worker(dir.path(), dir.path()).await;

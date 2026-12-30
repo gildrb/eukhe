@@ -1,6 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::File;
 use std::io::Write;
+use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Weak};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -521,7 +522,13 @@ impl Ledger {
     };
     if std::fs::read_to_string(&link).ok().as_deref() != Some(owner.session_id.as_str()) {
       let partial = self.dir.join(format!("{}.link.partial", self.session_id));
-      let mut file = File::create(&partial).map_err(io)?;
+      let mut file = File::options()
+        .write(true)
+        .create(true)
+        .truncate(true)
+        .mode(eukhe_types::access::PRIVATE_FILE_MODE)
+        .open(&partial)
+        .map_err(io)?;
       file.write_all(owner.session_id.as_bytes()).map_err(io)?;
       file.sync_all().map_err(io)?;
       std::fs::rename(&partial, &link).map_err(io)?;

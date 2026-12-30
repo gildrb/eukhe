@@ -151,12 +151,12 @@ async fn a_burst_collapses_behind_a_slow_supervisor() {
       });
     }
   });
+  let (_session_dir, worker) =
+    crate::durable_test_support::created_worker("roster-burst", json!(["answer"])).await;
   let queue = RosterPushQueue::spawn(crate::worker::RosterPushContext {
-    core: Arc::new(Mutex::new(crate::worker::SessionCore::test_core(
-      "/tmp".to_string(),
-    ))),
-    session: crate::worker::SessionSlot::default(),
-    user_bash: Arc::new(crate::hosting::user_bash::UserBash::new()),
+    core: Arc::clone(&worker.core),
+    session: worker.session.clone(),
+    user_bash: Arc::clone(&worker.user_bash),
     roster_link: Arc::new(SupervisorLink::new(socket)),
     worker_token: "token".to_string(),
     worker_instance_id: "instance".to_string(),
@@ -182,4 +182,5 @@ async fn a_burst_collapses_behind_a_slow_supervisor() {
     "the flush composed a stale or wrong state: {summaries:?}"
   );
   server.abort();
+  worker.close_hosted_session().await;
 }

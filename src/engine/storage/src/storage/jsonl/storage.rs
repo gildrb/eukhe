@@ -33,7 +33,7 @@ const REMOVE_FILE: RemoveOptions = RemoveOptions {
 };
 
 type Cause = Arc<dyn Error + Send + Sync + 'static>;
-type Check<'a> = Box<
+pub(super) type Check<'a> = Box<
   dyn FnOnce(Box<dyn crate::types::DocumentReader>) -> BoxFuture<'a, Result<(), StorageError>>
     + Send
     + 'a,
@@ -632,11 +632,11 @@ fn parse_sidecar_record(
 }
 
 #[derive(Default)]
-enum Writer {
+pub(super) enum Writer {
   #[default]
   External,
-  Native {
-    _lock: std::fs::File,
+  Exclusive {
+    _lease: Box<dyn Send + Sync>,
   },
   Closed,
 }
@@ -703,38 +703,7 @@ impl JsonlStorage {
     Self::open_prepared(absolute, fs, cx, options, Writer::External, None).await
   }
 
-  /// # Errors
-  pub async fn open_native(
-    directory: &str,
-    fs: Arc<crate::env::NativeExecutionEnv>,
-    cx: &Context,
-    options: JsonlStorageOptions,
-    check: Option<Check<'_>>,
-  ) -> Result<Self, StorageError> {
-    let absolute = Self::prepare_directory(directory, &*fs, cx).await?;
-    let lock = tokio::fs::File::open(&absolute)
-      .await
-      .map_err(failed)?
-      .into_std()
-      .await;
-    lock.try_lock().map_err(|error| match error {
-      std::fs::TryLockError::WouldBlock => {
-        StorageError::request(format!("Session storage is already active: {absolute}"))
-      }
-      std::fs::TryLockError::Error(error) => failed(error),
-    })?;
-    Self::open_prepared(
-      absolute,
-      fs,
-      cx,
-      options,
-      Writer::Native { _lock: lock },
-      check,
-    )
-    .await
-  }
-
-  async fn prepare_directory(
+  pub(super) async fn prepare_directory(
     directory: &str,
     fs: &dyn FileSystem,
     cx: &Context,
@@ -749,7 +718,7 @@ impl JsonlStorage {
     Ok(absolute)
   }
 
-  async fn open_prepared(
+  pub(super) async fn open_prepared(
     absolute: String,
     fs: Arc<dyn FileSystem>,
     cx: &Context,
