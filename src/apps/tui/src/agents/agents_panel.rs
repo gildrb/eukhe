@@ -555,33 +555,52 @@ fn title_line(panel: &AgentsPanel, view: &PanelView<'_>, theme: &Theme) -> Line 
   .filter(|(count, _)| *count > 0)
   .map(|(count, state)| format!("{count} {state}"))
   .collect();
-  let mut jobs = if resting.is_empty() {
-    format!(", jobs {}", panel.jobs.len())
-  } else {
-    format!(" ({}), jobs {}", resting.join(", "), panel.jobs.len())
-  };
-  if panel.pending_reports > 0 {
-    let reports =
-      crate::transcript::memory_block::plural(panel.pending_reports as u64, "report", "reports");
-    jobs.push_str(", ");
-    jobs.push_str(&reports);
-    jobs.push_str(" pending");
+  let plural = crate::transcript::memory_block::plural;
+  let active = panel.running_direct + panel.running_nested;
+  let resting_text = (!resting.is_empty()).then(|| resting.join(", "));
+  let mut head = (active > 0).then(|| plural(active as u64, "agent", "agents"));
+  let mut tail = String::new();
+  if let Some(resting) = resting_text {
+    if head.is_some() {
+      tail.push_str(" (");
+      tail.push_str(&resting);
+      tail.push(')');
+    } else {
+      head = Some(resting);
+    }
+  }
+  let jobs = (!panel.jobs.is_empty()).then(|| plural(panel.jobs.len() as u64, "job", "jobs"));
+  let reports = (panel.pending_reports > 0).then(|| {
+    format!(
+      "{} pending",
+      plural(panel.pending_reports as u64, "report", "reports")
+    )
+  });
+  for label in [jobs, reports].into_iter().flatten() {
+    if head.is_none() {
+      head = Some(label);
+    } else {
+      tail.push_str(", ");
+      tail.push_str(&label);
+    }
   }
   let title = theme
     .fg_style(ThemeColor::Accent)
     .add_modifier(Modifier::BOLD);
-  let mut line = vec![
-    Span::raw(" "),
-    Span::styled(
-      format!("agents {}", panel.running_direct + panel.running_nested),
+  let mut line = vec![Span::raw(" ")];
+  if let Some(head) = head {
+    line.push(Span::styled(
+      head,
       if view.focused {
         title.add_modifier(Modifier::REVERSED)
       } else {
         title
       },
-    ),
-    Span::styled(jobs, theme.fg_style(ThemeColor::Muted)),
-  ];
+    ));
+    if !tail.is_empty() {
+      line.push(Span::styled(tail, theme.fg_style(ThemeColor::Muted)));
+    }
+  }
   if quiet > 0 {
     line.push(Span::styled(
       format!("  {WARN} {quiet} quiet"),

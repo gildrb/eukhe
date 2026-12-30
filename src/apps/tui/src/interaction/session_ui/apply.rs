@@ -322,7 +322,10 @@ impl SessionUi {
         if !self.is_active_session(&active_session_id) {
           return;
         }
-        if meta_sequence > self.last_event_sequence {
+        if meta_sequence != 0 {
+          if meta_sequence <= self.last_event_sequence {
+            return;
+          }
           self.last_event_sequence = meta_sequence;
         }
         if let eukhe_types::daemon::SessionEvent::MessageStart { message, .. } = &*event {

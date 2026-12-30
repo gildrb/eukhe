@@ -224,6 +224,7 @@ pub(crate) struct SessionUi {
   memory_tree_epoch: u64,
   agents_updates: mpsc::UnboundedSender<AgentsUpdate>,
   workers: Vec<eukhe_types::daemon::SessionWorker>,
+  worker_revision: workers::WorkerRevision,
   dictation: Option<crate::input::dictation::Dictation>,
   dictation_take: Option<dictation::DictationTake>,
   dictation_takes: u64,

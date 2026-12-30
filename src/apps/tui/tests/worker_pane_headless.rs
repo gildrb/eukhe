@@ -153,6 +153,9 @@ fn serve(listener: &UnixListener) -> Vec<String> {
   let mut writer = stream.try_clone().expect("clone mock socket");
   write_json(&mut writer, &supervisor_wire::hello(json!([])));
   let mut asked = Vec::new();
+  let mut pending_pause = None;
+  let mut resumed = false;
+  let mut current = roster("running");
   for request in commands::read(stream) {
     let (id, command_type, command) = request.parts();
     let target = command["activeSessionId"].as_str().unwrap_or_default();
@@ -179,14 +182,38 @@ fn serve(listener: &UnixListener) -> Vec<String> {
         &json!([{ "role": "user", "content": "hello main", "timestamp": 1 }]),
       ),
       ("create", _) => json!({ "activeSessionId": "s2" }),
-      ("roster_subscribe", _) => json!({ "roster": roster("running") }),
+      ("roster_subscribe", _) => json!({ "roster": current }),
       ("pause_workers", _) => {
         asked.push(format!("pause_workers:{target}"));
-        json!({ "workers": [worker_row("paused")] })
+        current = roster("paused");
+        if let Some(earlier) = pending_pause.replace(id.to_string()) {
+          write_json(
+            &mut writer,
+            &json!({
+              "type": "response",
+              "id": earlier,
+              "command": "pause_workers",
+              "success": true,
+              "data": { "workers": [worker_row("running")] },
+            }),
+          );
+        } else {
+          write_json(
+            &mut writer,
+            &json!({ "type": "roster_update", "changed": current, "removed": [] }),
+          );
+        }
+        continue;
       }
       ("resume_workers", _) => {
         asked.push(format!("resume_workers:{target}"));
-        json!({ "workers": [worker_row("running")] })
+        current = if resumed {
+          json!([])
+        } else {
+          roster("running")
+        };
+        resumed = true;
+        json!({ "workers": [worker_row("paused")] })
       }
       _ => json!({}),
     };
@@ -202,9 +229,15 @@ fn serve(listener: &UnixListener) -> Vec<String> {
     );
     match (command_type, target) {
       ("attach", "w1") => stream_worker(&mut writer),
-      ("pause_workers", _) => write_json(
+      ("resume_workers", _) if current.as_array().is_some_and(Vec::is_empty) => write_json(
         &mut writer,
-        &json!({ "type": "roster_update", "changed": roster("paused"), "removed": [] }),
+        &json!({
+          "type": "response",
+          "id": pending_pause.take(),
+          "command": "pause_workers",
+          "success": true,
+          "data": { "workers": [worker_row("paused")] },
+        }),
       ),
       _ => {}
     }
@@ -231,7 +264,10 @@ fn wait(needle: &str) -> HeadlessStep {
   }
 }
 
-fn run_headless(dir: &tempfile::TempDir, plan: HeadlessPlan) -> (Vec<String>, Vec<String>) {
+fn run_headless(
+  dir: &tempfile::TempDir,
+  plan: HeadlessPlan,
+) -> (eukhe_tui::interactive::InteractiveOutcome, Vec<String>) {
   let socket = dir.path().join("tui.sock");
   let listener = UnixListener::bind(&socket).expect("bind mock socket");
   let handle = std::thread::spawn(move || serve(&listener));
@@ -239,19 +275,19 @@ fn run_headless(dir: &tempfile::TempDir, plan: HeadlessPlan) -> (Vec<String>, Ve
     .enable_all()
     .build()
     .expect("tokio runtime");
-  let frames = runtime
+  let outcome = runtime
     .block_on(run_interactive(options(socket), UiMode::Headless(plan)))
-    .expect("interactive run")
-    .frames;
+    .expect("interactive run");
   let asked = handle.join().expect("mock supervisor finished");
   assert!(
-    frames
+    outcome
+      .frames
       .iter()
       .all(|frame| !frame.contains("timed out waiting")),
     "every render condition held:\n{}",
-    frames.join("\n---frame---\n")
+    outcome.frames.join("\n---frame---\n")
   );
-  (frames, asked)
+  (outcome, asked)
 }
 
 #[test]
@@ -290,20 +326,33 @@ fn the_worker_pane_shows_the_stream_and_esc_esc_pauses_the_worker() {
       },
       key(KeyCode::Char('w'), KeyModifiers::ALT),
       wait("| worker - running"),
+      HeadlessStep::Submit("/pause".to_string()),
+      wait("| worker - paused"),
+      HeadlessStep::Submit("/resume".to_string()),
+      wait("This session has no worker."),
+      HeadlessStep::WaitGone {
+        needle: "| worker -".to_string(),
+        timeout_ms: 10_000,
+      },
+      HeadlessStep::Submit("/resume".to_string()),
     ],
     width: 160,
     height: 40,
   };
-  let (frames, asked) = run_headless(&dir, plan);
+  let (outcome, asked) = run_headless(&dir, plan);
+  assert!(outcome.return_to_agents_view);
   assert_eq!(
     asked,
     vec![
       "attach:w1:watch".to_string(),
       "pause_workers:s1".to_string(),
-      "resume_workers:s1".to_string()
+      "resume_workers:s1".to_string(),
+      "pause_workers:s1".to_string(),
+      "resume_workers:s1".to_string(),
     ]
   );
-  let shown = frames
+  let shown = outcome
+    .frames
     .iter()
     .find(|frame| frame.contains("Folding in the context"))
     .expect("a frame with the worker's text");

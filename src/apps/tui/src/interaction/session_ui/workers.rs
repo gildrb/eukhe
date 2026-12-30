@@ -14,6 +14,72 @@ pub(crate) enum WorkerAction {
   Resume,
 }
 
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct WorkerRevision(u64);
+
+impl WorkerRevision {
+  pub(super) fn advance(&mut self) -> Self {
+    self.0 = self.0.wrapping_add(1);
+    *self
+  }
+
+  pub(super) fn apply_delta(
+    &mut self,
+    main: &str,
+    roster: &mut Vec<Value>,
+    changed: Vec<Value>,
+    removed: Vec<String>,
+    resync: bool,
+  ) -> bool {
+    let refresh = resync
+      || changed.iter().any(|row| owns_row(main, row))
+      || roster
+        .iter()
+        .find(|row| owns_row(main, row))
+        .and_then(|row| row.get("agentId")?.as_str())
+        .is_some_and(|id| {
+          removed.iter().any(|removed_id| removed_id == id)
+            || changed
+              .iter()
+              .any(|row| row.get("agentId").and_then(Value::as_str) == Some(id))
+        });
+    crate::agents::agents_view_state::update_roster(roster, changed, removed, resync);
+    if refresh {
+      self.advance();
+    }
+    refresh
+  }
+
+  fn reconcile(
+    self,
+    requested: Self,
+    main: &str,
+    roster: &mut Vec<Value>,
+    snapshot: Vec<Value>,
+  ) -> bool {
+    if self != requested {
+      return false;
+    }
+    let Some(index) = roster.iter().position(|row| owns_row(main, row)) else {
+      return false;
+    };
+    if let Some(row) = snapshot.into_iter().find(|row| owns_row(main, row)) {
+      roster[index] = row;
+    } else {
+      roster.remove(index);
+    }
+    true
+  }
+}
+
+pub(super) fn owns_row(main: &str, row: &Value) -> bool {
+  row
+    .get("summary")
+    .and_then(|summary| summary.get("activeSessionId"))
+    .and_then(Value::as_str)
+    == Some(main)
+}
+
 #[derive(Debug)]
 pub(crate) enum WorkerOutcome {
   Attached {
@@ -23,7 +89,11 @@ pub(crate) enum WorkerOutcome {
   Control {
     main: String,
     action: WorkerAction,
-    result: Result<Vec<SessionWorker>, String>,
+    result: Result<(), String>,
+  },
+  Roster {
+    revision: WorkerRevision,
+    result: Result<Vec<Value>, String>,
   },
 }
 
@@ -51,12 +121,7 @@ impl SessionUi {
   }
 
   pub(super) fn sync_workers(&mut self, view: &mut AgentView) {
-    let workers = self.roster_workers();
-    self.set_workers(workers, view);
-  }
-
-  fn set_workers(&mut self, workers: Vec<SessionWorker>, view: &mut AgentView) {
-    self.workers = workers;
+    self.workers = self.roster_workers();
     let shown = self
       .workers
       .iter()
@@ -180,19 +245,25 @@ impl SessionUi {
       let result = client
         .request_ok(command)
         .await
-        .map_err(|error| format!("{error:#}"))
-        .and_then(|data| {
-          data
-            .get("workers")
-            .cloned()
-            .map(Vec::<SessionWorker>::deserialize)
-            .transpose()
-            .map(Option::unwrap_or_default)
-            .map_err(|error| format!("the daemon answered no workers: {error}"))
-        });
+        .map(|_| ())
+        .map_err(|error| format!("{error:#}"));
       let _ = updates.send(super::AgentsUpdate::Worker(WorkerOutcome::Control {
         main,
         action,
+        result,
+      }));
+    });
+  }
+
+  fn refresh_worker_roster(&self, revision: WorkerRevision) {
+    let client = self.client.clone();
+    let updates = self.agents_updates.clone();
+    tokio::spawn(async move {
+      let result = super::panels::roster_snapshot(&client)
+        .await
+        .map_err(|error| format!("{error:#}"));
+      let _ = updates.send(super::AgentsUpdate::Worker(WorkerOutcome::Roster {
+        revision,
         result,
       }));
     });
@@ -218,12 +289,11 @@ impl SessionUi {
           return;
         }
         match result {
-          Ok(workers) => {
-            if workers.is_empty() {
-              self.note_as("This session has no worker.", StatusKind::Warning, view);
+          Ok(()) => {
+            if self.own_summary().is_some() {
+              let revision = self.worker_revision.advance();
+              self.refresh_worker_roster(revision);
             }
-            self.set_workers(workers, view);
-            self.update_subagent_summary(view);
           }
           Err(error) => {
             let verb = match action {
@@ -234,6 +304,31 @@ impl SessionUi {
           }
         }
       }
+      WorkerOutcome::Roster { revision, result } => match result {
+        Ok(snapshot) => {
+          if !self.worker_revision.reconcile(
+            revision,
+            &self.active_session_id,
+            &mut self.roster,
+            snapshot,
+          ) {
+            return;
+          }
+          self.sync_workers(view);
+          self.update_subagent_summary(view);
+          if self.workers.is_empty() {
+            self.note_as("This session has no worker.", StatusKind::Warning, view);
+          }
+        }
+        Err(error) => {
+          if self.worker_revision == revision {
+            self.error_row(
+              &format!("Could not refresh the worker roster: {error}"),
+              view,
+            );
+          }
+        }
+      },
     }
     self.dirty = true;
   }

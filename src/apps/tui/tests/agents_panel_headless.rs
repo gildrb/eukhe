@@ -171,14 +171,14 @@ fn a_running_subagent_shows_in_the_block_until_it_stops() {
   let plan = HeadlessPlan {
     steps: vec![
       wait("settled answer"),
-      wait("agents 1 (1 settled), jobs 0"),
+      wait("1 agent (1 settled)"),
       wait("`- worker-1  root  crates/eukhe-tui  qwen3.8-27b:high  Executing - "),
       wait("-> bash  ctx 64k/128k 50%  $0.25"),
       wait("   `- leaf-1  L  crates/eukhe-tui/src  -  finished"),
       HeadlessStep::Submit("@worker-1 wrap up".to_string()),
       wait("you -> worker-1: wrap up"),
       HeadlessStep::WaitGone {
-        needle: "agents 1 (1 settled), jobs 0".to_string(),
+        needle: "1 agent (1 settled)".to_string(),
         timeout_ms: 10_000,
       },
     ],
@@ -231,7 +231,7 @@ fn the_collapsed_block_names_keys_that_expand_it() {
   let collapsed_from_editor = format!("... 2 more ({ALT_LABEL}+A, Space: expand)");
   let plan = HeadlessPlan {
     steps: vec![
-      wait("agents 5, jobs 0"),
+      wait("5 agents"),
       wait(&collapsed_from_editor),
       key(KeyCode::Char('h'), KeyModifiers::NONE),
       key(KeyCode::Char(' '), KeyModifiers::NONE),

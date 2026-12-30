@@ -151,6 +151,7 @@ impl SessionUi {
       memory_tree_epoch: 0,
       agents_updates: activity_updates.agent_messages,
       workers: Vec::new(),
+      worker_revision: super::workers::WorkerRevision::default(),
       dictation: options.dictation.clone(),
       dictation_take: None,
       dictation_takes: 0,

@@ -40,6 +40,15 @@ fn serve(listener: &UnixListener) {
       .unwrap_or_default()
       .to_string();
     if command_type == "attach" {
+      write_json(
+        &mut writer,
+        &json!({
+            "type": "session_event",
+            "activeSessionId": "s1",
+            "event": { "type": "message_start", "message": prompt("go now") },
+            "meta": { "sequence": SNAPSHOT_SEQUENCE },
+        }),
+      );
       write_json(&mut writer, &attach_data(id));
       stream_rest(&mut writer);
       continue;
@@ -60,6 +69,10 @@ fn serve(listener: &UnixListener) {
       }),
     );
   }
+}
+
+fn prompt(text: &str) -> Value {
+  json!({ "role": "user", "content": text, "timestamp": 1 })
 }
 
 fn reply(words: usize) -> Value {
@@ -89,25 +102,35 @@ fn stream_rest(writer: &mut UnixStream) {
         "meta": { "sequence": sequence },
     })
   };
-  let mut frames = Vec::new();
   for words in SNAPSHOT_WORDS + 1..=WORDS.len() {
-    frames.push(event(json!({
-        "type": "message_update",
-        "message": reply(words),
-        "assistantMessageEvent": {
-            "type": "text_delta",
-            "delta": format!(" {}", WORDS[words - 1]),
-        },
-    })));
+    write_json(
+      writer,
+      &event(json!({
+          "type": "message_update",
+          "message": reply(words),
+          "assistantMessageEvent": {
+              "type": "text_delta",
+              "delta": format!(" {}", WORDS[words - 1]),
+          },
+      })),
+    );
   }
-  frames.push(event(
-    json!({ "type": "message_end", "message": reply(WORDS.len()) }),
-  ));
-  frames.push(event(json!({ "type": "turn_end" })));
-  frames.push(event(json!({ "type": "agent_end", "messages": [] })));
-  for frame in &frames {
-    write_json(writer, frame);
-  }
+  let end = event(json!({ "type": "message_end", "message": reply(WORDS.len()) }));
+  write_json(writer, &end);
+  write_json(writer, &event(json!({ "type": "turn_end" })));
+  write_json(writer, &end);
+  write_json(
+    writer,
+    &event(json!({ "type": "agent_end", "messages": [] })),
+  );
+  write_json(
+    writer,
+    &json!({
+        "type": "session_event",
+        "activeSessionId": "s1",
+        "event": { "type": "message_start", "message": prompt("NEXTREQUEST") },
+    }),
+  );
 }
 
 fn attach_data(id: &str) -> Value {
@@ -127,7 +150,7 @@ fn attach_data(id: &str) -> Value {
                   "isStreaming": true,
               },
               "messages": [
-                  { "role": "user", "content": "go now", "timestamp": 1 },
+                  prompt("go now"),
                   reply(SNAPSHOT_WORDS),
               ],
               "lastEventSequence": SNAPSHOT_SEQUENCE,
@@ -149,7 +172,7 @@ fn an_attach_mid_reply_continues_the_partial_reply_in_place() {
     .expect("tokio runtime");
   let plan = HeadlessPlan {
     steps: vec![HeadlessStep::WaitRender {
-      needle: WORDS.join(" "),
+      needle: "NEXTREQUEST".to_string(),
       timeout_ms: 10_000,
     }],
     width: 100,
@@ -160,6 +183,8 @@ fn an_attach_mid_reply_continues_the_partial_reply_in_place() {
     .expect("interactive run");
   handle.join().expect("mock supervisor finished");
   let last = outcome.frames.last().expect("a rendered frame");
+  assert_eq!(last.matches("go now").count(), 1, "{last}");
+  assert!(last.contains("NEXTREQUEST"), "{last}");
   assert!(
     last.contains(&WORDS.join(" ")),
     "the finished reply never rendered:\n{last}"

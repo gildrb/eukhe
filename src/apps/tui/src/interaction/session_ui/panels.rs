@@ -16,25 +16,24 @@ pub(crate) struct ActivityUpdates {
   pub dictation: mpsc::UnboundedSender<crate::input::dictation::DictationUpdate>,
 }
 
+pub(super) async fn roster_snapshot(client: &super::DaemonClient) -> anyhow::Result<Vec<Value>> {
+  let mut data = client
+    .request_ok(DaemonCommand::RosterSubscribe {
+      id: None,
+      rest: Map::default(),
+    })
+    .await?;
+  match data.get_mut("roster").map(Value::take) {
+    Some(Value::Array(rows)) => Ok(rows),
+    _ => Err(anyhow::anyhow!("the daemon answered without a roster")),
+  }
+}
+
 impl SessionUi {
   pub(super) async fn subscribe_roster(&mut self) {
-    let snapshot = self
-      .client
-      .request(DaemonCommand::RosterSubscribe {
-        id: None,
-        rest: Map::default(),
-      })
-      .await;
-    if let Ok(response) = snapshot {
-      if response.success {
-        self.roster = response
-          .data
-          .as_ref()
-          .and_then(|data| data.get("roster"))
-          .and_then(Value::as_array)
-          .cloned()
-          .unwrap_or_default();
-      }
+    self.worker_revision.advance();
+    if let Ok(rows) = roster_snapshot(&self.client).await {
+      self.roster = rows;
     }
   }
 
@@ -45,21 +44,13 @@ impl SessionUi {
     resync: bool,
     view: &mut AgentView,
   ) {
-    let refresh_workers = resync
-      || changed.iter().any(|row| self.is_own_row(row))
-      || self
-        .roster
-        .iter()
-        .find(|row| self.is_own_row(row))
-        .and_then(|row| row.get("agentId")?.as_str())
-        .is_some_and(|id| {
-          removed.iter().any(|removed_id| removed_id == id)
-            || changed
-              .iter()
-              .any(|row| row.get("agentId").and_then(Value::as_str) == Some(id))
-        });
-    crate::agents::agents_view_state::update_roster(&mut self.roster, changed, removed, resync);
-    if refresh_workers {
+    if self.worker_revision.apply_delta(
+      &self.active_session_id,
+      &mut self.roster,
+      changed,
+      removed,
+      resync,
+    ) {
       self.sync_workers(view);
     }
   }
@@ -119,19 +110,11 @@ impl SessionUi {
     self.refresh_agent_mentions(view);
   }
 
-  fn is_own_row(&self, row: &Value) -> bool {
-    row
-      .get("summary")
-      .and_then(|summary| summary.get("activeSessionId"))
-      .and_then(Value::as_str)
-      == Some(self.active_session_id.as_str())
-  }
-
   pub(super) fn own_summary(&self) -> Option<&Value> {
     self
       .roster
       .iter()
-      .find(|row| self.is_own_row(row))?
+      .find(|row| super::workers::owns_row(&self.active_session_id, row))?
       .get("summary")
   }
 

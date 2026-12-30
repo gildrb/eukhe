@@ -190,11 +190,72 @@ fn terminal_workers_leave_only_their_pending_reports_and_running_jobs() {
       .map(|span| span.content.as_str())
       .collect::<String>()
   };
-  assert_eq!(text(&lines[0]).trim(), "agents 0, jobs 2, 1 report pending");
+  assert_eq!(text(&lines[0]).trim(), "2 jobs, 1 report pending");
   assert!(text(&lines[1]).contains("cell cell-1  collect"));
   assert!(text(&lines[2]).contains("shell shell-2  check"));
   assert!(build(1, &[]).shown(view.mode));
   assert!(!build(0, &[]).shown(view.mode));
+}
+
+#[test]
+fn the_title_hides_empty_categories_and_preserves_active_counts() {
+  let now = Instant::now();
+  let view = PanelView {
+    mode: PinnedAgents::Collapsed,
+    stuck_after_secs: DEFAULT_STUCK_AFTER_SECS,
+    focused: false,
+    open_key: "",
+    expand_key: "",
+    expand_reach: ExpandReach::Blocked,
+    frame: 0,
+    now,
+    now_ms: ms(NOW),
+  };
+  let theme = Theme::builtin("forge", crate::preferences::theme::ColorMode::TrueColor);
+  let title = |panel: &AgentsPanel, width: usize| -> String {
+    render_agents_panel(panel, &view, &theme, width)
+      .first()
+      .map_or_default(|line| {
+        line
+          .iter()
+          .map(|span| span.content.as_str())
+          .collect::<String>()
+      })
+      .trim()
+      .to_string()
+  };
+  let job = |command: &str| JobRow::Bash {
+    command: command.to_string(),
+    started_ms: None,
+  };
+  let agents_only = built(now);
+  assert_eq!(
+    title(&agents_only, 100),
+    format!("5 agents  {WARN} 1 quiet")
+  );
+  let jobs_only = AgentsPanel {
+    jobs: vec![job("one"), job("two")],
+    pending_reports: 1,
+    ..AgentsPanel::default()
+  };
+  assert_eq!(title(&jobs_only, 100), "2 jobs, 1 report pending");
+  let mut mixed = AgentsPanel {
+    jobs: vec![job("one")],
+    ..AgentsPanel::default()
+  };
+  mixed.agents = agents_only.agents;
+  mixed.running_direct = agents_only.running_direct;
+  mixed.running_nested = agents_only.running_nested;
+  mixed.queued = agents_only.queued;
+  let mut settled = mixed.agents[0].clone();
+  settled.status = TreeStatus::Finished;
+  mixed.agents.push(settled);
+  assert_eq!(
+    title(&mixed, 100),
+    format!("5 agents (1 settled), 1 job  {WARN} 1 quiet")
+  );
+  assert!(title(&mixed, 12).ends_with(ELLIPSIS));
+  assert!(title(&mixed, 12).chars().count() <= 12);
 }
 
 #[test]
