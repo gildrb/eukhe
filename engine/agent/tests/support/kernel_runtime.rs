@@ -9,6 +9,32 @@ pub fn kernel_python() -> PathBuf {
   PYTHON.get_or_init(provision).clone()
 }
 
+fn test_scratch() -> PathBuf {
+  if let Some(dir) = std::env::var_os("TEST_TMPDIR") {
+    return dir.into(); // Bazel's writable test sandbox.
+  }
+  if let Some(dir) = option_env!("CARGO_TARGET_TMPDIR") {
+    return dir.into();
+  }
+  // Cargo sets CARGO_TARGET_TMPDIR only for integration tests. Unit test executables
+  // are in <profile>/deps or <profile>/build/<pkg>/<hash>/out.
+  let exe = std::env::current_exe().expect("locate the unit test executable");
+  let dir = exe.parent().expect("locate the unit test directory");
+  let profile = if dir.ends_with("deps") {
+    dir.parent()
+  } else {
+    dir
+      .ancestors()
+      .nth(3)
+      .filter(|build| dir.ends_with("out") && build.ends_with("build"))
+      .and_then(Path::parent)
+  };
+  profile
+    .and_then(Path::parent)
+    .expect("locate Cargo's build root from the unit test executable")
+    .join("tmp")
+}
+
 fn provision() -> PathBuf {
   let root = Path::new(env!("CARGO_MANIFEST_DIR"))
     .join("../..")
@@ -39,7 +65,7 @@ fn provision() -> PathBuf {
     key.update(std::fs::read(skill.join("pyproject.toml")).expect("read a skill pyproject"));
   }
   let key = format!("{:x}", key.finalize());
-  let base = std::env::temp_dir().join("eukhe-test-kernel");
+  let base = test_scratch().join("eukhe-test-kernel");
   std::fs::create_dir_all(&base).expect("create the test kernel dir");
   let venv = base.join(&key[..16]);
   let python = venv.join("bin").join("python");
