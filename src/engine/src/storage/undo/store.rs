@@ -133,7 +133,7 @@ impl Store {
     Ok(())
   }
 
-  pub(crate) async fn take(&self) -> Result<Taken, UndoError> {
+  async fn stage(&self) -> Result<BTreeSet<String>, UndoError> {
     self.ensure().await?;
     self.write_excludes()?;
     let (candidates, ignored) =
@@ -162,11 +162,17 @@ impl Store {
         )
         .await?;
     }
-    let tree = text(&self.git(&["write-tree"], None).await?);
-    Ok(Taken {
-      tree,
-      held: sorted.held,
-    })
+    Ok(sorted.held)
+  }
+
+  async fn write_tree(&self) -> Result<String, UndoError> {
+    Ok(text(&self.git(&["write-tree"], None).await?))
+  }
+
+  pub(crate) async fn take(&self) -> Result<Taken, UndoError> {
+    let held = self.stage().await?;
+    let tree = self.write_tree().await?;
+    Ok(Taken { tree, held })
   }
 
   async fn list_files(&self, selection: &str) -> Result<BTreeSet<String>, UndoError> {
@@ -185,23 +191,19 @@ impl Store {
     Ok(nul_split(&listed).collect())
   }
 
-  pub(crate) async fn keep(&self, turn: u64, taken: &Taken) -> Result<(), UndoError> {
-    let held = text(
-      &self
-        .git(
-          &["hash-object", "-w", "--stdin"],
-          Some(nul_join(&taken.held)),
-        )
-        .await?,
+  pub(crate) async fn keep(&self, turn: u64) -> Result<String, UndoError> {
+    let paths = self.stage().await?;
+    let (tree, held) = tokio::join!(
+      self.write_tree(),
+      self.git(&["hash-object", "-w", "--stdin"], Some(nul_join(&paths))),
     );
-    let updates = format!(
-      "update {HELD}{turn}\0{held}\0\0update {TURNS}{turn}\0{}\0\0",
-      taken.tree
-    );
+    let tree = tree?;
+    let held = text(&held?);
+    let updates = format!("update {HELD}{turn}\0{held}\0\0update {TURNS}{turn}\0{tree}\0\0");
     self
       .git(&["update-ref", "--stdin", "-z"], Some(updates.into_bytes()))
-      .await
-      .map(drop)
+      .await?;
+    Ok(tree)
   }
 
   pub(crate) async fn keep_base(&self, turn: u64, tree: &str) -> Result<(), UndoError> {

@@ -252,11 +252,10 @@ impl TurnSnapshots {
         return Err(UndoError::Answer(format!("{act:?}"), "a turn start"));
       }
     }
-    let taken = self.store.take().await?;
-    self.store.keep(turn, &taken).await?;
+    let tree = self.store.keep(turn).await?;
     self.store.keep_run(turn, run)?;
     if new.base == Some(turn) && old.base != Some(turn) {
-      self.store.keep_base(turn, &taken.tree).await?;
+      self.store.keep_base(turn, &tree).await?;
     }
     self.store.forget(old, &new).await
   }
