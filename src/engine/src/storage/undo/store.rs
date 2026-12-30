@@ -192,10 +192,14 @@ impl Store {
         )
         .await?,
     );
-    self.update_ref(&format!("{HELD}{turn}"), &held).await?;
+    let updates = format!(
+      "update {HELD}{turn}\0{held}\0\0update {TURNS}{turn}\0{}\0\0",
+      taken.tree
+    );
     self
-      .update_ref(&format!("{TURNS}{turn}"), &taken.tree)
+      .git(&["update-ref", "--stdin", "-z"], Some(updates.into_bytes()))
       .await
+      .map(drop)
   }
 
   pub(crate) async fn keep_base(&self, turn: u64, tree: &str) -> Result<(), UndoError> {
