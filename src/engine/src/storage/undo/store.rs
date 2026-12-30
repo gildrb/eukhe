@@ -136,8 +136,10 @@ impl Store {
   pub(crate) async fn take(&self) -> Result<Taken, UndoError> {
     self.ensure().await?;
     self.write_excludes()?;
-    let candidates = self.list_files("--others").await?;
-    let ignored = self.list_files("--ignored").await?;
+    let (candidates, ignored) =
+      tokio::join!(self.list_files("--others"), self.list_files("--ignored"));
+    let candidates = candidates?;
+    let ignored = ignored?;
     if candidates.len() > MAX_FILES {
       return Err(UndoError::TooLarge {
         files: candidates.len(),
