@@ -1413,12 +1413,20 @@ impl JsonlStorage {
       .collect::<Result<Vec<_>, _>>()
       .map_err(|error| invalid(Arc::new(error)))?;
     let sequence = u64::try_from(seq).map_err(|error| invalid(Arc::new(error)))?;
+    let sequence = Seq::from_number(sequence);
+    let original = (writer.is_some()
+      && typed
+        .iter()
+        .any(|write| matches!(write, StorageWrite::DocumentCopy { .. })))
+    .then(|| typed.clone());
     let prepared: PreparedMemoryCommit = memory
-      .prepare_commit(&typed, Some(Seq::from_number(sequence)))
+      .prepare_commit_owned(typed, Some(sequence))
       .map_err(|error| invalid(Arc::new(error)))?;
     prepared.apply();
     if let Some(writer) = writer {
-      writer.keep_history(Seq::from_number(sequence), || typed);
+      writer.keep_history(sequence, || {
+        original.unwrap_or_else(|| prepared.into_writes())
+      });
     }
     Ok(())
   }

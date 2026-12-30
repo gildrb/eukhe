@@ -17,26 +17,31 @@ pub(crate) struct ModelCatalogUpdate {
 }
 
 impl ModelCatalogUpdate {
-  pub(crate) fn of_answer(value: &Value) -> Self {
-    let models: Vec<eukhe_types::ai::CatalogModel> = value
-      .get("models")
-      .cloned()
+  pub(crate) fn of_answer(mut value: Value) -> (Self, Vec<String>) {
+    let models = value
+      .get_mut("models")
+      .map(Value::take)
       .and_then(|models| serde_json::from_value(models).ok())
       .unwrap_or_default();
-    let configured_providers: std::collections::HashSet<String> = value
-      .get("configuredProviders")
-      .and_then(Value::as_array)
-      .map_or_default(|providers| {
-        providers
-          .iter()
-          .filter_map(Value::as_str)
-          .map(str::to_string)
-          .collect()
-      });
-    Self {
-      models,
-      configured_providers,
-    }
+    let mut strings = |key: &str| {
+      let values = match value.get_mut(key).map(Value::take) {
+        Some(Value::Array(values)) => values,
+        _ => Vec::new(),
+      };
+      values.into_iter().filter_map(|item| match item {
+        Value::String(text) => Some(text),
+        _ => None,
+      })
+    };
+    let configured_providers = strings("configuredProviders").collect();
+    let lines = strings("lines").collect();
+    (
+      Self {
+        models,
+        configured_providers,
+      },
+      lines,
+    )
   }
 }
 
@@ -46,11 +51,9 @@ impl SessionUi {
     view: &AgentView,
   ) -> Option<&eukhe_types::ai::CatalogModel> {
     let model_id = view.chrome.model_id.as_deref()?;
-    find_current_model_entry(
-      &self.model_catalog,
-      view.chrome.model_provider.as_deref(),
-      model_id,
-    )
+    let provider = view.chrome.model_provider.as_deref();
+    find_current_model_entry(&self.model_catalog, provider, model_id)
+      .or_else(|| find_current_model_entry(self.attached_model.as_slice(), provider, model_id))
   }
 
   pub(crate) async fn open_model_hub(&mut self, view: &mut AgentView, target: Option<HubTarget>) {
@@ -87,6 +90,9 @@ impl SessionUi {
     }
     if self.model_refresh_due() {
       self.spawn_model_catalog_refresh();
+    }
+    if let Some((_, picker)) = view.model_hub.as_mut().and_then(ModelHub::picker_mut) {
+      picker.waiting_for_catalog = self.model_catalog.is_empty() && self.catalog_in_flight;
     }
     self.dirty = true;
   }
@@ -144,7 +150,11 @@ impl SessionUi {
       }
       return;
     };
-    let Some(settings) = self.client_settings.clone() else {
+    self.open_local_choices(role, view);
+  }
+
+  fn open_local_choices(&mut self, role: ModelRole, view: &mut AgentView) {
+    let Some(settings) = self.client_settings.as_ref() else {
       self.error_row("Settings are not available in this client", view);
       return;
     };
@@ -184,7 +194,7 @@ impl SessionUi {
     if target == HubTarget::Role(ModelRole::Chat) {
       let current = self.current_model(view);
       let state = self.connection_state(view).await;
-      let thinking_level = self.picker_initial_thinking_level(current.as_ref(), state.as_ref());
+      let thinking_level = self.picker_initial_thinking_level(view, state.as_ref());
       let scoped_models: Vec<String> = state
         .as_ref()
         .and_then(|state| state.get("scopedModels"))
@@ -442,26 +452,25 @@ impl SessionUi {
     self.model_catalog = update.models;
     self.model_configured_providers = update.configured_providers;
     self.models_fetched_at = Some(std::time::Instant::now());
-    let target = view
-      .model_hub
-      .as_ref()
-      .and_then(ModelHub::step_target)
-      .filter(|target| match target {
-        HubTarget::Role(role) => role.group() == ModelRoleGroup::Chat,
-        HubTarget::AllRoles => true,
-      });
-    if let Some(target) = target {
-      let current = if target == HubTarget::Role(ModelRole::Chat) {
-        self.current_model(view)
-      } else {
-        self
-          .target_selector(target, view)
-          .and_then(|selector| current_model_from_selector(&selector))
-      };
-      let models = role_catalog(target, &self.model_catalog);
-      if let Some((_, picker)) = view.model_hub.as_mut().and_then(ModelHub::picker_mut) {
-        picker.update_state(current, models, self.model_configured_providers.clone());
+    let target = view.model_hub.as_ref().and_then(ModelHub::step_target);
+    match target {
+      Some(HubTarget::Role(role)) if role.group() == ModelRoleGroup::Local => {
+        self.open_local_choices(role, view);
       }
+      Some(target) => {
+        let current = if target == HubTarget::Role(ModelRole::Chat) {
+          self.current_model(view)
+        } else {
+          self
+            .target_selector(target, view)
+            .and_then(|selector| current_model_from_selector(&selector))
+        };
+        let models = role_catalog(target, &self.model_catalog);
+        if let Some((_, picker)) = view.model_hub.as_mut().and_then(ModelHub::picker_mut) {
+          picker.update_state(current, models, self.model_configured_providers.clone());
+        }
+      }
+      None => {}
     }
     self.update_scoped_models_catalog(view);
     self.update_model_eligibility_filters(view);
@@ -470,19 +479,13 @@ impl SessionUi {
 
   fn picker_initial_thinking_level(
     &self,
-    current: Option<&CurrentModel>,
+    view: &AgentView,
     state: Option<&Value>,
   ) -> Option<eukhe_types::ai::ModelThinkingLevel> {
-    let reasoning = current.and_then(|current| {
-      self
-        .model_catalog
-        .iter()
-        .find(|entry| {
-          entry.model.provider == current.provider && *entry.model.id == current.model_id
-        })
-        .map(|entry| entry.model.reasoning)
-    });
-    if reasoning == Some(true) {
+    if self
+      .current_model_entry(view)
+      .is_some_and(|entry| entry.model.reasoning)
+    {
       return state
         .and_then(|state| state.get("thinkingLevel"))
         .and_then(Value::as_str)
@@ -696,6 +699,10 @@ impl SessionUi {
       view.chrome.model_provider = Some(picked_provider.to_string());
       view.chrome.thinking_suffix = None;
     }
+    if self.current_model_entry(view).is_none() && !self.catalog_in_flight {
+      self.spawn_model_catalog_refresh();
+    }
+    self.update_model_eligibility_filters(view);
     self.dirty = true;
   }
 }

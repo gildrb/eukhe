@@ -135,6 +135,7 @@ pub(crate) struct SessionUi {
   model_selection: ModelSelection,
   models: Option<Vec<String>>,
   launch_budget: Option<eukhe_types::budget::RunLimits>,
+  attached_model: Option<eukhe_types::ai::CatalogModel>,
   model_catalog: Vec<eukhe_types::ai::CatalogModel>,
   model_configured_providers: std::collections::HashSet<String>,
   model_recent_models: Vec<String>,

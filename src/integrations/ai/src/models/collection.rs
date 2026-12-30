@@ -204,7 +204,8 @@ impl Models {
     }
   }
 
-  fn provider_models(&self, provider: Option<&str>) -> Vec<Arc<[AnyModel]>> {
+  #[must_use]
+  pub fn provider_models(&self, provider: Option<&str>) -> Vec<Arc<[AnyModel]>> {
     self
       .selected_providers(provider)
       .iter()

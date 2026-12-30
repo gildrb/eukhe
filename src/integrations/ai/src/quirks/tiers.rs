@@ -13,7 +13,7 @@ pub(super) struct TierEntry {
 }
 
 fn supported(model: ModelKey<'_>) -> [bool; ServiceTier::ALL.len()] {
-  let family = shipped_family(model.id, model.name);
+  let family = std::cell::LazyCell::new(|| shipped_family(model.id, model.name));
   let mut supported = [false; ServiceTier::ALL.len()];
   supported[ServiceTier::Default as usize] = true;
   Rulebook::shipped()
@@ -25,7 +25,7 @@ fn supported(model: ModelKey<'_>) -> [bool; ServiceTier::ALL.len()] {
         && entry
           .family
           .as_deref()
-          .is_none_or(|target| Some(target) == family)
+          .is_none_or(|target| Some(target) == *family)
     })
     .flat_map(|entry| &entry.tiers)
     .for_each(|tier| {

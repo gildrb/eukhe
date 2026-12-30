@@ -148,6 +148,34 @@ fn a_local_choice_assigns_its_selector_and_esc_goes_back() {
 }
 
 #[test]
+fn a_late_remote_catalog_keeps_the_local_role_search_and_selection() {
+  let choices = LocalRoleChoices {
+    models: Vec::new(),
+    takes_remote: true,
+  };
+  let model = |id: &str| ("prov".to_owned(), id.to_owned());
+  let mut hub = ModelHub::new(rows(), 30);
+  hub.open_choices(ModelRole::Titles, local_choice_items(&choices, &[]), None);
+  hub.paste("moon");
+  hub.open_choices(
+    ModelRole::Titles,
+    local_choice_items(&choices, &[model("sun"), model("moon")]),
+    None,
+  );
+  assert_eq!(
+    hub.handle_key("enter", &kb()),
+    ModelHubAction::Assign {
+      target: HubTarget::Role(ModelRole::Titles),
+      selection: ModelSelectionApplied {
+        provider: "prov".to_owned(),
+        model_id: "moon".to_owned(),
+        effort: None,
+      },
+    }
+  );
+}
+
+#[test]
 fn a_speech_role_lists_only_its_local_models() {
   let choices = LocalRoleChoices {
     models: vec![LocalRoleModel {

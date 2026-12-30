@@ -198,7 +198,7 @@ impl AssistantMessage {
   /// at every detail level) or an error row.
   #[must_use]
   pub fn renders_rows(&self) -> bool {
-    !geometry::visible_blocks(self).is_empty() || self.error.is_some()
+    geometry::visible_blocks(self).next().is_some() || self.error.is_some()
   }
 }
 
@@ -383,19 +383,17 @@ pub fn render_user_block(
       .into_iter()
       .map(|span| Span::styled(span.content, bg.patch(span.style)))
       .collect();
-    let restyled: Line = line
-      .into_iter()
-      .map(|span| {
-        let mut style = bg.patch(body);
-        if span.style.add_modifier.contains(Modifier::UNDERLINED) {
-          style = style.add_modifier(Modifier::UNDERLINED);
-        }
-        if span.style.fg == md.link_url.fg {
-          style = style.patch(md.link_url);
-        }
-        Span::styled(span.content, style)
-      })
-      .collect();
+    let mut restyled = line;
+    for span in &mut restyled {
+      let mut style = bg.patch(body);
+      if span.style.add_modifier.contains(Modifier::UNDERLINED) {
+        style = style.add_modifier(Modifier::UNDERLINED);
+      }
+      if span.style.fg == md.link_url.fg {
+        style = style.patch(md.link_url);
+      }
+      span.style = style;
+    }
     row.extend(tokens.restore_line(theme, &restyled));
     rows.push(pad_to(row, width, bg));
   }
@@ -462,18 +460,21 @@ pub fn render_assistant_blocks(
   cache: &mut crate::render::markdown::MarkdownBlockCache,
   thinking: AssistantThinking<'_>,
 ) -> Vec<Line> {
-  let visible_blocks = geometry::visible_blocks(message);
-  let has_visible_content = !visible_blocks.is_empty();
   // The reply seam: the visible block index of a settled reply's text
   // when another block (its thinking) leads it.
-  let reply_seam = if message.has_tool_calls || message.streaming {
-    None
-  } else {
-    visible_blocks
-      .iter()
-      .rposition(|block| matches!(block, MessageBlock::Text(_)))
-      .filter(|index| *index > 0)
-  };
+  let mut visible_count = 0usize;
+  let mut reply_seam = None;
+  for block in geometry::visible_blocks(message) {
+    if !message.has_tool_calls
+      && !message.streaming
+      && visible_count > 0
+      && matches!(block, MessageBlock::Text(_))
+    {
+      reply_seam = Some(visible_count);
+    }
+    visible_count += 1;
+  }
+  let has_visible_content = visible_count > 0;
   let mut out: Vec<Line> = Vec::new();
   if has_visible_content || message.error.is_some() {
     out.push(spacer());
@@ -488,7 +489,7 @@ pub fn render_assistant_blocks(
   } else {
     ""
   };
-  for (index, block) in visible_blocks.iter().enumerate() {
+  for (index, block) in geometry::visible_blocks(message).enumerate() {
     if reply_seam == Some(index) {
       out.push(spacer());
     }
@@ -728,17 +729,14 @@ fn render_thinking_block(
   let dim = theme.fg_style(ThemeColor::Dim);
   let md = geometry::thinking_style(md, theme);
   let quote = crate::render::rows::Gutter::StepQuote;
-  let rendered = crate::render::markdown::render_markdown_tagged(
+  let mut body = crate::render::markdown::render_markdown_tagged(
     text.trim(),
     quote.body_width(width),
     &md,
     geometry::THINKING_CACHE_TAG,
     cache,
   );
-  let body: Vec<Line> = rendered
-    .into_iter()
-    .filter(|line| !geometry::is_blank_row(line))
-    .collect();
+  body.retain(|line| !geometry::is_blank_row(line));
   let mut header = crate::render::rows::Gutter::Step.lead(
     Some(Span::styled(
       crate::render::glyphs::MARK_THINKING_EXPANDED,

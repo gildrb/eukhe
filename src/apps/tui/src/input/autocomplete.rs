@@ -69,32 +69,34 @@ pub fn get_slash_command_context(
   cursor_line: usize,
   cursor_col: usize,
 ) -> Option<SlashContext> {
-  let before: Vec<char> = lines.get(cursor_line)?.chars().take(cursor_col).collect();
-  let trimmed_start: String = before.iter().skip_while(|c| c.is_whitespace()).collect();
+  let line = lines.get(cursor_line)?;
+  let cut = line
+    .char_indices()
+    .nth(cursor_col)
+    .map_or(line.len(), |(index, _)| index);
+  let before = &line[..cut];
+  let trimmed_start = before.trim_start();
   if cursor_line == 0 && trimmed_start.starts_with('/') {
-    let trimmed: Vec<char> = trimmed_start.chars().collect();
-    let separator_index = trimmed.iter().position(|c| *c == ' ' || *c == '\t');
-    let command_end = separator_index.unwrap_or(trimmed.len());
-    if trimmed[1..command_end].contains(&'/') {
+    let separator_index = trimmed_start.find([' ', '\t']);
+    let command_end = separator_index.unwrap_or(trimmed_start.len());
+    if trimmed_start[1..command_end].contains('/') {
       return None;
     }
     return if let Some(index) = separator_index {
-      {
-        let command_name: String = trimmed[1..index].iter().collect();
-        if command_name.is_empty() {
-          return None;
-        }
-        Some(SlashContext {
-          kind: SlashKind::Argument,
-          prefix: trimmed[index + 1..].iter().collect(),
-          command_name: Some(command_name),
-          at_prompt_start: true,
-        })
+      let command_name = &trimmed_start[1..index];
+      if command_name.is_empty() {
+        return None;
       }
+      Some(SlashContext {
+        kind: SlashKind::Argument,
+        prefix: trimmed_start[index + 1..].to_string(),
+        command_name: Some(command_name.to_string()),
+        at_prompt_start: true,
+      })
     } else {
       Some(SlashContext {
         kind: SlashKind::Name,
-        prefix: trimmed_start,
+        prefix: trimmed_start.to_string(),
         command_name: None,
         at_prompt_start: true,
       })
@@ -102,17 +104,14 @@ pub fn get_slash_command_context(
   }
   // Keep mid-line skill references working; other slash syntax stays at
   // the prompt start.
-  let token_start = before
-    .iter()
-    .rposition(|c| *c == ' ' || *c == '\t')
-    .map_or(0, |index| index + 1);
-  let prefix: String = before[token_start..].iter().collect();
-  if !prefix.starts_with("/skill:") || prefix.chars().skip(1).any(|c| c == '/') {
+  let token_start = before.rfind([' ', '\t']).map_or(0, |index| index + 1);
+  let prefix = &before[token_start..];
+  if !prefix.starts_with("/skill:") || prefix[1..].contains('/') {
     return None;
   }
   Some(SlashContext {
     kind: SlashKind::Name,
-    prefix,
+    prefix: prefix.to_string(),
     command_name: None,
     at_prompt_start: false,
   })

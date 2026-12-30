@@ -169,8 +169,9 @@ pub fn convert_responses_messages(
   context: &TranscriptContext,
   options: &ConvertResponsesMessagesOptions,
 ) -> Result<Vec<JsonValue>, Thrown> {
-  let normalized_context =
-    resolve_transcript(context.clone(), options.supports_mid_convo_system_messages);
+  let collapsed = (options.supports_mid_convo_system_messages != Some(true))
+    .then(|| resolve_transcript(context.clone(), options.supports_mid_convo_system_messages));
+  let normalized_messages = collapsed.as_ref().unwrap_or(context).messages();
   let mut messages: Vec<JsonValue> = Vec::new();
 
   let provider_allowed = model_facts::flag(Quirks::of(model).compound_tool_call_ids(), false);
@@ -193,15 +194,12 @@ pub fn convert_responses_messages(
     format!("{normalized_call_id}|{normalized_item_id}")
   };
 
-  let transformed_messages = transform_messages(
-    normalized_context.messages(),
-    model,
-    Some(&normalize_tool_call_id),
-  );
+  let transformed_messages =
+    transform_messages(normalized_messages, model, Some(&normalize_tool_call_id));
   let supports_additional_tools = options.supports_additional_tools.unwrap_or(false);
   let supports_tool_search = options.supports_tool_search.unwrap_or(false);
   let transcript_tools = resolve_transcript_tools(
-    normalized_context.messages(),
+    normalized_messages,
     supports_additional_tools || supports_tool_search,
   );
   let tool_options = options.tool_options.unwrap_or_default();

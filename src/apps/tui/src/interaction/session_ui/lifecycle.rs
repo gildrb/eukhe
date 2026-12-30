@@ -16,6 +16,16 @@ pub(crate) enum ReattachBy {
   ActiveThenDurable,
 }
 
+fn attached_model(state: &Value) -> Option<eukhe_types::ai::CatalogModel> {
+  use serde::Deserialize;
+  Some(eukhe_types::ai::CatalogModel {
+    model: Deserialize::deserialize(state.get("model")?).ok()?,
+    thinking_levels: Deserialize::deserialize(state.get("availableThinkingLevels")?).ok()?,
+    service_tiers: Deserialize::deserialize(state.get("availableServiceTiers")?).ok()?,
+    account: eukhe_types::ai::AccountOffer::NotRefreshed,
+  })
+}
+
 impl SessionUi {
   #[allow(clippy::too_many_arguments)]
   pub(crate) async fn open(
@@ -56,6 +66,7 @@ impl SessionUi {
       model_selection: options.model_selection.clone(),
       models: options.models.clone(),
       launch_budget: options.budget,
+      attached_model: None,
       model_catalog: options.model_catalog.clone(),
       model_configured_providers: options.model_configured_providers.clone(),
       model_recent_models: options.model_recent_models.clone(),
@@ -466,7 +477,11 @@ impl SessionUi {
       self.spawn_heartbeat_refresh();
     }
     self.spawn_command_catalog_refresh();
-    self.spawn_model_catalog_refresh();
+    self.attached_model = attached_model(state);
+    let partial = self.attached_model.is_none() && state.get("model").is_some_and(|m| !m.is_null());
+    if !matches!(self.mount, Mount::Opening) || partial {
+      self.spawn_model_catalog_refresh();
+    }
     self.activity_group = crate::status::chrome::ActivityGroup::Subagents;
     match dock_fold {
       DockFold::FirstFrame => {
@@ -628,6 +643,7 @@ impl SessionUi {
     view.chrome.model_provider = self.pending_model_provider.take();
     view.chrome.service_tier.clone_from(&self.service_tier);
     view.chrome.thinking_suffix = self.pending_thinking_suffix.take();
+    self.update_model_eligibility_filters(view);
     view.queued = self.pending_queue.take().unwrap_or_default();
     let _ = self.queue_selection.reset();
     view.queue_selected = None;

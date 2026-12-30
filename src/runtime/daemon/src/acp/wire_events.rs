@@ -38,6 +38,26 @@ struct PublishedChunks {
   thinking: String,
 }
 
+fn fully_published(blocks: &[Value], published: &PublishedChunks) -> bool {
+  let (mut text, mut thinking) = (0usize, 0usize);
+  for block in blocks {
+    let (offset, seen, key) = match BlockKind::of(block) {
+      BlockKind::Text => (&mut text, published.text.as_bytes(), "text"),
+      BlockKind::Thinking => (&mut thinking, published.thinking.as_bytes(), "thinking"),
+      BlockKind::Image | BlockKind::ToolCall | BlockKind::Other => continue,
+    };
+    let Some(content) = block.get(key).and_then(Value::as_str) else {
+      continue;
+    };
+    let end = *offset + content.len();
+    if seen.get(*offset..end) != Some(content.as_bytes()) {
+      return false;
+    }
+    *offset = end;
+  }
+  text == published.text.len() && thinking == published.thinking.len()
+}
+
 impl WireMappingState {
   pub fn in_cwd(cwd: std::path::PathBuf) -> Self {
     WireMappingState {
@@ -65,6 +85,9 @@ impl WireMappingState {
     let Some(blocks) = message.get("content").and_then(Value::as_array) else {
       return Vec::new();
     };
+    if fully_published(blocks, &self.published) {
+      return Vec::new();
+    }
     let mut text = String::new();
     let mut thinking = String::new();
     let mut pieces = Vec::new();

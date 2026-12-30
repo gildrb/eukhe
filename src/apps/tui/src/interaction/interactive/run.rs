@@ -254,18 +254,19 @@ async fn run_interactive_surface(
     crate::status::studio::Layout::Studio => crate::terminal::screen_mode::ScreenMode::Fullscreen,
   };
   if let Some(settings) = &options.client_settings {
-    view.show_hardware_cursor = settings.show_hardware_cursor();
-    view.pace_rate = settings.stream_pace();
-    view.show_speed = settings.show_speed();
-    view.pinned_agents = settings.pinned_agents();
-    view.stuck_after_secs = settings.stuck_after_secs();
-    view.chrome.limits_on = settings.budget_limits_on();
+    let preferences = settings.startup_preferences();
+    view.show_hardware_cursor = preferences.show_hardware_cursor;
+    view.pace_rate = preferences.stream_pace;
+    view.show_speed = preferences.show_speed;
+    view.pinned_agents = preferences.pinned_agents;
+    view.stuck_after_secs = preferences.stuck_after_secs;
+    view.chrome.limits_on = preferences.budget_limits == eukhe_types::budget::BudgetLimitsMode::On;
     let log = std::sync::Arc::clone(settings);
     crate::terminal::inline_term::log_rejections_with(Box::new(move |message| {
       log.log_render_error(message);
     }));
-    view.quiet_startup = settings.quiet_startup();
-    view.detail = crate::transcript::chat::Detail::from_wire_name(&settings.chat_detail());
+    view.quiet_startup = preferences.quiet_startup;
+    view.detail = preferences.detail;
   }
   apply_startup_chrome(&mut view, &options);
   let mut git_rx = crate::status::git_placement::watch(options.cwd.clone());
@@ -460,9 +461,13 @@ async fn run_interactive_surface(
   session.warning_rows(&resolved_theme.warnings, &mut view);
   let binds_warnings = view.editor.keybindings().warnings().to_vec();
   session.warning_rows(&binds_warnings, &mut view);
-  let tmux_notice = check_tmux_keyboard_setup().await;
-  push_warning_notice(&mut session, &mut view, tmux_notice);
-  if let Some(provider) = session.current_model_provider().await {
+  let mut tmux_probe = std::pin::pin!(check_tmux_keyboard_setup());
+  let mut tmux_pending = true;
+  let provider = match view.chrome.model_provider.as_ref() {
+    Some(provider) => Some(provider.clone()),
+    None => session.current_model_provider().await,
+  };
+  if let Some(provider) = provider {
     session
       .maybe_warn_anthropic_subscription_auth_if_subscribed(Some(provider.as_str()), &mut view)
       .await;
@@ -801,6 +806,10 @@ async fn run_interactive_surface(
                     }
                 }
             }
+        }
+        notice = &mut tmux_probe, if tmux_pending => {
+            tmux_pending = false;
+            push_warning_notice(&mut session, &mut view, notice);
         }
         Some(note) = notes_rx.recv() => session.apply_background_note(note, &mut view),
         Some(outcome) = compaction_abort_rx.recv() => {

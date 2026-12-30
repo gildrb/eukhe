@@ -253,10 +253,17 @@ impl TranscriptFold {
         (user.timestamp, &user.content as &dyn MessageContent)
       }
       Message::Assistant(assistant) => {
-        self.model = Some((
-          assistant.provider.as_str().to_owned(),
-          assistant.model.to_string(),
-        ));
+        let provider = assistant.provider.as_str();
+        let model_id: &str = &assistant.model;
+        let unchanged = self
+          .model
+          .as_ref()
+          .is_some_and(|(provider_now, model_now)| {
+            provider_now.as_str() == provider && model_now.as_str() == model_id
+          });
+        if !unchanged {
+          self.model = Some((provider.to_owned(), model_id.to_owned()));
+        }
         let usage = &assistant.usage;
         self.input_tokens = self
           .input_tokens

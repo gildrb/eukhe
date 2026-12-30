@@ -1,4 +1,3 @@
-use std::borrow::Cow;
 use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
 use std::sync::LazyLock;
@@ -60,17 +59,26 @@ impl std::error::Error for SetModelSelectionError {}
 
 pub struct ModelRegistry {
   pub auth: AuthStorage,
-  models: Vec<Cow<'static, Model>>,
+  models: Vec<ModelSlot>,
   config: ModelsConfig,
   diagnostics: Vec<String>,
 }
 
-fn xai_subscription_model(model: &Model) -> Model {
-  let mut adapted = model.clone();
+type ModelSlot = Option<Box<Model>>;
+
+fn model_views(slots: &[ModelSlot]) -> impl ExactSizeIterator<Item = &Model> + Clone {
+  let catalog = BUILT_IN_CATALOG.models();
+  slots
+    .iter()
+    .enumerate()
+    .map(move |(index, slot)| slot.as_deref().unwrap_or_else(|| &catalog[index]))
+}
+
+fn xai_subscription_model(adapted: &mut Model) {
   adapted.api = Api::parse("openai-responses");
   adapted.base_url = "https://api.x.ai/v1".to_string();
   if adapted.thinking_level_map.is_none() {
-    let ladder = eukhe_ai::models::registry_rule_ladder(&adapted).unwrap_or_else(|| {
+    let ladder = eukhe_ai::models::registry_rule_ladder(adapted).unwrap_or_else(|| {
       ModelThinkingLevel::ALL
         .iter()
         .map(|&level| (level, None))
@@ -84,7 +92,6 @@ fn xai_subscription_model(model: &Model) -> Model {
       supports_long_cache_retention: Some(false),
     },
   )));
-  adapted
 }
 
 impl ModelRegistry {
@@ -106,7 +113,7 @@ impl ModelRegistry {
   fn with_models(
     auth: AuthStorage,
     config: ModelsConfig,
-    models: Vec<Cow<'static, Model>>,
+    models: Vec<ModelSlot>,
     diagnostics: Vec<String>,
   ) -> Self {
     let mut registry = Self {
@@ -135,7 +142,7 @@ impl ModelRegistry {
   }
 
   pub fn get_all(&self) -> impl ExactSizeIterator<Item = &Model> + Clone {
-    self.models.iter().map(AsRef::as_ref)
+    model_views(&self.models)
   }
 
   fn filter_per_provider<'a>(
@@ -187,11 +194,20 @@ impl ModelRegistry {
   fn provider_models_mut<'a>(
     &'a mut self,
     provider: &'a str,
-  ) -> impl Iterator<Item = &'a mut Cow<'static, Model>> + 'a {
+  ) -> impl Iterator<Item = &'a mut Model> + 'a {
+    let catalog = BUILT_IN_CATALOG.models();
     self
       .models
       .iter_mut()
-      .filter(move |model| model.provider == provider)
+      .enumerate()
+      .filter_map(move |(index, slot)| {
+        let model = slot.as_deref().unwrap_or_else(|| &catalog[index]);
+        if model.provider != provider {
+          return None;
+        }
+        let owned = slot.get_or_insert_with(|| Box::new(catalog[index].clone()));
+        Some(owned.as_mut())
+      })
   }
 
   fn apply_subscription_model_adaptations(&mut self) {
@@ -210,7 +226,7 @@ impl ModelRegistry {
         enterprise_url.as_deref(),
       );
       for model in self.provider_models_mut(crate::providers::auth::GITHUB_COPILOT_PROVIDER_ID) {
-        model.to_mut().base_url.clone_from(&base_url);
+        model.base_url.clone_from(&base_url);
       }
     }
     let xai_stored = matches!(
@@ -226,7 +242,7 @@ impl ModelRegistry {
       == Some(crate::providers::auth::types::AuthSource::Stored);
     if xai_stored {
       for model in self.provider_models_mut(crate::providers::auth::XAI_PROVIDER_ID) {
-        *model = Cow::Owned(xai_subscription_model(model));
+        xai_subscription_model(model);
       }
     }
   }
@@ -268,18 +284,17 @@ impl ModelRegistry {
   }
 }
 
-fn built_in_models(refreshed: Vec<Model>) -> Vec<Cow<'static, Model>> {
-  BUILT_IN_CATALOG
-    .models()
-    .iter()
-    .map(Cow::Borrowed)
-    .chain(refreshed.into_iter().map(Cow::Owned))
-    .collect()
+fn built_in_models(refreshed: Vec<Model>) -> Vec<ModelSlot> {
+  let count = BUILT_IN_CATALOG.models().len();
+  let mut slots = Vec::with_capacity(count + refreshed.len());
+  slots.resize_with(count, || None);
+  slots.extend(refreshed.into_iter().map(|model| Some(Box::new(model))));
+  slots
 }
 
 type ProviderLayer = Result<(Vec<(usize, Model)>, Vec<Model>), ProviderError>;
 
-fn compose(models_json: &Path) -> (ModelsConfig, Vec<Cow<'static, Model>>, Vec<String>) {
+fn compose(models_json: &Path) -> (ModelsConfig, Vec<ModelSlot>, Vec<String>) {
   let compiled = eukhe_models::transports::compiled_models();
   let ModelsJsonLoad {
     mut config,
@@ -305,16 +320,15 @@ fn compose(models_json: &Path) -> (ModelsConfig, Vec<Cow<'static, Model>>, Vec<S
       }
     };
     for (index, model) in rewritten {
-      models[index] = Cow::Owned(model);
+      models[index] = Some(Box::new(model));
     }
     for model in custom {
-      if let Some(slot) = models
-        .iter_mut()
-        .find(|entry| model_key(entry.as_ref()) == model_key(&model))
-      {
-        *slot = Cow::Owned(model);
+      let index = model_views(&models).position(|entry| model_key(entry) == model_key(&model));
+      let slot = Some(Box::new(model));
+      if let Some(index) = index {
+        models[index] = slot;
       } else {
-        models.push(Cow::Owned(model));
+        models.push(slot);
       }
     }
     true
@@ -326,13 +340,13 @@ fn compose(models_json: &Path) -> (ModelsConfig, Vec<Cow<'static, Model>>, Vec<S
 fn provider_layer(
   provider_id: &str,
   provider: &ProviderConfig,
-  built_in: &[Cow<'_, Model>],
+  built_in: &[ModelSlot],
   compiled: &[Model],
 ) -> ProviderLayer {
   let mut rewritten = Vec::new();
-  for (index, slot) in built_in.iter().enumerate() {
+  for (index, slot) in model_views(built_in).enumerate() {
     if slot.provider == provider_id && provider.rewrites(&slot.id) {
-      let model = provider.rewrite_built_in(slot.as_ref())?;
+      let model = provider.rewrite_built_in(slot)?;
       let mut view = registry_view(&model, provider)?;
       view.int = slot.int;
       view.tps = slot.tps;

@@ -461,26 +461,6 @@ fn build_tui_options(
     eukhe_tui::screen_mode::ScreenMode::from_fullscreen_setting(settings.get_fullscreen());
   let tree_filter_mode = settings.get_tree_filter_mode();
   let branch_summary_skip_prompt = settings.get_branch_summary_skip_prompt();
-  let auth = eukhe_core::providers::auth::AuthStorage::create(&config.agent_dir);
-  let registry = eukhe_core::providers::models::ModelRegistry::create(
-    auth,
-    config.agent_dir.join("models.json"),
-  );
-  let overlay = eukhe_core::providers::models::refresh::load_overlay(&config.agent_dir);
-  let catalog: Vec<eukhe_types::ai::CatalogModel> = registry
-    .get_available()
-    .into_iter()
-    .map(|model| eukhe_types::ai::CatalogModel {
-      thinking_levels: eukhe_ai::models::registry_thinking_levels(model),
-      service_tiers: eukhe_ai::quirks::service_tiers(model.into()),
-      account: overlay.account_offer(&model.provider, &model.id),
-      model: model.clone(),
-    })
-    .collect();
-  let configured_providers: std::collections::HashSet<String> = catalog
-    .iter()
-    .map(|entry| entry.model.provider.clone())
-    .collect();
   let recent = settings.get_recent_models();
   let default_thinking_level = settings
     .get_default_thinking_level()
@@ -494,8 +474,8 @@ fn build_tui_options(
     code_block_indent,
     tree_filter_mode,
     branch_summary_skip_prompt,
-    model_catalog: catalog,
-    model_configured_providers: configured_providers,
+    model_catalog: Vec::new(),
+    model_configured_providers: std::collections::HashSet::new(),
     model_recent_models: recent,
     default_thinking_level,
     socket_path,

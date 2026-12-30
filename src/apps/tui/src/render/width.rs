@@ -49,7 +49,7 @@ pub fn truncate_to_width(text: &str, max_width: usize, ellipsis: &str) -> String
     return clipped;
   }
   let target = max_width - ellipsis_width;
-  let mut kept = String::new();
+  let mut kept = String::with_capacity(target + ellipsis.len());
   let mut used = 0usize;
   for grapheme in text.graphemes(true) {
     let width = grapheme_width(grapheme);
@@ -59,7 +59,8 @@ pub fn truncate_to_width(text: &str, max_width: usize, ellipsis: &str) -> String
     kept.push_str(grapheme);
     used += width;
   }
-  format!("{kept}{ellipsis}")
+  kept.push_str(ellipsis);
+  kept
 }
 
 #[must_use]
@@ -104,6 +105,7 @@ pub fn truncate_middle(text: &str, max_width: usize, ellipsis: &str) -> String {
 pub fn char_width(c: char) -> usize {
   match c {
     '\t' => 3,
+    c if c.is_ascii() => usize::from(!c.is_ascii_control()),
     c if is_eaw_one_wide_zero(c) => 1,
     c if c.is_control() => 0,
     c => c.width().unwrap_or(0),
@@ -258,17 +260,20 @@ pub(crate) fn grapheme_width(g: &str) -> usize {
   if g == "\t" {
     return 3;
   }
+  if let [byte] = g.as_bytes() {
+    return usize::from(!byte.is_ascii_control());
+  }
   let mut chars = g.chars();
   let Some(first) = chars.next() else {
     return 0;
   };
-  if chars.all(is_zero_class_char) && is_zero_class_char(first) {
+  if is_zero_class_char(first) && chars.clone().all(is_zero_class_char) {
     return 0;
   }
   if ('\u{1f1e6}'..='\u{1f1ff}').contains(&first) {
     return 2;
   }
-  if g.chars().count() > 1 && is_rgi_emoji_cluster(first, g) {
+  if chars.next().is_some() && is_rgi_emoji_cluster(first, g) {
     return 2;
   }
   if is_emoji_presentation(first) {

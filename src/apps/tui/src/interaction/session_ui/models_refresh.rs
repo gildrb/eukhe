@@ -1,19 +1,8 @@
-use super::{AgentView, DaemonCommand, Map, ModelCatalogUpdate, SessionUi, Value};
+use super::{AgentView, DaemonCommand, Map, ModelCatalogUpdate, SessionUi};
 
 pub(crate) struct CatalogLanding {
   epoch: u64,
   result: Result<(ModelCatalogUpdate, Vec<String>), String>,
-}
-
-fn report_lines(answer: &Value) -> Vec<String> {
-  answer
-    .get("lines")
-    .and_then(Value::as_array)
-    .into_iter()
-    .flatten()
-    .filter_map(Value::as_str)
-    .map(str::to_owned)
-    .collect()
 }
 
 impl SessionUi {
@@ -45,10 +34,7 @@ impl SessionUi {
     tokio::spawn(async move {
       let fetch = matches!(command, DaemonCommand::GetModelCatalog { .. });
       let result = match client.request_ok(command).await {
-        Ok(answer) => Ok((
-          ModelCatalogUpdate::of_answer(&answer),
-          report_lines(&answer),
-        )),
+        Ok(answer) => Ok(ModelCatalogUpdate::of_answer(answer)),
         Err(error) if fetch => Err(format!("Could not load model catalog: {error:#}")),
         Err(error) => Err(format!("{error:#}")),
       };
@@ -68,7 +54,24 @@ impl SessionUi {
           self.note(&line, view);
         }
       }
-      Err(error) => self.error_row(&error, view),
+      Err(error) => {
+        if view
+          .scoped_models
+          .as_ref()
+          .is_some_and(|selector| selector.waiting_for_catalog)
+        {
+          view.scoped_models = None;
+        }
+        if view
+          .model_hub
+          .as_mut()
+          .and_then(|hub| hub.picker_mut())
+          .is_some_and(|(_, picker)| picker.waiting_for_catalog)
+        {
+          view.model_hub = None;
+        }
+        self.error_row(&error, view);
+      }
     }
   }
 }

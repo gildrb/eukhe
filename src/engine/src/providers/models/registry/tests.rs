@@ -274,8 +274,9 @@ fn a_subscription_model_keeps_its_own_thinking_level_map() {
   grok.reasoning = true;
   grok.thinking_level_map =
     Some(std::iter::once((ModelThinkingLevel::Off, Some("none".to_string()))).collect());
-  let adapted = xai_subscription_model(&grok);
-  assert_eq!(adapted.thinking_level_map, grok.thinking_level_map);
+  let original = grok.thinking_level_map.clone();
+  xai_subscription_model(&mut grok);
+  assert_eq!(grok.thinking_level_map, original);
 }
 
 #[test]
@@ -283,9 +284,9 @@ fn a_subscription_model_keeps_catalog_metrics() {
   let mut grok = model("grok-build-0.1", "xai");
   grok.int = Some(JsNumber(42.0));
   grok.tps = Some(JsNumber(88.5));
-  let adapted = xai_subscription_model(&grok);
+  xai_subscription_model(&mut grok);
   assert_eq!(
-    (adapted.int, adapted.tps),
+    (grok.int, grok.tps),
     (Some(JsNumber(42.0)), Some(JsNumber(88.5)))
   );
 }
@@ -352,7 +353,8 @@ fn a_subscription_model_without_a_map_gets_the_former_map() {
     .filter_map(|id| {
       let mut bare = model(&id, "xai");
       bare.reasoning = true;
-      let adapted = xai_subscription_model(&bare).thinking_level_map;
+      xai_subscription_model(&mut bare);
+      let adapted = bare.thinking_level_map;
       (adapted.as_ref() != Some(&former_subscription_map(&id))).then_some((id, adapted))
     })
     .collect();

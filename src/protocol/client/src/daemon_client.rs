@@ -161,6 +161,42 @@ struct FrameCursor {
   sequence: Option<u64>,
 }
 
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct SessionEventFrame<'a> {
+  #[serde(rename = "type")]
+  _kind: SessionEventFrameKind,
+  #[serde(borrow, default)]
+  active_session_id: Option<&'a RawValue>,
+  #[serde(default)]
+  event: Option<Box<SessionEvent>>,
+  #[serde(borrow, default)]
+  meta: Option<&'a RawValue>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum SessionEventFrameKind {
+  SessionEvent,
+}
+
+impl SessionEventFrame<'_> {
+  fn into_client_event(self) -> DaemonClientEvent {
+    let active_session_id = field(self.active_session_id);
+    match self.event {
+      Some(event) => DaemonClientEvent::SessionEvent {
+        active_session_id,
+        event,
+        meta_sequence: meta_sequence(self.meta),
+      },
+      None => DaemonClientEvent::UndecodableSessionEvent {
+        active_session_id,
+        error: "the frame carries no event".to_string(),
+      },
+    }
+  }
+}
+
 fn decode<'a, T: Deserialize<'a>>(raw: Option<&'a RawValue>) -> Option<T> {
   serde_json::from_str(raw?.get()).ok()
 }
@@ -169,7 +205,20 @@ fn field<'a, T: Deserialize<'a> + Default>(raw: Option<&'a RawValue>) -> T {
   decode(raw).unwrap_or_default()
 }
 
+fn meta_sequence(meta: Option<&RawValue>) -> u64 {
+  decode::<FrameMeta>(meta)
+    .and_then(|meta| {
+      meta
+        .sequence
+        .or_else(|| meta.cursor.and_then(|cursor| cursor.sequence))
+    })
+    .unwrap_or_default()
+}
+
 pub(crate) fn client_event_from_json(json: &[u8]) -> Option<DaemonClientEvent> {
+  if let Ok(frame) = serde_json::from_slice::<SessionEventFrame>(json) {
+    return Some(frame.into_client_event());
+  }
   client_event_from_frame(&serde_json::from_slice(json).ok()?)
 }
 
@@ -185,13 +234,7 @@ fn client_event_from_frame(frame: &InboundFrame<'_>) -> Option<DaemonClientEvent
         Ok(event) => DaemonClientEvent::SessionEvent {
           active_session_id,
           event: Box::new(event),
-          meta_sequence: decode::<FrameMeta>(frame.meta)
-            .and_then(|meta| {
-              meta
-                .sequence
-                .or_else(|| meta.cursor.and_then(|cursor| cursor.sequence))
-            })
-            .unwrap_or_default(),
+          meta_sequence: meta_sequence(frame.meta),
         },
         Err(error) => DaemonClientEvent::UndecodableSessionEvent {
           active_session_id,
@@ -523,6 +566,10 @@ impl DaemonClient {
           continue;
         }
         let unparseable = || ForeignGreeting::Unparseable(trimmed.chars().take(120).collect());
+        if let Ok(frame) = serde_json::from_str::<SessionEventFrame>(trimmed) {
+          let _ = event_tx.send(frame.into_client_event());
+          continue;
+        }
         let Ok(frame) = serde_json::from_str::<InboundFrame>(trimmed) else {
           if let Some(tx) = hello_tx.take() {
             let _ = tx.send(Err(unparseable()));

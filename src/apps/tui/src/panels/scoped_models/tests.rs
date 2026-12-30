@@ -127,6 +127,26 @@ fn keys_edit_the_scope() {
 }
 
 #[test]
+fn a_pending_catalog_accepts_search_but_cannot_overwrite_the_scope() {
+  let enabled = only(&["anthropic/claude-sonnet-5"]);
+  let mut selector = ScopedModelsSelector::new(Vec::new(), enabled.clone(), HashMap::new(), 30);
+  selector.waiting_for_catalog = true;
+  for key in ["ctrl+x", "enter", "ctrl+s"] {
+    assert_eq!(selector.handle_key(key, &kb()), ScopedModelsAction::None);
+  }
+  assert_eq!(selector.scope(), &enabled);
+  selector.paste("haiku");
+  selector.update_models(catalog());
+  assert_eq!(
+    selector.handle_key("enter", &kb()),
+    ScopedModelsAction::Changed(only(&[
+      "anthropic/claude-sonnet-5",
+      "anthropic/claude-haiku-5-5"
+    ]))
+  );
+}
+
+#[test]
 fn renders_rows_and_hint() {
   let theme = Theme::builtin("forge", ColorMode::TrueColor);
   let mut selector = ScopedModelsSelector::new(

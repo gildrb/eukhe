@@ -396,16 +396,20 @@ impl Supervisor {
       let mut summaries = Vec::with_capacity(infos.len());
       let mut roots = Vec::with_capacity(infos.len() + resident_by_file.len());
       for info in &infos {
-        let canonical = crate::lease::canonical_session_path(&info.path);
-        let (active_session_id, summary) = match resident_by_file
-          .iter()
-          .position(|root| root.session_file == canonical)
-        {
-          Some(at) => {
-            let root = resident_by_file.swap_remove(at);
-            (Some(root.active_session_id), root.summary)
+        let (active_session_id, summary) = if resident_by_file.is_empty() {
+          (None, saved_session_summary(info))
+        } else {
+          let canonical = crate::lease::canonical_session_path(&info.path);
+          match resident_by_file
+            .iter()
+            .position(|root| root.session_file == canonical)
+          {
+            Some(at) => {
+              let root = resident_by_file.swap_remove(at);
+              (Some(root.active_session_id), root.summary)
+            }
+            None => (None, saved_session_summary(info)),
           }
-          None => (None, saved_session_summary(info)),
         };
         roots.push(crate::observation::rlm_roster::RosterWalkRoot {
           session_file: info.path.clone(),

@@ -98,10 +98,34 @@ pub(crate) fn nfc(text: &str, fold_quotes: bool) -> Cow<'_, str> {
     return Cow::Owned(fold_text(text, fold_quotes));
   }
   if is_nfc(text) {
+    if fold_is_identity(text, fold_quotes) {
+      return Cow::Borrowed(text);
+    }
     return Cow::Owned(fold_text(text, fold_quotes));
   }
   let composed = text.to_nfc();
   Cow::Owned(fold_text(&composed, fold_quotes))
+}
+
+fn fold_is_identity(text: &str, fold_quotes: bool) -> bool {
+  let mut prev = None;
+  for c in text.chars() {
+    if prev == Some('\u{0e4d}') && c == '\u{0e32}' {
+      return false;
+    }
+    let mapped = if c == '\0' { ' ' } else { c };
+    let mapped = if fold_quotes {
+      fold_quote(mapped)
+    } else {
+      mapped
+    };
+    let mapped = if is_funny_space(mapped) { ' ' } else { mapped };
+    if is_stripped_control(c) || is_stripped_private(c) || mapped != c {
+      return false;
+    }
+    prev = Some(c);
+  }
+  true
 }
 
 fn fold_text(text: &str, fold_quotes: bool) -> String {

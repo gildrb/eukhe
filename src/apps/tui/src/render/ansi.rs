@@ -1,6 +1,5 @@
 use crate::render::style::Modifier;
 use crate::Span;
-use std::fmt::Write;
 
 /// # Panics
 #[must_use]
@@ -66,12 +65,8 @@ pub fn line_to_ansi(line: &[Span]) -> String {
     if span.style != current {
       if open {
         out.push_str("\x1b[0m");
-        open = false;
       }
-      if let Some(codes) = sgr_codes(span) {
-        let _ = write!(out, "\x1b[{codes}m");
-        open = true;
-      }
+      open = write_sgr(span, &mut out);
       current = span.style;
     }
     out.push_str(&span.content);
@@ -82,39 +77,42 @@ pub fn line_to_ansi(line: &[Span]) -> String {
   out
 }
 
-fn sgr_codes(span: &Span) -> Option<String> {
-  let mut parts: Vec<String> = Vec::new();
-  if span.style.fg.is_some() || span.style.bg.is_some() || !span.style.add_modifier.is_empty() {
-    if span.style.add_modifier.contains(Modifier::BOLD) {
-      parts.push("1".into());
-    }
-    if span.style.add_modifier.contains(Modifier::ITALIC) {
-      parts.push("3".into());
-    }
-    if span.style.add_modifier.contains(Modifier::UNDERLINED) {
-      parts.push("4".into());
-    }
-    if span.style.add_modifier.contains(Modifier::CROSSED_OUT) {
-      parts.push("9".into());
-    }
-    if span.style.add_modifier.contains(Modifier::REVERSED) {
-      parts.push("7".into());
-    }
-    if span.style.add_modifier.contains(Modifier::DIM) {
-      parts.push("2".into());
-    }
-    if let Some(fg) = span.style.fg {
-      parts.push(fg.fg_sgr());
-    }
-    if let Some(bg) = span.style.bg {
-      parts.push(bg.bg_sgr());
+fn write_sgr(span: &Span, out: &mut String) -> bool {
+  let style = span.style;
+  if style.fg.is_none() && style.bg.is_none() && style.add_modifier.is_empty() {
+    return false;
+  }
+  out.push_str("\x1b[");
+  let mut first = true;
+  for (modifier, code) in [
+    (Modifier::BOLD, "1"),
+    (Modifier::ITALIC, "3"),
+    (Modifier::UNDERLINED, "4"),
+    (Modifier::CROSSED_OUT, "9"),
+    (Modifier::REVERSED, "7"),
+    (Modifier::DIM, "2"),
+  ] {
+    if style.add_modifier.contains(modifier) {
+      push_sgr_code(out, code, &mut first);
     }
   }
-  if parts.is_empty() {
-    None
+  if let Some(fg) = style.fg {
+    push_sgr_code(out, &fg.fg_sgr(), &mut first);
+  }
+  if let Some(bg) = style.bg {
+    push_sgr_code(out, &bg.bg_sgr(), &mut first);
+  }
+  out.push('m');
+  true
+}
+
+fn push_sgr_code(out: &mut String, code: &str, first: &mut bool) {
+  if *first {
+    *first = false;
   } else {
-    Some(parts.join(";"))
+    out.push(';');
   }
+  out.push_str(code);
 }
 
 #[must_use]

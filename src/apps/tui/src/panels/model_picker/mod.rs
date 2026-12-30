@@ -107,6 +107,7 @@ struct CatalogEntry {
 
 #[derive(Debug)]
 pub struct ModelPicker {
+  pub(crate) waiting_for_catalog: bool,
   all_models: Vec<Model>,
   catalog_positions: HashMap<String, usize>,
   model_keys: Vec<String>,
@@ -142,6 +143,7 @@ impl ModelPicker {
   #[must_use]
   pub fn new(options: ModelPickerOptions) -> Self {
     let mut picker = ModelPicker {
+      waiting_for_catalog: false,
       all_models: Vec::new(),
       model_keys: Vec::new(),
       catalog_positions: HashMap::new(),
@@ -265,6 +267,7 @@ impl ModelPicker {
     models: Vec<CatalogModel>,
     configured_providers: HashSet<String>,
   ) {
+    self.waiting_for_catalog = false;
     self.current = current;
     self.configured_providers = configured_providers;
     let selected_key = self

@@ -35,6 +35,12 @@ pub const MAX_HISTORY: usize = 100;
 const LARGE_PASTE_LINES: usize = 10;
 const LARGE_PASTE_CHARS: usize = 1000;
 
+fn char_byte(s: &str, char_idx: usize) -> usize {
+  s.char_indices()
+    .nth(char_idx)
+    .map_or(s.len(), |(index, _)| index)
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum LastAction {
   Kill,
@@ -551,18 +557,19 @@ impl Editor {
     if replacing {
       self.remove_selection();
     }
-    let (before, after) = split_at_char(&self.lines[self.cursor_line], self.cursor_col);
-    self.lines[self.cursor_line] = format!("{before}{ch}{after}");
+    let byte = char_byte(&self.lines[self.cursor_line], self.cursor_col);
+    self.lines[self.cursor_line].insert_str(byte, ch);
     self.set_cursor_col(self.cursor_col + ch.chars().count());
     self.emit(EditorEvent::Changed(self.get_text()));
     self.maybe_autocomplete_after_insert(ch);
   }
 
   fn insert_text_at_cursor_internal(&mut self, text: &str) {
-    let (mut before, after) = split_at_char(&self.lines[self.cursor_line], self.cursor_col);
+    let byte = char_byte(&self.lines[self.cursor_line], self.cursor_col);
     if let Some((first, rest)) = text.split_once('\n') {
-      before.push_str(first);
-      self.lines[self.cursor_line] = before;
+      let line = &mut self.lines[self.cursor_line];
+      let after = line.split_off(byte);
+      line.push_str(first);
       let old_len = self.lines.len();
       let start = self.cursor_line + 1;
       self
@@ -574,9 +581,7 @@ impl Editor {
       last.push_str(&after);
       self.set_cursor_col(col);
     } else {
-      before.push_str(text);
-      before.push_str(&after);
-      self.lines[self.cursor_line] = before;
+      self.lines[self.cursor_line].insert_str(byte, text);
       self.set_cursor_col(self.cursor_col + text.chars().count());
     }
     self.emit(EditorEvent::Changed(self.get_text()));

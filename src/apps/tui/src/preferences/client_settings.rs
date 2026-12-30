@@ -1,6 +1,7 @@
 use std::future::Future;
 
 use anyhow::Result;
+use eukhe_types::budget::BudgetLimitsMode;
 use eukhe_types::model_roles::ModelRole;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -74,7 +75,35 @@ pub fn all_roles_note(selector: &str, overrides: &[AllRolesOverride]) -> String 
 
 pub type Prediction = std::pin::Pin<Box<dyn Future<Output = Option<String>> + Send>>;
 
+pub struct StartupPreferences {
+  pub show_hardware_cursor: bool,
+  pub stream_pace: crate::status::pace::PaceRate,
+  pub show_speed: bool,
+  pub pinned_agents: crate::agents::agents_panel::PinnedAgents,
+  pub stuck_after_secs: u64,
+  pub budget_limits: BudgetLimitsMode,
+  pub quiet_startup: bool,
+  pub detail: crate::transcript::chat::Detail,
+}
+
 pub trait ClientSettings: Send + Sync {
+  fn startup_preferences(&self) -> StartupPreferences {
+    StartupPreferences {
+      show_hardware_cursor: self.show_hardware_cursor(),
+      stream_pace: self.stream_pace(),
+      show_speed: self.show_speed(),
+      pinned_agents: self.pinned_agents(),
+      stuck_after_secs: self.stuck_after_secs(),
+      budget_limits: if self.budget_limits_on() {
+        BudgetLimitsMode::On
+      } else {
+        BudgetLimitsMode::Off
+      },
+      quiet_startup: self.quiet_startup(),
+      detail: crate::transcript::chat::Detail::from_wire_name(&self.chat_detail()),
+    }
+  }
+
   fn predict_follow_up(&self, _user: String, _answer: String) -> Prediction {
     Box::pin(std::future::ready(None))
   }

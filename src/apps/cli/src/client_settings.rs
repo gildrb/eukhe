@@ -15,7 +15,7 @@ use eukhe_theme::ThemeSources;
 use eukhe_tiny::LOCAL_PREFIX;
 use eukhe_tui::client_settings::{
   AllRolesOverride, ClientSettings, LocalRoleChoices, LocalRoleModel, ModelRoleSource,
-  ModelRoleValue,
+  ModelRoleValue, StartupPreferences,
 };
 use eukhe_types::cvar::Command;
 use eukhe_types::model_roles::ModelRole;
@@ -104,7 +104,28 @@ fn config_source(manager: &SettingsManager, decl: &Decl) -> ModelRoleSource {
     })
 }
 
+fn stream_pace(manager: &SettingsManager) -> eukhe_tui::pace::PaceRate {
+  eukhe_tui::pace::PaceRate {
+    min: manager.get_stream_pace_min_chars(),
+    lag: manager.get_stream_pace_lag(),
+  }
+}
+
 impl ClientSettings for CliClientSettings {
+  fn startup_preferences(&self) -> StartupPreferences {
+    let manager = self.manager();
+    StartupPreferences {
+      show_hardware_cursor: manager.get_show_hardware_cursor(),
+      stream_pace: stream_pace(&manager),
+      show_speed: manager.get_show_speed(),
+      pinned_agents: eukhe_tui::agents_panel::PinnedAgents::parse(&manager.get_pinned_agents()),
+      stuck_after_secs: manager.get_stuck_after_secs(),
+      budget_limits: manager.get_budget_limits(),
+      quiet_startup: manager.get_quiet_startup(),
+      detail: eukhe_tui::chat::Detail::from_wire_name(&manager.get_chat_detail()),
+    }
+  }
+
   fn theme(&self) -> Option<String> {
     self.manager().get_theme()
   }
@@ -155,11 +176,7 @@ impl ClientSettings for CliClientSettings {
   }
 
   fn stream_pace(&self) -> eukhe_tui::pace::PaceRate {
-    let manager = self.manager();
-    eukhe_tui::pace::PaceRate {
-      min: manager.get_stream_pace_min_chars(),
-      lag: manager.get_stream_pace_lag(),
-    }
+    stream_pace(&self.manager())
   }
 
   fn show_speed(&self) -> bool {

@@ -118,6 +118,8 @@ pub(super) fn render(
         picker.runtime_perf(&ModelPicker::model_key_provider(&model.provider, &model.id)),
       ));
     }
+  } else if picker.waiting_for_catalog {
+    lines.push(no_match_row(theme, width, "Loading models..."));
   } else {
     lines.push(no_match_row(theme, width, "No matching models"));
   }

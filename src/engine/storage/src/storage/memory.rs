@@ -287,16 +287,16 @@ impl State {
 
   fn resolve_document_copies(
     &self,
-    writes: &[StorageWrite],
+    writes: Vec<StorageWrite>,
   ) -> Result<Vec<StorageWrite>, StorageError> {
     if !writes
       .iter()
       .any(|write| matches!(write, StorageWrite::DocumentCopy { .. }))
     {
-      return Ok(writes.to_vec());
+      return Ok(writes);
     }
     let mut changed_document_ids = BTreeSet::new();
-    for write in writes {
+    for write in &writes {
       match write {
         StorageWrite::DocumentCreate { record, .. } | StorageWrite::DocumentCopy { record, .. } => {
           changed_document_ids.insert(record.id);
@@ -311,12 +311,13 @@ impl State {
       }
     }
     writes
-      .iter()
+      .into_iter()
       .map(|write| {
         let StorageWrite::DocumentCopy { record, source } = write else {
-          return Ok(write.clone());
+          return Ok(write);
         };
-        let resolve = || -> Result<StorageWrite, StorageError> {
+        let id = record.id;
+        let resolved = (|| -> Result<StorageWrite, StorageError> {
           if changed_document_ids.contains(&source.id) {
             return Err(failure(format!(
               "Fork source document {} is changed in the copy batch",
@@ -324,19 +325,18 @@ impl State {
             )));
           }
           let stored =
-            checked_copy_source(source.id, materialize(self, source.id, source.at)?, record)
+            checked_copy_source(source.id, materialize(self, source.id, source.at)?, &record)
               .map_err(failure)?;
           Ok(StorageWrite::DocumentCreate {
-            record: record.clone(),
+            record,
             content: DocumentBase {
               version: stored.version,
               value: stored.value,
             },
           })
-        };
-        resolve().map_err(|error| {
-          failure_with_cause(format!("Document copy {} was rejected", record.id), error)
-        })
+        })();
+        resolved
+          .map_err(|error| failure_with_cause(format!("Document copy {id} was rejected"), error))
       })
       .collect()
   }
@@ -642,6 +642,10 @@ impl PreparedMemoryCommit {
     &self.writes
   }
 
+  pub(crate) fn into_writes(self) -> Vec<StorageWrite> {
+    self.writes
+  }
+
   #[must_use]
   pub fn is_resolved_copy(&self, index: usize) -> bool {
     self.resolved_copies.get(index).copied().unwrap_or(false)
@@ -695,6 +699,14 @@ impl MemoryStorage {
   pub fn prepare_commit(
     &self,
     writes: &[StorageWrite],
+    seq: Option<Seq>,
+  ) -> Result<PreparedMemoryCommit, StorageError> {
+    self.prepare_commit_owned(writes.to_vec(), seq)
+  }
+
+  pub(crate) fn prepare_commit_owned(
+    &self,
+    writes: Vec<StorageWrite>,
     seq: Option<Seq>,
   ) -> Result<PreparedMemoryCommit, StorageError> {
     let state = lock_state(&self.state);

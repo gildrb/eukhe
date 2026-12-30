@@ -530,7 +530,12 @@ pub(super) fn fold_scan_entry(acc: &mut SessionScanAccumulator, raw: &str) -> Op
           if let (Some(provider), Some(model_id)) =
             (raw_string(message.provider), raw_string(message.model))
           {
-            acc.model = Some((provider.into_owned(), model_id.into_owned()));
+            let unchanged = acc.model.as_ref().is_some_and(|(provider_now, model_now)| {
+              provider_now.as_str() == provider.as_ref() && model_now.as_str() == model_id.as_ref()
+            });
+            if !unchanged {
+              acc.model = Some((provider.into_owned(), model_id.into_owned()));
+            }
           }
           false
         }

@@ -142,6 +142,7 @@ pub enum ScopedModelsAction {
 
 #[derive(Debug)]
 pub struct ScopedModelsSelector {
+  pub(crate) waiting_for_catalog: bool,
   models: Vec<Model>,
   keys: Vec<String>,
   positions: HashMap<String, usize>,
@@ -172,6 +173,7 @@ impl ScopedModelsSelector {
       .map(|(index, key)| (key.clone(), index))
       .collect();
     let mut selector = ScopedModelsSelector {
+      waiting_for_catalog: false,
       models,
       keys,
       positions,
@@ -209,6 +211,7 @@ impl ScopedModelsSelector {
   }
 
   pub fn update_models(&mut self, models: Vec<Model>) {
+    self.waiting_for_catalog = false;
     let selected = self.selected_key().map(str::to_string);
     self.keys = models.iter().map(model_key).collect();
     self.positions = self
@@ -304,6 +307,9 @@ impl ScopedModelsSelector {
 
   pub fn handle_key(&mut self, key: &str, kb: &KeybindingsManager) -> ScopedModelsAction {
     let matches = kb.matcher(key);
+    if self.waiting_for_catalog {
+      return self.search_or_close(key, kb);
+    }
     if self.navigate(matches) {
       return ScopedModelsAction::None;
     }
@@ -374,6 +380,11 @@ impl ScopedModelsSelector {
     if matches("app.models.save") {
       return ScopedModelsAction::Save(self.scope.clone());
     }
+    self.search_or_close(key, kb)
+  }
+
+  fn search_or_close(&mut self, key: &str, kb: &KeybindingsManager) -> ScopedModelsAction {
+    let matches = kb.matcher(key);
     if key == "ctrl+c" {
       if self.search.value().is_empty() {
         return ScopedModelsAction::Close;
@@ -420,6 +431,9 @@ impl ScopedModelsSelector {
   }
 
   fn count_text(&self) -> String {
+    if self.waiting_for_catalog {
+      return "Loading models...".to_owned();
+    }
     let count = match &self.scope {
       Scope::All => "all enabled".to_string(),
       Scope::Only(keys) => {
@@ -470,6 +484,9 @@ impl ScopedModelsSelector {
       true,
       "Search models",
     ));
+    if self.waiting_for_catalog {
+      return lines;
+    }
     let (start, end) = self.window();
     let window = &self.filtered[start..end];
     let window_labels: Vec<&str> = window

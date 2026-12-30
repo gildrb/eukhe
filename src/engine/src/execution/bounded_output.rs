@@ -161,14 +161,26 @@ impl OutputState {
   fn append(&mut self, text: &str) {
     self.bytes += text.len() as u64;
     self.newlines += newlines(text);
-    self.window.push_str(text);
     let Some(bound) = self.bound else {
+      self.window.push_str(text);
       return;
     };
     if self.spilled.is_some() {
-      self.trim_window(bound);
+      let keep = bound.max_bytes / 2 + 1;
+      if text.len() >= keep.saturating_mul(2) {
+        let mut start = text.len() - keep;
+        while !text.is_char_boundary(start) {
+          start -= 1;
+        }
+        self.window.clear();
+        self.window.push_str(&text[start..]);
+      } else {
+        self.window.push_str(text);
+        self.trim_window(bound);
+      }
       return;
     }
+    self.window.push_str(text);
     let lines = self.newlines + u64::from(!self.window.ends_with('\n'));
     if self.bytes <= bound.max_bytes as u64 && lines <= bound.max_lines as u64 {
       return;

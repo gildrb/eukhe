@@ -38,8 +38,8 @@ use crate::session::deps::{
 };
 use crate::session::models::provider::ProviderRuntime;
 use crate::session::models::{
-  create_models, resolve_model_backup_references, resolve_open_model, ModelsError, ThinkingRequest,
-  DEFAULT_MODEL_NOTICE_CUSTOM_TYPE,
+  catalog_models, create_models, resolve_model_backup_references, resolve_open_model, ModelsError,
+  ThinkingRequest, DEFAULT_MODEL_NOTICE_CUSTOM_TYPE,
 };
 use crate::session::observe;
 use crate::session::observe::semantic_edges::{
@@ -268,22 +268,18 @@ pub async fn open_session(config: SessionConfig, cx: &Context) -> Result<EukheSe
       (loaded.models, Some(loaded.accounts))
     };
     settings.report(mcp_errors);
-    let chat = role_model(manager.cvars(), ModelRole::Chat);
-    let primary = chat
-      .provider_model()
-      .map(|(provider, id)| (provider.to_owned(), id.to_owned()));
-    let (_, diagnostics) = resolve_model_backup_references(
-      &manager,
-      &models.get_models(None),
-      primary
-        .as_ref()
-        .map(|(provider, id)| (provider.as_str(), id.as_str())),
-    );
-    if !diagnostics.is_empty() {
-      settings.report(diagnostics.into_iter().map(|message| SettingsError {
-        scope: SettingsScope::Global,
-        message,
-      }));
+    let backups = manager.get_model_backups();
+    if !backups.is_empty() {
+      let chat = role_model(manager.cvars(), ModelRole::Chat);
+      let all = models.provider_models(None);
+      let (_, diagnostics) =
+        resolve_model_backup_references(backups, || catalog_models(&all), chat.provider_model());
+      if !diagnostics.is_empty() {
+        settings.report(diagnostics.into_iter().map(|message| SettingsError {
+          scope: SettingsScope::Global,
+          message,
+        }));
+      }
     }
     let ledger_path = storage_dir.as_deref().and_then(|dir| {
       observe::semantic_edges::semantic_edge_ledger_path(

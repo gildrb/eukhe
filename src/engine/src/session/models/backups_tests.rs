@@ -248,8 +248,11 @@ fn the_references_resolve_against_the_catalog() {
     model("c", "second"),
   ];
 
-  let (references, diagnostics) =
-    resolve_model_backup_references(&settings, &all, Some(("p", "primary")));
+  let (references, diagnostics) = resolve_model_backup_references(
+    settings.get_model_backups(),
+    || all.iter(),
+    Some(("p", "primary")),
+  );
   assert_eq!(references.len(), 0);
   assert_eq!(diagnostics.len(), 0);
 
@@ -259,8 +262,11 @@ fn the_references_resolve_against_the_catalog() {
       value: "b/first, missing/nope, p/primary, b/first, c/second".to_owned(),
     }])
     .expect("set model.backups");
-  let (references, diagnostics) =
-    resolve_model_backup_references(&settings, &all, Some(("p", "primary")));
+  let (references, diagnostics) = resolve_model_backup_references(
+    settings.get_model_backups(),
+    || all.iter(),
+    Some(("p", "primary")),
+  );
   assert_eq!(references, ["b/first".to_owned(), "c/second".to_owned()]);
   assert_eq!(
     diagnostics,

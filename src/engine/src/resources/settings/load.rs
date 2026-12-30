@@ -19,22 +19,44 @@ pub(crate) fn load_document(document: &Map<String, Value>) -> Loaded {
   let registry = registry();
   let known = |key: &str| KNOWN_FIELDS.get(key).is_some();
   let mut rejected = Vec::new();
+  let parsed = if document.values().any(Value::is_null) {
+    None
+  } else {
+    Settings::deserialize(document).ok().and_then(|settings| {
+      let round = document_value(&settings);
+      document
+        .keys()
+        .all(|key| !known(key) || round.get(key).is_some_and(|field| !field.is_null()))
+        .then_some((settings, round))
+    })
+  };
   let mut kept = Map::new();
-  for (key, value) in document {
-    if value.is_null() {
-      continue;
+  let (mut settings, mut round, kept) = if let Some((settings, round)) = parsed {
+    for key in document.keys() {
+      if !known(key) {
+        rejected.push(CvarError::Undeclared { id: key.clone() });
+      }
     }
-    if !known(key) {
-      rejected.push(CvarError::Undeclared { id: key.clone() });
-      kept.insert(key.clone(), value.clone());
-      continue;
+    (settings, round, document)
+  } else {
+    for (key, value) in document {
+      if value.is_null() {
+        continue;
+      }
+      if !known(key) {
+        rejected.push(CvarError::Undeclared { id: key.clone() });
+        kept.insert(key.clone(), value.clone());
+        continue;
+      }
+      let mut path = vec![key.as_str()];
+      if let Some(value) = keep_typed(registry, &mut path, value, &mut rejected) {
+        kept.insert(key.clone(), value);
+      }
     }
-    if let Some(value) = keep_typed(registry, &mut vec![key], value, &mut rejected) {
-      kept.insert(key.clone(), value);
-    }
-  }
-  let mut settings = parse(&kept);
-  let mut round = document_value(&settings);
+    let settings = parse(&kept);
+    let round = document_value(&settings);
+    (settings, round, &kept)
+  };
   let mut refused = Vec::new();
   for decl in registry.decls() {
     if let Some(value) = decl
@@ -58,12 +80,13 @@ pub(crate) fn load_document(document: &Map<String, Value>) -> Loaded {
     round = document_value(&settings);
   }
   let mut good = Vec::new();
-  for (key, value) in &kept {
-    if known(key) {
-      undeclared_leaves(registry, key, value, &round, &mut rejected);
-      if round.get(key).is_some_and(|value| !value.is_null()) {
-        good.push(key);
-      }
+  for (key, value) in kept {
+    if !known(key) {
+      continue;
+    }
+    undeclared_leaves(registry, key, value, &round, &mut rejected);
+    if round.get(key).is_some_and(|value| !value.is_null()) {
+      good.push(key);
     }
   }
   let outcomes: Vec<(u64, Outcome)> = rejected

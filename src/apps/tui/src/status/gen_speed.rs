@@ -1,3 +1,4 @@
+use std::fmt::Write;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -9,22 +10,28 @@ use tokio::task::JoinHandle;
 const DECODE_RATE_AFTER: Duration = Duration::from_millis(250);
 
 pub(crate) fn format_rate(tokens_per_second: f64) -> String {
-  if tokens_per_second >= 100.0 {
-    format!("{tokens_per_second:.0}")
-  } else {
-    format!("{tokens_per_second:.1}")
-  }
+  let mut text = String::with_capacity(8);
+  push_rate(&mut text, tokens_per_second);
+  text
 }
 
-fn format_seconds(span: Duration) -> String {
-  let seconds = span.as_secs_f64();
-  if seconds < 1.0 {
-    format!("{seconds:.2}s")
-  } else if seconds < 10.0 {
-    format!("{seconds:.1}s")
+fn push_rate(out: &mut String, tokens_per_second: f64) {
+  let _ = if tokens_per_second >= 100.0 {
+    write!(out, "{tokens_per_second:.0}")
   } else {
-    format!("{seconds:.0}s")
-  }
+    write!(out, "{tokens_per_second:.1}")
+  };
+}
+
+fn push_seconds(out: &mut String, span: Duration) {
+  let seconds = span.as_secs_f64();
+  let _ = if seconds < 1.0 {
+    write!(out, "{seconds:.2}s")
+  } else if seconds < 10.0 {
+    write!(out, "{seconds:.1}s")
+  } else {
+    write!(out, "{seconds:.0}s")
+  };
 }
 
 fn per_second(tokens: u64, span: Duration) -> Option<f64> {
@@ -90,21 +97,32 @@ impl ResponseSpeed {
   }
 
   pub(crate) fn summary(&self) -> String {
-    let ttft = format_seconds(self.ttft);
-    let prefill = match self.prefill {
-      Prefill::Rate(rate) => format!("prefill {} tok/s (TTFT {ttft})", format_rate(rate)),
-      Prefill::Cached => format!("prefill cached (TTFT {ttft})"),
-      Prefill::Unknown => format!("TTFT {ttft}"),
-    };
-    if let Some(rate) = self.decode_tokens_per_second {
-      format!(
-        "{prefill}{}decode {} tok/s",
-        crate::render::glyphs::SEP,
-        format_rate(rate)
-      )
-    } else {
-      prefill
+    let mut text = String::with_capacity(40);
+    match self.prefill {
+      Prefill::Rate(rate) => {
+        text.push_str("prefill ");
+        push_rate(&mut text, rate);
+        text.push_str(" tok/s (TTFT ");
+        push_seconds(&mut text, self.ttft);
+        text.push(')');
+      }
+      Prefill::Cached => {
+        text.push_str("prefill cached (TTFT ");
+        push_seconds(&mut text, self.ttft);
+        text.push(')');
+      }
+      Prefill::Unknown => {
+        text.push_str("TTFT ");
+        push_seconds(&mut text, self.ttft);
+      }
     }
+    if let Some(rate) = self.decode_tokens_per_second {
+      text.push_str(crate::render::glyphs::SEP);
+      text.push_str("decode ");
+      push_rate(&mut text, rate);
+      text.push_str(" tok/s");
+    }
+    text
   }
 }
 
@@ -162,18 +180,14 @@ impl SpeedPhase {
         progress: None,
         uncached,
       } => {
-        let elapsed = format!(
-          "{:.1}s",
-          now.saturating_duration_since(*since).as_secs_f64()
-        );
+        let elapsed = now.saturating_duration_since(*since).as_secs_f64();
+        let mut text = String::with_capacity(32);
+        let _ = write!(text, "prefill {elapsed:.1}s");
         if let Some(tokens) = uncached.as_ref().and_then(UncachedPrompt::tokens) {
-          format!(
-            "prefill {elapsed} ({} tok)",
-            crate::status::status_line::format_count(tokens)
-          )
-        } else {
-          format!("prefill {elapsed}")
+          let count = crate::status::status_line::format_count(tokens);
+          let _ = write!(text, " ({count} tok)");
         }
+        text
       }
       Self::Decode {
         first_token,
@@ -185,7 +199,11 @@ impl SpeedPhase {
           .then(|| per_second(tokens.saturating_sub(1), elapsed))
           .flatten()
         {
-          format!("decode {} tok/s", format_rate(rate))
+          let mut text = String::with_capacity(24);
+          text.push_str("decode ");
+          push_rate(&mut text, rate);
+          text.push_str(" tok/s");
+          text
         } else {
           "decode".to_string()
         }

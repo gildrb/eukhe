@@ -118,14 +118,12 @@ struct DiscoveryState {
   root: PathBuf,
   builder: GitignoreBuilder,
   matcher: Gitignore,
+  has_ignore_rules: bool,
 }
 
 impl DiscoveryState {
   fn add_ignore_rules(&mut self, dir: &Path, diagnostics: &mut Vec<ResourceDiagnostic>) {
-    let mut prefix = relative_to(dir, &self.root);
-    if !prefix.is_empty() {
-      prefix.push('/');
-    }
+    let mut prefix: Option<String> = None;
     let mut added = false;
     for filename in [".gitignore", ".ignore", ".fdignore"] {
       let ignore_path = dir.join(filename);
@@ -140,9 +138,16 @@ impl DiscoveryState {
           continue;
         }
       };
+      let prefix = prefix.get_or_insert_with(|| {
+        let mut prefix = relative_to(dir, &self.root);
+        if !prefix.is_empty() {
+          prefix.push('/');
+        }
+        prefix
+      });
       for pattern in content
         .lines()
-        .filter_map(|line| prefix_ignore_pattern(line, &prefix))
+        .filter_map(|line| prefix_ignore_pattern(line, prefix))
       {
         if let Err(error) = self.builder.add_line(Some(ignore_path.clone()), &pattern) {
           diagnostics.push(warning(
@@ -159,15 +164,22 @@ impl DiscoveryState {
     }
     (self.builder.build()).map_or_else(
       |error| diagnostics.push(warning(dir, format!("ignore rules not used: {error}"))),
-      |matcher| self.matcher = matcher,
+      |matcher| {
+        self.matcher = matcher;
+        self.has_ignore_rules = true;
+      },
     );
   }
 
-  fn ignores(&self, rel_path: &str, is_dir: bool) -> bool {
-    matches!(
-      self.matcher.matched(rel_path, is_dir),
-      ignore::Match::Ignore(_)
-    )
+  fn ignores(&self, path: &Path, is_dir: bool) -> bool {
+    if !self.has_ignore_rules {
+      return false;
+    }
+    let mut rel = relative_to(path, &self.root);
+    if is_dir {
+      rel.push('/');
+    }
+    matches!(self.matcher.matched(&rel, is_dir), ignore::Match::Ignore(_))
   }
 }
 
@@ -196,6 +208,7 @@ pub fn load_skills_from_dir(dir: &Path, source: &str) -> LoadSkillsFromDirResult
     root: dir.to_path_buf(),
     builder: GitignoreBuilder::new(dir),
     matcher: Gitignore::empty(),
+    has_ignore_rules: false,
   };
   load_skills_from_dir_internal(dir, source, true, state).0
 }
@@ -257,11 +270,7 @@ fn load_skills_from_dir_internal(
       continue;
     }
     let is_dir = marker.is_none() && metadata.as_ref().is_ok_and(std::fs::Metadata::is_dir);
-    let mut rel = relative_to(path, &state.root);
-    if is_dir {
-      rel.push('/');
-    }
-    if state.ignores(&rel, is_dir) {
+    if state.ignores(path, is_dir) {
       continue;
     }
     let metadata = match metadata {

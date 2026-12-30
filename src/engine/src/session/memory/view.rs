@@ -246,7 +246,7 @@ pub(crate) fn write_line<S: AsRef<str>, E>(
     };
     let text = &text[..text.floor_char_boundary(bytes)];
     if text.contains(['\r', '\n']) {
-      out.push_str(&flatten(text));
+      push_flattened(out, text);
     } else {
       out.push_str(text);
     }
@@ -281,7 +281,21 @@ pub(crate) fn line_text(part: Part, tree: &impl NodeTexts) -> &str {
 }
 
 pub(crate) fn flatten(text: &str) -> String {
-  text.replace("\r\n", " ").replace(['\n', '\r'], " ")
+  let mut out = String::with_capacity(text.len());
+  push_flattened(&mut out, text);
+  out
+}
+
+fn push_flattened(out: &mut String, text: &str) {
+  let mut rest = text;
+  while let Some(at) = rest.find(['\r', '\n']) {
+    out.push_str(&rest[..at]);
+    let skip =
+      1 + usize::from(rest.as_bytes()[at] == b'\r' && rest.as_bytes().get(at + 1) == Some(&b'\n'));
+    rest = &rest[at + skip..];
+    out.push(' ');
+  }
+  out.push_str(rest);
 }
 
 pub(crate) fn pieces(text: &str) -> Vec<String> {

@@ -58,7 +58,7 @@ pub trait SessionStream: Send {
 
 pub struct JsonlSessionStream {
   entries: std::vec::IntoIter<FileEntry>,
-  pending: Vec<TranscriptItem>,
+  pending: std::vec::IntoIter<TranscriptItem>,
   finished: bool,
 }
 
@@ -67,7 +67,7 @@ impl JsonlSessionStream {
   pub fn from_entries(entries: Vec<FileEntry>) -> Self {
     Self {
       entries: entries.into_iter(),
-      pending: Vec::new(),
+      pending: Vec::new().into_iter(),
       finished: false,
     }
   }
@@ -226,8 +226,7 @@ fn user_display_text(content: &eukhe_types::ai::UserContent) -> String {
 impl SessionStream for JsonlSessionStream {
   fn poll(&mut self) -> Result<SessionEvent> {
     loop {
-      if let Some(item) = self.pending.first().cloned() {
-        self.pending.remove(0);
+      if let Some(item) = self.pending.next() {
         return Ok(SessionEvent::Item(item));
       }
       if self.finished {
@@ -239,7 +238,7 @@ impl SessionStream for JsonlSessionStream {
           let Some(first) = items.next() else {
             continue;
           };
-          self.pending = items.collect();
+          self.pending = items;
           return Ok(SessionEvent::Item(first));
         }
         None => {

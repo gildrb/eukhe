@@ -37,7 +37,6 @@ impl AgentView {
       let ChatEntry::Assistant(message) = &self.chat[index] else {
         continue;
       };
-      let arrived = paced_chars(message);
       let pace = match self.paces.entry(index) {
         std::collections::hash_map::Entry::Occupied(slot) => slot.into_mut(),
         std::collections::hash_map::Entry::Vacant(slot) if message.streaming => {
@@ -45,6 +44,7 @@ impl AgentView {
         }
         std::collections::hash_map::Entry::Vacant(_) => continue,
       };
+      let arrived = paced_chars(message);
       let more = if let Some(more) = arrived.checked_sub(pace.recv()) {
         more
       } else {

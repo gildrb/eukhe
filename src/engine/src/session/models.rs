@@ -17,7 +17,7 @@ use std::sync::Arc;
 
 use eukhe_ai::auth::{AuthContext, AuthOperationOptions};
 use eukhe_ai::models::{
-  clamp_thinking_level, create_models as create_pi_models, CreateModelsOptions, Models,
+  chat_models, clamp_thinking_level, create_models as create_pi_models, CreateModelsOptions, Models,
 };
 use eukhe_ai::providers::all::builtin_providers;
 use eukhe_ai::utils::abort::operation_signal;
@@ -25,7 +25,7 @@ use eukhe_ai::utils::event_stream::AssistantMessageEventStream;
 use eukhe_chord::context::Context;
 use eukhe_durable::harness::types::ModelRef;
 use eukhe_types::model_roles::ModelRole;
-use eukhe_types::pi_ai::{Model, ModelThinkingLevel, TranscriptContext};
+use eukhe_types::pi_ai::{AnyModel, Model, ModelThinkingLevel, TranscriptContext};
 use serde_json::Value;
 
 use crate::providers::models::resolver::default_selection;
@@ -44,18 +44,22 @@ pub const DEFAULT_MODEL_NOTICE_CUSTOM_TYPE: &str = "eukhe.default_model";
 
 pub const MODEL_BACKUP_SWITCH_CUSTOM_TYPE: &str = "eukhe.model_backup_switch";
 
+pub(super) fn catalog_models(snapshot: &[Arc<[AnyModel]>]) -> impl Iterator<Item = &Model> {
+  snapshot.iter().flat_map(|models| chat_models(models))
+}
+
 #[must_use]
-pub fn resolve_model_backup_references(
-  settings: &SettingsManager,
-  all: &[Model],
+pub fn resolve_model_backup_references<'a, I: Iterator<Item = &'a Model>>(
+  selectors: Vec<String>,
+  all: impl Fn() -> I,
   primary: Option<(&str, &str)>,
 ) -> (Vec<String>, Vec<String>) {
   let mut references = Vec::new();
   let mut diagnostics = Vec::new();
-  for selector in settings.get_model_backups() {
+  for selector in selectors {
     let (provider, id) = selector.split_once('/').unwrap_or(("", &selector));
     let id = crate::providers::models::resolver::model_id_alias(provider, id).unwrap_or(id);
-    let why = if model_by_id(all, provider, id).is_none() {
+    let why = if model_by_id(all(), provider, id).is_none() {
       format!("no model \"{selector}\" in the catalog")
     } else if primary == Some((provider, id)) {
       format!("\"{selector}\" is the session model")
@@ -250,7 +254,7 @@ pub async fn resolve_session_model(
   cx: &Context,
 ) -> Result<Option<ResolvedModel>, ModelsError> {
   let signal = operation_signal(cx.abort_signal());
-  let all = models.get_models(None);
+  let all = models.provider_models(None);
   let available = models
     .get_available(None, AuthOperationOptions::with_signal(signal.clone()))
     .await
@@ -261,7 +265,7 @@ pub async fn resolve_session_model(
         ModelsError::Catalog(error.to_string())
       }
     })?;
-  let all_legacy = legacy_models(&all)?;
+  let all_legacy = legacy_models(catalog_models(&all))?;
   let available_legacy = legacy_models(&available)?;
 
   let (model, pattern_thinking, substituted) = if let Some(requested) = requested {
@@ -304,7 +308,7 @@ pub async fn resolve_session_model(
     (picked.model, picked.thinking_level, substituted)
   };
 
-  let Some(model) = model_by_id(&all, &model.provider, &model.id) else {
+  let Some(model) = model_by_id(catalog_models(&all), &model.provider, &model.id) else {
     return Err(::core::convert::Into::into(ModelsError::ModelNotFound {
       provider: model.provider.clone(),
       model_id: model.id.to_string(),
@@ -376,9 +380,11 @@ pub(crate) async fn resolve_open_model(
   }
 }
 
-fn legacy_models(models: &[Model]) -> Result<Vec<eukhe_types::ai::Model>, ModelsError> {
+fn legacy_models<'a>(
+  models: impl IntoIterator<Item = &'a Model>,
+) -> Result<Vec<eukhe_types::ai::Model>, ModelsError> {
   models
-    .iter()
+    .into_iter()
     .map(|model| {
       eukhe_models::pi_ai_model::registry_model(model).map_err(|error| {
         ModelsError::Catalog(format!(
@@ -390,14 +396,21 @@ fn legacy_models(models: &[Model]) -> Result<Vec<eukhe_types::ai::Model>, Models
     .collect()
 }
 
-fn model_by_id<'a>(all: &'a [Model], provider: &str, id: &str) -> Option<&'a Model> {
+fn model_by_id<'a>(
+  all: impl IntoIterator<Item = &'a Model>,
+  provider: &str,
+  id: &str,
+) -> Option<&'a Model> {
   all
-    .iter()
+    .into_iter()
     .find(|model| model.provider.as_str() == provider && model.id.as_ref() == id)
 }
 
-fn model_by_reference<'a>(all: &'a [Model], reference: &str) -> Option<&'a Model> {
-  all.iter().find(|model| {
+fn model_by_reference<'a>(
+  all: impl IntoIterator<Item = &'a Model>,
+  reference: &str,
+) -> Option<&'a Model> {
+  all.into_iter().find(|model| {
     reference
       .strip_prefix(model.provider.as_str())
       .and_then(|tail| tail.strip_prefix('/'))

@@ -15,8 +15,9 @@ fn the_catalog_reply_names_a_bad_models_json_entry() {
     eukhe_core::providers::auth::AuthStorage::create(dir.path()),
     dir.path().join("models.json"),
   );
+  let served = super::catalog_payload(&registry, Vec::new(), |_, _| AccountOffer::NotRefreshed);
   assert_eq!(
-    super::catalog_payload(&registry, &[], |_, _| AccountOffer::NotRefreshed)["modelsJsonErrors"],
+    served["modelsJsonErrors"],
     json!(["models.json providers.custom: \"baseUrl\" is required when defining custom models."])
   );
 }

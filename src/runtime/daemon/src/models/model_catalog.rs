@@ -15,28 +15,24 @@ pub(crate) fn catalog_snapshot(agent_dir: &std::path::Path) -> Value {
     eukhe_core::providers::auth::AuthStorage::create(agent_dir),
     agent_dir.join("models.json"),
   );
-  let available = registry
-    .get_available()
+  let mut available = registry.get_available();
+  available.sort_unstable_by_key(|model| &model.provider);
+  available.dedup_by(|a, b| a.provider == b.provider);
+  let providers = available
     .into_iter()
-    .cloned()
-    .collect::<Vec<_>>();
+    .map(|model| Value::String(model.provider.clone()))
+    .collect();
   let overlay = eukhe_core::providers::models::refresh::load_overlay(agent_dir);
-  catalog_payload(&registry, &available, |provider, id| {
+  catalog_payload(&registry, providers, |provider, id| {
     overlay.account_offer(provider, id)
   })
 }
 
 fn catalog_payload(
   registry: &eukhe_core::providers::models::ModelRegistry,
-  available: &[eukhe_types::ai::Model],
+  providers: Vec<Value>,
   offer: impl Fn(&str, &str) -> AccountOffer,
 ) -> Value {
-  let mut providers: Vec<String> = available
-    .iter()
-    .map(|model| model.provider.clone())
-    .collect();
-  providers.sort();
-  providers.dedup();
   let mut entries: Vec<&eukhe_types::ai::Model> = registry.get_all().collect();
   entries.sort_by(|a, b| (&a.provider, &a.id).cmp(&(&b.provider, &b.id)));
   let models: Vec<Value> = entries
@@ -60,11 +56,11 @@ fn catalog_payload(
       value
     })
     .collect();
-  json!({
-      "models": models,
-      "configuredProviders": providers,
-      "modelsJsonErrors": registry.diagnostics(),
-  })
+  Value::Object(serde_json::Map::from_iter([
+    ("models".to_owned(), Value::Array(models)),
+    ("configuredProviders".to_owned(), Value::Array(providers)),
+    ("modelsJsonErrors".to_owned(), json!(registry.diagnostics())),
+  ]))
 }
 
 #[cfg(test)]

@@ -9,15 +9,13 @@ pub(super) fn user_mask(text: &str) -> crate::input::prompt_highlight::PromptTok
   crate::input::prompt_highlight::PromptTokenMask::new(text, command_end, include_bare_separator)
 }
 
-pub(super) fn visible_blocks(message: &AssistantMessage) -> Vec<&MessageBlock> {
-  message
-    .blocks
-    .iter()
-    .filter(|block| {
-      let (MessageBlock::Thinking(text) | MessageBlock::Text(text)) = block;
-      !text.trim().is_empty()
-    })
-    .collect()
+pub(super) fn is_visible(block: &MessageBlock) -> bool {
+  let (MessageBlock::Thinking(text) | MessageBlock::Text(text)) = block;
+  !text.trim().is_empty()
+}
+
+pub(super) fn visible_blocks(message: &AssistantMessage) -> impl Iterator<Item = &MessageBlock> {
+  message.blocks.iter().filter(|block| is_visible(block))
 }
 
 pub(super) fn is_blank_row(line: &[crate::Span]) -> bool {

@@ -402,6 +402,26 @@ impl ModelHub {
   /// Open a local role's choice step, `current` (a selector) selected.
   pub fn open_choices(&mut self, role: ModelRole, items: Vec<ChoiceItem>, current: Option<&str>) {
     let target = HubTarget::Role(role);
+    if let Step::Choices {
+      target: open,
+      items: previous,
+      list,
+    } = &mut self.step
+    {
+      if *open == target {
+        let selected = list.current().map(|at| &previous[at]);
+        list.refilter(&choice_texts(&items));
+        if let Some(at) = selected.and_then(|selected| {
+          items.iter().position(|item| {
+            item.provider == selected.provider && item.model_id == selected.model_id
+          })
+        }) {
+          list.select(at);
+        }
+        *previous = items;
+        return;
+      }
+    }
     self.select_target(target);
     let mut list = List::new(items.len());
     if let Some(at) =

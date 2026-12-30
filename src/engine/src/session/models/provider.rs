@@ -1157,10 +1157,15 @@ async fn backup_move(
   failing: &Model,
   failure: &AssistantMessage,
 ) -> Option<Move> {
-  let all = inner.models.get_models(None);
+  let backups = settings.get_model_backups();
+  if backups.is_empty() {
+    return None;
+  }
+  let snapshot = inner.models.provider_models(None);
+  let all = || super::catalog_models(&snapshot);
   let (references, diagnostics) = super::resolve_model_backup_references(
-    settings,
-    &all,
+    backups,
+    all,
     Some((failing.provider.as_str(), failing.id.as_ref())),
   );
   for diagnostic in diagnostics {
@@ -1183,7 +1188,7 @@ async fn backup_move(
       .chain(
         references
           .iter()
-          .filter_map(|reference| super::model_by_reference(&all, reference)),
+          .filter_map(|reference| super::model_by_reference(all(), reference)),
       )
       .map(|model| {
         let reference = model_reference(model);

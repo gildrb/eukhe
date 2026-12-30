@@ -305,20 +305,35 @@ impl ToolResultView {
     let mut parts: Vec<String> = Vec::new();
     for block in &self.content {
       match block.get("type").and_then(Value::as_str) {
-        Some("text") => parts.push(
-          crate::transcript::error_summary::normalize_error_details(
-            block
-              .get("text")
-              .and_then(Value::as_str)
-              .unwrap_or_default(),
-          )
-          .replace('\r', ""),
-        ),
+        Some("text") => parts.push(crate::transcript::error_summary::normalize_error_details(
+          block
+            .get("text")
+            .and_then(Value::as_str)
+            .unwrap_or_default(),
+        )),
         Some("image") if !show_images => parts.push(hidden_image_text(block)),
         _ => {}
       }
     }
     parts.join("\n")
+  }
+
+  fn collapsed_text(&self, show_images: bool) -> Option<&str> {
+    let mut plain = None;
+    for block in &self.content {
+      let text = match block.get("type").and_then(Value::as_str) {
+        Some("text") => block
+          .get("text")
+          .and_then(Value::as_str)
+          .unwrap_or_default(),
+        Some("image") if !show_images => return None,
+        _ => continue,
+      };
+      if text.contains('\u{1b}') || text.contains('\r') || plain.replace(text).is_some() {
+        return None;
+      }
+    }
+    Some(plain.unwrap_or_default().trim_end())
   }
 }
 

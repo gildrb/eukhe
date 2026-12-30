@@ -85,7 +85,7 @@ struct Blocks<'a> {
   view: &'a AgentView,
   width: usize,
   settled: &'a mut Vec<Option<Vec<Line>>>,
-  live: Vec<Vec<Line>>,
+  live: Vec<Option<Vec<Line>>>,
 }
 
 impl Blocks<'_> {
@@ -95,10 +95,17 @@ impl Blocks<'_> {
 
   fn rows(&mut self, block: usize) -> &[Line] {
     let settled = self.settled.len();
-    if block >= settled {
-      return &self.live[block - settled];
-    }
     let (view, width) = (self.view, self.width);
+    if block >= settled {
+      return self.live[block - settled].get_or_insert_with(|| {
+        let index = block - settled + settled.saturating_sub(1);
+        if index < view.chat.len() {
+          view.render_entry_at(index, width)
+        } else {
+          view.render_transcript_tail(width)
+        }
+      });
+    }
     self.settled[block].get_or_insert_with(|| {
       if let Some(index) = block.checked_sub(1) {
         view.render_entry_at(index, width)
@@ -404,10 +411,14 @@ impl AgentView {
   }
 
   fn with_blocks<R>(&mut self, width: usize, f: impl FnOnce(&mut Blocks<'_>) -> R) -> R {
-    let mut live: Vec<Vec<Line>> = (self.viewport.settled_entries()..self.chat.len())
-      .map(|index| self.render_entry_at(index, width))
-      .collect();
-    live.push(self.render_transcript_tail(width));
+    let live: Vec<Option<Vec<Line>>> = vec![
+      None;
+      self
+        .chat
+        .len()
+        .saturating_sub(self.viewport.settled_entries())
+        + 1
+    ];
     let mut settled = std::mem::take(&mut self.viewport.settled);
     let out = f(&mut Blocks {
       view: self,

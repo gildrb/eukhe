@@ -603,7 +603,7 @@ impl Worker {
                                   "activeSessionId": active_session_id,
                               });
                               if worker
-                                  .write_frame(&writer, &header, &frame.payload)
+                                  .write_frame_segments(&writer, &header, &frame.payload)
                                   .await
                                   .is_err()
                               {

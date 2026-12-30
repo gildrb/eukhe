@@ -96,12 +96,14 @@ impl SessionUi {
       }
       let state = self.connection_state(view).await;
       let (scope, levels) = session_scope(state.as_ref());
-      view.scoped_models = Some(ScopedModelsSelector::new(
+      let mut selector = ScopedModelsSelector::new(
         available_models(&self.model_catalog, &self.model_configured_providers),
         scope,
         levels,
         picker_viewport_rows(view.terminal_rows()),
-      ));
+      );
+      selector.waiting_for_catalog = self.model_catalog.is_empty() && self.catalog_in_flight;
+      view.scoped_models = Some(selector);
       self.dirty = true;
     })
   }
