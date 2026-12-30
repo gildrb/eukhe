@@ -5,6 +5,8 @@ use serde_json::{json, Value};
 
 #[path = "../support/eukhe.rs"]
 mod eukhe;
+#[path = "../support/fixture_home.rs"]
+mod fixture_home;
 
 const FIXTURE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/acp_sdk_e2e");
 
@@ -41,13 +43,16 @@ fn installed_client() -> PathBuf {
 }
 
 struct Sandbox {
-  home: tempfile::TempDir,
+  home: fixture_home::FixtureHome,
+  workspace: PathBuf,
   socket: PathBuf,
 }
 
 impl Sandbox {
   fn new() -> Sandbox {
-    let home = tempfile::TempDir::new().unwrap();
+    let home = fixture_home::FixtureHome::new("eukhe-acp-");
+    let workspace = home.path().join("repo");
+    std::fs::create_dir(&workspace).unwrap();
     let socket = home.path().join("daemon.sock");
     let git = |args: &[&str]| {
       let status = Command::new("git")
@@ -62,7 +67,7 @@ impl Sandbox {
           "init.defaultBranch=main",
         ])
         .args(args)
-        .current_dir(home.path())
+        .current_dir(&workspace)
         .env("HOME", home.path())
         .env("GIT_CONFIG_NOSYSTEM", "1")
         .status()
@@ -70,20 +75,24 @@ impl Sandbox {
       assert!(status.success(), "git {args:?}");
     };
     git(&["init", "--quiet"]);
-    std::fs::write(home.path().join("README"), "e2e\n").unwrap();
+    std::fs::write(workspace.join("README"), "e2e\n").unwrap();
     git(&["add", "README"]);
     git(&["commit", "--quiet", "-m", "first"]);
     git(&["init", "--quiet", "--bare", "remote.git"]);
     git(&["remote", "add", "origin", "./remote.git"]);
-    Sandbox { home, socket }
+    Sandbox {
+      home,
+      workspace,
+      socket,
+    }
   }
 
   fn path(&self) -> &Path {
-    self.home.path()
+    &self.workspace
   }
 
   fn script(&self, name: &str, responses: &Value) -> PathBuf {
-    let path = self.path().join(name);
+    let path = self.home.path().join(name);
     std::fs::write(
       &path,
       json!({ "engine": "faux", "responses": responses }).to_string(),
@@ -109,7 +118,14 @@ impl Sandbox {
       .arg(client.join("client.mjs"))
       .arg(scenario)
       .current_dir(self.path())
-      .env("HOME", self.path())
+      .env("HOME", self.home.path())
+      .env("EUKHE_CODING_AGENT_DIR", self.home.path().join(".eukhe"))
+      .env("EUKHE_DAEMON_SOCKET", &self.socket)
+      .env_remove("EUKHE_SESSION_DIR")
+      .env_remove("EUKHE_CODING_AGENT_SESSION_DIR")
+      .env_remove("XDG_CONFIG_HOME")
+      .env_remove("XDG_CACHE_HOME")
+      .env_remove("XDG_DATA_HOME")
       .env("EUKHE_BIN", env!("CARGO_BIN_EXE_eukhe"))
       .env("EUKHE_ACP_SOCKET", &self.socket)
       .env("EUKHE_ACP_WORKSPACE", self.path())
@@ -122,15 +138,18 @@ impl Sandbox {
         "15000",
       )
       .env_remove("EUKHE_FAUX_SCRIPT")
-      .stdin(Stdio::null());
+      .stdin(Stdio::piped())
+      .stdout(Stdio::piped())
+      .stderr(Stdio::piped());
     for (name, value) in vars {
       command.env(name, value);
     }
     eukhe::eukhe_env(&mut command);
     eukhe::scrub_provider_keys(&mut command);
-    let output = command
-      .output()
-      .unwrap_or_else(|error| panic!("node on PATH: {error}"));
+    let mut child = command.spawn().expect("start SDK client");
+    // EOF tells the SDK client to tear down its private daemon if this harness dies.
+    let _lifeline = child.stdin.take().expect("piped SDK client stdin");
+    let output = child.wait_with_output().expect("wait for SDK client");
     let stdout = String::from_utf8_lossy(&output.stdout);
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(
@@ -182,18 +201,9 @@ fn bash(script: &str) -> Value {
 #[test]
 fn the_sdk_client_runs_the_embedding_flow_and_resumes_in_a_fresh_process() {
   let sandbox = Sandbox::new();
-  let gate = sandbox.path().join("gate.fifo");
-  let made = Command::new("mkfifo")
-    .arg(&gate)
-    .status()
-    .expect("mkfifo present");
-  assert!(made.success(), "mkfifo {}", gate.display());
-  std::fs::write(
-    sandbox.path().join(".git/info/exclude"),
-    "/gate.fifo\n/remote.git/\n/.eukhe/\n/*.json\n",
-  )
-  .unwrap();
-  let stream = "printf 'streamed-%s\\n' one; read -r _ < gate.fifo; printf 'hello\\n' > note.txt; printf 'streamed-%s\\n' two";
+  let gate = sandbox.path().join("gate");
+  std::fs::write(sandbox.path().join(".git/info/exclude"), "/gate\n/remote.git/\n").unwrap();
+  let stream = "printf 'streamed-%s\\n' one; while [ ! -f gate ]; do [ \"$SECONDS\" -lt 60 ] || exit 1; sleep 0.05; done; printf 'hello\\n' > note.txt; printf 'streamed-%s\\n' two";
   let push = "git push origin HEAD:refs/heads/main";
   let script = sandbox.script(
     "first-script.json",

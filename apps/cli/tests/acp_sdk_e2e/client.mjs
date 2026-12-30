@@ -30,7 +30,27 @@ const trace = [];
 function note(line) {
   trace.push(line.length > 300 ? `${line.slice(0, 300)}...` : line);
 }
+let activeAgent;
+process.stdin.once("end", () => {
+  // The Rust harness no longer owns its end of the pipe. It cannot run Drop.
+  consoleError("acp-sdk-e2e: harness pipe closed");
+  process.exit(2);
+});
+process.stdin.resume();
+process.stdin.unref();
 process.on("exit", (code) => {
+  activeAgent?.kill("SIGKILL");
+  // Linux can use abstract sockets: the absence of a socket file says nothing.
+  try {
+    execFileSync(BIN, ["shutdown", "--force", "--daemon-socket", SOCKET], {
+      timeout: 30_000,
+      killSignal: "SIGKILL",
+      stdio: ["ignore", "ignore", "pipe"],
+    });
+  } catch (error) {
+    consoleError(`acp-sdk-e2e: failed to stop ${SOCKET}: ${error.message}`);
+    process.exitCode = 1;
+  }
   if (code !== 0) {
     consoleError(`acp-sdk-e2e trace (last 60):\n${trace.slice(-60).join("\n")}`);
   }
@@ -86,7 +106,11 @@ function startAgent(script) {
     env: childEnv,
     stdio: ["pipe", "pipe", "inherit"],
   });
-  const exited = new Promise((resolve) => child.once("exit", (code, signal) => resolve({ code, signal })));
+  activeAgent = child;
+  const exited = new Promise((resolve) => child.once("exit", (code, signal) => {
+    activeAgent = undefined;
+    resolve({ code, signal });
+  }));
   const stream = acp.ndJsonStream(Writable.toWeb(child.stdin), Readable.toWeb(child.stdout));
   return { child, stream, exited };
 }
