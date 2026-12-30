@@ -1,8 +1,6 @@
 # Eukhe
 
-Eukhe is a coding agent and embeddable runtime with built-in mutation testing.
-
-A coding agent can finish a task incorrectly even when every test passes. Eukhe runs the acceptance checks on the final code. If they pass, it can inject faults into temporary copies of the changed code and measure which faults the checks catch.
+A coding agent and embeddable runtime that verifies its work, measures the strength of its checks, and operates within explicit time and cost limits.
 
 Tasks can run unattended within time and cost limits. Eukhe reports what the agent completed, which checks passed and what remains unfinished.
 
