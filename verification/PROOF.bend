@@ -4622,6 +4622,8 @@ import ./proof/attack/base/model.bend as LAttackModel
 import ./proof/attack/base/entry.bend as LAttackEntry
 import ./proof/attack/base/read.bend as LAttackRead
 import ./proof/attack/base/exact.bend as LAttackExact
+import ./proof/attack/attack_witness_outcome.bend as PAttackWitnessOutcome
+import ./proof/attack/attack_refutation_result.bend as PAttackRefutationResult
 import ./proof/attack/attack_survives_iff.bend as PAttackSurvivesIff
 import ./proof/attack/attack_unrun_iff.bend as PAttackUnrunIff
 import ./proof/attack/attack_clean_iff.bend as PAttackCleanIff

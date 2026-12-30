@@ -21,21 +21,45 @@ const JUDGE: Gauge = Gauge {
 
 #[test]
 fn an_attack_survives_only_when_it_passed_showed_wrong_and_the_judge_agreed() {
-  let run = |ran, passes, differs, agrees| {
-    outcome(Run {
-      ran,
-      passes,
-      differs,
-      agrees,
-    })
+  let run = |ran, passes, replacement, actual, agrees| {
+    outcome(
+      Run {
+        ran,
+        passes,
+        differs: replacement,
+        agrees,
+      },
+      actual,
+    )
     .expect("the core answers")
   };
-  assert_eq!(run(true, true, true, Some(true)), Outcome::Survived);
-  assert_eq!(run(true, false, true, Some(true)), Outcome::Clean);
-  assert_eq!(run(true, true, false, Some(true)), Outcome::Clean);
-  assert_eq!(run(true, true, true, Some(false)), Outcome::Clean);
-  assert_eq!(run(true, true, true, None), Outcome::Unrun);
-  assert_eq!(run(false, true, true, Some(true)), Outcome::Unrun);
+  assert_eq!(
+    run(true, true, true, false, Some(true)),
+    AttackOutcome::Survived
+  );
+  assert_eq!(
+    run(true, true, false, false, Some(true)),
+    AttackOutcome::Clean
+  );
+  for differs in [false, true] {
+    assert_eq!(
+      run(true, true, differs, true, Some(true)),
+      AttackOutcome::Fails
+    );
+    assert_eq!(
+      run(true, false, true, differs, Some(true)),
+      AttackOutcome::Clean
+    );
+    assert_eq!(
+      run(true, true, true, differs, Some(false)),
+      AttackOutcome::Clean
+    );
+    assert_eq!(run(true, true, true, differs, None), AttackOutcome::Unrun);
+    assert_eq!(
+      run(false, true, true, differs, Some(true)),
+      AttackOutcome::Unrun
+    );
+  }
 }
 
 #[test]

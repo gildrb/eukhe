@@ -25,15 +25,17 @@ test("reports and acceptance reads retain the observed output and the state it b
   };
   const mutant = { ...observation, outcome: "survived", got: "0", note: "replacement passed" };
   const stale = { ...observation, at: 3, attackedAt: 10 };
-  const common = { state: 4, revision: 7, label: "checks_passed_not_certified", checks: [] };
+  const common = { state: 4, revision: 7, label: "failed", checks: [] };
   const acceptance = Acceptance.parse({
-    acceptance: { ...common, attacks: [stale, mutant, observation], claimed: true, tries: 1, maxReturns: 2 },
+    acceptance: { ...common, attacks: [stale, mutant, observation], claimed: false, tries: 2, maxReturns: 2 },
   });
   const report = RunReportNotification.parse({
-    ...common, sessionId: "session", promptTurnId: 1, stopReason: "end_turn", answer: "done",
+    ...common, sessionId: "session", promptTurnId: 1, stopReason: "end_turn", answer: "sum(-1,2) returned 3 instead of 1",
     certified: false, attacks: [mutant, observation], ran: [], unknown: [], left: [],
   });
   assert.deepEqual(acceptance.attacks, [stale, mutant, observation]);
+  assert.equal(acceptance.label, "failed");
+  assert.equal(report.label, acceptance.label);
   assert.equal(report.state, acceptance.state);
   assert.equal(report.revision, acceptance.revision);
   assert.deepEqual(report.attacks, acceptance.attacks?.filter((mark) => mark.at === acceptance.state));

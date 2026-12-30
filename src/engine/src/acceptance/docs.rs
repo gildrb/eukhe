@@ -7,8 +7,8 @@ use eukhe_durable::documents::ConversationDoc;
 use eukhe_durable::session::{SessionError, SessionResult};
 use eukhe_durable::types::{LatestFork, TaskId};
 use eukhe_types::acceptance::{
-  AcceptanceCheck, AcceptanceEnd, AttackMark, CheckResult, StrengthBar, StrengthMark,
-  DEFAULT_MAX_RETURNS,
+  counterexample_at, AcceptanceCheck, AcceptanceEnd, AcceptanceLabel, AttackMark, AttackOutcome,
+  CheckResult, StrengthBar, StrengthMark, DEFAULT_MAX_RETURNS,
 };
 use serde::{Deserialize, Serialize};
 
@@ -74,8 +74,8 @@ pub(crate) struct YieldRecord {
 }
 
 impl AcceptanceDoc {
-  pub(crate) fn slots(&self) -> Vec<Slot> {
-    self
+  fn with_refutation(&self, refutation: Option<Slot>) -> verify::Acceptance {
+    let slots = self
       .checks
       .iter()
       .map(|check| {
@@ -88,15 +88,53 @@ impl AcceptanceDoc {
           Slot::Open
         }
       })
-      .collect()
+      .chain(refutation)
+      .collect();
+    verify::Acceptance {
+      revision: self.revision,
+      slots,
+      claimed: self.claimed,
+      tries: self.tries,
+    }
   }
 
   pub(crate) fn core(&self) -> verify::Acceptance {
-    verify::Acceptance {
-      revision: self.revision,
-      slots: self.slots(),
-      claimed: self.claimed,
-      tries: self.tries,
+    self.with_refutation(None)
+  }
+
+  pub(super) fn claim(&self, now: u64) -> verify::Acceptance {
+    self.with_refutation(counterexample_at(&self.attacks, now).map(|_| Slot::Judged {
+      verdict: verify::Verdict::Refuted,
+      at: now,
+    }))
+  }
+
+  pub(super) fn settled_end(&self) -> Option<&AcceptanceEnd> {
+    self.last_end.as_ref().filter(|end| {
+      end.label == AcceptanceLabel::Failed || counterexample_at(&self.attacks, end.at).is_none()
+    })
+  }
+
+  pub(super) fn recover(&mut self, now: u64) {
+    if self
+      .yield_record
+      .as_ref()
+      .is_some_and(|record| record.r#continue.is_some())
+      && self
+        .checks
+        .iter()
+        .any(|check| check.result.as_ref().is_some_and(|result| result.at != now))
+    {
+      self.yield_record = None;
+    }
+    if self.settled_end().is_some() {
+      return;
+    }
+    if let Some(end) = self.last_end.take() {
+      if end.at == now {
+        self.tries = end.returns;
+      }
+      self.yield_record = None;
     }
   }
 
@@ -105,14 +143,11 @@ impl AcceptanceDoc {
       .attacks
       .iter()
       .filter(|attack| attack.at == now)
-      .map(|attack| {
-        const OUTCOMES: [Outcome; 4] = [
-          Outcome::Survived,
-          Outcome::Survived,
-          Outcome::Clean,
-          Outcome::Unrun,
-        ];
-        OUTCOMES[attack.outcome as usize]
+      .filter_map(|attack| match attack.outcome {
+        AttackOutcome::Survived => Some(Outcome::Survived),
+        AttackOutcome::Fails => None,
+        AttackOutcome::Clean => Some(Outcome::Clean),
+        AttackOutcome::Unrun => Some(Outcome::Unrun),
       })
       .collect()
   }

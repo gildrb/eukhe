@@ -70,16 +70,23 @@ def ae.outcomes(xs: List<&2, At.Outcome>, +rest: String, h: {SAW.fit_outcomes(xs
       %LVE.ve.nat(1n+List.length(&2, At.Outcome, t), ae.items(x <> t, rest), h) : {Wr.Got{x <> t, rest} == Wr.get_list.start(~At.Outcome, ~FA.get_outcome, _) : Wr.Dec<List<&2, At.Outcome>>}
       Equal.sym(Wr.Dec<List<&2, At.Outcome>>, Wr.get_list.go(~At.Outcome, ~FA.get_outcome, List.length(&2, At.Outcome, t), FA.get_outcome(SAW.w_outcome_s(x, ae.items(t, rest)))), Wr.Got{x <> t, rest}, ae.go_rt(t, x, rest))
 
+def ae.run(+real: Bool, r: At.Run, +rest: String) -> {Wr.Got{FA.QOutcome{real, r}, rest} == FA.get_req.outcome(real, Wr.get_bool(SAW.w_run(r, rest))) : Wr.Dec<FA.Req>}:
+  match r:
+    case At.Run{+ran, +passes, +differs, +agrees}:
+      %LVE.ve.bool(ran, Wr.put_bool(passes, Wr.put_bool(differs, SAW.w_agrees(agrees, rest)))) : {Wr.Got{FA.QOutcome{real, At.Run{ran, passes, differs, agrees}}, rest} == FA.get_req.outcome(real, _) : Wr.Dec<FA.Req>}
+      %LVE.ve.bool(passes, Wr.put_bool(differs, SAW.w_agrees(agrees, rest))) : {Wr.Got{FA.QOutcome{real, At.Run{ran, passes, differs, agrees}}, rest} == FA.get_req.outcome_passes(real, ran, _) : Wr.Dec<FA.Req>}
+      %LVE.ve.bool(differs, SAW.w_agrees(agrees, rest)) : {Wr.Got{FA.QOutcome{real, At.Run{ran, passes, differs, agrees}}, rest} == FA.get_req.outcome_differs(real, ran, passes, _) : Wr.Dec<FA.Req>}
+      %ae.agrees(agrees, rest) : {Wr.Got{FA.QOutcome{real, At.Run{ran, passes, differs, agrees}}, rest} == FA.get_req.outcome_agrees(real, ran, passes, differs, _) : Wr.Dec<FA.Req>}
+      {==}
+
 def ae.req(q: FA.Req, +rest: String, h: {SAW.fit_req(q) == True{} : Bool}) -> {Wr.Got{q, rest} == FA.get_req(Wr.get_nat(SAW.w_req(q, rest))) : Wr.Dec<FA.Req>}:
   match q:
-    case FA.QOutcome{r}:
-      match r:
-        case At.Run{+ran, +passes, +differs, +agrees}:
-          %LVE.ve.bool(ran, Wr.put_bool(passes, Wr.put_bool(differs, SAW.w_agrees(agrees, rest)))) : {Wr.Got{FA.QOutcome{At.Run{ran, passes, differs, agrees}}, rest} == FA.get_req.outcome(_) : Wr.Dec<FA.Req>}
-          %LVE.ve.bool(passes, Wr.put_bool(differs, SAW.w_agrees(agrees, rest))) : {Wr.Got{FA.QOutcome{At.Run{ran, passes, differs, agrees}}, rest} == FA.get_req.outcome_passes(ran, _) : Wr.Dec<FA.Req>}
-          %LVE.ve.bool(differs, SAW.w_agrees(agrees, rest)) : {Wr.Got{FA.QOutcome{At.Run{ran, passes, differs, agrees}}, rest} == FA.get_req.outcome_differs(ran, passes, _) : Wr.Dec<FA.Req>}
-          %ae.agrees(agrees, rest) : {Wr.Got{FA.QOutcome{At.Run{ran, passes, differs, agrees}}, rest} == FA.get_req.outcome_agrees(ran, passes, differs, _) : Wr.Dec<FA.Req>}
-          {==}
+    case FA.QOutcome{real, r}:
+      match real:
+        case True{}:
+          ae.run(True{}, r, rest)
+        case False{}:
+          ae.run(False{}, r, rest)
     case FA.QLabel{+l, +now, +gs, +os}:
       +hq = h
       +hn = LVE.ve.and_l(LawsBase.wire_fits(now), Bool.and(SSW.fit_gauges(gs), SAW.fit_outcomes(os)), hq)
@@ -108,19 +115,21 @@ def ae.req(q: FA.Req, +rest: String, h: {SAW.fit_req(q) == True{} : Bool}) -> {W
       %ae.outcomes(os, rest, ho) : {Wr.Got{FA.QExit{base, now, slots, gs, os}, rest} == FA.get_req.exit_os(base, now, slots, gs, _) : Wr.Dec<FA.Req>}
       {==}
 
-def ae.put_outcome(o: At.Outcome) -> {FA.put_outcome(o, "") == Wr.put_nat(SAW.w_outcome(o), "") : String}:
-  match o:
-    case At.Survived{}:
+def ae.put_finding(f: At.Finding) -> {FA.put_finding(f, "") == Wr.put_nat(SAW.w_finding(f), "") : String}:
+  match f:
+    case At.Counterexample{}:
       {==}
-    case At.Clean{}:
+    case At.Tested{At.Survived{}}:
       {==}
-    case At.Unrun{}:
+    case At.Tested{At.Clean{}}:
+      {==}
+    case At.Tested{At.Unrun{}}:
       {==}
 
 def ae.answer(q: FA.Req) -> {FA.answer(q) == SAW.w_reply(q) : String}:
   match q:
-    case FA.QOutcome{r}:
-      ae.put_outcome(At.outcome(r))
+    case FA.QOutcome{real, r}:
+      ae.put_finding(At.finding(real, r))
     case FA.QLabel{l, now, gs, os}:
       LSE.se.put_label(At.label(l, now, gs, os), "")
     case FA.QExit{base, now, slots, gs, os}:

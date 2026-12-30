@@ -159,31 +159,31 @@ def axe.QP(s: String, d: Wr.Dec<FA.Req>) -> Type:
     case Wr.Bad{}:
       Unit
 
-def axe.out_agrees(-s: String, +ran: Bool, +passes: Bool, +differs: Bool, +s4: String, pre: {s == Wr.put_nat(0n, Wr.put_bool(ran, Wr.put_bool(passes, Wr.put_bool(differs, s4)))) : String}, d: Wr.Dec<Maybe<&2, Bool>>, ap: axe.AgP(s4, d)) -> axe.QP(s, FA.get_req.outcome_agrees(ran, passes, differs, d)):
+def axe.out_agrees(-s: String, +real: Bool, +ran: Bool, +passes: Bool, +differs: Bool, +s4: String, pre: {s == Wr.put_nat(SAW.w_side(real), Wr.put_bool(ran, Wr.put_bool(passes, Wr.put_bool(differs, s4)))) : String}, d: Wr.Dec<Maybe<&2, Bool>>, ap: axe.AgP(s4, d)) -> axe.QP(s, FA.get_req.outcome_agrees(real, ran, passes, differs, d)):
   match d:
     case Wr.Got{+ag, +r}:
-      (SX.sx.ext(z => Wr.put_nat(0n, Wr.put_bool(ran, Wr.put_bool(passes, Wr.put_bool(differs, z)))), s, s4, SAW.w_agrees(ag, r), pre, ap), {==})
+      (SX.sx.ext(z => Wr.put_nat(SAW.w_side(real), Wr.put_bool(ran, Wr.put_bool(passes, Wr.put_bool(differs, z)))), s, s4, SAW.w_agrees(ag, r), pre, ap), {==})
     case Wr.Bad{}:
       Unit{}
 
-def axe.out_differs(-s: String, +ran: Bool, +passes: Bool, +s3: String, pre: {s == Wr.put_nat(0n, Wr.put_bool(ran, Wr.put_bool(passes, s3))) : String}, d: Wr.Dec<Bool>, bp: SX.sx.BP(s3, d)) -> axe.QP(s, FA.get_req.outcome_differs(ran, passes, d)):
+def axe.out_differs(-s: String, +real: Bool, +ran: Bool, +passes: Bool, +s3: String, pre: {s == Wr.put_nat(SAW.w_side(real), Wr.put_bool(ran, Wr.put_bool(passes, s3))) : String}, d: Wr.Dec<Bool>, bp: SX.sx.BP(s3, d)) -> axe.QP(s, FA.get_req.outcome_differs(real, ran, passes, d)):
   match d:
     case Wr.Got{+differs, +s4}:
-      axe.out_agrees(s, ran, passes, differs, s4, SX.sx.ext(z => Wr.put_nat(0n, Wr.put_bool(ran, Wr.put_bool(passes, z))), s, s3, Wr.put_bool(differs, s4), pre, bp), FA.get_agrees(Wr.get_nat(s4)), axe.agrees(s4))
+      axe.out_agrees(s, real, ran, passes, differs, s4, SX.sx.ext(z => Wr.put_nat(SAW.w_side(real), Wr.put_bool(ran, Wr.put_bool(passes, z))), s, s3, Wr.put_bool(differs, s4), pre, bp), FA.get_agrees(Wr.get_nat(s4)), axe.agrees(s4))
     case Wr.Bad{}:
       Unit{}
 
-def axe.out_passes(-s: String, +ran: Bool, +s2: String, pre: {s == Wr.put_nat(0n, Wr.put_bool(ran, s2)) : String}, d: Wr.Dec<Bool>, bp: SX.sx.BP(s2, d)) -> axe.QP(s, FA.get_req.outcome_passes(ran, d)):
+def axe.out_passes(-s: String, +real: Bool, +ran: Bool, +s2: String, pre: {s == Wr.put_nat(SAW.w_side(real), Wr.put_bool(ran, s2)) : String}, d: Wr.Dec<Bool>, bp: SX.sx.BP(s2, d)) -> axe.QP(s, FA.get_req.outcome_passes(real, ran, d)):
   match d:
     case Wr.Got{+passes, +s3}:
-      axe.out_differs(s, ran, passes, s3, SX.sx.ext(z => Wr.put_nat(0n, Wr.put_bool(ran, z)), s, s2, Wr.put_bool(passes, s3), pre, bp), Wr.get_bool(s3), SX.sx.bool(s3))
+      axe.out_differs(s, real, ran, passes, s3, SX.sx.ext(z => Wr.put_nat(SAW.w_side(real), Wr.put_bool(ran, z)), s, s2, Wr.put_bool(passes, s3), pre, bp), Wr.get_bool(s3), SX.sx.bool(s3))
     case Wr.Bad{}:
       Unit{}
 
-def axe.out_ran(-s: String, +s1: String, pre: {s == Wr.put_nat(0n, s1) : String}, d: Wr.Dec<Bool>, bp: SX.sx.BP(s1, d)) -> axe.QP(s, FA.get_req.outcome(d)):
+def axe.out_ran(-s: String, +real: Bool, +s1: String, pre: {s == Wr.put_nat(SAW.w_side(real), s1) : String}, d: Wr.Dec<Bool>, bp: SX.sx.BP(s1, d)) -> axe.QP(s, FA.get_req.outcome(real, d)):
   match d:
     case Wr.Got{+ran, +s2}:
-      axe.out_passes(s, ran, s2, SX.sx.ext(z => Wr.put_nat(0n, z), s, s1, Wr.put_bool(ran, s2), pre, bp), Wr.get_bool(s2), SX.sx.bool(s2))
+      axe.out_passes(s, real, ran, s2, SX.sx.ext(z => Wr.put_nat(SAW.w_side(real), z), s, s1, Wr.put_bool(ran, s2), pre, bp), Wr.get_bool(s2), SX.sx.bool(s2))
     case Wr.Bad{}:
       Unit{}
 
@@ -264,12 +264,14 @@ def axe.ex_base(-s: String, +s1: String, pre: {s == Wr.put_nat(2n, s1) : String}
 def axe.req_of(t: Nat, -s: String, +s1: String, pre: {s == Wr.put_nat(t, s1) : String}) -> axe.QP(s, FA.get_req(Wr.Got{t, s1})):
   match t:
     case 0n:
-      axe.out_ran(s, s1, pre, Wr.get_bool(s1), SX.sx.bool(s1))
+      axe.out_ran(s, False{}, s1, pre, Wr.get_bool(s1), SX.sx.bool(s1))
     case 1n:
       axe.lab_l(s, s1, pre, FS.get_vlabel(Wr.get_nat(s1)), SX.sx.vlabel_tag(s1, Wr.get_nat(s1), SX.sx.nat(s1)))
     case 2n:
       axe.ex_base(s, s1, pre, Wr.get_nat(s1), SX.sx.nat(s1))
-    case 3n+u:
+    case 3n:
+      axe.out_ran(s, True{}, s1, pre, Wr.get_bool(s1), SX.sx.bool(s1))
+    case 4n+u:
       Unit{}
 
 def axe.req_tag(-s: String, d: Wr.Dec<Nat>, np: SX.sx.NP(s, d)) -> axe.QP(s, FA.get_req(d)):
@@ -285,8 +287,8 @@ def axe.req(+s: String) -> axe.QP(s, FA.get_req(Wr.get_nat(s))):
 
 def axe.reply_ok(q: FA.Req) -> {LawsBase.wire_opens_err(SAW.w_reply(q)) == False{} : Bool}:
   match q:
-    case FA.QOutcome{r}:
-      Wire.wire_nat_not_err(SAW.w_outcome(At.outcome(r)), "")
+    case FA.QOutcome{real, r}:
+      Wire.wire_nat_not_err(SAW.w_finding(At.finding(real, r)), "")
     case FA.QLabel{l, now, gs, os}:
       Wire.wire_nat_not_err(SSW.w_label(At.label(l, now, gs, os)), "")
     case FA.QExit{base, now, slots, gs, os}:

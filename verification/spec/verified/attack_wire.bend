@@ -35,10 +35,24 @@ def w_outcome_s(o: At.Outcome, rest: String) -> String:
 def w_outcomes(os: List<&2, At.Outcome>, rest: String) -> String:
   Wr.put_list(~At.Outcome, ~w_outcome_s, os, rest)
 
+def w_side(real: Bool) -> Nat:
+  match real:
+    case False{}:
+      0n
+    case True{}:
+      3n
+
+def w_finding(f: At.Finding) -> Nat:
+  match f:
+    case At.Counterexample{}:
+      3n
+    case At.Tested{o}:
+      w_outcome(o)
+
 def w_req(q: FA.Req, rest: String) -> String:
   match q:
-    case FA.QOutcome{r}:
-      Wr.put_nat(0n, w_run(r, rest))
+    case FA.QOutcome{real, r}:
+      Wr.put_nat(w_side(real), w_run(r, rest))
     case FA.QLabel{l, now, gs, os}:
       Wr.put_nat(1n, Wr.put_nat(SSW.w_vlabel(l), Wr.put_nat(now, SSW.w_gauges(gs, w_outcomes(os, rest)))))
     case FA.QExit{base, now, slots, gs, os}:
@@ -46,8 +60,8 @@ def w_req(q: FA.Req, rest: String) -> String:
 
 def w_reply(q: FA.Req) -> String:
   match q:
-    case FA.QOutcome{r}:
-      Wr.put_nat(w_outcome(At.outcome(r)), "")
+    case FA.QOutcome{real, r}:
+      Wr.put_nat(w_finding(At.finding(real, r)), "")
     case FA.QLabel{l, now, gs, os}:
       Wr.put_nat(SSW.w_label(At.label(l, now, gs, os)), "")
     case FA.QExit{base, now, slots, gs, os}:
@@ -58,7 +72,7 @@ def fit_outcomes(+os: List<&2, At.Outcome>) -> Bool:
 
 def fit_req(q: FA.Req) -> Bool:
   match q:
-    case FA.QOutcome{r}:
+    case FA.QOutcome{real, r}:
       True{}
     case FA.QLabel{l, now, gs, os}:
       Bool.and(LawsBase.wire_fits(now), Bool.and(SSW.fit_gauges(gs), fit_outcomes(os)))
@@ -106,31 +120,31 @@ def r_agrees(r: Wr.Dec<Nat>) -> Wr.Dec<Maybe<&2, Bool>>:
     case Wr.Bad{}:
       Wr.Bad{}
 
-def r_req.outcome_agrees(ran: Bool, passes: Bool, differs: Bool, r: Wr.Dec<Maybe<&2, Bool>>) -> Wr.Dec<FA.Req>:
+def r_req.outcome_agrees(real: Bool, ran: Bool, passes: Bool, differs: Bool, r: Wr.Dec<Maybe<&2, Bool>>) -> Wr.Dec<FA.Req>:
   match r:
     case Wr.Got{agrees, s}:
-      Wr.Got{FA.QOutcome{At.Run{ran, passes, differs, agrees}}, s}
+      Wr.Got{FA.QOutcome{real, At.Run{ran, passes, differs, agrees}}, s}
     case Wr.Bad{}:
       Wr.Bad{}
 
-def r_req.outcome_differs(ran: Bool, passes: Bool, r: Wr.Dec<Bool>) -> Wr.Dec<FA.Req>:
+def r_req.outcome_differs(real: Bool, ran: Bool, passes: Bool, r: Wr.Dec<Bool>) -> Wr.Dec<FA.Req>:
   match r:
     case Wr.Got{differs, s}:
-      r_req.outcome_agrees(ran, passes, differs, r_agrees(Wr.get_nat(s)))
+      r_req.outcome_agrees(real, ran, passes, differs, r_agrees(Wr.get_nat(s)))
     case Wr.Bad{}:
       Wr.Bad{}
 
-def r_req.outcome_passes(ran: Bool, r: Wr.Dec<Bool>) -> Wr.Dec<FA.Req>:
+def r_req.outcome_passes(real: Bool, ran: Bool, r: Wr.Dec<Bool>) -> Wr.Dec<FA.Req>:
   match r:
     case Wr.Got{passes, s}:
-      r_req.outcome_differs(ran, passes, Wr.get_bool(s))
+      r_req.outcome_differs(real, ran, passes, Wr.get_bool(s))
     case Wr.Bad{}:
       Wr.Bad{}
 
-def r_req.outcome(r: Wr.Dec<Bool>) -> Wr.Dec<FA.Req>:
+def r_req.outcome(real: Bool, r: Wr.Dec<Bool>) -> Wr.Dec<FA.Req>:
   match r:
     case Wr.Got{ran, s}:
-      r_req.outcome_passes(ran, Wr.get_bool(s))
+      r_req.outcome_passes(real, ran, Wr.get_bool(s))
     case Wr.Bad{}:
       Wr.Bad{}
 
@@ -202,12 +216,14 @@ def r_req(r: Wr.Dec<Nat>) -> Wr.Dec<FA.Req>:
     case Wr.Got{t, s}:
       match t:
         case 0n:
-          r_req.outcome(Wr.get_bool(s))
+          r_req.outcome(False{}, Wr.get_bool(s))
         case 1n:
           r_req.label(SSW.r_vlabel(Wr.get_nat(s)))
         case 2n:
           r_req.exit(Wr.get_nat(s))
-        case 3n+u:
+        case 3n:
+          r_req.outcome(True{}, Wr.get_bool(s))
+        case 4n+u:
           Wr.Bad{}
     case Wr.Bad{}:
       Wr.Bad{}

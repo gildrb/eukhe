@@ -5,6 +5,7 @@ scope: ["tool:edit", "tool:write"]
 globs: ["*.rs", "*.bend", "*.ts", "*.tsx", "*.py"]
 repeatGap: 8
 condition:
+  - '\bAttackOutcome::(?:Fails|Survived)\b'
   - '\b(?:AcceptanceLabel|CheckVerdict|TaskExit|RunEnd|RlmChildVerdict|SessionWorkerState|BudgetScope|SessionStorage)::'
   - '(?i)\b(?:fn|def|function|enum|struct|class|type|interface)\s+\w*(?:verdict|outcome|acceptance|task_?state|worker_?state|admission|exit_?code)\w*\b'
   - '\bpub\s+(?:async\s+)?fn\s+(?:harness|commit|deps|ledger|registry|budget)\s*[(<]'

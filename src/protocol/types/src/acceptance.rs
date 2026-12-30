@@ -232,13 +232,17 @@ pub struct AcceptanceState {
   pub attacks: Vec<AttackMark>,
 }
 
+#[must_use]
+pub fn counterexample_at(attacks: &[AttackMark], state: u64) -> Option<&AttackMark> {
+  attacks
+    .iter()
+    .find(|mark| mark.at == state && mark.outcome == AttackOutcome::Fails)
+}
+
 impl AcceptanceState {
   #[must_use]
   pub fn counterexample(&self) -> Option<&AttackMark> {
-    self
-      .attacks
-      .iter()
-      .find(|mark| mark.at == self.state && mark.outcome == AttackOutcome::Fails)
+    counterexample_at(&self.attacks, self.state)
   }
 }
 

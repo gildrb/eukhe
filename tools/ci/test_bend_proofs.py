@@ -109,6 +109,14 @@ class SelectTestCase(unittest.TestCase):
       select(root, "HEAD"),
       ("3 of 8 proof files", entries("b_one", "b_two") + ["./proof/b/b_three.bend"]),
     )
+    for args in (
+      ["add", "verification"],
+      ["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "new law"],
+    ):
+      subprocess.run(["git", "-C", str(root), *args], check=True)
+    self.assertEqual(
+      select(root, "HEAD^")[1], entries("b_one", "b_two") + ["./proof/b/b_three.bend"]
+    )
 
   def test_the_compiled_core_selects_no_proof(self) -> None:
     root = self.repo()

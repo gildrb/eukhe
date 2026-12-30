@@ -6,4 +6,15 @@ Laws come first. Rust gathers facts, performs IO and acts on `eukhe_bend::call` 
 
 `LAWS.bend` and `PROOF.bend` import only. `laws/<area>.bend` follows the called module (`ffi_x` counts as `x`); common law helpers in `laws/base.bend`. Fill `def <Area>.<law>` in `proof/<area>/<law>.bend`; shared lemmas in `proof/<area>/base.bend` or `proof/base/`. Past 1,000 lines split by area into a folder. `bend/` holds only code the laws import. See `tools/ci/check_laws_wired.py` for enforced paths. Regenerate core and bindings with `make bend-core`, never hand-edit them; `make bend-core-check` detects drift.
 
-`spec/` is frozen input, not a way to make a proof pass. For an authorized law change, `make lock` proves affected laws and uses the pinned skill and exact `LOCK_FLAGS` in `tools/ci/ci_local.py`. No substitute `--code`, `--spec` or `--freeze` flags. Commit `LAWS.lock` with the changed laws and reached definitions; name every added, changed or removed law in the message. Bump `BEND_SKILL_REV` separately and re-lock there if the format changes. Pins: `tools/ci/toolchain.env`.
+## Frozen contracts
+
+Preserve `spec/` by default. A failed proof or stale lock is not permission to change the contract. Fix the implementation or fill; if the requirement itself conflicts with a counterexample, show it to the owner. Never weaken a law, premise, domain or check to pass.
+
+When the owner requests a contract change:
+
+1. Name the affected requirement IDs. Revise the spec and corresponding laws first, including a case that rejects the old behavior. Keep unrelated guarantees intact.
+2. Update the Bend decision, affected callers and proof fills. Exercise the changed result through the compiled entry.
+3. Run `make lock`. It regenerates and checks the shipped core, runs affected proofs and verifies the new `LAWS.lock`. Use the pinned skill and exact `LOCK_FLAGS` in `tools/ci/ci_local.py`, not substitute `--code`, `--spec` or `--freeze` flags.
+4. Run `make check`, `make laws` (full proof entry and `--verdict`, both must print `ALL PROOFS CHECK`) and `make ci-local`. Report the changed requirements and laws, lock status, actual results and anything unverified.
+
+When committing, include `LAWS.lock` with the changed laws and reached definitions; name every added, changed or removed law in the message. Bump `BEND_SKILL_REV` separately and re-lock there if the format changes. Pins: `tools/ci/toolchain.env`.

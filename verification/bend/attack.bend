@@ -7,6 +7,10 @@ type Outcome is Data:
   Clean{}
   Unrun{}
 
+type Finding is Data:
+  Counterexample{}
+  Tested{outcome: Outcome}
+
 type Run is Data:
   Run{ran: Bool, passes: Bool, differs: Bool, agrees: Maybe<&2, Bool>}
 
@@ -42,6 +46,24 @@ def outcome(r: Run) -> Outcome:
           outcome.ran(passes, differs, agrees)
         case False{}:
           Unrun{}
+
+def finding.real(o: Outcome) -> Finding:
+  match o:
+    case Survived{}:
+      Counterexample{}
+    case Clean{}:
+      Tested{Clean{}}
+    case Unrun{}:
+      Tested{Unrun{}}
+
+def finding(real: Bool, r: Run) -> Finding:
+  match real:
+    case False{}:
+      Tested{outcome(r)}
+    case True{}:
+      match r:
+        case Run{ran, passes, replacement, agrees}:
+          finding.real(outcome(Run{ran, passes, True{}, agrees}))
 
 def is_survived(o: Outcome) -> Bool:
   match o:

@@ -83,11 +83,12 @@ struct Observation {
 
 async fn observe(
   conversation: &Conversation,
-  doc: AcceptanceDoc,
+  mut doc: AcceptanceDoc,
   cx: &Context,
 ) -> SessionResult<Observation> {
   let now = doc_state(conversation, &doc, cx).await?;
-  let slots = doc.slots();
+  doc.recover(now);
+  let slots = doc.claim(now).slots;
   let gauges = doc.gauges();
   let outcomes = doc.outcomes(now);
   let checked = verify::label(now, &slots).map_err(core_error)?;
@@ -358,13 +359,15 @@ pub(crate) async fn checks_at(
     .as_ref()
     .filter(|record| record.task_id == task_id)
     .is_some_and(|record| record.r#continue.is_some());
-  Ok(if let (false, Some(end)) = (returned, &doc.last_end) {
-    AnswerChecks::Ended(end.label)
-  } else {
-    // A claim went back, or the answer was no claim the verifier
-    // judged: the run adds nothing of its own.
-    AnswerChecks::Returned
-  })
+  Ok(
+    if let (false, Some(end)) = (returned || doc.claimed, doc.settled_end()) {
+      AnswerChecks::Ended(end.label)
+    } else {
+      // A claim went back, or the answer was no claim the verifier
+      // judged: the run adds nothing of its own.
+      AnswerChecks::Returned
+    },
+  )
 }
 
 /// # Errors

@@ -14,8 +14,8 @@ use eukhe_durable::harness::{Conversation, GENERATION_TASK};
 use eukhe_durable::session::{SessionError, SessionResult};
 use eukhe_durable::types::{ConversationId, EntryDraft, TaskId};
 use eukhe_types::acceptance::{
-  AcceptanceCheck, AcceptanceEnd, AcceptanceLabel, AttackOutcome, CheckResult, CheckSpec,
-  CheckVerdict, StrengthBar, StrengthMark,
+  counterexample_at, AcceptanceCheck, AcceptanceEnd, AcceptanceLabel, AttackOutcome, CheckResult,
+  CheckSpec, CheckVerdict, StrengthBar, StrengthMark,
 };
 use eukhe_types::input_origin::InputOrigin;
 use eukhe_types::pi_ai::UserContent;
@@ -111,14 +111,15 @@ impl Verifier {
   async fn on_yield(&self, api: &HookApi, cx: &Context) -> SessionResult<Option<String>> {
     let conversation_id = api.conversation_id();
     let task_id = api.task_id();
-    let Some(doc) = read_doc(api, &ACCEPTANCE_DOC, conversation_id, cx).await? else {
+    let Some(mut doc) = read_doc(api, &ACCEPTANCE_DOC, conversation_id, cx).await? else {
       return Ok(None);
     };
+    let conversation = conversation_of(&self.harness.require()?, conversation_id, cx).await?;
+    let now = doc_state(&conversation, &doc, cx).await?;
+    doc.recover(now);
     if let Some(record) = recorded_for(&doc, task_id) {
       return Ok(record.r#continue.clone());
     }
-    let conversation = conversation_of(&self.harness.require()?, conversation_id, cx).await?;
-    let now = doc_state(&conversation, &doc, cx).await?;
     let facts = AnswerFacts {
       held: self.held(api, cx).await?,
       checked: !doc.checks.is_empty(),
@@ -171,7 +172,8 @@ impl Verifier {
       let step = conversation
                 .commit(
                     move |tx| async move {
-                        let (draft, doc) = open_doc(&tx, &ACCEPTANCE_DOC, conversation_id).await?;
+                        let (draft, mut doc) = open_doc(&tx, &ACCEPTANCE_DOC, conversation_id).await?;
+                        doc.recover(now);
                         if let Some(record) = recorded_for(&doc, task_id) {
                             return Ok(Step::Decided(record.r#continue.clone()));
                         }
@@ -200,20 +202,19 @@ impl Verifier {
                                 Step::Decided(None)
                             }
                             Action::Return => {
-                                let mut judged = doc.clone();
-                                doc.adopt(&next, None)?;
-                                judged.tries = doc.tries;
-                                doc.last_end = None;
-                                let text = return_text(&judged);
+                                doc.tries = next.tries;
+                                let text = return_text(&doc, now);
                                 doc.yield_record = Some(YieldRecord {
                                     task_id,
                                     r#continue: Some(text.clone()),
                                 });
                                 let message = format!(
                                     "Acceptance not verified: {}. Returned to the worker ({} of {}).",
-                                    outcome_line(&judged), judged.tries, judged.max_returns
+                                    outcome_line(&doc, now), doc.tries, doc.max_returns
                                 );
-                                let row = verdict_row(&judged, now, "returned", message)?;
+                                let row = verdict_row(&doc, now, "returned", message)?;
+                                doc.adopt(&next, None)?;
+                                doc.last_end = None;
                                 tx.append_entry(conversation_id, row).await?;
                                 Step::Decided(Some(text))
                             }
@@ -469,7 +470,15 @@ fn advance(
     doc.adopt(&claimed, None)?;
   }
   loop {
-    let (action, next) = verify::advance(now, doc.max_returns, &doc.core()).map_err(core_error)?;
+    let claim = doc.claim(now);
+    let (action, mut next) = verify::advance(now, doc.max_returns, &claim).map_err(core_error)?;
+    let checks = doc.checks.len();
+    if next.slots.get(checks..) != claim.slots.get(checks..) {
+      return Err(SessionError::error(
+        "the compiled core changed the claim's counterexample",
+      ));
+    }
+    next.slots.truncate(checks);
     let (Action::Run { index }, Some(reason)) = (&action, unsettled) else {
       return Ok((doc, action, next));
     };
@@ -630,7 +639,10 @@ fn attack_probe_of(
   }
 }
 
-fn outcome_line(doc: &AcceptanceDoc) -> String {
+fn outcome_line(doc: &AcceptanceDoc, now: u64) -> String {
+  if let Some(attack) = counterexample_at(&doc.attacks, now) {
+    return format!("the code under test fails a blind attack: {}", attack.note);
+  }
   let open: Vec<String> = doc
     .checks
     .iter()
@@ -762,12 +774,6 @@ fn strength_line(doc: &AcceptanceDoc, now: u64, outcome: &str, strengths: &[Stre
         index + 1,
         attack.note
       ));
-    } else if let AttackOutcome::Fails = attack.outcome {
-      blocks.push(format!(
-        "the code under test fails blind attack {}: {}",
-        index + 1,
-        attack.note
-      ));
     } else if let AttackOutcome::Clean = attack.outcome {
       clean += 1;
     }
@@ -824,7 +830,7 @@ fn end_line(
   label: AcceptanceLabel,
   strengths: &[Strength],
 ) -> String {
-  let outcome = outcome_line(doc);
+  let outcome = outcome_line(doc, now);
   if all_checks_passed(label) {
     strength_line(doc, now, &outcome, strengths)
   } else {
@@ -846,11 +852,20 @@ fn unsettled_reason(movers: &BTreeSet<usize>) -> String {
   }
 }
 
-fn return_text(doc: &AcceptanceDoc) -> String {
+fn return_text(doc: &AcceptanceDoc, now: u64) -> String {
+  let counterexample = counterexample_at(&doc.attacks, now);
+  let reason = if counterexample.is_some() {
+    "the code under test failed a blind attack"
+  } else {
+    "an acceptance check failed or could not judge the current state"
+  };
   let mut lines = vec![format!(
-        "[acceptance: not verified] The harness checked your claim that the task is done: an acceptance check failed or could not judge the current state (return {} of {}).",
+        "[acceptance: not verified] The harness checked your claim that the task is done: {reason} (return {} of {}).",
         doc.tries, doc.max_returns
     )];
+  if let Some(attack) = counterexample {
+    lines.push(format!("<evidence>\n{}\n</evidence>", attack.note));
+  }
   let mut intent_unmet = false;
   for (index, check) in doc.checks.iter().enumerate() {
     let head = format!("{}. {}", index + 1, describe(&check.spec));
@@ -879,10 +894,13 @@ fn return_text(doc: &AcceptanceDoc) -> String {
                 .to_owned(),
         );
   }
-  lines.push(
-        "Fix the work so that every check passes (a check that could not judge, e.g. a timeout, runs again too), then finish again. Every check runs again on the final state; only the task's owner sets checks."
-            .to_owned(),
-    );
+  lines.push(if counterexample.is_some() {
+    "Fix the code so the witness produces the required output, then finish again. Every check runs again on the final state; only the task's owner sets checks."
+      .to_owned()
+  } else {
+    "Fix the work so that every check passes (a check that could not judge, e.g. a timeout, runs again too), then finish again. Every check runs again on the final state; only the task's owner sets checks."
+      .to_owned()
+  });
   lines.join("\n\n")
 }
 

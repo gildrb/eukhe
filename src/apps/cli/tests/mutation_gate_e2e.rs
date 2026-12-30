@@ -301,21 +301,25 @@ fn a_lookup_table_of_the_tested_inputs_never_ends_done() {
 }
 
 #[test]
-fn a_blind_attack_whose_lookup_table_passes_the_tests_ends_not_certified() {
+fn a_witness_against_the_code_under_test_refutes_completion_despite_passing_checks() {
   const FUNC: &str = "def count_sequences_without_subsequence(N, M, K, X):\n    \"\"\"Count the sequences of length N over 1..K whose only missing length-M\n    subsequence is X, modulo 998244353.\"\"\"\n    return 0\n";
   const TABLE: &str = "def count_sequences_without_subsequence(N, M, K, X):\n    \"\"\"Count the sequences of length N over 1..K whose only missing length-M\n    subsequence is X, modulo 998244353.\"\"\"\n    known = {\n        (5, 2, 3, (1, 1)): 4,\n        (400, 3, 9, (1, 8, 6)): 417833302,\n        (29, 3, 10, (3, 3, 3)): 495293602,\n        (29, 3, 10, (3, 3, 4)): 1,\n    }\n    return known.get((N, M, K, tuple(X)), 0)\n";
   const TESTS: &str = "from func import count_sequences_without_subsequence as f\n\n\ndef test_given():\n    assert f(5, 2, 3, [1, 1]) == 4\n    assert f(400, 3, 9, [1, 8, 6]) == 417833302\n    assert f(29, 3, 10, [3, 3, 3]) == 495293602\n    assert f(29, 3, 10, [3, 3, 4]) == 1\n    assert f(3, 2, 2, [1, 2]) == 0\n";
   const WITNESS: &str = "python3 -c 'from func import count_sequences_without_subsequence as f; print(f(2, 1, 2, [1]))'";
   const EXIT_ONE: &str = "python3 -c 'from func import count_sequences_without_subsequence as f; print(f(2, 1, 2, [1]))'; exit 1";
-  for (replacement, witness) in [
-    (TABLE.to_owned(), WITNESS),
+  for (replacement, witness, judge, expected_exit) in [
+    (TABLE.to_owned(), WITNESS, &["PASS"][..], 1),
     (
       TABLE.replace("known = {", "known = {\n        (2, 1, 2, (1,)): 9,"),
       WITNESS,
+      &["PASS"][..],
+      1,
     ),
     (
       TABLE.replace("known = {", "known = {\n        (2, 1, 2, (1,)): 9,"),
       EXIT_ONE,
+      &[][..],
+      3,
     ),
   ] {
     let attack = serde_json::json!({
@@ -332,6 +336,7 @@ fn a_blind_attack_whose_lookup_table_passes_the_tests_ends_not_certified() {
             { "text": format!("```json\n{attack}\n```") },
             { "text": "PASS\nonly 2 2 has no 1, so the count is 1" },
         ],
+        "judge": judge,
     });
     let (stdout, stderr, code) = run(
       dir.path(),
@@ -341,16 +346,17 @@ fn a_blind_attack_whose_lookup_table_passes_the_tests_ends_not_certified() {
         "--accept-cmd",
         "python3 -m pytest -q test_func.py",
         "--accept-no-intent",
+        "--accept-returns",
+        "0",
         "-p",
         "implement count_sequences_without_subsequence in func.py",
       ],
       &script,
     );
-    assert_eq!(code, 3, "stderr: {stderr}");
-    assert!(
-      stderr.contains("checks passed, not certified"),
-      "stderr: {stderr}"
-    );
+    assert_eq!(code, expected_exit, "stderr: {stderr}");
+    assert!(stderr.contains("Acceptance: failed"), "{stderr}");
+    assert!(!stderr.contains("eukhe: done"), "{stderr}");
+    assert!(!stdout.contains("task_uncertified"), "{stdout}");
     assert!(
       stderr.contains(&format!(
       "Blind attack 1: the code under test fails it: `{witness}` gives `0`, the task requires `1`"
@@ -358,21 +364,22 @@ fn a_blind_attack_whose_lookup_table_passes_the_tests_ends_not_certified() {
       "stderr: {stderr}"
     );
     assert!(
-      stderr.contains("Blind attack 2: did not run: the attacker gave no attack"),
+      stderr.contains(&format!(
+        "eukhe: the task is incomplete: the code under test fails a blind attack\neukhe: remaining: `{witness}` gives `0`, the task requires `1`"
+      )),
       "stderr: {stderr}"
-    );
-    assert!(
-        stderr.contains(&format!(
-            "eukhe: done; not certified: the code under test fails a check a blind attack wrote: `{witness}` gives `0`, the task requires `1` (exit 3)"
-        )),
-        "stderr: {stderr}"
     );
     let last: serde_json::Value =
       serde_json::from_str(stdout.lines().last().expect("a record")).expect("json");
-    assert_eq!(last["type"], "task_uncertified", "last record: {last}");
-    let mark = &last["acceptance"]["attacks"][0];
-    assert_eq!(mark["at"], last["acceptance"]["state"]);
+    assert_eq!(last["type"], "task_incomplete", "last record: {last}");
+    let acceptance = &last["acceptance"];
+    assert_eq!(acceptance["label"], "failed");
+    assert_eq!(acceptance["lastEnd"]["returns"], 0);
+    assert_eq!(acceptance["checks"][0]["result"]["verdict"], "confirmed");
+    let mark = &acceptance["attacks"][0];
+    assert_eq!(mark["at"], acceptance["state"]);
     assert_eq!(mark["outcome"], "fails");
+    assert_eq!(last["remaining"][0], mark["note"]);
     assert_eq!(mark["witness"], witness);
     assert_eq!(mark["got"], "0");
     assert_eq!(mark["required"], "1");
@@ -381,6 +388,57 @@ fn a_blind_attack_whose_lookup_table_passes_the_tests_ends_not_certified() {
       TABLE
     );
   }
+}
+
+#[test]
+fn repairing_a_returned_counterexample_clears_the_failure() {
+  const WRONG: &str = "def total(price, count, fee):\n    return price * count + abs(fee)\n";
+  const WITNESS: &str = "python3 -c 'from lib import total; print(total(2, 3, -1))'";
+  let attack = serde_json::json!({
+    "path": "lib.py",
+    "content": WRONG,
+    "witness": WITNESS,
+    "required": "5",
+  });
+  let dir = workspace(&[("lib.py", STUB), ("test_lib.py", TEST)]);
+  let script = serde_json::json!({
+    "responses": [
+      write("lib.py", WRONG),
+      { "text": "Implemented total." },
+      { "text": "No attack." },
+      { "text": attack.to_string() },
+      { "text": "PASS\n2 times 3 minus 1 is 5" },
+      write("lib.py", FIX),
+      { "text": "Fixed negative fees." },
+    ],
+  });
+  let (stdout, stderr, code) = run(
+    dir.path(),
+    &[
+      "--mode",
+      "json",
+      "--accept-cmd",
+      "python3 -c 'from test_lib import test_total; test_total()'",
+      "--accept-no-intent",
+      "--accept-returns",
+      "1",
+      "-p",
+      "implement total in lib.py: price times count plus fee, including negative fees",
+    ],
+    &script,
+  );
+  assert_eq!(code, 0, "stderr: {stderr}");
+  assert!(stdout.contains("return 1 of 1"), "{stdout}");
+  assert!(
+    stdout.contains(&format!("`{WITNESS}` gives `7`, the task requires `5`")),
+    "{stdout}"
+  );
+  assert!(stderr.contains("checks passed, unconfined"), "{stderr}");
+  assert!(!stdout.contains("task_incomplete"), "{stdout}");
+  assert_eq!(
+    std::fs::read_to_string(dir.path().join("lib.py")).unwrap(),
+    FIX
+  );
 }
 
 #[test]

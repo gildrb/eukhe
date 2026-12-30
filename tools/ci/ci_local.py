@@ -25,9 +25,10 @@ gate; releases are explicit via `ci_nightly.py release`.
                         everything, on the current tree: every test (nextest
                         profile nightly, and the doctests), `bend verification/PROOF.bend
                         --verdict`, the TypeScript SDK (`make sdk-ts`).
-  ci_local.py lock      `make lock`: re-lock the laws in seconds. The proofs
-                        the change since origin/main can reach, then
-                        LAWS.lock written.
+  ci_local.py lock      `make lock`: check law wiring and affected proofs
+                        since the merge base with origin/main, regenerate
+                        and check the compiled core, then write and verify
+                        LAWS.lock.
 
 Each gate prints its name; a failed gate prints `ci-<mode>: gate <name>
 FAILED` and the script stops with its exit code. The full gate runs the Rust
@@ -495,8 +496,6 @@ LOCK_INPUTS = (
 
 
 def bend_skill() -> str:
-  if os.environ.get("BEND_SKILL"):
-    return os.environ["BEND_SKILL"]
   try:
     return str(pinned_skill.skill_dir())
   except pinned_skill.Unpinned as error:
@@ -504,24 +503,27 @@ def bend_skill() -> str:
     raise Failed(1) from None
 
 
-def laws_lock(rows: Rows) -> None:
-  if not touched(rows, LOCK_INPUTS):
-    print("lock skipped: no law or lock changed")
-    return
+def check_laws_lock(skill: str) -> None:
+  if not (ROOT / "verification/LAWS.lock").is_file():
+    print("verification/LAWS.lock is missing", file=sys.stderr)
+    raise Failed(1)
   run(
     "python3",
-    f"{bend_skill()}/scripts/gate.py",
+    f"{skill}/scripts/gate.py",
     "verification",
     "--lock-only",
     *LOCK_FLAGS,
   )
 
 
+def laws_lock(rows: Rows) -> None:
+  if not touched(rows, LOCK_INPUTS):
+    print("lock skipped: no law or lock changed")
+    return
+  check_laws_lock(bend_skill())
+
+
 def relock() -> None:
-  """`make lock`: the proofs the change since origin/main can reach
-  (tools/ci/bend_proofs.py), then LAWS.lock written from the laws
-  (`gate.py --lock-only --lock`: no checker run). The nightly gate proves
-  everything and runs --verdict."""
   skill = bend_skill()
   run("python3", "tools/ci/check_laws_wired.py")
   run(
@@ -530,6 +532,8 @@ def relock() -> None:
     "--base",
     output("git", "merge-base", "HEAD", "origin/main"),
   )
+  run("python3", "tools/ci/bend_core.py", "generate")
+  run("python3", "tools/ci/bend_core.py", "check")
   run(
     "python3",
     f"{skill}/scripts/gate.py",
@@ -538,6 +542,7 @@ def relock() -> None:
     "--lock",
     *LOCK_FLAGS,
   )
+  check_laws_lock(skill)
 
 
 def secrets_staged() -> None:

@@ -1,3 +1,5 @@
+use eukhe_types::acceptance::AttackOutcome;
+
 use super::strength::{write_gauges, Gauge, Label};
 use super::verify::{write_slots, Label as VerifyLabel, Slot};
 use crate::wire::{Writer, NAT_MAX};
@@ -31,10 +33,10 @@ fn write_outcomes(request: &mut Writer, outcomes: &[Outcome]) {
 }
 
 /// # Errors
-pub fn outcome(run: Run) -> Result<Outcome, Error> {
+pub fn outcome(run: Run, actual_differs: bool) -> Result<AttackOutcome, Error> {
   let mut request = Writer::new();
   request
-    .tag(0)
+    .tag(if actual_differs { 3 } else { 0 })
     .bool(run.ran)
     .bool(run.passes)
     .bool(run.differs)
@@ -42,7 +44,12 @@ pub fn outcome(run: Run) -> Result<Outcome, Error> {
   Entry::Attack.query(&mut request, |reader| {
     reader.choice(
       "an attack outcome",
-      &[Outcome::Survived, Outcome::Clean, Outcome::Unrun],
+      &[
+        AttackOutcome::Survived,
+        AttackOutcome::Clean,
+        AttackOutcome::Unrun,
+        AttackOutcome::Fails,
+      ],
     )
   })
 }

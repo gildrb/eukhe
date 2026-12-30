@@ -113,6 +113,13 @@ fn project_coherence_targets_decisions_not_inspection_or_copy() {
     ),
     ("src/a.ts", "type TaskState = 'done' | 'idle'", true),
     ("src/a.rs", "let label = AcceptanceLabel::Verified;", true),
+    ("src/a.rs", "AttackOutcome::Fails", true),
+    ("src/a.rs", "AttackOutcome::Survived", true),
+    ("src/a.rs", "OtherOutcome::Fails", false),
+    ("verification/spec/verified/verify.bend", "V4", true),
+    ("/repo/verification/laws/verify.bend", "law verify", true),
+    ("verification/proof/verify/base.bend", "def lemma", false),
+    ("docs/spec/verify.md", "new requirement", false),
     ("notes.md", risk, false),
     ("src/ui.rs", "fn title_width() -> usize { 8 }", false),
   ] {

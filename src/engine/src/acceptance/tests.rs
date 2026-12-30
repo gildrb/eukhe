@@ -303,7 +303,11 @@ impl Attacker for ScriptedAttacker {
       witness: "./answer 7".to_owned(),
       required: "49".to_owned(),
       got: "0".to_owned(),
-      note: format!("scripted attack {}", probe.number),
+      note: if outcome == AttackOutcome::Fails {
+        "`./answer 7` gives 0, the task requires 49".to_owned()
+      } else {
+        format!("scripted attack {}", probe.number)
+      },
       attacked_at: 0,
     };
     self

@@ -417,8 +417,35 @@ fn report_task(
 
 enum TaskOutcome {
   Stands,
-  Incomplete { remaining: Vec<String> },
-  Unjudged { reason: String },
+  Incomplete {
+    why: &'static str,
+    remaining: Vec<String>,
+  },
+  Unjudged {
+    reason: String,
+  },
+}
+
+impl TaskOutcome {
+  fn with_acceptance(self, acceptance: &AcceptanceState) -> Self {
+    let (AcceptanceLabel::Failed, Some(witness)) = (acceptance.label, acceptance.counterexample())
+    else {
+      return self;
+    };
+    let mut remaining = match self {
+      Self::Incomplete { remaining, .. } => remaining,
+      Self::Unjudged { reason } => {
+        eprintln!("{}", unjudged_text(&reason));
+        Vec::new()
+      }
+      Self::Stands => Vec::new(),
+    };
+    remaining.push(crate::sanitize::text(&witness.note));
+    Self::Incomplete {
+      why: "the code under test fails a blind attack",
+      remaining,
+    }
+  }
 }
 
 struct TaskDecision {
@@ -444,8 +471,8 @@ fn report_task_outcome(
   exit_code: u64,
   acceptance: &AcceptanceState,
 ) {
-  match (outcome, stall) {
-    (TaskOutcome::Incomplete { remaining }, Some(stall)) => {
+  match (outcome.with_acceptance(acceptance), stall) {
+    (TaskOutcome::Incomplete { remaining, .. }, Some(stall)) => {
       let message = format!("{}\n{}", stalled_text(stall), remaining_block(&remaining));
       report_task(json_mode, message, || {
         with_acceptance(
@@ -458,8 +485,8 @@ fn report_task_outcome(
         )
       });
     }
-    (TaskOutcome::Incomplete { remaining }, None) => {
-      let message = incomplete_text(&remaining);
+    (TaskOutcome::Incomplete { why, remaining }, None) => {
+      let message = incomplete_text(why, &remaining);
       report_task(json_mode, message, || {
         with_acceptance(
           serde_json::json!({ "type": "task_incomplete", "remaining": remaining }),
@@ -724,6 +751,7 @@ async fn task_exit(
   let outcome = match task.task {
     Task::Stands => TaskOutcome::Stands,
     Task::Incomplete => TaskOutcome::Incomplete {
+      why: "its final answer states work left",
       remaining: remaining_items(reading.as_ref()),
     },
     Task::Unjudged | Task::Ask => TaskOutcome::Unjudged {
@@ -775,8 +803,7 @@ fn remaining_block(remaining: &[String]) -> String {
   }
 }
 
-fn incomplete_text(remaining: &[String]) -> String {
-  let why = "its final answer states work left";
+fn incomplete_text(why: &str, remaining: &[String]) -> String {
   format!(
     "eukhe: the task is incomplete: {why}\n{}",
     remaining_block(remaining)

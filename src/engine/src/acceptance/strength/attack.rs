@@ -148,15 +148,6 @@ fn mark(
   }
 }
 
-fn outcome_of(outcome: attack::Outcome) -> AttackOutcome {
-  const OUTCOMES: [AttackOutcome; 3] = [
-    AttackOutcome::Survived,
-    AttackOutcome::Clean,
-    AttackOutcome::Unrun,
-  ];
-  OUTCOMES[outcome as usize]
-}
-
 /// # Errors
 async fn ask(
   judge: &dyn Judge,
@@ -241,7 +232,7 @@ async fn attack(
           differs: false,
           agrees: None,
         };
-        let outcome = outcome_of(attack::outcome(run).map_err(SessionError::other)?);
+        let outcome = attack::outcome(run, false).map_err(SessionError::other)?;
         return Ok(mark(
           &probe,
           outcome,
@@ -264,9 +255,9 @@ async fn attack(
   let got = wrong.stdout.trim();
   let real_got = real.stdout.trim();
   let required = found.required.trim();
-  let real_fails = real_got != required;
-  let differs = real_fails || got != required;
-  let agrees = if differs {
+  let actual_differs = real_got != required;
+  let replacement_differs = got != required;
+  let agrees = if actual_differs || replacement_differs {
     let reply = ask(
       judge,
       JudgeRequest {
@@ -293,12 +284,14 @@ async fn attack(
   let run = Run {
     ran: true,
     passes: true,
-    differs,
+    differs: replacement_differs,
     agrees,
   };
-  let (outcome, observed) = match outcome_of(attack::outcome(run).map_err(SessionError::other)?) {
-    AttackOutcome::Survived if real_fails => (AttackOutcome::Fails, real_got),
-    outcome => (outcome, got),
+  let outcome = attack::outcome(run, actual_differs).map_err(SessionError::other)?;
+  let observed = if outcome == AttackOutcome::Fails {
+    real_got
+  } else {
+    got
   };
   let note = match outcome {
     AttackOutcome::Survived => format!(
@@ -314,7 +307,7 @@ async fn attack(
       one_line(observed),
       one_line(&found.required)
     ),
-    AttackOutcome::Clean if !differs => {
+    AttackOutcome::Clean if !actual_differs && !replacement_differs => {
       "its witness shows no wrong output: the code it wrote does what the task requires there"
         .to_owned()
     }

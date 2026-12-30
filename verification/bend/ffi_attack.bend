@@ -7,7 +7,7 @@ import ./ffi_strength.bend as FS
 import ./attack.bend as At
 
 type Req is Data:
-  QOutcome{r: At.Run}
+  QOutcome{real: Bool, r: At.Run}
   QLabel{l: V.Label, now: Nat, gs: List<&2, St.Gauge>, os: List<&2, At.Outcome>}
   QExit{base: Nat, now: Nat, slots: List<&2, V.Slot>, gs: List<&2, St.Gauge>, os: List<&2, At.Outcome>}
 
@@ -52,31 +52,31 @@ def get_agrees(r: W.Dec<Nat>) -> W.Dec<Maybe<&2, Bool>>:
     case W.Bad{}:
       W.Bad{}
 
-def get_req.outcome_agrees(ran: Bool, passes: Bool, differs: Bool, r: W.Dec<Maybe<&2, Bool>>) -> W.Dec<Req>:
+def get_req.outcome_agrees(real: Bool, ran: Bool, passes: Bool, differs: Bool, r: W.Dec<Maybe<&2, Bool>>) -> W.Dec<Req>:
   match r:
     case W.Got{agrees, s}:
-      W.Got{QOutcome{At.Run{ran, passes, differs, agrees}}, s}
+      W.Got{QOutcome{real, At.Run{ran, passes, differs, agrees}}, s}
     case W.Bad{}:
       W.Bad{}
 
-def get_req.outcome_differs(ran: Bool, passes: Bool, r: W.Dec<Bool>) -> W.Dec<Req>:
+def get_req.outcome_differs(real: Bool, ran: Bool, passes: Bool, r: W.Dec<Bool>) -> W.Dec<Req>:
   match r:
     case W.Got{differs, s}:
-      get_req.outcome_agrees(ran, passes, differs, get_agrees(W.get_nat(s)))
+      get_req.outcome_agrees(real, ran, passes, differs, get_agrees(W.get_nat(s)))
     case W.Bad{}:
       W.Bad{}
 
-def get_req.outcome_passes(ran: Bool, r: W.Dec<Bool>) -> W.Dec<Req>:
+def get_req.outcome_passes(real: Bool, ran: Bool, r: W.Dec<Bool>) -> W.Dec<Req>:
   match r:
     case W.Got{passes, s}:
-      get_req.outcome_differs(ran, passes, W.get_bool(s))
+      get_req.outcome_differs(real, ran, passes, W.get_bool(s))
     case W.Bad{}:
       W.Bad{}
 
-def get_req.outcome(r: W.Dec<Bool>) -> W.Dec<Req>:
+def get_req.outcome(real: Bool, r: W.Dec<Bool>) -> W.Dec<Req>:
   match r:
     case W.Got{ran, s}:
-      get_req.outcome_passes(ran, W.get_bool(s))
+      get_req.outcome_passes(real, ran, W.get_bool(s))
     case W.Bad{}:
       W.Bad{}
 
@@ -148,29 +148,33 @@ def get_req(r: W.Dec<Nat>) -> W.Dec<Req>:
     case W.Got{t, s}:
       match t:
         case 0n:
-          get_req.outcome(W.get_bool(s))
+          get_req.outcome(False{}, W.get_bool(s))
         case 1n:
           get_req.label(FS.get_vlabel(W.get_nat(s)))
         case 2n:
           get_req.exit(W.get_nat(s))
-        case 3n+u:
+        case 3n:
+          get_req.outcome(True{}, W.get_bool(s))
+        case 4n+u:
           W.Bad{}
     case W.Bad{}:
       W.Bad{}
 
-def put_outcome(o: At.Outcome, rest: String) -> String:
-  match o:
-    case At.Survived{}:
+def put_finding(f: At.Finding, rest: String) -> String:
+  match f:
+    case At.Counterexample{}:
+      W.put_nat(3n, rest)
+    case At.Tested{At.Survived{}}:
       W.put_nat(0n, rest)
-    case At.Clean{}:
+    case At.Tested{At.Clean{}}:
       W.put_nat(1n, rest)
-    case At.Unrun{}:
+    case At.Tested{At.Unrun{}}:
       W.put_nat(2n, rest)
 
 def answer(q: Req) -> String:
   match q:
-    case QOutcome{r}:
-      put_outcome(At.outcome(r), "")
+    case QOutcome{real, r}:
+      put_finding(At.finding(real, r), "")
     case QLabel{l, now, gs, os}:
       FS.put_label(At.label(l, now, gs, os), "")
     case QExit{base, now, slots, gs, os}:

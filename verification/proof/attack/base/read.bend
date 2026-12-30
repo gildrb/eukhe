@@ -80,32 +80,32 @@ def ar.agrees(d: Wr.Dec<Nat>) -> {FA.get_agrees(d) == SAW.r_agrees(d) : Wr.Dec<M
     case Wr.Bad{}:
       {==}
 
-def ar.outcome_agrees(ran: Bool, passes: Bool, differs: Bool, d: Wr.Dec<Maybe<&2, Bool>>) -> {FA.get_req.outcome_agrees(ran, passes, differs, d) == SAW.r_req.outcome_agrees(ran, passes, differs, d) : Wr.Dec<FA.Req>}:
+def ar.outcome_agrees(real: Bool, ran: Bool, passes: Bool, differs: Bool, d: Wr.Dec<Maybe<&2, Bool>>) -> {FA.get_req.outcome_agrees(real, ran, passes, differs, d) == SAW.r_req.outcome_agrees(real, ran, passes, differs, d) : Wr.Dec<FA.Req>}:
   match d:
     case Wr.Got{agrees, s}:
       {==}
     case Wr.Bad{}:
       {==}
 
-def ar.outcome_differs(ran: Bool, passes: Bool, d: Wr.Dec<Bool>) -> {FA.get_req.outcome_differs(ran, passes, d) == SAW.r_req.outcome_differs(ran, passes, d) : Wr.Dec<FA.Req>}:
+def ar.outcome_differs(real: Bool, ran: Bool, passes: Bool, d: Wr.Dec<Bool>) -> {FA.get_req.outcome_differs(real, ran, passes, d) == SAW.r_req.outcome_differs(real, ran, passes, d) : Wr.Dec<FA.Req>}:
   match d:
     case Wr.Got{+differs, +s}:
-      %ar.agrees(Wr.get_nat(s)) : {FA.get_req.outcome_agrees(ran, passes, differs, FA.get_agrees(Wr.get_nat(s))) == SAW.r_req.outcome_agrees(ran, passes, differs, _) : Wr.Dec<FA.Req>}
-      ar.outcome_agrees(ran, passes, differs, FA.get_agrees(Wr.get_nat(s)))
+      %ar.agrees(Wr.get_nat(s)) : {FA.get_req.outcome_agrees(real, ran, passes, differs, FA.get_agrees(Wr.get_nat(s))) == SAW.r_req.outcome_agrees(real, ran, passes, differs, _) : Wr.Dec<FA.Req>}
+      ar.outcome_agrees(real, ran, passes, differs, FA.get_agrees(Wr.get_nat(s)))
     case Wr.Bad{}:
       {==}
 
-def ar.outcome_passes(ran: Bool, d: Wr.Dec<Bool>) -> {FA.get_req.outcome_passes(ran, d) == SAW.r_req.outcome_passes(ran, d) : Wr.Dec<FA.Req>}:
+def ar.outcome_passes(real: Bool, ran: Bool, d: Wr.Dec<Bool>) -> {FA.get_req.outcome_passes(real, ran, d) == SAW.r_req.outcome_passes(real, ran, d) : Wr.Dec<FA.Req>}:
   match d:
     case Wr.Got{passes, s}:
-      ar.outcome_differs(ran, passes, Wr.get_bool(s))
+      ar.outcome_differs(real, ran, passes, Wr.get_bool(s))
     case Wr.Bad{}:
       {==}
 
-def ar.outcome_req(d: Wr.Dec<Bool>) -> {FA.get_req.outcome(d) == SAW.r_req.outcome(d) : Wr.Dec<FA.Req>}:
+def ar.outcome_req(real: Bool, d: Wr.Dec<Bool>) -> {FA.get_req.outcome(real, d) == SAW.r_req.outcome(real, d) : Wr.Dec<FA.Req>}:
   match d:
     case Wr.Got{ran, s}:
-      ar.outcome_passes(ran, Wr.get_bool(s))
+      ar.outcome_passes(real, ran, Wr.get_bool(s))
     case Wr.Bad{}:
       {==}
 
@@ -182,13 +182,15 @@ def ar.req(d: Wr.Dec<Nat>) -> {FA.get_req(d) == SAW.r_req(d) : Wr.Dec<FA.Req>}:
     case Wr.Got{t, +s}:
       match t:
         case 0n:
-          ar.outcome_req(Wr.get_bool(s))
+          ar.outcome_req(False{}, Wr.get_bool(s))
         case 1n:
           %LSR.sr.vlabel(Wr.get_nat(s)) : {FA.get_req.label(FS.get_vlabel(Wr.get_nat(s))) == SAW.r_req.label(_) : Wr.Dec<FA.Req>}
           ar.label(FS.get_vlabel(Wr.get_nat(s)))
         case 2n:
           ar.exit(Wr.get_nat(s))
-        case 3n+u:
+        case 3n:
+          ar.outcome_req(True{}, Wr.get_bool(s))
+        case 4n+u:
           {==}
     case Wr.Bad{}:
       {==}

@@ -8,6 +8,7 @@ import ../bend/wire.bend as Wr
 import ../spec/verified/attack.bend as SA
 import ../spec/verified/attack_wire.bend as SAW
 import ./base.bend as LawsBase
+import ./verify.bend as Verify
 
 def ap_agreed(m: Maybe<&2, Bool>) -> Bool:
   match m:
@@ -73,6 +74,36 @@ def ap_clean_count(os: List<&2, At.Outcome>) -> Nat:
           1n+ap_clean_count(t)
         case At.Unrun{}:
           ap_clean_count(t)
+
+def ap_witness(f: At.Finding, +ran: Bool, +passes: Bool, +real: Bool, +replacement: Bool, +agrees: Maybe<&2, Bool>) -> Bool:
+  match f:
+    case At.Counterexample{}:
+      Bool.and(ran, Bool.and(passes, Bool.and(real, ap_agreed(agrees))))
+    case At.Tested{At.Survived{}}:
+      Bool.and(ran, Bool.and(passes, Bool.and(Bool.not(real), Bool.and(replacement, ap_agreed(agrees)))))
+    case At.Tested{At.Clean{}}:
+      Bool.and(ran, Bool.or(Bool.not(passes), Bool.or(Bool.not(Bool.or(real, replacement)), ap_rejected(agrees))))
+    case At.Tested{At.Unrun{}}:
+      Bool.or(Bool.not(ran), Bool.and(passes, Bool.and(Bool.or(real, replacement), ap_silent(agrees))))
+
+law attack_witness_outcome:
+  for +real: Bool
+  for +ran: Bool
+  for +passes: Bool
+  for +replacement: Bool
+  for +agrees: Maybe<&2, Bool>
+  {ap_witness(At.finding(real, At.Run{ran, passes, replacement, agrees}), ran, passes, real, replacement, agrees) == True{} : Bool}
+
+law attack_refutation_result:
+  for +now: Nat
+  for +base: Nat
+  for conf: Bool
+  for +pre: List<&2, V.Slot>
+  for +post: List<&2, V.Slot>
+  for +gs: List<&2, St.Gauge>
+  for +os: List<&2, At.Outcome>
+  {At.label(V.label(conf, now, Verify.sp_around(pre, V.Judged{V.Refuted{}, now}, post)), now, gs, os) == St.Failed{} : St.Label} &
+  {At.exit(base, now, Verify.sp_around(pre, V.Judged{V.Refuted{}, now}, post), gs, os) == Nat.max(base, 1n) : Nat}
 
 law attack_survives_iff:
   for +ran: Bool
