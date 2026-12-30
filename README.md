@@ -1,8 +1,6 @@
 # Eukhe
 
-A coding agent and embeddable runtime that verifies its work, measures the strength of its checks, and operates within explicit time and cost limits.
-
-Tasks can run unattended within time and cost limits. Eukhe reports what the agent completed, which checks passed and what remains unfinished.
+The agent says it’s done. The runtime checks the result, then tests whether those checks catch deliberately introduced faults. The report shows what passed, what remains unfinished, and what the checks couldn’t establish.
 
 [Install](#install) | [Use](#use) | [Embed](#embedding)
 
