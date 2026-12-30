@@ -125,10 +125,10 @@ def build(sha: str, scratch: Path) -> Path:
   )
   if "name=rootless" not in json.loads(options):
     raise SystemExit("the release requires rootless Docker")
-  cgroup_driver = subprocess.check_output(
-    [*docker, "info", "--format", "{{.CgroupDriver}}"], text=True
-  ).strip()
-  jobs = len(os.sched_getaffinity(0))
+  cgroup_driver, cpus = subprocess.check_output(
+    [*docker, "info", "--format", "{{.CgroupDriver}} {{.NCPU}}"], text=True
+  ).split()
+  jobs = min(len(os.sched_getaffinity(0)), int(cpus))
   run = [
     *docker,
     "run",
