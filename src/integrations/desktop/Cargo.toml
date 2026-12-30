@@ -26,7 +26,7 @@ objc2-screen-capture-kit = { version = "0.3.2", default-features = false, featur
 [target.'cfg(target_os = "linux")'.dependencies]
 x11rb = { version = "0.13.2", features = ["composite", "screensaver", "xinput", "xtest"] }
 atspi = { version = "0.30.0", default-features = false }
-zbus = { version = "6.9.0", default-features = false, features = ["default-rt", "proxy"] }
+zbus = { version = "6.10.0", default-features = false, features = ["default-rt", "proxy"] }
 
 [dev-dependencies]
 serde_json = { workspace = true }
