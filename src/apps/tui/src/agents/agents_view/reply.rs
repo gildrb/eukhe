@@ -1,0 +1,644 @@
+use serde_json::Value;
+use std::borrow::Cow;
+
+use crate::agents::agent_delivery::delivery_summary;
+
+use super::delete::PendingDelete;
+use super::rename::Rename;
+use super::status::{Status, StatusTone};
+use super::{ActionUpdate, AgentsViewMode, Composer, DaemonClient, UiInput};
+use crate::agents::agent_delivery::DeliveryError;
+use crate::agents::agents_view_forest::{RowKind, SessionTarget};
+use crate::input::editor::Editor;
+use crate::preferences::theme::{Theme, ThemeColor};
+use crate::{Line, Span};
+use eukhe_client::daemon_client::CommandFailed;
+use eukhe_types::daemon::{DaemonCommand, StreamingBehavior};
+use eukhe_types::slash_commands::{
+  is_session_slash_command_name, parse_slash_command, SlashCommandRegistry,
+  SESSION_SLASH_COMMAND_NAMES,
+};
+use tokio::sync::mpsc;
+
+const VIEW_COMMAND_DESCRIPTIONS: [(&str, &str, Option<&str>, bool); 2] = [
+  ("name", "Set session display name", Some("<name>"), true),
+  (
+    "kill",
+    "Stop this agent's runtime (session stays resumable)",
+    None,
+    false,
+  ),
+];
+
+fn reply_autocomplete_provider(
+  summary: &Value,
+  fallback_cwd: &std::path::Path,
+) -> crate::input::autocomplete::CombinedAutocompleteProvider {
+  let registry = SlashCommandRegistry::builtin_cached();
+  let mut commands: Vec<crate::input::autocomplete::SlashCommandEntry> =
+    SESSION_SLASH_COMMAND_NAMES
+      .iter()
+      .filter_map(|name| registry.get(name))
+      .map(|command| crate::input::autocomplete::SlashCommandEntry {
+        name: command.name.to_string(),
+        aliases: command.aliases.iter().map(ToString::to_string).collect(),
+        description: Some(command.description.to_string()),
+        argument_hint: command.argument_hint.map(str::to_string),
+        takes_argument: command.takes_argument,
+        source_tag: None,
+        subcommands: command.subcommands,
+        subcommand_optional: command.subcommand_optional,
+      })
+      .collect();
+  for (name, description, argument_hint, takes_argument) in VIEW_COMMAND_DESCRIPTIONS {
+    let builtin = registry.get(name);
+    commands.push(crate::input::autocomplete::SlashCommandEntry {
+      name: name.to_string(),
+      aliases: builtin
+        .into_iter()
+        .flat_map(|command| command.aliases.iter())
+        .map(ToString::to_string)
+        .collect(),
+      description: Some(description.to_string()),
+      argument_hint: argument_hint.map(str::to_string),
+      takes_argument,
+      source_tag: None,
+      subcommands: builtin.map_or(&[], |command| command.subcommands),
+      subcommand_optional: builtin.is_some_and(|command| command.subcommand_optional),
+    });
+  }
+  let base = summary
+    .get("cwd")
+    .and_then(Value::as_str)
+    .filter(|cwd| !cwd.is_empty())
+    .map_or_else(|| fallback_cwd.to_path_buf(), std::path::PathBuf::from);
+  crate::input::autocomplete::CombinedAutocompleteProvider::new(commands, base)
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub(super) struct ReplyTarget {
+  pub(super) key: String,
+  pub(super) identity: String,
+  pub(super) summary: Value,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub(super) enum Headline {
+  Loading,
+  Loaded(Option<String>),
+}
+
+pub(super) struct ReplyComposer {
+  pub(super) target: ReplyTarget,
+  pub(super) editor: Editor,
+  pub(super) headline: Headline,
+  pub(super) time: String,
+  pub(super) in_flight: Option<String>,
+}
+
+impl ReplyComposer {
+  pub(super) fn restore_in_flight(&mut self) {
+    if self.editor.get_text().is_empty() {
+      if let Some(draft) = self.in_flight.take() {
+        self.editor.set_text(&draft);
+      }
+    }
+  }
+
+  pub(super) fn placeholder(&self) -> &'static str {
+    if self.target.summary.get("activeSessionId").is_some() {
+      "Write a reply to this agent"
+    } else {
+      "Write a prompt to resume this session"
+    }
+  }
+
+  pub(super) fn header_line(&self, theme: &Theme) -> Line {
+    let headline = match &self.headline {
+      Headline::Loaded(text) => text.as_deref().and_then(reply_headline).map_or_else(
+        || theme.fg(ThemeColor::Dim, "No response yet".to_string()),
+        Span::raw,
+      ),
+      Headline::Loading => theme.fg(ThemeColor::Dim, "Loading last response...".to_string()),
+    };
+    if self.time.is_empty() {
+      vec![headline]
+    } else {
+      vec![
+        theme.fg(ThemeColor::Warning, self.time.clone()),
+        Span::raw(" ".to_string()),
+        headline,
+      ]
+    }
+  }
+}
+
+fn reply_headline(text: &str) -> Option<String> {
+  text
+    .lines()
+    .map(|line| line.split_whitespace().collect::<Vec<_>>().join(" "))
+    .find(|line| !line.is_empty())
+}
+
+fn reply_key(summary: &Value) -> &str {
+  summary
+    .get("activeSessionId")
+    .and_then(Value::as_str)
+    .or_else(|| summary.get("id").and_then(Value::as_str))
+    .unwrap_or_default()
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub(super) struct ReplySent {
+  pub(super) resumed: Option<Value>,
+  pub(super) cwd_notice: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub(super) struct ReplyRequest {
+  pub(super) key: String,
+  pub(super) summary: Value,
+  pub(super) text: String,
+  pub(super) behavior: Option<StreamingBehavior>,
+  pub(super) resume_config: Value,
+  pub(super) fallback_cwd: std::path::PathBuf,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub(super) struct KillRequest {
+  pub(super) key: String,
+  pub(super) active_session_id: String,
+}
+
+impl AgentsViewMode {
+  pub(super) fn reply_target(&self) -> Option<&Value> {
+    let row = self
+      .rows
+      .get(self.selected)
+      .filter(|row| row.kind == RowKind::Agent)?;
+    if self
+      .pending_delete
+      .as_ref()
+      .is_some_and(|pending| pending.identity == row.identity)
+    {
+      return None;
+    }
+    SessionTarget::from_summary(&row.summary)?;
+    Some(&row.summary)
+  }
+
+  fn reply_armed_on(&self, key: &str) -> bool {
+    matches!(&self.composer, Composer::Reply(reply) if reply.target.key == key)
+  }
+
+  pub(super) fn toggle_reply(&mut self) {
+    let Some(summary) = self.reply_target() else {
+      return;
+    };
+    let key = reply_key(summary);
+    if self.reply_armed_on(key) {
+      self.disarm_reply();
+      return;
+    }
+    let headline = summary
+      .get("summary")
+      .or_else(|| summary.get("firstMessage"))
+      .and_then(Value::as_str)
+      .and_then(reply_headline);
+    let time = crate::agents::agents_view_state::relative_age(
+      summary
+        .get("modified")
+        .or_else(|| summary.get("created"))
+        .and_then(Value::as_str),
+      crate::agents::agents_view_state::now_ms(),
+    );
+    let target = ReplyTarget {
+      key: key.to_string(),
+      identity: crate::agents::agents_view_forest::summary_identity(summary),
+      summary: delivery_summary(summary),
+    };
+    self.arm_reply(target, headline, time);
+  }
+
+  fn arm_reply(&mut self, target: ReplyTarget, headline: Option<String>, time: String) {
+    let mut editor = Editor::new();
+    editor.set_keybindings(self.keybindings.clone());
+    editor.set_autocomplete_provider(reply_autocomplete_provider(
+      &target.summary,
+      &self.options.cwd,
+    ));
+    let active = target
+      .summary
+      .get("activeSessionId")
+      .and_then(Value::as_str)
+      .filter(|id| !id.is_empty())
+      .map(str::to_string);
+    let headline = if let Some(active) = active {
+      self.pending_headline = Some((target.key.clone(), active));
+      Headline::Loading
+    } else {
+      Headline::Loaded(headline)
+    };
+    self.composer = Composer::Reply(Box::new(ReplyComposer {
+      target,
+      editor,
+      headline,
+      time,
+      in_flight: None,
+    }));
+  }
+
+  pub(super) fn disarm_reply(&mut self) {
+    self.composer = Composer::Search;
+  }
+
+  pub(super) fn disarm_reply_off_selected(&mut self) {
+    let Composer::Reply(reply) = &self.composer else {
+      return;
+    };
+    if !self
+      .rows
+      .get(self.selected)
+      .is_some_and(|row| row.kind == RowKind::Agent && reply_key(&row.summary) == reply.target.key)
+    {
+      self.disarm_reply();
+    }
+  }
+
+  pub(super) fn current_reply_summary<'a>(&'a self, target: &'a ReplyTarget) -> Cow<'a, Value> {
+    if let Some(summary) = self.action_targets.summary(&target.identity) {
+      return Cow::Borrowed(summary);
+    }
+    let active = target
+      .summary
+      .get("activeSessionId")
+      .and_then(Value::as_str);
+    if let Some(position) = active.and_then(|active| self.action_targets.roster_position(active)) {
+      return Cow::Owned(delivery_summary(&self.roster[position]["summary"]));
+    }
+    if target.summary.get("sessionFile").is_none()
+      || target.summary.get("activeSessionId").is_none()
+    {
+      return Cow::Borrowed(&target.summary);
+    }
+    let mut summary = target.summary.clone();
+    if let Some(object) = summary.as_object_mut() {
+      object.remove("activeSessionId");
+    }
+    summary["lifecycle"] = serde_json::json!("archived");
+    summary["activity"] = serde_json::json!("idle");
+    Cow::Owned(summary)
+  }
+
+  pub(super) fn handle_reply_key(
+    &mut self,
+    mut reply: Box<ReplyComposer>,
+    was_delete_armed: Option<PendingDelete>,
+    key: &str,
+  ) {
+    let matches = self.keybindings.matcher(key);
+    if matches("app.clear") {
+      self.disarm_reply();
+      return;
+    }
+    let empty = reply.editor.get_text().is_empty();
+    if empty {
+      if matches("app.agents.rename") {
+        self.enter_rename_mode();
+        return;
+      }
+      if matches("app.agents.delete") {
+        self.confirm_delete_for_selected(was_delete_armed);
+        self.composer = Composer::Reply(reply);
+        return;
+      }
+      if matches("app.agents.reply") {
+        self.composer = Composer::Reply(reply);
+        self.toggle_reply();
+        return;
+      }
+      if matches("app.agents.program") {
+        self.cycle_program_for_selected();
+        self.composer = Composer::Reply(reply);
+        return;
+      }
+    }
+    if matches("app.message.followUp") {
+      let text = reply.editor.get_expanded_text();
+      self.submit_reply(reply, text, Some(StreamingBehavior::FollowUp));
+      return;
+    }
+    if matches("app.agents.back") || matches("app.input.clear") {
+      self.disarm_reply();
+      return;
+    }
+    if empty && matches("app.exit") {
+      self.running = false;
+      return;
+    }
+    if let Some(value) = Composer::submitted(&mut reply.editor, key) {
+      self.submit_reply(reply, value, None);
+    } else {
+      self.composer = Composer::Reply(reply);
+    }
+  }
+
+  fn submit_reply(
+    &mut self,
+    mut reply: Box<ReplyComposer>,
+    value: String,
+    follow_up: Option<StreamingBehavior>,
+  ) {
+    let text = value.trim();
+    if text.is_empty() {
+      self.composer = Composer::Reply(reply);
+      return;
+    }
+    if let Some((typed, args)) = parse_slash_command(text) {
+      let registry = SlashCommandRegistry::builtin_cached();
+      let name = registry.resolve_name(&typed).unwrap_or(typed.as_str());
+      if VIEW_COMMAND_DESCRIPTIONS
+        .iter()
+        .any(|entry| entry.0 == name)
+      {
+        if name == "name" {
+          self.submit_name_command(&mut reply, &value, &args);
+        } else {
+          self.submit_kill_command(&mut reply, &value);
+        }
+        self.composer = Composer::Reply(reply);
+        return;
+      }
+      if !is_session_slash_command_name(name) && registry.is_builtin(&typed) {
+        self.set_status_tone(
+          &format!("/{typed} is not available here; open the session to run it"),
+          StatusTone::Warning,
+        );
+        restore_reply_draft(&mut reply, &value);
+        self.composer = Composer::Reply(reply);
+        return;
+      }
+    }
+    reply.editor.set_text("");
+    let key = reply.target.key.clone();
+    let current = self.current_reply_summary(&reply.target);
+    let behavior =
+      follow_up.or_else(|| crate::agents::agent_delivery::steer_when_streaming(&current));
+    let summary = current.into_owned();
+    if summary.get("activeSessionId").is_none() {
+      self.set_status("Resuming session...");
+    }
+    let text = text.to_string();
+    reply.in_flight = Some(value);
+    self.pending_reply = Some(ReplyRequest {
+      key,
+      summary,
+      text,
+      behavior,
+      resume_config: self.options.create_config.clone(),
+      fallback_cwd: self.options.cwd.clone(),
+    });
+    self.composer = Composer::Reply(reply);
+  }
+
+  fn submit_name_command(&mut self, reply: &mut Box<ReplyComposer>, value: &str, args: &str) {
+    let name = args.trim().to_string();
+    if name.is_empty() {
+      self.set_status_tone("Usage: /name <session name>", StatusTone::Warning);
+      restore_reply_draft(reply, value);
+      return;
+    }
+    let current = self.current_reply_summary(&reply.target);
+    let Some(target) = SessionTarget::from_summary(&current).map(super::rename::RenameTarget::from)
+    else {
+      self.set_status_tone("This session cannot be renamed", StatusTone::Warning);
+      restore_reply_draft(reply, value);
+      return;
+    };
+    reply.in_flight = Some(value.to_string());
+    self.set_status("Renaming agent...");
+    self.pending_rename = Some(Rename { target, name });
+  }
+
+  fn submit_kill_command(&mut self, reply: &mut Box<ReplyComposer>, value: &str) {
+    let current = self.current_reply_summary(&reply.target);
+    let Some(active) = current
+      .get("activeSessionId")
+      .and_then(Value::as_str)
+      .filter(|id| !id.is_empty())
+    else {
+      self.set_status_tone(
+        "/kill needs a running agent; this session is inactive",
+        StatusTone::Warning,
+      );
+      restore_reply_draft(reply, value);
+      return;
+    };
+    let active_session_id = active.to_string();
+    reply.in_flight = Some(value.to_string());
+    self.pending_kill = Some(KillRequest {
+      key: reply.target.key.clone(),
+      active_session_id,
+    });
+  }
+
+  pub(super) fn headline_result(
+    &mut self,
+    key: &str,
+    result: Result<Option<String>, CommandFailed>,
+  ) {
+    let Some(reply) = self.reply_for(key) else {
+      return;
+    };
+    let error = result
+      .map(|text| reply.headline = Headline::Loaded(text))
+      .err();
+    if let Some(error) = error {
+      reply.headline = Headline::Loaded(None);
+      self.set_status(&format!("Failed to load latest response: {error}"));
+    }
+  }
+
+  pub(super) fn reply_result(&mut self, key: &str, outcome: Result<ReplySent, DeliveryError>) {
+    match outcome {
+      Ok(sent) => {
+        if let Some(notice) = sent.cwd_notice {
+          self.status = Some(Status::sticky(&notice));
+        } else {
+          self.set_status("Reply sent");
+        }
+        if let Some(reply) = self.reply_in_flight(key) {
+          let empty = reply.editor.get_text().is_empty();
+          if let Some(resumed) = sent.resumed {
+            self.select_summary_row(&resumed);
+          }
+          if empty {
+            self.disarm_reply();
+          }
+        }
+      }
+      Err(error) => {
+        self.reply_failed(key, &format!("Failed to send reply: {error}"));
+      }
+    }
+  }
+
+  pub(super) fn kill_result(&mut self, key: &str, outcome: Result<(), CommandFailed>) {
+    match outcome {
+      Ok(()) => {
+        if self.reply_in_flight(key).is_some() {
+          self.disarm_reply();
+        }
+        self.set_status("Agent stopped");
+      }
+      Err(error) => {
+        self.reply_failed(key, &format!("Failed to run /kill: {error}"));
+      }
+    }
+  }
+
+  fn reply_failed(&mut self, key: &str, message: &str) {
+    self.set_status(message);
+    if let Some(reply) = self.reply_in_flight(key) {
+      reply.restore_in_flight();
+    }
+  }
+
+  fn reply_for(&mut self, key: &str) -> Option<&mut ReplyComposer> {
+    let Composer::Reply(reply) = &mut self.composer else {
+      return None;
+    };
+    (reply.target.key == key).then_some(reply)
+  }
+
+  fn reply_in_flight(&mut self, key: &str) -> Option<&mut ReplyComposer> {
+    self
+      .reply_for(key)
+      .filter(|reply| reply.in_flight.is_some())
+  }
+
+  fn select_summary_row(&mut self, summary: &Value) {
+    let identity = crate::agents::agents_view_forest::summary_identity(summary);
+    if let Some(index) = self.rows.iter().position(|row| row.identity == identity) {
+      self.selected = index;
+      self.sync_selected_row_state();
+    }
+  }
+}
+
+fn restore_reply_draft(reply: &mut Box<ReplyComposer>, value: &str) {
+  if reply.editor.get_text().is_empty() {
+    reply.editor.set_text(value);
+  }
+}
+
+pub(super) fn spawn_headline_fetch(
+  client: &DaemonClient,
+  ui_tx: mpsc::UnboundedSender<UiInput>,
+  key: String,
+  active_session_id: String,
+) {
+  let client = client.clone();
+  tokio::spawn(async move {
+    let settled = client
+      .request(DaemonCommand::GetLastAssistantText {
+        id: None,
+        active_session_id,
+        rest: serde_json::Map::default(),
+      })
+      .await;
+    let result = CommandFailed::check(settled).map(|response| {
+      response
+        .data
+        .as_ref()
+        .and_then(|data| data.get("text"))
+        .and_then(Value::as_str)
+        .map(str::to_string)
+    });
+    let _ = ui_tx.send(UiInput::Action(ActionUpdate::HeadlineResult {
+      key,
+      result,
+    }));
+  });
+}
+
+pub(super) fn spawn_reply_dispatch(
+  client: &DaemonClient,
+  ui_tx: mpsc::UnboundedSender<UiInput>,
+  request: ReplyRequest,
+) -> tokio::task::JoinHandle<()> {
+  let client = client.clone();
+  let key = request.key.clone();
+  tokio::spawn(async move {
+    let outcome = send_reply(client, &ui_tx, request).await;
+    let _ = ui_tx.send(UiInput::Action(ActionUpdate::ReplyResult { key, outcome }));
+  })
+}
+
+pub(super) async fn prepare_reply(
+  request: ReplyRequest,
+) -> Result<crate::agents::agent_delivery::PreparedDelivery, DeliveryError> {
+  crate::agents::agent_delivery::prepare_agent_delivery(
+    crate::agents::agent_delivery::AgentDelivery {
+      summary: request.summary,
+      text: request.text,
+      behavior: request.behavior,
+      resume_config: request.resume_config,
+      reply_to: None,
+    },
+    request.fallback_cwd,
+  )
+  .await
+}
+
+async fn send_reply(
+  client: DaemonClient,
+  ui_tx: &mpsc::UnboundedSender<UiInput>,
+  request: ReplyRequest,
+) -> Result<ReplySent, DeliveryError> {
+  let crate::agents::agent_delivery::PreparedDelivery {
+    delivery,
+    cwd_notice,
+  } = prepare_reply(request).await?;
+  let resumed = crate::agents::agent_delivery::deliver_agent_message(&client, delivery, || {
+    let _ = ui_tx.send(UiInput::Action(ActionUpdate::ReplyProgress(
+      "Sending reply...".to_string(),
+    )));
+  })
+  .await?;
+  Ok(ReplySent {
+    cwd_notice: resumed.as_ref().and(cwd_notice),
+    resumed,
+  })
+}
+
+pub(super) fn spawn_kill_dispatch(
+  client: &DaemonClient,
+  ui_tx: mpsc::UnboundedSender<UiInput>,
+  request: KillRequest,
+) -> tokio::task::JoinHandle<()> {
+  let client = client.clone();
+  let key = request.key;
+  tokio::spawn(async move {
+    let settled = client
+      .request(DaemonCommand::Kill {
+        id: None,
+        active_session_id: request.active_session_id,
+        rest: serde_json::Map::default(),
+      })
+      .await;
+    let outcome = match settled {
+      Ok(response)
+        if !response.success
+          && response
+            .error
+            .as_deref()
+            .is_some_and(|error| error.starts_with("Unknown active session:")) =>
+      {
+        Ok(())
+      }
+      settled => CommandFailed::check(settled).map(drop),
+    };
+    let _ = ui_tx.send(UiInput::Action(ActionUpdate::KillResult { key, outcome }));
+  })
+}

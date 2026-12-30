@@ -1,0 +1,82 @@
+use std::path::PathBuf;
+
+use eukhe_core::resources::packages::{resource_config, PackageManager};
+use eukhe_core::resources::settings::SettingsManager;
+use eukhe_tui::config_selector::{
+  run_config_selector, ConfigSelector, ConfigSelectorOptions, SelectorRow,
+};
+use eukhe_tui::keybindings::KeybindingsManager;
+
+pub fn run() -> i32 {
+  let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+  let agent_dir = crate::config::get_agent_dir();
+  let mut resolve_settings = SettingsManager::create(&cwd, &agent_dir);
+  crate::package_command::report_settings_errors(&mut resolve_settings, "config command");
+  let theme_name = resolve_settings.get_theme().unwrap_or_default();
+  let screen_mode =
+    eukhe_tui::screen_mode::ScreenMode::from_fullscreen_setting(resolve_settings.get_fullscreen());
+  let manager = PackageManager::new(cwd.clone(), agent_dir.clone(), resolve_settings);
+  let resolved = match manager.resolve() {
+    Ok(resolved) => resolved,
+    Err(error) => return crate::public_command::fail(error),
+  };
+  for missing in &resolved.missing_packages {
+    eprintln!("Warning: {missing}");
+  }
+  let groups = resource_config::build_groups(&resolved);
+  let (rows, items) = selector_rows(&groups);
+  let selector = ConfigSelector::new(rows);
+  let theme_settings = crate::client_settings::CliClientSettings::new(
+    cwd.clone(),
+    agent_dir.clone(),
+    crate::client_settings::CliThemeFlags::default(),
+  );
+  let resolved_theme =
+    eukhe_tui::theme_catalog::load_client_theme(Some(theme_settings.as_ref()), &theme_name);
+  for warning in &resolved_theme.warnings {
+    eprintln!("Warning: {warning}");
+  }
+  let theme = resolved_theme.theme;
+  let keybindings = KeybindingsManager::create(&agent_dir);
+  let options = ConfigSelectorOptions::new(theme, keybindings, screen_mode);
+  let mut toggle_settings = SettingsManager::create(&cwd, &agent_dir);
+  let mut on_toggle = |key: &str, enabled: bool| -> anyhow::Result<()> {
+    let index: usize = key
+      .parse()
+      .map_err(|error| anyhow::anyhow!("invalid resource selection: {error}"))?;
+    let Some(item) = items.get(index) else {
+      anyhow::bail!("unknown resource selection {index}");
+    };
+    resource_config::toggle_resource(&mut toggle_settings, &cwd, &agent_dir, item, enabled)?;
+    Ok(())
+  };
+  crate::public_command::finish(run_config_selector(selector, options, &mut on_toggle))
+}
+
+fn selector_rows(
+  groups: &[resource_config::ResourceGroup],
+) -> (Vec<SelectorRow>, Vec<resource_config::ResourceItem>) {
+  let mut rows: Vec<SelectorRow> = Vec::new();
+  let mut items: Vec<resource_config::ResourceItem> = Vec::new();
+  for group in groups {
+    rows.push(SelectorRow::Group(group.label.clone()));
+    for subgroup in &group.subgroups {
+      rows.push(SelectorRow::Subgroup(subgroup.label.to_string()));
+      for item in &subgroup.items {
+        rows.push(SelectorRow::Item {
+          key: items.len().to_string(),
+          label: item.display_name.clone(),
+          checked: item.enabled,
+          type_label: resource_config::resource_type_label(item.resource_type).to_string(),
+          path: item.path.display().to_string(),
+        });
+        items.push(item.clone());
+      }
+    }
+  }
+  (rows, items)
+}
+
+#[cfg(test)]
+#[path = "config_command_tests.rs"]
+mod tests;

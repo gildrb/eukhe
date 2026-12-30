@@ -11,7 +11,7 @@ repos:
         stages: [pre-commit]
       - id: ci-push
         name: ci-push (fmt, secrets, clippy and unit tests on the touched crates, bend core check, the reached proofs, embedded js, dashboard ui, nix vendor, laws lock)
-        entry: nice -n 10 python3 .github/scripts/ci_local.py pre-push
+        entry: nice -n 10 python3 tools/ci/ci_local.py pre-push
         language: system
         pass_filenames: false
         exclude: '^[^/]+\.md$'

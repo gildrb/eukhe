@@ -1,0 +1,217 @@
+use serde_json::Value;
+
+use crate::preferences::theme::{Theme, ThemeBg, ThemeColor};
+use crate::render::element::Element;
+use crate::render::rows::Gutter;
+use crate::render::style::Style;
+use crate::render::width::{str_width, wrap_text};
+use crate::transcript::chat::pad_to;
+use crate::{Line, Span};
+
+const COLUMN: usize = Gutter::ToolQuote.mark_col();
+
+const MIN_NUMBER_WIDTH: usize = 2;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Kind {
+  Context,
+  Removed,
+  Added,
+}
+
+struct Row<'a> {
+  kind: Kind,
+  old_no: Option<u64>,
+  new_no: Option<u64>,
+  text: &'a str,
+}
+
+struct File<'a> {
+  path: &'a str,
+  rows: Vec<Row<'a>>,
+  added: usize,
+  removed: usize,
+}
+
+pub(super) struct EditDiff<'a> {
+  files: Vec<File<'a>>,
+}
+
+impl<'a> EditDiff<'a> {
+  pub(super) fn from_details(details: &'a Value) -> Option<Self> {
+    let files: Vec<File<'a>> = details
+      .get("files")?
+      .as_array()?
+      .iter()
+      .filter_map(parse)
+      .collect();
+    (!files.is_empty()).then_some(EditDiff { files })
+  }
+
+  pub(super) fn counts(&self) -> (usize, usize) {
+    self.files.iter().fold((0, 0), |(added, removed), file| {
+      (added + file.added, removed + file.removed)
+    })
+  }
+
+  pub(super) fn elements(&self, limit: Option<usize>, theme: &Theme, width: usize) -> Vec<Element> {
+    let number_width = self
+      .files
+      .iter()
+      .flat_map(|file| &file.rows)
+      .filter_map(|row| row.new_no.or(row.old_no))
+      .max()
+      .map_or(MIN_NUMBER_WIDTH, |max| {
+        max.to_string().len().max(MIN_NUMBER_WIDTH)
+      });
+    let total: usize = self.files.iter().map(|file| file.rows.len()).sum();
+    let mut budget = limit.unwrap_or(usize::MAX);
+    let mut out = Vec::new();
+    for file in &self.files {
+      if budget == 0 {
+        break;
+      }
+      if self.files.len() > 1 {
+        out.push(note(file.path, ThemeColor::Muted, theme));
+      }
+      let (mut last_old, mut last_new) = (None, None);
+      for row in file.rows.iter().take(budget) {
+        let skipped = match (row.old_no, last_old, row.new_no, last_new) {
+          (Some(at), Some(last), _, _) | (None, _, Some(at), Some(last)) => {
+            at.saturating_sub(last + 1)
+          }
+          _ => 0,
+        };
+        if skipped > 0 {
+          let text = format!(
+            "{} {skipped} unchanged lines",
+            crate::render::glyphs::ELLIPSIS
+          );
+          out.push(note(&text, ThemeColor::Dim, theme));
+        }
+        last_old = row.old_no.or(last_old);
+        last_new = row.new_no.or(last_new);
+        draw(row, number_width, theme, width, &mut out);
+        budget -= 1;
+      }
+    }
+    let shown = limit.map_or(total, |limit| limit.min(total));
+    if shown < total {
+      let text = format!(
+        "{} +{} lines (Ctrl+O)",
+        crate::render::glyphs::ELLIPSIS,
+        total - shown
+      );
+      out.push(note(&text, ThemeColor::Dim, theme));
+    }
+    out
+  }
+}
+
+fn parse(file: &Value) -> Option<File<'_>> {
+  let mut added = 0;
+  let mut removed = 0;
+  let rows: Vec<_> = file
+    .get("diff")?
+    .as_str()?
+    .split('\n')
+    .filter_map(|line| {
+      let (head, text) = line.split_once('|')?;
+      let (mark, digits) = head.split_at_checked(1)?;
+      let number: u64 = digits.parse().ok()?;
+      let (kind, old_no, new_no) = match mark {
+        "-" => {
+          removed += 1;
+          (Kind::Removed, Some(number), None)
+        }
+        "+" => {
+          added += 1;
+          (Kind::Added, None, Some(number))
+        }
+        " " => (
+          Kind::Context,
+          Some(number),
+          number.checked_add_signed(added as i64 - removed as i64),
+        ),
+        _ => return None,
+      };
+      Some(Row {
+        kind,
+        old_no,
+        new_no,
+        text,
+      })
+    })
+    .collect();
+  (!rows.is_empty()).then(|| File {
+    path: file.get("path").and_then(Value::as_str).unwrap_or_default(),
+    rows,
+    added,
+    removed,
+  })
+}
+
+fn note(text: &str, role: ThemeColor, theme: &Theme) -> Element {
+  Element::line(vec![
+    Span::raw(" ".repeat(COLUMN)),
+    Span::styled(text, theme.fg_style(role)),
+  ])
+}
+
+fn draw(row: &Row<'_>, number_width: usize, theme: &Theme, width: usize, out: &mut Vec<Element>) {
+  let (mark, number, band, number_role, text_role) = match row.kind {
+    Kind::Removed => (
+      '-',
+      row.old_no,
+      theme.bg_style(ThemeBg::ToolDiffRemovedBg),
+      ThemeColor::Error,
+      ThemeColor::ToolDiffRemoved,
+    ),
+    Kind::Added => (
+      '+',
+      row.new_no,
+      theme.bg_style(ThemeBg::ToolDiffAddedBg),
+      ThemeColor::Success,
+      ThemeColor::ToolDiffAdded,
+    ),
+    Kind::Context => (
+      ' ',
+      row.new_no,
+      Style::default(),
+      ThemeColor::Dim,
+      ThemeColor::ToolDiffContext,
+    ),
+  };
+  let number = number.map_or_default(|number| number.to_string());
+  let gutter = format!("{number:>number_width$} {mark} ");
+  let gutter_width = str_width(&gutter);
+  let text_width = width.saturating_sub(COLUMN + gutter_width + 1).max(1);
+  let text = if row.text.contains('\t') {
+    std::borrow::Cow::Owned(row.text.replace('\t', "    "))
+  } else {
+    std::borrow::Cow::Borrowed(row.text)
+  };
+  let wrapped = wrap_text(&text, text_width);
+  let text_style = theme.fg_style(text_role).patch(band);
+  for (index, line) in wrapped.into_iter().enumerate() {
+    let mut cells: Line = vec![Span::raw(" ".repeat(COLUMN))];
+    cells.push(if index == 0 {
+      Span::styled(gutter.as_str(), theme.fg_style(number_role).patch(band))
+    } else {
+      Span::styled(" ".repeat(gutter_width), band)
+    });
+    cells.extend(
+      line
+        .into_iter()
+        .map(|span| Span::styled(span.content, text_style)),
+    );
+    out.push(Element::line(if row.kind == Kind::Context {
+      cells
+    } else {
+      pad_to(cells, width, band)
+    }));
+  }
+}
+
+#[cfg(test)]
+mod tests;

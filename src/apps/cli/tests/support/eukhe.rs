@@ -1,0 +1,60 @@
+#![allow(dead_code)] // each including test binary uses its own subset
+
+use std::path::Path;
+use std::process::{Command, Stdio};
+
+use eukhe_daemon::worker::{
+  WORKER_ACTIVE_SESSION_ID_ENV, WORKER_INSTANCE_ID_ENV, WORKER_RECOVERY_JOURNAL_ENV,
+  WORKER_ROLE_ENV, WORKER_SCRIPT_ENV, WORKER_SOCKET_ENV, WORKER_SUPERVISOR_LOST_EXIT_MS_ENV,
+  WORKER_SUPERVISOR_SOCKET_ENV, WORKER_TOKEN_ENV,
+};
+
+#[path = "../../../../engine/tests/support/kernel_runtime.rs"]
+pub mod kernel_runtime;
+
+pub fn eukhe_command() -> Command {
+  let mut command = Command::new(env!("CARGO_BIN_EXE_eukhe"));
+  eukhe_env(&mut command);
+  command
+}
+
+pub fn eukhe_env(command: &mut Command) -> &mut Command {
+  command.env("EUKHE_KERNEL_PYTHON", kernel_runtime::kernel_python())
+}
+
+pub fn daemon_mode_args<'a>(
+  command: &'a mut Command,
+  socket: &Path,
+  agent_dir: &Path,
+) -> &'a mut Command {
+  command
+    .args(["--mode", "daemon", "--daemon-socket"])
+    .arg(socket)
+    .env("EUKHE_CODING_AGENT_DIR", agent_dir)
+    .stdin(Stdio::null())
+    .stdout(Stdio::null())
+    .stderr(Stdio::null());
+  for var in [
+    WORKER_ROLE_ENV,
+    WORKER_TOKEN_ENV,
+    WORKER_ACTIVE_SESSION_ID_ENV,
+    WORKER_RECOVERY_JOURNAL_ENV,
+    WORKER_SUPERVISOR_SOCKET_ENV,
+    WORKER_SOCKET_ENV,
+    WORKER_INSTANCE_ID_ENV,
+    WORKER_SCRIPT_ENV,
+  ] {
+    command.env_remove(var);
+  }
+  command.env(WORKER_SUPERVISOR_LOST_EXIT_MS_ENV, "15000")
+}
+
+pub fn scrub_provider_keys(command: &mut Command) -> &mut Command {
+  for provider in eukhe_ai::providers::all::builtin_providers() {
+    let set = eukhe_ai::env_api_keys::find_env_keys(&provider.id, None);
+    for var in set.unwrap_or_default() {
+      command.env_remove(var);
+    }
+  }
+  command
+}

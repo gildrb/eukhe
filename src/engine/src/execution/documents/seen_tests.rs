@@ -1,0 +1,151 @@
+use std::path::Path;
+use std::sync::Arc;
+
+use eukhe_chord::context::BACKGROUND_CONTEXT;
+use eukhe_durable::harness::types::OutputRetain;
+use eukhe_durable::harness::{OutputLimits, Truncation};
+use serde_json::json;
+
+use super::contract::Function;
+use super::requests::{perform, Caller, Performed};
+use super::tool::bounded;
+use super::DocumentsHost;
+use crate::execution::bounded_output::BoundedOutput;
+use crate::execution::claims::Claims;
+use crate::resources::LoadedResources;
+
+const FILE: &str = "long.txt";
+const LINES: u64 = 2000;
+
+fn host(dir: &Path) -> Arc<DocumentsHost> {
+  Arc::new(DocumentsHost {
+    documents: eukhe_docs::Documents::new(dir.join("locks"), None),
+    claims: Arc::new(Claims::new(&dir.join("agent"), "test")),
+    workspace: dir.to_path_buf(),
+    resources: Arc::new(LoadedResources::default()),
+    memory: None,
+    deps: std::sync::Weak::new(),
+    gate: super::GateInputs {
+      agent_dir: dir.join("agent"),
+      settings: Arc::new(crate::session::EukheSettings::new(
+        dir.to_path_buf(),
+        dir.join("agent"),
+      )),
+    },
+  })
+}
+
+async fn call(
+  host: &Arc<DocumentsHost>,
+  dir: &Path,
+  function: Function,
+  args: serde_json::Value,
+) -> Result<Performed, String> {
+  let serde_json::Value::Object(args) = args else {
+    panic!("arguments are an object");
+  };
+  perform(
+    host,
+    function,
+    dir.to_path_buf(),
+    dir,
+    args,
+    Caller::Kernel(None),
+    &BACKGROUND_CONTEXT,
+  )
+  .await
+  .expect("worker")
+  .map_err(|rejection| rejection.message)
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum Outcome {
+  Applied,
+  Unseen,
+}
+
+struct Session {
+  dir: tempfile::TempDir,
+  host: Arc<DocumentsHost>,
+  content: String,
+  tag: String,
+  edges: [u64; 2],
+}
+
+impl Session {
+  async fn read() -> Self {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let host = host(dir.path());
+    let mut content = (1..=LINES)
+      .map(|n| format!("value {n}"))
+      .collect::<Vec<_>>()
+      .join("\n");
+    content.push('\n');
+    std::fs::write(dir.path().join(FILE), &content).expect("file");
+    let read = call(&host, dir.path(), Function::Read, json!({ "path": FILE }))
+      .await
+      .expect("read");
+    let limits = OutputLimits {
+      max_bytes: 40_000,
+      max_lines: 100,
+      retain: OutputRetain::Tail,
+    };
+    let output = BoundedOutput::in_session(None, "t", Truncation::On(limits));
+    let (text, diagnostic) = bounded(&host.documents, &read.done, output).await;
+    assert!(diagnostic.is_some(), "the read is cut");
+    let numbers: Vec<u64> = text
+      .lines()
+      .filter_map(|line| line.split_once(':')?.0.parse().ok())
+      .collect();
+    let edges = numbers
+      .windows(2)
+      .find(|pair| pair[1] > pair[0] + 1)
+      .map(|pair| [pair[0], pair[1]])
+      .expect("a gap in the shown rows");
+    Self {
+      tag: eukhe_docs::file_hash(&content),
+      dir,
+      host,
+      content,
+      edges,
+    }
+  }
+
+  async fn edit(&self, first: u64, last: u64) -> Outcome {
+    let input = format!(
+      "[{FILE}#{}]\nPUT {first}.={last}:\n+changed {first}",
+      self.tag
+    );
+    let dir = self.dir.path();
+    match call(&self.host, dir, Function::Edit, json!({ "input": input })).await {
+      Ok(_) => {
+        std::fs::write(dir.join(FILE), &self.content).expect("restore");
+        Outcome::Applied
+      }
+      Err(message) if message.contains("never displayed") => Outcome::Unseen,
+      Err(message) => panic!("edit {first}-{last} failed: {message}"),
+    }
+  }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_cut_read_marks_seen_only_the_rows_it_shows_and_a_reveal_lets_the_retry_apply() {
+  let session = Session::read().await;
+  let [shown, after] = session.edges;
+  assert_eq!(session.edit(shown, shown).await, Outcome::Applied);
+  assert_eq!(session.edit(shown + 1, shown + 1).await, Outcome::Unseen);
+  assert_eq!(session.edit(shown + 1, shown + 1).await, Outcome::Applied);
+  assert_eq!(session.edit(after - 1, after).await, Outcome::Unseen);
+  assert_eq!(session.edit(after - 1, after).await, Outcome::Applied);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_evicted_snapshot_sees_no_line_and_a_reveal_still_lets_the_retry_apply() {
+  let session = Session::read().await;
+  for line in 1..=4 {
+    assert_eq!(session.edit(line, line).await, Outcome::Applied);
+  }
+  let middle = session.edges[0].midpoint(session.edges[1]);
+  assert_eq!(session.edit(middle, middle).await, Outcome::Unseen);
+  assert_eq!(session.edit(middle, middle).await, Outcome::Applied);
+}

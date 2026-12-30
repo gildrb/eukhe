@@ -1,0 +1,16 @@
+load("//tools/build:defs.bzl", "eukhe_rust_library")
+
+eukhe_rust_library(
+    name = "eukhe_ai",
+    visibility = ["//tools/build:ai_consumers"],
+    deps = [
+        "//src/protocol/types:eukhe_types",
+        "//src/runtime/platform:eukhe_platform",
+        "//src/engine/tokens:eukhe_tokens",
+        "//verification/bridge:eukhe_bend",
+        "//src/runtime/chord:eukhe_chord",
+    ],
+    unit_tests = True,
+    # The provider catalog expands include_str! from CARGO_MANIFEST_DIR.
+    relative_manifest_dir = False,
+)

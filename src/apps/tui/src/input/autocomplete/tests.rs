@@ -1,0 +1,554 @@
+use super::*;
+
+fn provider(base: &str) -> CombinedAutocompleteProvider {
+  CombinedAutocompleteProvider::from_registry(std::path::PathBuf::from(base))
+}
+
+fn ready(lookup: Option<SuggestionLookup>) -> Suggestions {
+  match lookup {
+    Some(SuggestionLookup::Ready(suggestions)) => suggestions,
+    other => panic!("expected ready suggestions, got {other:?}"),
+  }
+}
+
+fn item(value: &str) -> CompletionItem {
+  CompletionItem {
+    value: value.to_string(),
+    label: value.to_string(),
+    description: None,
+    argument_hint: None,
+    source_tag: None,
+    path_row: None,
+  }
+}
+
+#[test]
+fn slash_context_matches_ts_positions() {
+  let ctx = get_slash_command_context(&["/he".to_string()], 0, 3).unwrap();
+  assert_eq!(ctx.kind, SlashKind::Name);
+  assert_eq!(ctx.prefix, "/he");
+  assert!(ctx.at_prompt_start);
+  let ctx = get_slash_command_context(&["/auto ship".to_string()], 0, 10).unwrap();
+  assert_eq!(ctx.kind, SlashKind::Argument);
+  assert_eq!(ctx.command_name.as_deref(), Some("auto"));
+  assert_eq!(ctx.prefix, "ship");
+  let ctx = get_slash_command_context(&["  /he".to_string()], 0, 5).unwrap();
+  assert_eq!(ctx.prefix, "/he");
+  assert!(get_slash_command_context(&["/a/b".to_string()], 0, 4).is_none());
+  // A mid-line `/token` is not a slash command.
+  assert!(get_slash_command_context(&["run /he".to_string()], 0, 7).is_none());
+  assert!(get_slash_command_context(&["plain".to_string()], 0, 5).is_none());
+}
+
+#[test]
+fn slash_suggestions_filter_fuzzily() {
+  let provider = provider("/tmp");
+  let suggestions = ready(provider.get_suggestions(&["/se".to_string()], 0, 3, false));
+  assert_eq!(suggestions.kind, Some(SuggestionKind::SlashCommand));
+  assert_eq!(suggestions.prefix, "/se");
+  assert!(suggestions.items.iter().any(|i| i.value == "settings"));
+  let suggestions = ready(provider.get_suggestions(&["/think".to_string()], 0, 6, false));
+  assert_eq!(suggestions.items[0].value, "effort");
+  let suggestions = ready(provider.get_suggestions(&["/".to_string()], 0, 1, false));
+  assert_eq!(
+    suggestions.items.len(),
+    SlashCommandRegistry::builtin().all().len()
+  );
+}
+
+#[test]
+fn hidden_commands_drop_rows_from_the_menu() {
+  let mut provider = provider("/tmp");
+  let visible = provider.get_suggestions(&["/f".to_string()], 0, 2, false);
+  let items = ready(visible).items;
+  assert!(
+    items.iter().any(|item| item.value == "fork"),
+    "fork lists by default: {items:?}"
+  );
+  provider.set_hidden_commands(std::collections::HashSet::from(["fork".to_string()]));
+  let visible = provider.get_suggestions(&["/f".to_string()], 0, 2, false);
+  let items = ready(visible).items;
+  assert!(
+    !items.iter().any(|item| item.value == "fork"),
+    "hidden fork drops from the menu: {items:?}"
+  );
+}
+
+#[test]
+fn tier_argument_completions_list_filter_and_mark_current() {
+  let mut provider = provider("/tmp");
+  let tier_items = |current: &str| {
+    ["default", "flex", "priority", "auto"]
+      .iter()
+      .map(|tier| CompletionItem {
+        value: tier.to_string(),
+        label: tier.to_string(),
+        description: Some(if *tier == current {
+          "tier (current)".to_string()
+        } else {
+          "tier".to_string()
+        }),
+        argument_hint: None,
+        source_tag: None,
+        path_row: None,
+      })
+      .collect::<Vec<_>>()
+  };
+  provider.set_argument_completions("tier", tier_items("flex"));
+  let suggestions = provider.get_suggestions(&["/tier ".to_string()], 0, 6, false);
+  let items = ready(suggestions).items;
+  assert_eq!(
+    items
+      .iter()
+      .map(|item| item.value.as_str())
+      .collect::<Vec<_>>(),
+    ["default", "flex", "priority", "auto"]
+  );
+  assert!(items
+    .iter()
+    .any(|item| item.description.as_deref() == Some("tier (current)")));
+  let suggestions = provider.get_suggestions(&["/tier pr".to_string()], 0, 8, false);
+  let items = ready(suggestions).items;
+  assert_eq!(
+    items
+      .iter()
+      .map(|item| item.value.as_str())
+      .collect::<Vec<_>>(),
+    ["priority"]
+  );
+  assert!(provider
+    .get_suggestions(&["/tier zz".to_string()], 0, 8, false)
+    .is_none());
+}
+
+#[test]
+fn slash_completion_applies_separator_by_argument() {
+  let provider = provider("/tmp");
+  // Argument-taking command: completes into the parameter position.
+  let result = provider.apply_completion(&["/aut".to_string()], 0, 4, &item("autonomous"), "/aut");
+  assert_eq!(result.lines[0], "/autonomous ");
+  assert_eq!(result.cursor_col, 12);
+  // Bare command: no trailing separator.
+  let result = provider.apply_completion(&["/refi".to_string()], 0, 5, &item("refine"), "/refi");
+  assert_eq!(result.lines[0], "/refine");
+  assert_eq!(result.cursor_col, 7);
+}
+
+#[test]
+fn path_completion_lists_directories_first() {
+  let dir = std::env::temp_dir().join("eukhe-tui-path-completion");
+  let _ = std::fs::remove_dir_all(&dir);
+  std::fs::create_dir_all(dir.join("src")).expect("mkdir");
+  std::fs::create_dir_all(dir.join("docs")).expect("mkdir");
+  std::fs::write(dir.join("main.rs"), "fn main() {}").expect("write");
+  let provider = provider(dir.to_str().unwrap());
+  let suggestions = ready(provider.get_suggestions(&["./ma".to_string()], 0, 4, false));
+  assert_eq!(suggestions.kind, Some(SuggestionKind::File));
+  assert_eq!(suggestions.items.len(), 1);
+  assert_eq!(suggestions.items[0].value, "./main.rs");
+  let suggestions = ready(provider.get_suggestions(&["./".to_string()], 0, 3, false));
+  let values: Vec<&str> = suggestions.items.iter().map(|i| i.value.as_str()).collect();
+  assert!(values.contains(&"./docs/"));
+  assert!(values.contains(&"./src/"));
+  assert!(values.contains(&"./main.rs"));
+  assert!(
+    values.iter().position(|v| *v == "./main.rs").unwrap()
+      > values.iter().position(|v| *v == "./src/").unwrap()
+  );
+  assert!(provider
+    .get_suggestions(&["hello wor".to_string()], 0, 9, false)
+    .is_none());
+  assert!(provider
+    .get_suggestions(&["hello ma".to_string()], 0, 8, true)
+    .is_some());
+  let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn dotfiles_list_only_for_a_dot_prefix_anchor() {
+  let outer = tempfile::TempDir::new().expect("temp dir");
+  let base = outer.path().join("base");
+  std::fs::create_dir_all(base.join(".claude")).expect("mkdir");
+  std::fs::create_dir_all(base.join("src")).expect("mkdir");
+  std::fs::write(base.join("src").join("module.rs"), "pub fn m() {}").expect("write");
+  std::fs::write(base.join("src").join(".local"), "x").expect("write");
+  std::fs::write(base.join(".hidden"), "x").expect("write");
+  std::fs::write(base.join("main.rs"), "fn main() {}").expect("write");
+  let provider = provider(base.to_str().unwrap());
+  let values = |text: &str| -> Vec<String> {
+    ready(provider.get_suggestions(&[text.to_string()], 0, text.chars().count(), true))
+      .items
+      .into_iter()
+      .map(|item| item.value)
+      .collect()
+  };
+  assert_eq!(
+    values("./"),
+    ["./src/", "./main.rs"],
+    "the cwd browse hides the dot entries"
+  );
+  assert_eq!(values("src/"), ["src/module.rs"]);
+  assert_eq!(values(""), ["src/", "main.rs"]);
+  assert_eq!(values("."), [".claude/", ".hidden"]);
+  assert!(provider
+    .get_suggestions(&["..".to_string()], 0, 2, true)
+    .is_none());
+  assert_eq!(values("./.cl"), ["./.claude/"]);
+  assert_eq!(values(".h"), [".hidden"]);
+  assert_eq!(values("src/."), ["src/.local"]);
+  assert_eq!(values("./."), ["./.claude/", "./.hidden"]);
+}
+
+#[test]
+fn at_prefix_lists_nested_fuzzy_matches() {
+  let outer = tempfile::TempDir::new().expect("temp dir");
+  let base = outer.path().join("base");
+  std::fs::create_dir_all(base.join("src/deep")).expect("mkdir");
+  std::fs::create_dir_all(base.join(".hidden")).expect("mkdir");
+  std::fs::create_dir_all(base.join(".git")).expect("mkdir");
+  std::fs::write(base.join("src/deep/partial_match.rs"), "x").expect("write");
+  std::fs::write(base.join(".hidden/partial"), "x").expect("write");
+  std::fs::write(base.join(".git/partial"), "x").expect("write");
+  std::fs::write(base.join("other.md"), "x").expect("write");
+  let provider = provider(base.to_str().unwrap());
+  let values = |text: &str| -> Vec<String> {
+    match provider.get_suggestions(&[text.to_string()], 0, text.chars().count(), false) {
+      Some(SuggestionLookup::Searching(search)) => search
+        .results
+        .recv()
+        .expect("the search finishes")
+        .expect("suggestions")
+        .items
+        .into_iter()
+        .map(|item| item.value)
+        .collect(),
+      other => panic!("expected a searching lookup, got {other:?}"),
+    }
+  };
+  assert_eq!(
+    values("see @partial"),
+    ["@.hidden/partial", "@src/deep/partial_match.rs"]
+  );
+  assert_eq!(values("@src/par"), ["@src/deep/partial_match.rs"]);
+  let item = CompletionItem {
+    value: "@src/deep/partial_match.rs".to_string(),
+    label: "partial_match.rs".to_string(),
+    description: None,
+    argument_hint: None,
+    source_tag: None,
+    path_row: None,
+  };
+  let result = provider.apply_completion(&["see @partial".to_string()], 0, 12, &item, "@partial");
+  assert_eq!(result.lines[0], "see @src/deep/partial_match.rs ");
+  assert_eq!(result.cursor_col, 31);
+}
+
+#[test]
+fn at_prompt_start_offers_agents_ahead_of_files() {
+  let outer = tempfile::TempDir::new().expect("temp dir");
+  let base = outer.path().join("base");
+  std::fs::create_dir_all(&base).expect("mkdir");
+  std::fs::write(base.join("worklog.md"), "x").expect("write");
+  let mut provider = provider(base.to_str().unwrap());
+  let agent = |name: &str, status: &str| CompletionItem {
+    value: format!("@{name}"),
+    label: name.to_string(),
+    description: Some(format!("agent, {status}")),
+    argument_hint: None,
+    source_tag: None,
+    path_row: None,
+  };
+  provider.set_agent_mentions(vec![agent("worker-1", "running"), agent("scout", "idle")]);
+  let values = |text: &str| -> Vec<String> {
+    match provider.get_suggestions(&[text.to_string()], 0, text.chars().count(), false) {
+      Some(SuggestionLookup::Searching(search)) => search
+        .results
+        .recv()
+        .expect("the search finishes")
+        .map_or_default(|suggestions| {
+          suggestions
+            .items
+            .into_iter()
+            .map(|item| item.value)
+            .collect()
+        }),
+      other => panic!("expected a searching lookup, got {other:?}"),
+    }
+  };
+  assert_eq!(
+    [
+      values("@"),
+      values("@wor"),
+      values("@sc"),
+      values("see @wor"),
+    ],
+    [
+      vec!["@worker-1", "@scout", "@worklog.md"],
+      vec!["@worker-1", "@worklog.md"],
+      vec!["@scout"],
+      vec!["@worklog.md"],
+    ]
+  );
+  let result = provider.apply_completion(
+    &["@wor".to_string()],
+    0,
+    4,
+    &agent("worker-1", "running"),
+    "@wor",
+  );
+  assert_eq!(
+    (result.lines, result.cursor_col),
+    (vec!["@worker-1 ".to_string()], 10)
+  );
+}
+
+#[test]
+fn should_trigger_file_completion_skips_slash_names() {
+  assert!(!should_trigger_file_completion(&["/mo".to_string()], 0, 3));
+  assert!(should_trigger_file_completion(
+    &["path/to".to_string()],
+    0,
+    7
+  ));
+}
+
+fn theme() -> crate::preferences::theme::Theme {
+  crate::preferences::theme::Theme::builtin(
+    "forge",
+    crate::preferences::theme::ColorMode::TrueColor,
+  )
+}
+
+#[test]
+fn narrow_renders_never_exceed_the_frame_width() {
+  let mut described = item("cmd0");
+  described.description = Some("description 0".to_string());
+  let items: Vec<CompletionItem> = std::iter::once(described)
+    .chain((1..7).map(|index| item(&format!("cmd{index}"))))
+    .collect();
+  for width in [4usize, 6, 9, 40] {
+    let state = AutocompleteState::new(
+      items.clone(),
+      5,
+      "/".to_string(),
+      Some(SuggestionKind::SlashCommand),
+    );
+    for line in &state.render(&theme(), width) {
+      assert!(
+        crate::render::width::line_width(line) <= width,
+        "every row clamps to the frame width {width}: {line:?}"
+      );
+    }
+  }
+  let empty = AutocompleteState::new(Vec::new(), 5, String::new(), None);
+  for line in &empty.render(&theme(), 6) {
+    assert!(
+      crate::render::width::line_width(line) <= 6,
+      "the no-match row clamps to the frame width: {line:?}"
+    );
+  }
+}
+
+#[test]
+fn best_match_prefers_exact_then_prefix() {
+  let state = AutocompleteState::new(
+    vec![item("help"), item("hello")],
+    5,
+    "/hel".to_string(),
+    Some(SuggestionKind::SlashCommand),
+  );
+  assert_eq!(state.best_match_index("hel"), Some(0));
+  assert_eq!(state.best_match_index("hello"), Some(1));
+  assert_eq!(state.best_match_index("zzz"), None);
+}
+
+fn skill_entry(name: &str, description: &str, scope: &str) -> serde_json::Value {
+  serde_json::json!({
+      "name": name,
+      "description": description,
+      "source": "skill",
+      "sourceInfo": {
+          "path": "/tmp/skills/web-search/SKILL.md",
+          "source": "local",
+          "scope": scope,
+          "origin": "top-level",
+          "baseDir": "/tmp/skills",
+      },
+  })
+}
+
+fn provider_with_skill(base: &str) -> CombinedAutocompleteProvider {
+  let mut provider = provider(base);
+  provider.set_skill_commands(vec![SlashCommandEntry {
+    name: "skill:brainstorm".to_string(),
+    aliases: Vec::new(),
+    description: Some("Brainstorm approaches".to_string()),
+    argument_hint: Some(SKILL_ARGUMENT_HINT.to_string()),
+    takes_argument: true,
+    source_tag: Some("#project".to_string()),
+    subcommands: &[],
+    subcommand_optional: false,
+  }]);
+  provider
+}
+
+#[test]
+fn skill_commands_list_after_the_builtins() {
+  let provider = provider_with_skill("/tmp");
+  let items = provider.slash_suggestions("/");
+  assert!(items.len() > SlashCommandRegistry::builtin().all().len());
+  assert_eq!(items.last().unwrap().value, "skill:brainstorm");
+  assert_eq!(
+    items.last().unwrap().description.as_deref(),
+    Some("Brainstorm approaches")
+  );
+  assert_eq!(
+    items.last().unwrap().source_tag.as_deref(),
+    Some("#project")
+  );
+}
+
+#[test]
+fn skill_commands_suggest_for_the_typed_prefix_and_inline_references() {
+  let provider = provider_with_skill("/tmp");
+  let items = provider.slash_suggestions("/skill:brain");
+  let values: Vec<&str> = items.iter().map(|item| item.value.as_str()).collect();
+  assert_eq!(values, vec!["skill:brainstorm"]);
+  let suggestions =
+    ready(provider.get_suggestions(&["Please use /skill:brain".to_string()], 0, 23, false));
+  assert_eq!(suggestions.prefix, "/skill:brain");
+  assert_eq!(
+    suggestions
+      .items
+      .iter()
+      .map(|item| item.value.as_str())
+      .collect::<Vec<_>>(),
+    vec!["skill:brainstorm"]
+  );
+}
+
+#[test]
+fn provider_skill_names_resolve_the_mid_text_expansion() {
+  let provider = provider_with_skill("/tmp");
+  let known: std::collections::HashSet<String> = provider
+    .slash_suggestions("/")
+    .iter()
+    .map(|entry| entry.value.clone())
+    .collect();
+  let expand = |text: &str| {
+    eukhe_types::slash_commands::expand_skill_invocations(text, |name| {
+      known
+                .contains(&format!("skill:{name}"))
+                .then(|| format!("<skill name=\"{name}\" location=\"/tmp/skills/{name}/SKILL.md\">\nBrainstorm approaches\n</skill>"))
+    })
+  };
+  let expanded = expand("please /skill:brainstorm this for me").expect("expands");
+  assert!(
+    expanded.starts_with("<skill name=\"brainstorm\""),
+    "{expanded}"
+  );
+  assert!(expanded.ends_with("please this for me"), "{expanded}");
+  assert_eq!(expand("please /skill:gone this"), None);
+  assert_eq!(expand("run /model then /compact"), None);
+}
+
+#[test]
+fn skill_command_completes_into_the_argument_position() {
+  let provider = provider_with_skill("/tmp");
+  let item = item("skill:brainstorm");
+  let result =
+    provider.apply_slash_completion(&["/skill:brain".to_string()], 0, 12, &item, "/skill:brain");
+  assert_eq!(result.lines[0], "/skill:brainstorm ");
+  assert_eq!(result.cursor_col, "/skill:brainstorm ".chars().count());
+}
+
+#[test]
+fn skill_completions_apply_through_the_slash_path() {
+  let provider = provider_with_skill("/tmp");
+  let item = item("skill:brainstorm");
+  let result =
+    provider.apply_completion(&["/skill:brain".to_string()], 0, 12, &item, "/skill:brain");
+  assert_eq!(result.lines[0], "/skill:brainstorm ");
+  assert_eq!(result.cursor_col, "/skill:brainstorm ".chars().count());
+}
+
+#[test]
+fn command_catalog_parse_keeps_skills_and_source_labels() {
+  let response = serde_json::json!({
+      "commands": [
+          {
+              "name": "review",
+              "description": "Review template",
+              "source": "prompt",
+              "sourceInfo": { "source": "local", "scope": "project" },
+          },
+          skill_entry("skill:web-search", "Search Google", "user"),
+          {
+              "name": "skill:packaged",
+              "description": "From the registry",
+              "source": "skill",
+              "sourceInfo": { "source": "npm:@example/skill-pack", "scope": "project" },
+          },
+          {
+              "name": "skill:path-skill",
+              "description": "Path-provided",
+              "source": "skill",
+              "sourceInfo": { "source": "local", "scope": "temporary" },
+          },
+      ]
+  });
+  let entries = skill_command_entries(&response);
+  let names: Vec<&str> = entries.iter().map(|entry| entry.name.as_str()).collect();
+  assert_eq!(
+    names,
+    vec!["skill:web-search", "skill:packaged", "skill:path-skill"]
+  );
+  assert_eq!(entries[0].description.as_deref(), Some("Search Google"));
+  assert_eq!(entries[0].source_tag.as_deref(), Some("#user"));
+  assert_eq!(
+    entries[1].source_tag.as_deref(),
+    Some("#project:npm:@example/skill-pack")
+  );
+  assert_eq!(entries[2].source_tag.as_deref(), Some("#temporary"));
+  assert!(skill_command_entries(&serde_json::json!({})).is_empty());
+  assert!(skill_command_entries(&serde_json::json!({"commands": []})).is_empty());
+  for entry in &entries {
+    assert!(
+      entry.takes_argument,
+      "the skill takes an argument: {entry:?}"
+    );
+    assert_eq!(entry.argument_hint.as_deref(), Some(SKILL_ARGUMENT_HINT));
+  }
+}
+
+#[test]
+fn source_tag_ladder_matches_ts() {
+  let source_info = |source: &str, scope: Option<&str>| {
+    let mut value = serde_json::json!({ "source": source });
+    if let Some(scope) = scope {
+      value["scope"] = serde_json::json!(scope);
+    }
+    value
+  };
+  assert_eq!(
+    autocomplete_source_label(&source_info("builtin", None)).as_deref(),
+    Some("#builtin")
+  );
+  assert_eq!(
+    autocomplete_source_label(&source_info("local", Some("user"))).as_deref(),
+    Some("#user")
+  );
+  assert_eq!(
+    autocomplete_source_label(&source_info("cli", Some("project"))).as_deref(),
+    Some("#project")
+  );
+  assert_eq!(
+    autocomplete_source_label(&source_info("local", None)).as_deref(),
+    Some("#temporary")
+  );
+  assert_eq!(
+    autocomplete_source_label(&source_info("npm:@scope/pack", Some("user"))).as_deref(),
+    Some("#user:npm:@scope/pack")
+  );
+  assert!(autocomplete_source_label(&serde_json::Value::Null).is_none());
+}

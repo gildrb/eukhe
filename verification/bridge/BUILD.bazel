@@ -1,0 +1,19 @@
+load("//tools/build:defs.bzl", "eukhe_build_script", "eukhe_rust_library")
+
+eukhe_build_script(
+    data = ["c/shim.c", "c/core.c"],
+    use_cc_toolchain = True,
+)
+
+eukhe_rust_library(
+    name = "eukhe_bend",
+    visibility = ["//tools/build:bend_consumers"],
+    deps = [
+        "//src/protocol/types:eukhe_types",
+        "//src/protocol/theme:eukhe_theme",
+    ],
+    dev_deps = ["//src/runtime/platform:eukhe_platform"],
+    build_script = True,
+    extra_data = ["//src/apps/dashboard:ui_tokens"],
+    unit_tests = True,
+)

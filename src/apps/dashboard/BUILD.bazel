@@ -1,0 +1,27 @@
+load("//tools/build:defs.bzl", "eukhe_build_script", "eukhe_rust_library")
+
+eukhe_build_script(
+    data = glob(["web/**"]),
+)
+
+eukhe_rust_library(
+    name = "eukhe_dashboard",
+    visibility = ["//src/apps/cli:__pkg__"],
+    deps = [
+        "//src/protocol/types:eukhe_types",
+        "//src/runtime/build-info:eukhe_build_info",
+        "//src/protocol/client:eukhe_client",
+        "//verification/bridge:eukhe_bend",
+    ],
+    build_script = True,
+    compile_data = glob(["web/**"]),
+    test_compile_data = ["//:verification/laws/dash_policy.bend"],
+    unit_tests = True,
+    relative_manifest_dir = False,
+)
+
+filegroup(
+    name = "ui_tokens",
+    srcs = ["ui/src/tokens.stylex.ts"],
+    visibility = ["//verification/bridge:__pkg__"],
+)

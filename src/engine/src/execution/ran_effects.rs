@@ -1,0 +1,382 @@
+use std::sync::{Arc, Weak};
+
+use anyhow::Context as _;
+use eukhe_chord::context::{Context, BACKGROUND_CONTEXT};
+use eukhe_chord::json::{from_json, JsonValue};
+use eukhe_durable::harness::effects::{
+  begin_run, effects_state, read_effects_state, record_ran, run_report, EffectsState,
+};
+use eukhe_durable::harness::{Harness, LiveState, LIVE_DOC};
+use eukhe_durable::session::{SessionResult, Tx};
+use eukhe_durable::types::{CommitChange, CommitPublication, ConversationId, DocumentCommitChange};
+use eukhe_types::effects::{EffectClass, RanEffect, RanEffectDraft, RanKind, RunReport};
+use futures::future::BoxFuture;
+use futures::FutureExt;
+use serde_json::Value;
+
+use crate::session::{HostCall, HostDeps, OpenedSession, ServiceStop};
+
+pub type RanEffectRelay =
+  Arc<dyn Fn(RanEffectDraft) -> BoxFuture<'static, SessionResult<RanEffect>> + Send + Sync>;
+
+pub type RunReportSink = Arc<dyn Fn(RunReport) + Send + Sync>;
+
+#[must_use]
+pub fn run_key(live: &LiveState) -> Option<String> {
+  let run = live.run.as_ref()?;
+  run.inputs.first().map(|input| format!("in{input}"))
+}
+
+/// # Errors
+pub async fn record_in(
+  tx: &Tx,
+  conversation_id: ConversationId,
+  draft: RanEffectDraft,
+) -> SessionResult<RanEffect> {
+  let live = tx.doc(&LIVE_DOC, conversation_id).await?;
+  let live: LiveState = from_json(&live.value()?)?;
+  let run = if let Some(key) = run_key(&live) {
+    begin_run(tx, conversation_id, &key).await?
+  } else {
+    effects_state(tx, conversation_id).await?.run + 1
+  };
+  record_ran(tx, conversation_id, draft, run).await
+}
+
+/// # Errors
+pub async fn record_on(
+  harness: &Harness,
+  conversation_id: ConversationId,
+  draft: RanEffectDraft,
+  cx: &Context,
+) -> SessionResult<RanEffect> {
+  harness
+    .commit(
+      move |tx| async move { record_in(&tx, conversation_id, draft).await },
+      cx,
+    )
+    .await
+}
+
+pub(crate) fn draft(
+  deps: &HostDeps,
+  key: &str,
+  kind: RanKind,
+  command: String,
+  classes: Vec<EffectClass>,
+) -> RanEffectDraft {
+  let at_ms = std::time::SystemTime::now()
+    .duration_since(std::time::UNIX_EPOCH)
+    .map_or(0, |since| {
+      u64::try_from(since.as_millis()).unwrap_or(u64::MAX)
+    });
+  RanEffectDraft {
+    key: format!("{}:{key}", deps.session_id),
+    kind,
+    command,
+    classes,
+    agent: None,
+    session_id: deps.session_id.clone().into(),
+    at_ms,
+  }
+}
+
+pub(crate) async fn record_effects(
+  deps: &HostDeps,
+  conversation_id: ConversationId,
+  drafts: Vec<RanEffectDraft>,
+) -> Vec<RanEffect> {
+  let mut recorded = Vec::with_capacity(drafts.len());
+  for draft in drafts {
+    let key = draft.key.clone();
+    let effect = match (&deps.ran_effect_relay, deps.harness.get()) {
+      (Some(relay), _) => relay(draft).await,
+      (None, Some(harness)) => {
+        record_on(&harness, conversation_id, draft, &BACKGROUND_CONTEXT).await
+      }
+      (None, None) => Err(eukhe_durable::session::SessionError::error(
+        "Harness is closed",
+      )),
+    };
+    (effect).map_or_else(
+      |error| {
+        tracing::warn!(%error, key, "an irreversible effect that ran was not recorded");
+      },
+      |effect| recorded.push(effect),
+    );
+  }
+  recorded
+}
+
+pub(crate) fn tool_notes(recorded: &[RanEffect]) -> String {
+  recorded
+    .iter()
+    .map(RanEffect::tool_note)
+    .collect::<Vec<_>>()
+    .join("\n")
+}
+
+const MCP_RAN_REQUEST: &str = "effects.ran";
+
+pub(crate) fn register_host_requests(deps: &Arc<HostDeps>) {
+  let weak = Arc::downgrade(deps);
+  deps.host_requests.register(
+    MCP_RAN_REQUEST,
+    Arc::new(move |call: HostCall| mcp_call_ran(Weak::clone(&weak), call).boxed()),
+  );
+}
+
+async fn mcp_call_ran(deps: Weak<HostDeps>, call: HostCall) -> anyhow::Result<Value> {
+  let deps = deps.upgrade().context("the session closed")?;
+  anyhow::ensure!(
+    call.data.get("kind").and_then(Value::as_str) == Some("mcpCall"),
+    "{MCP_RAN_REQUEST} records only an MCP call (kind \"mcpCall\")"
+  );
+  let command = call
+    .data
+    .get("command")
+    .and_then(Value::as_str)
+    .filter(|command| !command.is_empty())
+    .with_context(|| format!("{MCP_RAN_REQUEST} needs a command"))?;
+  let unique = uuid::Uuid::new_v4().simple();
+  let (key, conversation) = if let Some(api) = &call.call {
+    (
+      format!("{}:mcp-{unique}", api.call_id()),
+      Some(api.conversation_id()),
+    )
+  } else {
+    (
+      format!("kernel:mcp-{unique}"),
+      deps.harness.root().map(|root| root.id()),
+    )
+  };
+  let conversation = conversation.context("the session closed")?;
+  let draft = draft(
+    &deps,
+    &key,
+    RanKind::McpCall,
+    command.to_owned(),
+    vec![EffectClass::Unknown],
+  );
+  let effect = record_effects(&deps, conversation, vec![draft])
+    .await
+    .into_iter()
+    .next()
+    .context("the MCP call was not recorded")?;
+  Ok(serde_json::json!({ "note": effect.tool_note(), "effect": effect }))
+}
+
+pub(crate) fn install(deps: &Arc<HostDeps>) {
+  deps.add_service(Box::new(|opened| {
+    async move {
+      let main = opened.main.id();
+      let claims = Arc::clone(&opened.deps.claims);
+      let commits = opened.harness.subscribe_commits(Arc::new(
+        move |publication: &CommitPublication, _: &Context| {
+          for change in &publication.changes {
+            let CommitChange::Document(DocumentCommitChange::Document {
+              record,
+              conversation_id,
+              value,
+              ..
+            }) = change
+            else {
+              continue;
+            };
+            if *conversation_id == Some(main) && record.kind == LIVE_DOC.definition().kind {
+              if value.as_ref().is_some_and(|live| live.contains_key("run")) {
+                claims.begin();
+              } else {
+                claims.release();
+              }
+            }
+          }
+        },
+      ))?;
+      let stop: ServiceStop = Box::new(move || {
+        async move {
+          commits.unsubscribe();
+          opened.deps.claims.release();
+        }
+        .boxed()
+      });
+      Ok(Some(stop))
+    }
+    .boxed()
+  }));
+  if deps.ran_effect_relay.is_some() {
+    return;
+  }
+  let sink = deps.run_report.clone();
+  deps.add_service(Box::new(move |opened| start(opened, sink)));
+}
+
+fn changes_runs(publication: &CommitPublication, conversation_id: ConversationId) -> bool {
+  let live = LIVE_DOC.definition().kind;
+  let ledger = eukhe_durable::harness::effects::EFFECTS_DOC
+    .definition()
+    .kind;
+  publication.changes.iter().any(|change| match change {
+    CommitChange::Document(DocumentCommitChange::Document {
+      record,
+      conversation_id: owner,
+      ..
+    }) => (record.kind == live || record.kind == ledger) && *owner == Some(conversation_id),
+    CommitChange::Document(DocumentCommitChange::Copy { .. })
+    | CommitChange::Conversation(_)
+    | CommitChange::Entry(_)
+    | CommitChange::Task(_)
+    | CommitChange::Submission(_) => false,
+  })
+}
+
+struct Runs {
+  harness: Harness,
+  main: ConversationId,
+  sink: Option<RunReportSink>,
+  live: Option<(String, u64)>,
+  reported: Option<String>,
+}
+
+impl Runs {
+  async fn step(&mut self, cx: &Context) -> SessionResult<()> {
+    let live = if let Some(live) = self.harness.snapshot(&LIVE_DOC, self.main, cx).await? {
+      from_json::<LiveState>(&JsonValue::Object(live))?
+    } else {
+      LiveState::default()
+    };
+    let key = run_key(&live);
+    let state = read_effects_state(&self.harness, self.main, cx).await?;
+    if let Some((seen, run)) = self.live.take() {
+      if key.as_deref() == Some(seen.as_str()) {
+        self.live = Some((seen, run));
+      } else {
+        self.report(&state, seen, run)?;
+      }
+    }
+    if self.live.is_none() {
+      state
+        .run_key
+        .clone()
+        .filter(|numbered| {
+          key.as_deref() != Some(numbered.as_str())
+            && self.reported.as_deref() != Some(numbered.as_str())
+        })
+        .map(|numbered| self.report(&state, numbered, state.run))
+        .transpose()?;
+    }
+    if let (None, Some(key)) = (&self.live, key) {
+      let run = if state.run_key.as_deref() == Some(key.as_str()) {
+        state.run
+      } else {
+        let main = self.main;
+        let begun = key.clone();
+        self
+          .harness
+          .commit(
+            move |tx| async move { begin_run(&tx, main, &begun).await },
+            cx,
+          )
+          .await?
+      };
+      self.live = Some((key, run));
+    }
+    Ok(())
+  }
+
+  fn report(&mut self, state: &EffectsState, key: String, run: u64) -> SessionResult<()> {
+    self.reported = Some(key);
+    let report = run_report(state, run)?;
+    if let (Some(sink), false) = (
+      &self.sink,
+      report.ran.is_empty() && report.unknown.is_empty(),
+    ) {
+      sink(report);
+    }
+    Ok(())
+  }
+}
+
+enum Tick {
+  Commit,
+  Barrier(tokio::sync::oneshot::Sender<()>),
+}
+
+fn start(
+  opened: OpenedSession,
+  sink: Option<RunReportSink>,
+) -> BoxFuture<'static, SessionResult<Option<ServiceStop>>> {
+  async move {
+    let main = opened.main.id();
+    let harness = opened.harness.clone();
+    let cx = BACKGROUND_CONTEXT.clone();
+    let reported = read_effects_state(&harness, main, &cx).await?.run_key;
+    let mut runs = Runs {
+      harness: harness.clone(),
+      main,
+      sink,
+      live: None,
+      reported,
+    };
+    runs.step(&cx).await?;
+    let (ticks, mut ticked) = tokio::sync::mpsc::unbounded_channel::<Tick>();
+    let barriers = ticks.clone();
+    let barrier: crate::session::deps::ObserverBarrier = Arc::new(move || {
+      let (answer, answered) = tokio::sync::oneshot::channel();
+      let queued = barriers.send(Tick::Barrier(answer)).is_ok();
+      async move {
+        if queued {
+          let _ = answered.await;
+        }
+      }
+      .boxed()
+    });
+    let _ = opened.deps.runs_barrier.set(barrier);
+    let commits = harness.subscribe_commits(Arc::new(
+      move |publication: &CommitPublication, _cx: &Context| {
+        if changes_runs(publication, main) {
+          let _ = ticks.send(Tick::Commit);
+        }
+      },
+    ))?;
+    let close = Arc::new(tokio::sync::Notify::new());
+    let closing = Arc::clone(&close);
+    let task = tokio::spawn(async move {
+      loop {
+        let tick = tokio::select! {
+            tick = ticked.recv() => tick,
+            () = closing.notified() => None,
+        };
+        let Some(tick) = tick else { break };
+        let mut answers: Vec<_> = match tick {
+          Tick::Commit => Vec::new(),
+          Tick::Barrier(answer) => vec![answer],
+        };
+        while let Ok(more) = ticked.try_recv() {
+          if let Tick::Barrier(answer) = more {
+            answers.push(answer);
+          }
+        }
+        if let Err(error) = runs.step(&cx).await {
+          tracing::warn!(%error, "the run service could not read the runs");
+        }
+        for answer in answers {
+          let _ = answer.send(());
+        }
+      }
+      if let Err(error) = runs.step(&cx).await {
+        tracing::warn!(%error, "the run service could not read the runs at close");
+      }
+    });
+    let stop: ServiceStop = Box::new(move || {
+      async move {
+        drop(commits);
+        close.notify_one();
+        let _ = task.await;
+      }
+      .boxed()
+    });
+    Ok(Some(stop))
+  }
+  .boxed()
+}

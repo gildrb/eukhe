@@ -1,0 +1,231 @@
+use std::sync::Arc;
+
+use eukhe_ai::auth::AuthOperationOptions;
+use eukhe_ai::models::clamp_thinking_level;
+use eukhe_chord::context::Context;
+use eukhe_core::resources::settings::cvar::table;
+use eukhe_core::session::{carried_thinking_level, default_thinking_level, EukheSession};
+use eukhe_durable::harness::types::{AgentChange, FieldChange, ModelRef};
+use eukhe_types::daemon::CycleDirection;
+use eukhe_types::pi_ai::{Model, ModelThinkingLevel};
+use serde_json::{json, Value};
+
+use super::commands::{set_session_cvar, settings_for, RpcState};
+use super::error::RpcCommandError;
+use super::protocol::ResponseData;
+use super::reads::{agent_model, main_agent, rpc_context};
+
+async fn available_models(session: &EukheSession) -> Result<Vec<Model>, RpcCommandError> {
+  session
+    .deps()
+    .models
+    .get_available(None, AuthOperationOptions::default())
+    .await
+    .map_err(RpcCommandError::Models)
+}
+
+pub(crate) async fn set_model(
+  state: &Arc<RpcState>,
+  payload: &Value,
+) -> Result<ResponseData, RpcCommandError> {
+  let _ops = state.model_ops.lock().await;
+  let Some(provider) = payload.get("provider").and_then(Value::as_str) else {
+    return Err(::core::convert::Into::into(RpcCommandError::missing(
+      "set_model",
+      "a provider",
+    )));
+  };
+  let Some(model_id) = payload.get("modelId").and_then(Value::as_str) else {
+    return Err(::core::convert::Into::into(RpcCommandError::missing(
+      "set_model",
+      "a modelId",
+    )));
+  };
+  let handle = state.session.handle().await;
+  let session = &handle.session;
+  let Some(model) = available_models(session)
+    .await?
+    .into_iter()
+    .find(|candidate| candidate.provider.as_str() == provider && candidate.id.as_ref() == model_id)
+  else {
+    return Err(::core::convert::Into::into(
+      RpcCommandError::ModelNotFound {
+        provider: provider.to_string(),
+        model_id: model_id.to_string(),
+      },
+    ));
+  };
+  apply_model_selection(session, &model, &rpc_context()).await?;
+  ResponseData::serialized(&model)
+}
+
+async fn apply_model_selection(
+  session: &EukheSession,
+  model: &Model,
+  cx: &Context,
+) -> Result<(), RpcCommandError> {
+  let agent = main_agent(session, cx).await?;
+  let current = agent_model(session, &agent);
+  let carried = carried_thinking_level(current.as_ref(), agent.thinking_level, || {
+    default_thinking_level(&settings_for(session))
+  });
+  let level = clamp_thinking_level(model, carried);
+  session
+    .main()
+    .configure(
+      AgentChange {
+        model: FieldChange::Set(ModelRef {
+          provider: model.provider.as_str().to_owned(),
+          model_id: model.id.as_ref().to_owned(),
+        }),
+        thinking_level: FieldChange::Set(level),
+        ..AgentChange::default()
+      },
+      cx,
+    )
+    .await?;
+  if let Some(runtime) = session.deps().provider_runtime.get() {
+    runtime.reset_model_failover();
+  }
+  settings_for(session)
+    .set_default_model_and_provider(model.provider.as_str(), &model.id)
+    .and_then(eukhe_core::resources::settings::Persisted::applied)
+    .map_err(|source| RpcCommandError::Settings { source })
+}
+
+pub(crate) async fn cycle_model(state: &Arc<RpcState>) -> Result<ResponseData, RpcCommandError> {
+  let _ops = state.model_ops.lock().await;
+  let handle = state.session.handle().await;
+  let session = &handle.session;
+  let cx = rpc_context();
+  let available = available_models(session).await?;
+  if available.len() <= 1 {
+    return Ok(ResponseData::Present(Value::Null));
+  }
+  let current = main_agent(session, &cx).await?.model;
+  let index = current
+    .and_then(|current| {
+      available.iter().position(|model| {
+        model.provider.as_str() == current.provider && model.id.as_ref() == current.model_id
+      })
+    })
+    .map_or(0, |index| (index + 1) % available.len());
+  let next = &available[index];
+  apply_model_selection(session, next, &cx).await?;
+  let level = main_agent(session, &cx).await?.thinking_level;
+  Ok(ResponseData::Present(json!({
+      "model": next,
+      "thinkingLevel": level.as_str(),
+      "isScoped": false,
+  })))
+}
+
+pub(crate) async fn get_available_models(
+  state: &Arc<RpcState>,
+) -> Result<ResponseData, RpcCommandError> {
+  let session = state.session.session().await;
+  let models = available_models(&session).await?;
+  Ok(ResponseData::Present(json!({ "models": models })))
+}
+
+pub(crate) async fn set_thinking_level(
+  state: &Arc<RpcState>,
+  payload: &Value,
+) -> Result<ResponseData, RpcCommandError> {
+  let _ops = state.model_ops.lock().await;
+  let Some(level) = payload.get("level").and_then(Value::as_str) else {
+    return Err(::core::convert::Into::into(
+      RpcCommandError::ThinkingLevelNotString,
+    ));
+  };
+  let Some(parsed) = ModelThinkingLevel::parse(level) else {
+    return Err(RpcCommandError::UnknownThinkingLevel {
+      level: level.to_string(),
+    });
+  };
+  apply_thinking_level(state, parsed).await?;
+  Ok(ResponseData::Absent)
+}
+
+async fn apply_thinking_level(
+  state: &Arc<RpcState>,
+  level: ModelThinkingLevel,
+) -> Result<(), RpcCommandError> {
+  let handle = state.session.handle().await;
+  let session = &handle.session;
+  let cx = rpc_context();
+  let agent = main_agent(session, &cx).await?;
+  let model = agent_model(session, &agent);
+  let clamped = model
+    .as_ref()
+    .map_or(level, |model| clamp_thinking_level(model, level));
+  if clamped == agent.thinking_level {
+    return Ok(());
+  }
+  session
+    .main()
+    .configure(
+      AgentChange {
+        thinking_level: FieldChange::Set(clamped),
+        ..AgentChange::default()
+      },
+      &cx,
+    )
+    .await?;
+  if model.as_ref().is_some_and(|model| model.reasoning) || clamped != ModelThinkingLevel::Off {
+    settings_for(session)
+      .set_default_thinking_level(clamped)
+      .and_then(eukhe_core::resources::settings::Persisted::applied)
+      .map_err(|source| RpcCommandError::Settings { source })?;
+  }
+  state.session.outputs().write(json!({
+      "type": "thinking_level_changed",
+      "level": clamped.as_str(),
+  }));
+  Ok(())
+}
+
+pub(crate) async fn cycle_thinking_level(
+  state: &Arc<RpcState>,
+) -> Result<ResponseData, RpcCommandError> {
+  let _ops = state.model_ops.lock().await;
+  let next = {
+    let session = state.session.session().await;
+    let agent = main_agent(&session, &rpc_context()).await?;
+    agent_model(&session, &agent).and_then(|model| {
+      eukhe_ai::models::cycle_thinking_level(&model, agent.thinking_level, CycleDirection::Forward)
+    })
+  };
+  let Some(next) = next else {
+    return Ok(ResponseData::Present(Value::Null));
+  };
+  apply_thinking_level(state, next).await?;
+  Ok(ResponseData::Present(json!({ "level": next.as_str() })))
+}
+
+pub(crate) async fn set_queue_mode(
+  state: &Arc<RpcState>,
+  payload: &Value,
+  name: &str,
+) -> Result<ResponseData, RpcCommandError> {
+  let Some(mode) = payload.get("mode").and_then(Value::as_str) else {
+    return Err(::core::convert::Into::into(RpcCommandError::missing(
+      name, "a mode",
+    )));
+  };
+  if !matches!(mode, "all" | "one-at-a-time") {
+    return Err(RpcCommandError::UnknownQueueMode {
+      mode: mode.to_string(),
+    });
+  }
+  let decl = if name == "set_steering_mode" {
+    &table::STEERING_MODE
+  } else {
+    &table::FOLLOW_UP_MODE
+  };
+  set_session_cvar(state, decl, mode).await
+}
+
+#[cfg(test)]
+#[path = "model_commands_tests.rs"]
+mod tests;

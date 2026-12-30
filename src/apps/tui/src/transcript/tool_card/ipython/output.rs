@@ -1,0 +1,133 @@
+use super::super::layout::output_role;
+use super::super::summary::body_text;
+use super::{
+  is_agent_message_receipt, normalize_error_details, str_width, summarize_error_details, wrapped,
+  Cell, Element, Inline, IpythonError, ThemeColor, OUTPUT_INDENT,
+};
+
+pub(super) struct CellOutput {
+  text: String,
+  pub(super) visible_lines: usize,
+}
+
+impl CellOutput {
+  pub(super) fn new(cell: &Cell<'_>) -> Self {
+    let text = cell.card.result().map_or_default(|result| {
+      result
+        .content
+        .iter()
+        .filter(|block| block["type"].as_str() == Some("text"))
+        .map(|block| block["text"].as_str().unwrap_or_default())
+        .collect::<Vec<_>>()
+        .join("\n")
+    });
+    let visible_lines = if is_agent_message_receipt(Some(&text), &cell.details.sent_agent_messages)
+    {
+      0
+    } else {
+      text.trim().lines().count()
+    };
+    Self {
+      text,
+      visible_lines,
+    }
+  }
+
+  pub(super) fn render(&self, cell: &Cell<'_>, rows: &mut Vec<Element>, show_images: bool) {
+    let card = cell.card;
+    let details = &cell.details;
+    let image_count = card
+      .result()
+      .into_iter()
+      .flat_map(|result| &result.content)
+      .filter(|block| block["type"].as_str() == Some("image"))
+      .count();
+    let text = normalize_error_details(&self.text);
+    let traceback = if cell.is_error() {
+      split_traceback(&text, details.error_ename.as_deref())
+    } else {
+      None
+    };
+
+    let start = rows.len();
+    let mut section = |text: &str, role: ThemeColor| {
+      for line in text.split('\n') {
+        let gutter = if rows.len() == start {
+          if !cell.code.is_empty() {
+            rows.push(Element::blank());
+          }
+          vec![Inline::role(
+            format!(" {} ", crate::render::glyphs::POINTER),
+            ThemeColor::Dim,
+          )]
+        } else {
+          vec![Inline::plain(OUTPUT_INDENT)]
+        };
+        rows.push(wrapped(gutter, vec![body_text(line, role)]));
+      }
+    };
+
+    let summary;
+    let (output, error) = if let Some((before, trace)) = traceback {
+      let output = (!before.is_empty()).then_some((before, ThemeColor::ToolOutput));
+      (output, Some(trace))
+    } else {
+      let output =
+        (self.visible_lines > 0).then(|| (text.as_str(), output_role(card.wire_error())));
+      summary = details.error.as_ref().map(format_ipython_error_summary);
+      (output, summary.as_deref())
+    };
+    if let Some((text, role)) = output {
+      section(text, role);
+    } else if card.result_is_partial() {
+      section("waiting for output...", ThemeColor::Muted);
+    } else if error.is_none()
+      && details.sent_agent_messages.is_empty()
+      && card.started()
+      && image_count == 0
+    {
+      section("no output", ThemeColor::Muted);
+    }
+    if let Some(error) = error {
+      section(error, ThemeColor::Muted);
+    }
+    if image_count > 0 {
+      let images = crate::transcript::memory_block::plural(image_count as u64, "image", "images");
+      let state = if show_images {
+        "rendered below"
+      } else {
+        "hidden"
+      };
+      section(&format!("{images} {state}"), ThemeColor::Muted);
+    }
+  }
+}
+
+fn split_traceback<'a>(text: &'a str, error_name: Option<&str>) -> Option<(&'a str, &'a str)> {
+  let mut offset = 0;
+  let mut fallback = None;
+  for line in text.split_inclusive('\n') {
+    if line.contains("Traceback (most recent call last):") {
+      return Some((text[..offset].trim_end(), text[offset..].trim()));
+    }
+    if fallback.is_none()
+      && error_name
+        .and_then(|name| line.trim_start().strip_prefix(name))
+        .is_some_and(|rest| rest.starts_with(':'))
+    {
+      fallback = Some((text[..offset].trim_end(), text[offset..].trim()));
+    }
+    offset += line.len();
+  }
+  fallback
+}
+
+fn format_ipython_error_summary(error: &IpythonError) -> String {
+  let normalized_value = normalize_error_details(&error.evalue);
+  let value = summarize_error_details(&normalized_value);
+  if value != "Error" && str_width(&value) <= 48 {
+    format!("{}: {value}", error.ename)
+  } else {
+    error.ename.clone()
+  }
+}

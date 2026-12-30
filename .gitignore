@@ -5,7 +5,7 @@
 /bin/
 __pycache__/
 steer-queue-runs/
-/PROOF_CHANGED.bend
+/verification/PROOF_CHANGED.bend
 
 clippy-*.log
 fmt-*.log

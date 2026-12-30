@@ -1,0 +1,455 @@
+use anyhow::{anyhow, bail, Context, Result};
+use base64::Engine as _;
+use sha2::{Digest, Sha256};
+use url::Url;
+
+use super::oauth_http::{OAuthHttp, OAuthHttpMethod, OAuthHttpRequest};
+
+const ENDPOINT_LABEL: &str = "MCP endpoint";
+pub(crate) const TOKEN_EXPIRY_BUFFER_MS: i64 = 5 * 60 * 1000;
+
+pub(crate) fn validated_https_url(value: &str, name: &str) -> Result<Url> {
+  let Ok(url) = Url::parse(value) else {
+    return Err(::core::convert::Into::into(anyhow!(
+      "{name} must be an absolute HTTPS URL"
+    )));
+  };
+  if url.scheme() != "https"
+    || !url.username().is_empty()
+    || url.password().is_some()
+    || url.fragment().is_some()
+  {
+    bail!("{name} must be an absolute HTTPS URL without credentials or a fragment");
+  }
+  Ok(url)
+}
+
+pub(crate) fn canonical_resource(url: &Url) -> String {
+  if url.path() == "/" && url.query().is_none() {
+    return url.origin().ascii_serialization();
+  }
+  let mut resource = url.origin().ascii_serialization();
+  resource.push_str(url.path());
+  if let Some(query) = url.query() {
+    resource.push('?');
+    resource.push_str(query);
+  }
+  resource
+}
+
+fn authorization_server_metadata_urls(issuer: &Url) -> Vec<String> {
+  let path = issuer.path().trim_end_matches('/');
+  vec![
+    format!(
+      "{}/.well-known/oauth-authorization-server{path}",
+      issuer.origin().ascii_serialization()
+    ),
+    format!(
+      "{}{path}/.well-known/openid-configuration",
+      issuer.origin().ascii_serialization()
+    ),
+  ]
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct AuthServerMetadata {
+  pub issuer: String,
+  pub authorization_endpoint: String,
+  pub token_endpoint: String,
+  pub registration_endpoint: Option<String>,
+  pub scopes_supported: Option<Vec<String>>,
+}
+
+fn authorization_server_metadata(
+  value: &serde_json::Value,
+  issuer: &str,
+  require_exact_issuer: bool,
+) -> Result<AuthServerMetadata> {
+  let Some(object) = value.as_object() else {
+    bail!("Authorization server metadata for {issuer} is invalid");
+  };
+  let Some(metadata_issuer) = object.get("issuer").and_then(|v| v.as_str()) else {
+    bail!("Authorization server metadata for {issuer} is missing its issuer");
+  };
+  if require_exact_issuer {
+    if metadata_issuer != issuer {
+      bail!("Authorization server metadata issuer does not exactly match {issuer}");
+    }
+  } else {
+    let advertised = validated_https_url(metadata_issuer, "Authorization server metadata issuer")?;
+    let expected = validated_https_url(issuer, "Authorization server issuer")?;
+    if advertised.origin() != expected.origin() || advertised.query().is_some() {
+      bail!(
+        "Origin authorization server metadata issuer must stay on {}",
+        expected.origin().ascii_serialization()
+      );
+    }
+  }
+  let Some(authorization_endpoint) = object
+    .get("authorization_endpoint")
+    .and_then(|v| v.as_str())
+  else {
+    bail!("Authorization server metadata for {issuer} is missing required endpoints");
+  };
+  let Some(token_endpoint) = object.get("token_endpoint").and_then(|v| v.as_str()) else {
+    bail!("Authorization server metadata for {issuer} is missing required endpoints");
+  };
+  validated_https_url(authorization_endpoint, "Authorization endpoint")?;
+  validated_https_url(token_endpoint, "Token endpoint")?;
+  let registration_endpoint = object
+    .get("registration_endpoint")
+    .map(|value| {
+      let endpoint = value.as_str().unwrap_or_default();
+      validated_https_url(endpoint, "Registration endpoint").map(|_| endpoint.to_string())
+    })
+    .transpose()?;
+  let scopes_supported = object
+    .get("scopes_supported")
+    .and_then(|value| value.as_array())
+    .map(|scopes| {
+      scopes
+        .iter()
+        .filter_map(|scope| scope.as_str().map(str::to_string))
+        .collect::<Vec<String>>()
+    });
+  Ok(AuthServerMetadata {
+    issuer: metadata_issuer.to_string(),
+    authorization_endpoint: authorization_endpoint.to_string(),
+    token_endpoint: token_endpoint.to_string(),
+    registration_endpoint,
+    scopes_supported,
+  })
+}
+
+fn json_metadata(
+  response: &super::oauth_http::OAuthHttpResponse,
+  url: &str,
+) -> Result<serde_json::Value> {
+  if response.status != 200 {
+    bail!("GET {url} failed: {}", response.status);
+  }
+  if response.content_type().as_deref() != Some("application/json") {
+    bail!("GET {url} did not return application/json");
+  }
+  serde_json::from_str(&response.body)
+    .map_err(|_| anyhow!("GET {url} did not return application/json"))
+}
+
+async fn discover_authorization_server(
+  http: &dyn OAuthHttp,
+  issuer: &str,
+  require_exact_issuer: bool,
+) -> Result<AuthServerMetadata> {
+  let issuer_url = validated_https_url(issuer, "Authorization server issuer")?;
+  if issuer_url.query().is_some() {
+    bail!("Authorization server issuer must not contain a query string");
+  }
+  let candidates = authorization_server_metadata_urls(&issuer_url);
+  let mut last_error: Option<String> = None;
+  for candidate in &candidates {
+    let request = OAuthHttpRequest {
+      method: OAuthHttpMethod::Get,
+      url: candidate.clone(),
+      headers: Vec::new(),
+      body: None,
+    };
+    let Some(response) = http
+      .request(request)
+      .await
+      .map_err(|error| last_error = Some(error.to_string()))
+      .ok()
+    else {
+      continue;
+    };
+    if response.status == 404 {
+      continue;
+    }
+    let Some(metadata) = json_metadata(&response, candidate)
+      .and_then(|value| authorization_server_metadata(&value, issuer, require_exact_issuer))
+      .map_err(|error| last_error = Some(error.to_string()))
+      .ok()
+    else {
+      continue;
+    };
+    return Ok(metadata);
+  }
+  bail!(
+    "Could not discover OAuth metadata for {issuer}. Tried {}. Last error: {}",
+    candidates.join(", "),
+    last_error.unwrap_or_default()
+  )
+}
+
+#[derive(Debug)]
+struct ProtectedResourceMetadata {
+  resource: String,
+  authorization_servers: Vec<String>,
+}
+
+fn resource_metadata(
+  value: &serde_json::Value,
+  resource: &str,
+) -> Result<ProtectedResourceMetadata> {
+  let Some(object) = value.as_object() else {
+    bail!("Protected-resource metadata is invalid");
+  };
+  if object.get("resource").and_then(|v| v.as_str()) != Some(resource) {
+    bail!("Protected-resource metadata resource does not exactly match {resource}");
+  }
+  let Some(servers) = object
+    .get("authorization_servers")
+    .and_then(|value| value.as_array())
+    .filter(|servers| !servers.is_empty())
+  else {
+    bail!("Protected-resource metadata has no authorization_servers");
+  };
+  let mut issuers = Vec::new();
+  for server in servers {
+    let Some(issuer) = server.as_str() else {
+      bail!("Protected-resource metadata has an invalid authorization server");
+    };
+    validated_https_url(issuer, "Authorization server issuer")?;
+    issuers.push(issuer.to_string());
+  }
+  Ok(ProtectedResourceMetadata {
+    resource: resource.to_string(),
+    authorization_servers: issuers,
+  })
+}
+
+fn resource_metadata_url(resource: &Url) -> String {
+  let path = if resource.path() == "/" {
+    ""
+  } else {
+    resource.path()
+  };
+  let mut url = format!(
+    "{}/.well-known/oauth-protected-resource{path}",
+    resource.origin().ascii_serialization()
+  );
+  if let Some(query) = resource.query() {
+    url.push('?');
+    url.push_str(query);
+  }
+  url
+}
+
+fn header_resource_metadata(value: Option<&str>) -> Option<String> {
+  static POINTER: std::sync::OnceLock<fancy_regex::Regex> = std::sync::OnceLock::new();
+  let pointer = POINTER.get_or_init(|| {
+    fancy_regex::Regex::new(r#"(?i)(?:^|[,\s])resource_metadata\s*=\s*"((?:[^"\\]|\\.)*)""#)
+      .expect("static resource_metadata pattern is valid")
+  });
+  let value = value?;
+  let captured = pointer.captures(value).ok()?.and_then(|c| c.get(1));
+  let raw = captured?.as_str();
+  let mut out = String::with_capacity(raw.len());
+  let mut chars = raw.chars();
+  while let Some(character) = chars.next() {
+    if character == '\\' {
+      if let Some(escaped) = chars.next() {
+        out.push(escaped);
+      }
+      continue;
+    }
+    out.push(character);
+  }
+  Some(out)
+}
+
+pub(crate) struct Discovery {
+  pub metadata: AuthServerMetadata,
+  pub resource: Option<String>,
+  pub issuer: Option<String>,
+}
+
+pub(crate) async fn discover(http: &dyn OAuthHttp, url: &str) -> Result<Discovery> {
+  let resource_url = validated_https_url(url, ENDPOINT_LABEL)?;
+  let protected = try_protected_resource_metadata(http, &resource_url).await?;
+  if let Some((metadata, resource, issuer)) = protected {
+    return Ok(Discovery {
+      metadata,
+      resource: Some(resource),
+      issuer: Some(issuer),
+    });
+  }
+  Ok(Discovery {
+    metadata: discover_authorization_server(
+      http,
+      &resource_url.origin().ascii_serialization(),
+      false,
+    )
+    .await?,
+    resource: None,
+    issuer: None,
+  })
+}
+
+type ProtectedDiscovery = Option<(AuthServerMetadata, String, String)>;
+
+async fn try_protected_resource_metadata(
+  http: &dyn OAuthHttp,
+  resource_url: &Url,
+) -> Result<ProtectedDiscovery> {
+  let probe = OAuthHttpRequest {
+    method: OAuthHttpMethod::Get,
+    url: resource_url.to_string(),
+    headers: Vec::new(),
+    body: None,
+  };
+  let header_url = http
+    .request(probe)
+    .await
+    .ok()
+    .and_then(|response| header_resource_metadata(response.header("www-authenticate")));
+  let candidate = header_url.as_deref().map_or_else(
+    || Ok(resource_metadata_url(resource_url)),
+    |pointer| validated_https_url(pointer, "resource_metadata").map(String::from),
+  )?;
+  let request = OAuthHttpRequest {
+    method: OAuthHttpMethod::Get,
+    url: candidate.clone(),
+    headers: Vec::new(),
+    body: None,
+  };
+  let response = http.request(request).await?;
+  if response.status == 404 && header_url.is_none() {
+    return Ok(None);
+  }
+  let resource = canonical_resource(resource_url);
+  let metadata = resource_metadata(&json_metadata(&response, &candidate)?, &resource)?;
+  let issuer = metadata.authorization_servers[0].clone();
+  let server = discover_authorization_server(http, &issuer, true).await?;
+  Ok(Some((server, metadata.resource, issuer)))
+}
+
+pub(crate) async fn register_client(
+  http: &dyn OAuthHttp,
+  registration_endpoint: &str,
+  label: &str,
+) -> Result<String> {
+  validated_https_url(registration_endpoint, "Registration endpoint")?;
+  let body = serde_json::json!({
+      "client_name": format!("Eukhe ({label})"),
+      "redirect_uris": super::oauth_callback::all_redirect_uris(),
+      "grant_types": ["authorization_code", "refresh_token"],
+      "response_types": ["code"],
+      "token_endpoint_auth_method": "none",
+  });
+  let request = OAuthHttpRequest {
+    method: OAuthHttpMethod::Post,
+    url: registration_endpoint.to_string(),
+    headers: vec![("Content-Type".to_string(), "application/json".to_string())],
+    body: Some(body.to_string()),
+  };
+  let response = http.request(request).await?;
+  if !(200..300).contains(&response.status) {
+    bail!(
+      "POST {registration_endpoint} failed: {}: {}",
+      response.status,
+      crate::providers::auth::failure_text::response_snippet(&response.body)
+    );
+  }
+  let value: serde_json::Value = serde_json::from_str(&response.body)
+    .with_context(|| format!("POST {registration_endpoint} returned invalid JSON"))?;
+  value
+    .get("client_id")
+    .and_then(|v| v.as_str())
+    .filter(|id| !id.is_empty())
+    .map(str::to_string)
+    .ok_or_else(|| {
+      anyhow!("Dynamic client registration at {registration_endpoint} returned no client_id")
+    })
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct TokenResponse {
+  pub access_token: String,
+  pub refresh_token: Option<String>,
+  pub expires_in: Option<i64>,
+}
+
+pub(crate) async fn exchange_token(
+  http: &dyn OAuthHttp,
+  token_endpoint: &str,
+  params: &[(String, String)],
+) -> Result<TokenResponse> {
+  validated_https_url(token_endpoint, "Token endpoint")?;
+  let body = url::form_urlencoded::Serializer::new(String::new())
+    .extend_pairs(params.iter().map(|(k, v)| (k.as_str(), v.as_str())))
+    .finish();
+  let request = OAuthHttpRequest {
+    method: OAuthHttpMethod::Post,
+    url: token_endpoint.to_string(),
+    headers: vec![(
+      "Content-Type".to_string(),
+      "application/x-www-form-urlencoded".to_string(),
+    )],
+    body: Some(body),
+  };
+  let response = http.request(request).await?;
+  if !(200..300).contains(&response.status) {
+    bail!(
+      "Token request to {token_endpoint} failed: {}: {}",
+      response.status,
+      crate::providers::auth::failure_text::response_snippet(&response.body)
+    );
+  }
+  let token: serde_json::Value = serde_json::from_str(&response.body).map_err(|_| {
+    anyhow!(
+      "Token request to {token_endpoint} returned invalid JSON: {}",
+      crate::providers::auth::failure_text::response_snippet(&response.body)
+    )
+  })?;
+  let access_token = token
+    .get("access_token")
+    .and_then(|v| v.as_str())
+    .filter(|token| !token.is_empty())
+    .ok_or_else(|| anyhow!("Token request to {token_endpoint} returned no access_token"))?
+    .to_string();
+  let refresh_token = token
+    .get("refresh_token")
+    .map(|value| {
+      value.as_str().map(str::to_string).ok_or_else(|| {
+        anyhow!("Token request to {token_endpoint} returned an invalid refresh_token")
+      })
+    })
+    .transpose()?;
+  let expires_in = token
+    .get("expires_in")
+    .map(|value| {
+      value
+        .as_i64()
+        .ok_or_else(|| anyhow!("Token request to {token_endpoint} returned an invalid expires_in"))
+    })
+    .transpose()?;
+  Ok(TokenResponse {
+    access_token,
+    refresh_token,
+    expires_in,
+  })
+}
+
+fn base64url(bytes: &[u8]) -> String {
+  base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(bytes)
+}
+
+fn random_bytes(len: usize) -> Vec<u8> {
+  let mut bytes = vec![0u8; len];
+  getrandom::fill(&mut bytes).expect("system entropy is unavailable");
+  bytes
+}
+
+pub(crate) fn generate_pkce() -> (String, String) {
+  let verifier = base64url(&random_bytes(32));
+  let challenge = base64url(Sha256::digest(verifier.as_bytes()).as_slice());
+  (verifier, challenge)
+}
+
+pub(crate) fn random_state() -> String {
+  base64url(&random_bytes(32))
+}
+
+#[cfg(test)]
+#[path = "oauth_discovery_tests.rs"]
+mod tests;

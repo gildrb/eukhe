@@ -21,11 +21,11 @@ final-status-level = "flaky"
 slow-timeout = { period = "60s", terminate-after = 10 }
 
 [[profile.default.overrides]]
-filter = 'binary_id(eukhe-core) & test(/^(execution::rlm::|execution::runner::|kernel::)/)'
+filter = 'binary_id(eukhe-core) & test(/^(execution::rlm::|execution::runner::|execution::kernel::)/)'
 test-group = "core-kernel"
 
 [[profile.default.overrides]]
-filter = 'binary_id(eukhe-core) & test(/^mcp::(oauth|oauth_callback|login)::/)'
+filter = 'binary_id(eukhe-core) & test(/^providers::mcp::(oauth|oauth_callback|login)::/)'
 test-group = "core-oauth-ports"
 
 [[profile.default.overrides]]

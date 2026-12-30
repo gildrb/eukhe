@@ -1,0 +1,21 @@
+load("//tools/build:defs.bzl", "eukhe_rust_library")
+
+eukhe_rust_library(
+    name = "eukhe_durable",
+    visibility = [
+        "//src/apps/cli:__pkg__",
+        "//src/runtime/daemon:__pkg__",
+        "//src/engine:__pkg__",
+    ],
+    deps = [
+        "//src/runtime/chord:eukhe_chord",
+        "//src/integrations/ai:eukhe_ai",
+        "//src/protocol/types:eukhe_types",
+        "//src/runtime/platform:eukhe_platform",
+        "//src/engine/tokens:eukhe_tokens",
+        "//verification/bridge:eukhe_bend",
+    ],
+    test_features = ["testing"],
+    extra_data = ["//:workspace_data"],
+    unit_tests = True,
+)
