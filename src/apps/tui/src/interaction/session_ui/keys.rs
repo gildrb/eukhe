@@ -404,6 +404,11 @@ impl SessionUi {
         self.dirty = true;
         return Ok(());
       }
+      if view.editor.dismiss_prediction() {
+        self.escape_repeat = None;
+        self.dirty = true;
+        return Ok(());
+      }
       let armed = self.take_escape_repeat_action();
       if armed == Some("pause") {
         self.control_workers(super::workers::WorkerAction::Pause, view);
@@ -422,10 +427,6 @@ impl SessionUi {
           self.arm_escape_repeat("pause");
         }
         self.interrupt_running_work(view, super::ParkedOnInterrupt::ReturnToEditor);
-        return Ok(());
-      }
-      if view.editor.dismiss_prediction() {
-        self.dirty = true;
         return Ok(());
       }
       if let Some(action) = armed {
@@ -648,7 +649,6 @@ impl SessionUi {
                 .apply_queue_selection(&text, QueueLane::FollowUp, view)
                 .await?;
             } else {
-              view.editor.add_to_history(&text);
               self
                 .submit_prompt(&text, SubmitBehavior::FollowUp, view)
                 .await?;
@@ -710,7 +710,6 @@ impl SessionUi {
               .apply_queue_selection(&text, QueueLane::Steering, view)
               .await?;
           } else {
-            view.editor.add_to_history(&text);
             self
               .submit_prompt(&text, SubmitBehavior::Steer, view)
               .await?;
@@ -748,7 +747,6 @@ pub(crate) fn opening_echo_key_claimed(
   let bound = kb.matcher(id);
   let always_fire = [
     "app.clipboard.pasteImage",
-    "app.input.clear",
     "app.interrupt",
     "app.clear",
     "app.suspend",
@@ -773,7 +771,10 @@ pub(crate) fn opening_echo_key_claimed(
     "app.stt.pushToTalk",
     "app.stt.toggle",
   ];
-  if always_fire.into_iter().any(&bound) {
+  if always_fire.into_iter().any(&bound)
+    || (bound("app.input.clear")
+      && (!bound("tui.select.cancel") || editor.prediction_hint().is_none()))
+  {
     return true;
   }
   if editor.get_text().trim().is_empty()

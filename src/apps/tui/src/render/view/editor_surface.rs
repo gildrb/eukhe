@@ -58,7 +58,7 @@ pub(crate) fn render(
     .map(|line| find_arg_tokens(line, 0, include_bare_separator))
     .collect();
   let mut cursor: Option<(usize, usize)> = None;
-  let ghost = editor.ghost_hint();
+  let ghost = editor.inline_hint();
   let placeholder_row = placeholder
     .filter(|_| ghost.is_none() && editor_lines.len() == 1 && editor_lines[0].is_empty());
   for (index, line) in visible.iter().enumerate() {
@@ -94,6 +94,7 @@ pub(crate) fn render(
       command.as_ref(),
       cursor_pos,
     );
+    let mut wrap_hint = false;
     let hint = if let Some(position) = cursor_pos {
       let (head, tail) = split_at_chars(text, position);
       let column = str_width(head) + prompt_width;
@@ -101,7 +102,13 @@ pub(crate) fn render(
       ghost
         .as_deref()
         .filter(|_| tail.is_empty())
-        .and_then(|hint| visible_hint(hint, width.saturating_sub(column)))
+        .and_then(|hint| {
+          visible_hint(hint, width.saturating_sub(column)).or_else(|| {
+            let next = visible_hint(hint, input_width)?;
+            wrap_hint = true;
+            Some(next)
+          })
+        })
     } else {
       None
     };
@@ -114,6 +121,11 @@ pub(crate) fn render(
       plain,
     ));
     if let Some((first, rest)) = hint {
+      if wrap_hint {
+        rows.push(row);
+        row = vec![Span::raw(" ".repeat(prompt_width))];
+        cursor = Some((rows.len(), prompt_width));
+      }
       row.push(Span::styled(first, dim.add_modifier(Modifier::REVERSED)));
       if !rest.is_empty() {
         row.push(Span::styled(rest, dim));
@@ -140,6 +152,9 @@ fn visible_hint(hint: &str, room: usize) -> Option<(&str, String)> {
     return None;
   }
   let rest = truncate_to_width(&hint[first.len()..], room - width, "");
+  if first.trim().is_empty() && rest.trim().is_empty() {
+    return None;
+  }
   Some((first, rest))
 }
 

@@ -389,25 +389,18 @@ pub(crate) async fn predict_follow_up(
   user: String,
   answer: String,
 ) -> anyhow::Result<Option<String>> {
-  let context =
-    tokio::task::spawn_blocking(move || RoleContext::in_dirs(&cwd, agent_dir)).await??;
-  let settings = context.role_settings(Role::Tiny);
-  let (candidate, models, session) =
-    match eukhe_core::providers::tiny::resolve(Role::Tiny, &settings, &context.home, "") {
-      Pick::Use(candidate) => (candidate, None, None),
-      Pick::Unavailable => {
-        let (models, session) = default_model(&context).await?;
-        let selector = session
-          .as_ref()
-          .map_or_default(eukhe_core::providers::tiny::model_selector);
-        let Pick::Use(candidate) =
-          eukhe_core::providers::tiny::resolve(Role::Tiny, &settings, &context.home, &selector)
-        else {
-          return Ok(None);
-        };
-        (candidate, Some(models), session)
-      }
-    };
+  let local = tokio::task::spawn_blocking(move || {
+    let context = RoleContext::in_dirs(&cwd, agent_dir)?;
+    match context.local_model(Role::Tiny) {
+      Ok(model) => Ok(Some((context.client, model))),
+      Err(TinyCommandError::Unavailable(_) | TinyCommandError::LocalOnly(_)) => Ok(None),
+      Err(error) => Err(error),
+    }
+  })
+  .await??;
+  let Some((client, model)) = local else {
+    return Ok(None);
+  };
   let request = ChatRequest {
     messages: vec![
       ChatMessage {
@@ -427,13 +420,8 @@ pub(crate) async fn predict_follow_up(
     stop: vec!["</next>".to_owned(), "\n".to_owned()],
     max_tokens: 64,
   };
-  let backends = TextBackends {
-    client: &context.client,
-    models: models.as_ref(),
-    session_model: session.as_ref(),
-  };
-  let reply = run_text(&candidate, request, &backends).await?;
-  Ok(parse_prediction(&reply))
+  let reply = client.chat(model, request).await?;
+  Ok(parse_prediction(&reply.text))
 }
 
 fn parse_prediction(raw: &str) -> Option<String> {

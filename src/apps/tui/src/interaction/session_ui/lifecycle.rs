@@ -2,9 +2,9 @@ use super::{
   attach_data_from_response, create_session, mpsc, reconstruct, resume_hint_from_stats,
   ActivityUpdates, AgentView, BTreeMap, CatalogLanding, ChatEntry, CompactionAbortNote, Context,
   DaemonClient, DaemonCommand, DockFold, Duration, HashSet, InteractiveOptions, LoaderTokenTracker,
-  LoopView, Map, PromptOrder, PromptSubmitNote, ReattachOutcome, RebuildKind, ReloadNote, Result,
-  ResyncBash, SessionSelection, SessionUi, Value, EXIT_DETACH_TIMEOUT_MS, EXIT_STATS_TIMEOUT_MS,
-  UI_REQUEST_TIMEOUT_MS,
+  LoopView, Map, Mount, PromptOrder, PromptSubmitNote, ReattachOutcome, RebuildKind, ReloadNote,
+  Result, ResyncBash, SessionSelection, SessionUi, Value, EXIT_DETACH_TIMEOUT_MS,
+  EXIT_STATS_TIMEOUT_MS, UI_REQUEST_TIMEOUT_MS,
 };
 use crate::status::activity::TurnPhase;
 
@@ -108,7 +108,7 @@ impl SessionUi {
       run_interrupted: false,
       session_closed: false,
       resynced_phase: None,
-      rebuild_keeps_clock: false,
+      mount: Mount::Opening,
       carried_rows: Vec::new(),
       kernel_notice: None,
       maybe_sent: None,
@@ -419,6 +419,13 @@ impl SessionUi {
       self.models_fetched_at = None;
       self.pending_model_sign_in = None;
     }
+    self.mount = if previous.is_empty() {
+      Mount::Opening
+    } else if mounted_session_changes {
+      Mount::Switch
+    } else {
+      Mount::SameSession
+    };
     self.active_session_id = attach.active_session_id;
     if !previous.is_empty() && previous != self.active_session_id {
       let _ = self
@@ -530,7 +537,6 @@ impl SessionUi {
     } else {
       None
     };
-    self.rebuild_keeps_clock = same_session;
     self.loader_anchor_ms = reconstructed
       .turn_running
       .then_some(reconstructed.last_user_prompt_ms)
@@ -587,6 +593,20 @@ impl SessionUi {
     let snapshot = self.pending_snapshot.take();
     let has_snapshot = snapshot.is_some();
     let mut entries = snapshot.unwrap_or_default();
+    if !matches!(self.mount, Mount::SameSession) {
+      if matches!(self.mount, Mount::Switch) {
+        view.editor.reset_prompt();
+      }
+      view
+        .editor
+        .restore_prompt_history(entries.iter().rev().filter_map(|entry| {
+          if let ChatEntry::User { text } = entry {
+            Some(text.as_str())
+          } else {
+            None
+          }
+        }));
+    }
     entries.extend_from_slice(&self.carried_rows);
     view.replace_chat(why, entries);
     if has_snapshot {
@@ -663,8 +683,7 @@ impl SessionUi {
     view.retry = None;
     view.compaction = None;
     if let Some(phase) = self.resynced_phase {
-      let anchor = self
-        .rebuild_keeps_clock
+      let anchor = matches!(self.mount, Mount::SameSession)
         .then_some(view.working_since)
         .flatten()
         .or_else(|| self.loader_anchor_ms.and_then(Self::loader_anchor_instant))

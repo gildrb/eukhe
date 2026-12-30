@@ -242,7 +242,6 @@ async fn run_interactive_surface(
     &options.theme,
   );
   let mut view = AgentView::new(resolved_theme.theme);
-  view.editor.enable_predictions();
   view.code_block_indent = options.code_block_indent.clone();
   view.editor.set_autocomplete_provider(
     crate::input::autocomplete::CombinedAutocompleteProvider::from_registry(options.cwd.clone()),
@@ -373,7 +372,9 @@ async fn run_interactive_surface(
                             let editor_motion = matches!(
                                 id.as_str(),
                                 "backspace" | "delete" | "left" | "right" | "space"
-                            ) || id.chars().count() == 1;
+                            ) || id.chars().count() == 1
+                                || (matches!(id.as_str(), "tab" | "escape")
+                                    && view.editor.prediction_hint().is_some());
                             if echoing
                                 && editor_motion
                                 && !crate::interaction::session_ui::opening_echo_key_claimed(
@@ -469,6 +470,7 @@ async fn run_interactive_surface(
   session.restore_prompt_stash_on_open(&mut view);
   let mut staged_update = options.restart.as_ref().map(|restarter| restarter.staged());
   let mut follow_up = super::prediction::FollowUp::default();
+  follow_up.observe(&mut session, &mut view, &options);
   session.show_update_notice(&mut view);
   let mut headless_done = false;
   let mut headless_settle_deadline: Option<Instant> = None;
@@ -504,7 +506,6 @@ async fn run_interactive_surface(
   let mut session_reconnect: Option<SessionReconnect> = None;
 
   'run: while running {
-    follow_up.observe(&session, &mut view, &options);
     while let Some(input) = pending.pop_front() {
       session.dirty |= !matches!(
         input,
@@ -973,6 +974,7 @@ async fn run_interactive_surface(
         }
     }
 
+    follow_up.observe(&mut session, &mut view, &options);
     session.dirty |= view.drain_tty();
 
     session.sync_activity_dock_focus(&mut view);

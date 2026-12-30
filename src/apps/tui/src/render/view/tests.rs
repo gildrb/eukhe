@@ -150,6 +150,51 @@ fn bang_prompt_renders_in_place_of_the_typed_prefix() {
 }
 
 #[test]
+fn inline_prediction_tracks_each_edit_in_terminal_fullscreen_and_studio() {
+  use crate::status::studio::Layout;
+
+  for (layout, fullscreen) in [
+    (Layout::Terminal, false),
+    (Layout::Terminal, true),
+    (Layout::Studio, true),
+  ] {
+    let mut v = view();
+    v.layout = layout;
+    for (key, visible) in [
+      ("p", "> p"),
+      ("l", "> please"),
+      ("e", "> please"),
+      ("escape", "> ple"),
+      ("a", "> please"),
+      ("tab", "> please"),
+    ] {
+      v.editor.handle_input(key);
+      let frame = if fullscreen {
+        v.compose_fullscreen(100, 30)
+      } else {
+        v.compose(100, 30)
+      };
+      let cursor = frame.cursor.expect("composer cursor");
+      assert_eq!(text_of(&frame.live[cursor.row]).trim(), visible, "{key}");
+    }
+    assert_eq!(v.editor.get_text(), "please");
+  }
+}
+
+#[test]
+fn inline_prediction_at_the_last_column_keeps_the_hint_and_cursor_in_bounds() {
+  let mut v = view();
+  v.editor.set_text("expl");
+  let frame = v.render_dock(6);
+  let (row, column) = v.dock_cursor.expect("prompt cursor");
+  assert_eq!(column, 2);
+  assert_eq!(text_of(&frame[row - 1]), "> expl");
+  assert_eq!(text_of(&frame[row]), "  ain");
+  v.editor.handle_input("right");
+  assert_eq!(v.editor.get_text(), "explain");
+}
+
+#[test]
 fn inline_prediction_replaces_the_studio_placeholder_until_dismissed() {
   let mut v = view();
   v.layout = crate::status::studio::Layout::Studio;
@@ -158,7 +203,6 @@ fn inline_prediction_replaces_the_studio_placeholder_until_dismissed() {
   let (row, _) = cursor.expect("empty composer cursor");
   assert!(text_of(&empty[row]).contains(crate::status::studio::PLACEHOLDER));
 
-  v.editor.enable_predictions();
   v.editor.set_prediction(Some("Run the tests".to_string()));
   let predicted = v.render_dock(80);
   assert_eq!(v.dock_cursor, cursor);
@@ -170,7 +214,6 @@ fn inline_prediction_replaces_the_studio_placeholder_until_dismissed() {
 #[test]
 fn inline_prediction_starts_under_the_cursor_and_clips_whole_graphemes() {
   let mut v = view();
-  v.editor.enable_predictions();
   v.editor
     .set_prediction(Some("在cafe\u{301}里继续".to_string()));
   for key in ["在", "c", "a", "f"] {
@@ -201,7 +244,6 @@ fn inline_prediction_starts_under_the_cursor_and_clips_whole_graphemes() {
 #[test]
 fn inline_prediction_keeps_the_cursor_when_a_wide_initial_will_not_fit() {
   let mut v = view();
-  v.editor.enable_predictions();
   v.editor.set_prediction(Some("继续".to_string()));
   let frame = v.render_dock(3);
   let (row, column) = v.dock_cursor.expect("prompt cursor");

@@ -188,7 +188,7 @@ pub(crate) struct SessionUi {
   run_interrupted: bool,
   session_closed: bool,
   resynced_phase: Option<crate::status::activity::TurnPhase>,
-  rebuild_keeps_clock: bool,
+  mount: Mount,
   carried_rows: Vec<ChatEntry>,
   kernel_notice: Option<String>,
   maybe_sent: Option<(String, ChatEntry)>,
@@ -317,6 +317,12 @@ pub(crate) async fn bounded_refresh(
     Ok(Err(error)) => Err(RefreshError::Daemon(error)),
     Err(_) => Err(RefreshError::Timeout),
   }
+}
+
+enum Mount {
+  Opening,
+  Switch,
+  SameSession,
 }
 
 pub(crate) enum RebuildKind {

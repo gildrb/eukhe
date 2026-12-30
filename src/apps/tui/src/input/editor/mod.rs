@@ -444,6 +444,21 @@ impl Editor {
     }
   }
 
+  pub(crate) fn reset_prompt(&mut self) {
+    self.events.clear();
+    self.cancel_autocomplete();
+    self.path_hint = None;
+    self.set_prediction(None);
+    self.undo_stack.clear();
+    self.redo_stack.clear();
+    self.pastes.clear();
+    self.paste_counter = 0;
+    self.kill_ring = KillRing::default();
+    self.last_action = None;
+    self.jump_mode = None;
+    self.set_text_internal("");
+  }
+
   #[must_use]
   pub(crate) fn is_empty(&self) -> bool {
     self.lines.len() == 1 && self.lines[0].is_empty()

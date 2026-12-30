@@ -305,6 +305,7 @@ impl SessionUi {
     if text.is_empty() {
       return Ok(());
     }
+    view.editor.add_to_history(text);
     if let Some(bang) = crate::input::bash_bang::parse_bash_bang(text) {
       return match bang {
         crate::input::bash_bang::BashBang::Bare => Ok(()),
@@ -339,7 +340,6 @@ impl SessionUi {
         );
         return Ok(());
       }
-      view.editor.add_to_history(text);
       self.start_side_question(text, view).await?;
       return Ok(());
     }

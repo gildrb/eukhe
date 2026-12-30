@@ -18,7 +18,7 @@ impl FollowUp {
 
   pub(super) fn observe(
     &mut self,
-    session: &SessionUi,
+    session: &mut SessionUi,
     view: &mut AgentView,
     options: &InteractiveOptions,
   ) {
@@ -62,6 +62,7 @@ impl FollowUp {
     };
     if let Some(next) = continuation(view.editor.get_history(), user) {
       view.editor.set_prediction(Some(next));
+      session.dirty = true;
       return;
     }
     if let Some(settings) = &options.client_settings {

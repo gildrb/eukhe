@@ -59,6 +59,25 @@ fn plain_editor_keys_stay_unclaimed_by_default() {
 }
 
 #[test]
+fn opening_echo_handles_a_visible_prediction_before_the_session_is_ready() {
+  let mut editor = Editor::prompt();
+  editor.set_text("ple");
+  assert!(!opening_echo_key_claimed(
+    editor.keybindings(),
+    "escape",
+    &editor
+  ));
+  editor.handle_input("escape");
+  editor.restore_prompt_history(std::iter::empty());
+  assert_eq!(editor.ghost_hint(), None);
+  assert!(opening_echo_key_claimed(
+    editor.keybindings(),
+    "escape",
+    &editor
+  ));
+}
+
+#[test]
 fn a_user_bound_single_char_action_is_claimed() {
   let kb = manager(&[("app.session.new", "a")]);
   let editor = editor_with("");

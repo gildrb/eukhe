@@ -199,7 +199,7 @@ impl AgentView {
     Self {
       theme,
       code_block_indent: "  ".to_string(),
-      editor: Editor::new(),
+      editor: Editor::prompt(),
       chrome: ChromeState::default(),
       queued: crate::transcript::queued::QueuedMessages::default(),
       queue_selected: None,

@@ -149,7 +149,9 @@ fn handle_key(
     return;
   }
   if key.code == KeyCode::Esc {
-    view.editor.cancel_autocomplete();
+    if !view.editor.dismiss_prediction() {
+      view.editor.cancel_autocomplete();
+    }
     return;
   }
   if key.code == KeyCode::Char('o') && key.modifiers.contains(KeyModifiers::CONTROL) {

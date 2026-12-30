@@ -121,9 +121,14 @@ impl Editor {
 
   #[must_use]
   pub fn ghost_hint(&self) -> Option<String> {
+    self.inline_hint().map(std::borrow::Cow::into_owned)
+  }
+
+  pub(crate) fn inline_hint(&self) -> Option<std::borrow::Cow<'_, str>> {
     self
-      .command_hint()
-      .or_else(|| self.prediction_hint().map(str::to_owned))
+      .prediction_hint()
+      .map(std::borrow::Cow::Borrowed)
+      .or_else(|| self.command_hint().map(std::borrow::Cow::Owned))
   }
 
   fn command_hint(&self) -> Option<String> {
