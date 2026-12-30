@@ -540,14 +540,24 @@ async fn ensure_kernel(
   let mut showed_stage = false;
   let manager = loop {
     tokio::select! {
+        biased;
         manager = &mut ensure => break manager,
         message = progress_rx.recv() => {
             let Some(message) = message else {
                 break ensure.await;
             };
             let details = JsonValue::from(json!({ "status": "starting", "message": message }));
-            publish_details(api, cx, details, "python startup progress not published").await;
-            showed_stage = true;
+            let publish = publish_details(api, cx, details, "python startup progress not published");
+            if showed_stage {
+                tokio::select! {
+                    biased;
+                    manager = &mut ensure => break manager,
+                    () = publish => {}
+                }
+            } else {
+                publish.await;
+                showed_stage = true;
+            }
         }
     }
   };
