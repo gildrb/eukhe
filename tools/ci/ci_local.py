@@ -68,7 +68,7 @@ import pinned_skill
 from toolchain import pins
 
 ROOT = Path(__file__).resolve().parents[2]
-USAGE = "usage: tools/ci/ci_local.py fast|pre-push|full|lock"
+USAGE = "usage: tools/ci/ci_local.py fast|pre-push|full|lock|sdk-boundary"
 MODE = ""
 
 Rows = list[tuple[str, str]]
@@ -264,6 +264,119 @@ def clippy_touched(rows: Rows) -> None:
     print("clippy skipped")
     return
   run("cargo", "clippy", *selected, "--all-targets", "--locked", "--", "-D", "warnings")
+  if "--workspace" in selected or "eukhe-sdk" in selected:
+    sdk_boundary()
+
+
+def sdk_boundary() -> int:
+  artifacts = output(
+    "cargo",
+    "check",
+    "--locked",
+    "-p",
+    "eukhe-sdk",
+    "--lib",
+    "--message-format=json-render-diagnostics",
+  )
+  dependencies = set()
+  sdk = None
+  for msg in map(json.loads, artifacts.splitlines()):
+    if msg["reason"] != "compiler-artifact" or msg["target"]["kind"] == [
+      "custom-build"
+    ]:
+      continue
+    for filename in msg["filenames"]:
+      path = Path(filename)
+      dependencies.add(path.parent)
+      if msg["target"]["name"] == "eukhe_sdk" and path.suffix == ".rmeta":
+        sdk = path
+  if sdk is None:
+    print("Missing eukhe-sdk compiler metadata", file=sys.stderr)
+    raise Failed(1)
+  member_probes = (
+    "session.harness();",
+    "session.deps();",
+    "session.budget();",
+    "session.registry();",
+    "session.turn_snapshots();",
+    "session.state_tree();",
+    "main.commit(|_| async { Ok(()) }, cx);",
+    "root.commit(|_| async { Ok(()) }, cx);",
+  )
+  export_probes = (
+    "use eukhe_sdk::acceptance_exit_code;",
+    "use eukhe_sdk::acceptance_state;",
+    "use eukhe_sdk::AgentEventStream;",
+    "use eukhe_sdk::BudgetGate;",
+    "use eukhe_sdk::fork_session;",
+    "use eukhe_sdk::Harness;",
+    "use eukhe_sdk::HarnessCell;",
+    "use eukhe_sdk::HostDeps;",
+    "use eukhe_sdk::HostRequestRegistry;",
+    "use eukhe_sdk::import_legacy_session;",
+    "use eukhe_sdk::main_conversation;",
+    "use eukhe_sdk::OpenedSession;",
+    "use eukhe_sdk::seed_acceptance;",
+    "use eukhe_sdk::set_acceptance;",
+    "use eukhe_sdk::set_main_conversation;",
+    "use eukhe_sdk::sweep_stale_staging_dirs;",
+    "use eukhe_sdk::watch_acceptance_updates;",
+  )
+  probes = (*member_probes, *export_probes)
+  allowed = {
+    **{probe: {"E0599", "E0624"} for probe in member_probes},
+    **{probe: {"E0432", "E0603"} for probe in export_probes},
+  }
+  consumer = "\n".join(
+    (
+      "pub fn embed(session: &eukhe_sdk::EukheSession) {",
+      "let main: eukhe_sdk::Conversation = session.main();",
+      "let root = session.root();",
+      "let cx = &*eukhe_sdk::context::BACKGROUND_CONTEXT;",
+      *member_probes,
+      "}",
+      *export_probes,
+    )
+  )
+  result = subprocess.run(
+    [
+      os.environ.get("RUSTC", "rustc"),
+      "--edition=2021",
+      "--crate-type=lib",
+      "--emit=metadata=-",
+      "--error-format=json",
+      "--extern",
+      f"eukhe_sdk={sdk}",
+      *(f"-Ldependency={directory}" for directory in sorted(dependencies)),
+      "-",
+    ],
+    input=consumer,
+    text=True,
+    stdout=subprocess.DEVNULL,
+    stderr=subprocess.PIPE,
+  )
+  denied = set()
+  for message in map(json.loads, result.stderr.splitlines()):
+    if message["level"] != "error":
+      continue
+    code = (message["code"] or {}).get("code")
+    primary = [span for span in message["spans"] if span["is_primary"]]
+    if not primary and not code and message["message"].startswith("aborting due to "):
+      continue
+    if not primary:
+      print(message["rendered"], file=sys.stderr)
+      raise Failed(1)
+    for span in primary:
+      probe = span["text"][0]["text"] if span["text"] else None
+      if code not in allowed.get(probe, ()):
+        print(message["rendered"], file=sys.stderr)
+        raise Failed(1)
+      denied.add(probe)
+  missing = [probe for probe in probes if probe not in denied]
+  if result.returncode != 1 or missing:
+    print("SDK storage boundary failed:", *missing, file=sys.stderr)
+    raise Failed(1)
+  return 0
 
 
 def unit_targets(selected: list[str]) -> list[str]:
@@ -681,6 +794,7 @@ def rust_lane() -> None:
     "-D",
     "warnings",
   )
+  gate("SDK storage boundary", sdk_boundary)
   gate("test", workspace_tests)
   gate("sdk-ts", sdk_ts)
 
@@ -829,7 +943,13 @@ def main() -> int:
     print(USAGE, file=sys.stderr)
     return 1
   MODE = sys.argv[1]
-  modes = {"fast": fast, "pre-push": pre_push, "full": full, "lock": lock}
+  modes = {
+    "fast": fast,
+    "pre-push": pre_push,
+    "full": full,
+    "lock": lock,
+    "sdk-boundary": sdk_boundary,
+  }
   if MODE not in modes:
     print(USAGE, file=sys.stderr)
     return 2

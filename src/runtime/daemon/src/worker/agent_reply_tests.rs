@@ -56,3 +56,41 @@ fn the_answer_is_the_last_stop_text_before_the_next_input() {
     ]
   );
 }
+
+#[tokio::test]
+async fn a_scheduled_reply_keeps_the_answering_session() -> anyhow::Result<()> {
+  use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+
+  let (dir, worker) = crate::durable_test_support::created_worker("alpha", json!(["42"])).await;
+  let response = worker
+    .dispatch(
+      "prompt_and_wait",
+      &json!({ "message": "what number?", "replyTo": "root" }),
+    )
+    .await;
+  assert!(response.success, "{response:?}");
+  let mut worker = Arc::into_inner(worker).ok_or_else(|| anyhow::anyhow!("shared worker"))?;
+  let socket = dir.path().join("supervisor.sock");
+  let listener = tokio::net::UnixListener::bind(&socket)?;
+  worker.agent_replies = Arc::new(AgentReplies::new(socket));
+  worker.deliver_owed_reply();
+  lock_core(&worker.core).session_name = Some("beta".to_owned());
+
+  let (stream, _) = tokio::time::timeout(DELIVERY_TIMEOUT, listener.accept()).await??;
+  let (reader, mut writer) = stream.into_split();
+  writer.write_all(b"{\"type\":\"daemon_hello\"}\n").await?;
+  let mut line = String::new();
+  BufReader::new(reader).read_line(&mut line).await?;
+  let request: Value = serde_json::from_str(&line)?;
+  let command = &request["command"];
+  assert_eq!(command["activeSessionId"], "root");
+  assert_eq!(command["from"], "alpha");
+  assert_eq!(command["text"], "42");
+  let response = crate::protocol::response_line(&crate::protocol::response_success(
+    request["id"].as_str(),
+    "agent_reply",
+    None,
+  ));
+  writer.write_all(format!("{response}\n").as_bytes()).await?;
+  Ok(())
+}

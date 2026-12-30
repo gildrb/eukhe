@@ -1044,7 +1044,7 @@ pub(super) mod tests {
 
   fn queued_from(id: u64, mode: QueuedMode, text: &str, origin: InputOrigin) -> QueuedInput {
     QueuedInput {
-      id: SubmissionId::from_number(id),
+      id: Some(SubmissionId::from_number(id)),
       mode,
       text: text.to_owned(),
       content: eukhe_types::pi_ai::UserContent::Text(text.to_owned()),

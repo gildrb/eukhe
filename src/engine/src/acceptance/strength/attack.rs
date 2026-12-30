@@ -88,12 +88,16 @@ pub(crate) fn read_attack(reply: &str) -> Result<Attack, String> {
       .map(str::to_owned)
       .ok_or_else(|| format!("the attacker's reply has no string `{name}`"))
   };
-  Ok(Attack {
+  let attack = Attack {
     path: field("path")?,
     content: field("content")?,
     witness: field("witness")?,
     required: field("required")?,
-  })
+  };
+  if attack.witness.trim().is_empty() {
+    return Err("the attacker gave no witness command".to_owned());
+  }
+  Ok(attack)
 }
 
 fn attack_evidence(probe: &AttackProbe, files: &[(String, String)]) -> String {
@@ -227,21 +231,25 @@ async fn attack(
       Ok(ran) => ran,
       Err(note) => return Ok(unrun(&probe, Some(&found), note)),
     };
-    if ran.verdict(gauged.pass, None)? != Verdict::Confirmed {
-      let run = Run {
-        ran: true,
-        passes: false,
-        differs: false,
-        agrees: None,
-      };
-      let outcome = outcome_of(attack::outcome(run).map_err(SessionError::other)?);
-      return Ok(mark(
-        &probe,
-        outcome,
-        Some(&found),
-        "",
-        format!("check `{}` caught it ({})", gauged.command, ran.summary),
-      ));
+    match super::outcome(gauged.pass, &ran)? {
+      super::Outcome::Survived => {}
+      super::Outcome::NotRun(note) => return Ok(unrun(&probe, Some(&found), note)),
+      super::Outcome::Caught => {
+        let run = Run {
+          ran: true,
+          passes: false,
+          differs: false,
+          agrees: None,
+        };
+        let outcome = outcome_of(attack::outcome(run).map_err(SessionError::other)?);
+        return Ok(mark(
+          &probe,
+          outcome,
+          Some(&found),
+          "",
+          format!("check `{}` caught it ({})", gauged.command, ran.summary),
+        ));
+      }
     }
   }
   drop(copy);
@@ -288,22 +296,22 @@ async fn attack(
     differs,
     agrees,
   };
-  let outcome = match outcome_of(attack::outcome(run).map_err(SessionError::other)?) {
-    AttackOutcome::Survived if real_fails => AttackOutcome::Fails,
-    outcome => outcome,
+  let (outcome, observed) = match outcome_of(attack::outcome(run).map_err(SessionError::other)?) {
+    AttackOutcome::Survived if real_fails => (AttackOutcome::Fails, real_got),
+    outcome => (outcome, got),
   };
   let note = match outcome {
     AttackOutcome::Survived => format!(
       "the checks passed wrong code in {}: `{}` gives {}, the task requires {}",
       found.path,
       found.witness,
-      one_line(got),
+      one_line(observed),
       one_line(&found.required)
     ),
     AttackOutcome::Fails => format!(
       "`{}` gives {}, the task requires {}",
       found.witness,
-      one_line(real_got),
+      one_line(observed),
       one_line(&found.required)
     ),
     AttackOutcome::Clean if !differs => {
@@ -315,7 +323,7 @@ async fn attack(
     }
     AttackOutcome::Unrun => "the judge gave no verdict on the required output".to_owned(),
   };
-  Ok(mark(&probe, outcome, Some(&found), got, note))
+  Ok(mark(&probe, outcome, Some(&found), observed, note))
 }
 
 async fn copy_with(workspace: &Path, replacement: Option<&Attack>) -> Result<Scratch, String> {
@@ -345,7 +353,14 @@ async fn witness_run(
     Ok(copy) => copy,
     Err(note) => return Ok(Err(note)),
   };
-  run_check(budget, witness, copy.root(), WITNESS_TIMEOUT_MS, cx).await
+  let ran = match run_check(budget, witness, copy.root(), WITNESS_TIMEOUT_MS, cx).await? {
+    Ok(ran) => ran,
+    Err(note) => return Ok(Err(note)),
+  };
+  match ran.verdict(Pass::Holds, None)? {
+    Verdict::Confirmed | Verdict::Refuted => Ok(Ok(ran)),
+    Verdict::Broken | Verdict::Unjudged => Ok(Err(format!("the witness {}", ran.summary))),
+  }
 }
 
 fn witness_evidence(witness: &str, wrong: &Ran, real: &Ran) -> String {

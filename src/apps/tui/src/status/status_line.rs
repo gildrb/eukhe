@@ -7,6 +7,9 @@ use crate::{Line, Span};
 use eukhe_types::acceptance::{AcceptanceLabel, AcceptanceState, CheckVerdict};
 use eukhe_types::budget::BudgetPhase;
 
+#[cfg(test)]
+mod tests;
+
 const PATH_MAX_WIDTH: usize = 35;
 
 const SPEED_MIN_WIDTH: usize = 12;
@@ -199,6 +202,7 @@ fn fit(segments: &mut Vec<Line>, yielding: Yielding, room: usize, separator: usi
 pub struct Verification {
   pub label: AcceptanceLabel,
   pub checking: bool,
+  pub counterexample: bool,
   pub confirmed: usize,
   pub total: usize,
 }
@@ -221,6 +225,7 @@ impl Verification {
     Some(Self {
       label: state.label,
       checking: state.claimed,
+      counterexample: state.counterexample().is_some(),
       confirmed,
       total: state.checks.len(),
     })
@@ -252,6 +257,9 @@ fn verification_segment(verification: Verification, theme: &Theme) -> Line {
           AcceptanceLabel::ChecksPassedUnconfined.text()
         ),
       ),
+      AcceptanceLabel::ChecksPassedNotCertified if verification.counterexample => {
+        (ThemeColor::Error, "counterexample found".to_owned())
+      }
       AcceptanceLabel::ChecksPassedNotCertified => (
         ThemeColor::Warning,
         AcceptanceLabel::ChecksPassedNotCertified.text().to_owned(),

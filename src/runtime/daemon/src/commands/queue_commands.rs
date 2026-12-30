@@ -1,5 +1,5 @@
 use eukhe_chord::context::BACKGROUND_CONTEXT;
-use eukhe_durable::harness::types::InputSubmissionDraft;
+use eukhe_core::session::submission::withdrawn::{InputStore, InputTurn, Replay};
 use eukhe_durable::harness::AbortSubmissionResult;
 use eukhe_durable::session::SessionResult;
 use eukhe_platform::kill_point::kill_point;
@@ -8,9 +8,8 @@ use eukhe_types::pi_ai::{TextContent, UserContent, UserContentBlock};
 use serde_json::{json, Value};
 
 use crate::worker::durable_host::bridge::{content_preview, QueuedInput, QueuedMode};
-use crate::worker::durable_host::suspended::{resubmit_request, SuspendedState, WithdrawnInput};
-use crate::worker::{lock_core, mutate_withdrawn, set_withdrawn};
-use crate::worker::{resubmit_suspended, CommandResult, HostedSession, Worker};
+use crate::worker::durable_host::suspended::{SuspendedState, WithdrawnInput};
+use crate::worker::{lock_core, CommandResult, HostedSession, RunAdmission, Worker, WorkerInputs};
 
 fn wire_lane(value: Option<&Value>) -> Option<QueuedMode> {
   match value.and_then(Value::as_str) {
@@ -23,7 +22,8 @@ fn wire_lane(value: Option<&Value>) -> Option<QueuedMode> {
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Origin {
   Inbox,
-  Withdrawn,
+  Held,
+  Suspended,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
@@ -127,20 +127,27 @@ impl Worker {
     expected: &str,
     mutation: Mutation,
   ) -> SessionResult<MutationStatus> {
+    let _admission = RunAdmission::enter(&self.core).await;
+    let inputs = WorkerInputs::new(hosted, &self.core, &self.events)?;
+    let turn = InputTurn::enter(&inputs).await;
+    let inbox = crate::worker::durable_host::bridge::inbox_previews(
+      inputs.harness(),
+      inputs.main().id(),
+      &BACKGROUND_CONTEXT,
+    )
+    .await?;
     let mut queue: Vec<(Origin, QueuedInput)> = {
       let core = lock_core(&self.core);
-      core
-        .view
-        .iter()
-        .flat_map(|view| view.inbox.iter())
-        .map(|input| (Origin::Inbox, input.clone()))
+      inbox
+        .into_iter()
+        .map(|input| (Origin::Inbox, input))
         .chain(
           core
             .suspended
             .iter()
-            .chain(core.held.iter())
-            .map(|input| (Origin::Withdrawn, input.clone())),
+            .map(|input| (Origin::Suspended, input.clone())),
         )
+        .chain(core.held.iter().map(|input| (Origin::Held, input.clone())))
         .collect()
     };
     let positions: Vec<usize> = queue
@@ -193,12 +200,12 @@ impl Worker {
         }
       }
     }
-    self.apply_queue(hosted, &original, queue).await
+    Self::apply_queue(&inputs, &turn, &original, queue).await
   }
 
   async fn apply_queue(
-    &self,
-    hosted: &HostedSession,
+    inputs: &WorkerInputs,
+    turn: &InputTurn<'_, WorkerInputs>,
     original: &[(Origin, QueuedInput)],
     next: Vec<(Origin, QueuedInput)>,
   ) -> SessionResult<MutationStatus> {
@@ -207,92 +214,64 @@ impl Worker {
       .zip(&next)
       .take_while(|((_, before), (_, after))| before == after)
       .count();
-    let main = hosted.main()?;
-    let _admission = crate::worker::RunAdmission::enter(&self.core).await;
-    let stash: Vec<WithdrawnInput> = next[unchanged..]
+    let main = inputs.main();
+    let stash = next[unchanged..]
       .iter()
       .filter(|(origin, _)| *origin == Origin::Inbox)
-      .map(|(_, input)| WithdrawnInput::from(input))
-      .collect();
-    mutate_withdrawn(hosted, &self.core, &self.events, |mut state| {
-      state.suspended.extend_from_slice(&stash);
-      (state, ())
-    })
-    .await?;
+      .map(|(_, input)| WithdrawnInput::from(input));
+    let mut pending = inputs.read();
+    let start = pending.suspended.len();
+    pending.suspended.extend(stash);
+    inputs.save(&pending).await?;
     kill_point("message", "intended");
     let mut taken = std::collections::HashSet::new();
     for (origin, input) in &original[unchanged..] {
-      if *origin != Origin::Inbox {
+      let (Origin::Inbox, Some(id)) = (origin, input.id) else {
         continue;
-      }
-      match hosted
+      };
+      match inputs
         .harness()
-        .abort_submission(input.id, Some(main.id()), &BACKGROUND_CONTEXT)
+        .abort_submission(id, Some(main.id()), &BACKGROUND_CONTEXT)
         .await?
       {
         AbortSubmissionResult::Aborted => {
-          taken.insert(input.id);
+          taken.insert(id);
         }
         AbortSubmissionResult::AlreadyPlaced
         | AbortSubmissionResult::Settled
         | AbortSubmissionResult::NotFound => {
-          mutate_withdrawn(hosted, &self.core, &self.events, move |mut state| {
-            state.suspended.retain(|kept| {
-              !stash.contains(kept) || kept.id.is_some_and(|id| taken.contains(&id))
-            });
-            (state, ())
-          })
-          .await?;
+          let mut stash = pending.suspended.split_off(start);
+          stash.retain(|kept| kept.id.is_some_and(|id| taken.contains(&id)));
+          pending.suspended.append(&mut stash);
+          inputs.save(&pending).await?;
           return Ok(MutationStatus::Rejected);
         }
       }
     }
     kill_point("message", "started");
-    let held_ids: std::collections::HashSet<_> = {
-      let core = lock_core(&self.core);
-      core.held.iter().map(|input| input.id).collect()
-    };
     let mut state = SuspendedState::default();
+    let mut inbox = Vec::new();
     for (index, (origin, input)) in next.into_iter().enumerate() {
       match origin {
-        Origin::Withdrawn => {
-          let list = if held_ids.contains(&input.id) {
-            &mut state.held
-          } else {
-            &mut state.suspended
-          };
-          list.push(WithdrawnInput::from(&input));
-        }
+        Origin::Held => state.held.push(input.into()),
+        Origin::Suspended => state.suspended.push(input.into()),
         Origin::Inbox if index >= unchanged => {
-          main
-            .submit(
-              InputSubmissionDraft {
-                request_id: Some(resubmit_request(input.id)),
-                content: input.content,
-                when_busy: Some(input.mode.into()),
-                origin: input.origin,
-                entry: input.entry,
-              },
-              &BACKGROUND_CONTEXT,
-            )
-            .await?;
+          inbox.push(input.into());
         }
         Origin::Inbox => {}
       }
     }
-    set_withdrawn(hosted, &self.core, &self.events, state).await?;
+    turn.restore(state, inbox).await?;
     kill_point("message", "finished");
     Ok(MutationStatus::Applied)
   }
 
   pub(crate) async fn handle_resume_queue(&self) -> CommandResult {
     let hosted = self.ready_session()?;
-    let resumed = resubmit_suspended(&hosted, &self.core, &self.events).await?;
-    let queued = lock_core(&self.core)
-      .view
-      .as_ref()
-      .is_some_and(|view| !view.inbox.is_empty());
-    if !resumed && !queued {
+    let _admission = RunAdmission::enter(&self.core).await;
+    let inputs = WorkerInputs::new(&hosted, &self.core, &self.events)?;
+    let turn = InputTurn::enter(&inputs).await;
+    if !turn.replay(Replay::Resume).await? && inputs.inbox().await?.is_empty() {
       return Err(anyhow::Error::msg("No queued work to resume"));
     }
     Ok(None)

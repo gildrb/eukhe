@@ -1,5 +1,4 @@
 use eukhe_chord::context::BACKGROUND_CONTEXT;
-use eukhe_core::acceptance::{acceptance_state, set_acceptance};
 use eukhe_types::acceptance::{owner_checks, AcceptanceState, CheckSpec};
 use serde::Deserialize;
 use serde_json::Value;
@@ -41,23 +40,19 @@ impl Worker {
     let request = AcceptanceRequest::parse(payload)
       .map_err(|error| anyhow::anyhow!("Invalid acceptance checks: {error}"))?;
     let (specs, max_returns) = request.specs();
-    let state = set_acceptance(
-      hosted.harness(),
-      hosted.main()?.id(),
-      specs,
-      max_returns,
-      &hosted.deps().cwd,
-      &BACKGROUND_CONTEXT,
-    )
-    .await?;
+    let session = hosted.session()?;
+    let state = session
+      .set_acceptance(&session.main(), specs, max_returns, &BACKGROUND_CONTEXT)
+      .await?;
     hosted.events_delivered().await;
     Ok(Some(state_data(&state)))
   }
 
   pub(crate) async fn handle_get_acceptance(&self) -> CommandResult {
-    let hosted = self.ready_session()?;
-    let state =
-      acceptance_state(hosted.harness(), hosted.main()?.id(), &BACKGROUND_CONTEXT).await?;
+    let session = self.ready_session()?.session()?;
+    let state = session
+      .acceptance_state(&session.main(), &BACKGROUND_CONTEXT)
+      .await?;
     Ok(Some(state_data(&state)))
   }
 }

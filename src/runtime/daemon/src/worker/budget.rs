@@ -1,6 +1,7 @@
 use std::sync::{Arc, Mutex};
 
-use eukhe_core::budget::{BudgetError, BudgetGate, BudgetScope};
+use eukhe_chord::context::BACKGROUND_CONTEXT;
+use eukhe_core::budget::{BudgetChange, BudgetError, BudgetGate, BudgetScope};
 use eukhe_core::resources::settings::cvar::table;
 use eukhe_core::resources::settings::BudgetLimitsMode;
 use eukhe_core::session::cvar_agent::CvarLineScope;
@@ -100,15 +101,7 @@ impl Worker {
     } else {
       BudgetScope::Run
     };
-    let live = self.run_live();
-    self
-      .answer_budget(move |gate| {
-        let report = gate.set_scoped(limits, scope, live)?;
-        Ok(BudgetReply {
-          budget: Some(report),
-        })
-      })
-      .await
+    self.change_budget(BudgetChange::Set(limits, scope)).await
   }
 
   pub(super) async fn handle_set_budget_limits(&self, payload: &Value) -> CvarReply {
@@ -147,23 +140,16 @@ impl Worker {
 
   pub(crate) async fn handle_add_budget(&self, payload: &Value) -> CommandResult {
     let amounts: BudgetAmounts = field(payload, "amounts")?;
-    let live = self.run_live();
-    self
-      .answer_budget(move |gate| {
-        let report = if live {
-          gate.add(amounts)?
-        } else {
-          gate.add_next(amounts)?
-        };
-        Ok(BudgetReply {
-          budget: Some(report),
-        })
-      })
-      .await
+    self.change_budget(BudgetChange::Add(amounts)).await
   }
 
-  fn run_live(&self) -> bool {
-    lock_core(&self.core).is_busy()
+  async fn change_budget(&self, change: BudgetChange) -> CommandResult {
+    let hosted = self.ready_session()?;
+    let session = hosted.session()?;
+    let report = session.change_budget(change, &BACKGROUND_CONTEXT).await?;
+    Ok(Some(serde_json::to_value(BudgetReply {
+      budget: Some(report),
+    })?))
   }
 
   pub(crate) async fn handle_audit_budget(&self) -> CommandResult {

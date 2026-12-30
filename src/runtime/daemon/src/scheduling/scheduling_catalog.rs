@@ -184,9 +184,6 @@ impl Supervisor {
         continue;
       }
       let session_file = Path::new(&job.session_file);
-      if !session_file.exists() {
-        continue;
-      }
       let Some(info) = read_session_info(session_file) else {
         continue;
       };

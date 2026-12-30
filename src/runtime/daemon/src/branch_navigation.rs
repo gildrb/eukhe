@@ -23,8 +23,8 @@ use serde_json::{json, Value};
 
 use crate::protocol::CommandFailure;
 use crate::session_navigation::PreparedReplacement;
-use crate::worker::durable_host::bridge::{resubmit_queued, stop_turn, QueuedInput};
-use crate::worker::{lock_core, CommandResult, HostedSession, SessionSlot, Worker};
+use crate::worker::durable_host::bridge::{stop_turn, QueuedInput};
+use crate::worker::{lock_core, CommandResult, HostedSession, SessionSlot, Worker, WorkerInputs};
 use summary::{SummaryError, SummaryOutcome, SummaryRequest};
 use tree::{custom_entry_text, is_custom_entry, user_entry_text, SessionTree};
 
@@ -365,14 +365,14 @@ impl Worker {
             if let Some(notice) = summarized.notice {
               show_auxiliary_notice(&main, notice, cx).await;
             }
-            resubmit_queued(&main, withdrawn, cx).await?;
+            WorkerInputs::restore_queue(hosted, &self.core, &self.events, withdrawn).await?;
             return Ok(json!({ "cancelled": true, "aborted": true }));
           }
           SummaryOutcome::Failed(error) => {
             if let Some(notice) = summarized.notice {
               show_auxiliary_notice(&main, notice, cx).await;
             }
-            resubmit_queued(&main, withdrawn, cx).await?;
+            WorkerInputs::restore_queue(hosted, &self.core, &self.events, withdrawn).await?;
             return Err(error.into());
           }
         }
@@ -396,7 +396,7 @@ impl Worker {
       labels::set_label(harness, labeled, Some(label.clone()), cx).await?;
     }
     self.show_conversation(hosted, &moved).await?;
-    resubmit_queued(&moved, withdrawn, cx).await?;
+    WorkerInputs::restore_queue(hosted, &self.core, &self.events, withdrawn).await?;
     self.push_roster_delta();
     let mut data = json!({ "cancelled": false });
     if let Some(editor_text) = editor_text {

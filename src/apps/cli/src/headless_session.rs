@@ -14,7 +14,7 @@ use eukhe_core::{
   },
   storage::{
     fork_session, most_recent_session_for_cwd, read_session_cwd, resolve_session, ForkError,
-    ForkPoint, ImportError, ResolvedListing, SessionLocation,
+    ForkPoint, ResolvedListing, SessionLocation,
   },
 };
 use eukhe_daemon::hold_refusal::{refusal_message, HoldIdentity};
@@ -38,10 +38,6 @@ pub(crate) enum HeadlessSessionError {
   Selector(#[source] SessionSelectorError),
   #[error("{0}")]
   AbsolutePath(#[source] std::io::Error),
-  #[error("Cannot fork: source session file is not a regular file: {}", .0.display())]
-  ForkSourceNotRegular(PathBuf),
-  #[error("Cannot fork: source session file is empty or invalid: {}", .0.display())]
-  ForkSourceInvalid(PathBuf),
   #[error("{0:#}")]
   Fork(#[source] ForkError),
   #[error("could not lease the fresh session {}: {source:#}", .dir.display())]
@@ -49,12 +45,6 @@ pub(crate) enum HeadlessSessionError {
     dir: PathBuf,
     #[source]
     source: anyhow::Error,
-  },
-  #[error("failed to import legacy session {}: {source}", .file.display())]
-  ImportLegacy {
-    file: PathBuf,
-    #[source]
-    source: ImportError,
   },
   #[error("{0:#}")]
   Open(#[source] OpenError),
@@ -212,7 +202,7 @@ pub(crate) async fn open_headless_session(
       reuse_lease,
     } => (
       Selection::Open {
-        location: SessionLocation::from_path(session_path),
+        location: absolute_location(SessionLocation::from_path(session_path))?,
         reuse_lease,
         cwd_override: None,
       },
@@ -233,7 +223,8 @@ pub(crate) async fn open_headless_session(
     }
     Selection::Fresh { cwd } => {
       let session_id = new_session_id();
-      let dir = sessions_dir(options).join(&session_id);
+      let dir = std::path::absolute(sessions_dir(options).join(&session_id))
+        .map_err(HeadlessSessionError::AbsolutePath)?;
       let lease = lease_fresh(&dir, &config.agent_dir)?;
       open(options, cwd, session_id, jsonl(dir), Some(lease), cx).await?
     }
@@ -243,7 +234,11 @@ pub(crate) async fn open_headless_session(
     } => {
       let cwd = config.cwd.clone();
       let (session_id, dir, lease) = fork_into_fresh(options, &source, &cwd, cx).await?;
-      let mut opened = open(options, cwd, session_id, jsonl(dir), Some(lease), cx).await?;
+      let storage = SessionStorage::Saved {
+        location: SessionLocation::Durable(dir),
+        fsync: true,
+      };
+      let mut opened = open(options, cwd, session_id, storage, Some(lease), cx).await?;
       apply_flag_model(options, &opened.session, cx).await?;
       opened.parent_session = Some(source.path().to_path_buf());
       opened.notice = other_project.map(|other| other.forked_as(opened.session_id.clone()));
@@ -255,27 +250,19 @@ pub(crate) async fn open_headless_session(
       cwd_override,
     } => {
       let dir = location.storage_dir();
-      let session_id = dir
-        .file_name()
-        .map_or_default(|name| name.to_string_lossy().into_owned());
+      let session_id = location.session_id();
       let SessionCwd { cwd, notice } =
         stored_cwd(&location, &config.cwd, cwd_override.as_deref(), cx).await;
       let lease = if reuse_lease {
         None
       } else {
-        Some(session_open_guard(options.daemon_socket.as_deref(), &dir).await?)
+        Some(session_open_guard(options.daemon_socket.as_deref(), &dir, &config.agent_dir).await?)
       };
-      if let SessionLocation::Legacy(file) = &location {
-        if !dir.exists() {
-          eukhe_core::storage::import_legacy_session(file, &dir, cx)
-            .await
-            .map_err(|source| HeadlessSessionError::ImportLegacy {
-              file: file.clone(),
-              source,
-            })?;
-        }
-      }
-      let mut opened = open(options, cwd, session_id, jsonl(dir), lease, cx).await?;
+      let storage = SessionStorage::Saved {
+        location,
+        fsync: true,
+      };
+      let mut opened = open(options, cwd, session_id, storage, lease, cx).await?;
       if cwd_override.is_some() || notice.is_some() {
         set_main_cwd(&opened.session, &opened.cwd, cx).await?;
       }
@@ -304,17 +291,6 @@ pub(crate) async fn fork_into_fresh(
   cwd: &Path,
   cx: &Context,
 ) -> Result<(String, PathBuf, SessionLease), HeadlessSessionError> {
-  if let SessionLocation::Legacy(file) = source {
-    let non_regular = tokio::fs::metadata(file)
-      .await
-      .is_ok_and(|metadata| !metadata.is_file());
-    if non_regular {
-      return Err(HeadlessSessionError::ForkSourceNotRegular(file.clone()));
-    }
-    if eukhe_core::storage::history::manager::read_session_header(file).is_none() {
-      return Err(HeadlessSessionError::ForkSourceInvalid(file.clone()));
-    }
-  }
   let session_id = new_session_id();
   let dir = sessions_dir(options).join(&session_id);
   let lease = lease_fresh(&dir, &options.config.agent_dir)?;
@@ -465,15 +441,12 @@ async fn open(
   cx: &Context,
 ) -> Result<HeadlessSession, HeadlessSessionError> {
   let mut config = session_config(options, &cwd, &session_id, storage).await?;
-  let session_file = match &config.storage {
-    SessionStorage::Jsonl { dir, .. } => Some(dir.as_path()),
-    SessionStorage::Memory => None,
-  };
+  let session_file = config.storage.directory();
   let children = crate::headless_children::HeadlessChildren::new(
     options,
     &session_id,
     &cwd,
-    session_file,
+    session_file.as_deref(),
     config.role.rlm_depth,
     config.role.rlm_max_depth,
   );
@@ -678,9 +651,10 @@ fn lease_fresh(dir: &Path, agent_dir: &Path) -> Result<SessionLease, HeadlessSes
   })
 }
 
-pub(crate) async fn session_open_guard(
+async fn session_open_guard(
   socket_path: Option<&str>,
   session_path: &Path,
+  agent_dir: &Path,
 ) -> Result<SessionLease, HeadlessSessionError> {
   let socket = crate::interactive_mode::resolve_socket_path(socket_path);
   let connection = match eukhe_client::daemon_client::DaemonClient::connect_probe(
@@ -728,7 +702,8 @@ pub(crate) async fn session_open_guard(
             .get("sessionFile")
             .and_then(serde_json::Value::as_str)
             .is_some_and(|file| {
-              eukhe_daemon::lease::canonical_session_path(Path::new(file)) == target
+              let dir = SessionLocation::from_path(PathBuf::from(file)).storage_dir();
+              eukhe_daemon::lease::canonical_session_path(&dir) == target
             })
         });
       if let Some(row) = held_row {
@@ -755,8 +730,7 @@ pub(crate) async fn session_open_guard(
       }
     }
   }
-  let agent_dir = crate::config::get_agent_dir();
-  eukhe_daemon::lease::acquire_runtime_session_lease(session_path, &agent_dir).map_err(|error| {
+  eukhe_daemon::lease::acquire_runtime_session_lease(session_path, agent_dir).map_err(|error| {
     error.downcast::<SessionAlreadyActiveError>().map_or_else(
       HeadlessSessionError::LeaseCheck,
       |source| HeadlessSessionError::Held {

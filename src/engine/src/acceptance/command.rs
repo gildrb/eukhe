@@ -287,18 +287,16 @@ pub fn format_acceptance_status(state: &AcceptanceState) -> SessionResult<String
 
 #[must_use]
 pub fn uncertified_line(state: &AcceptanceState) -> String {
-  let on_state = |outcome: AttackOutcome| {
-    state
-      .attacks
-      .iter()
-      .find(|attack| attack.at == state.state && attack.outcome == outcome)
-  };
-  let reason = if let Some(fails) = on_state(AttackOutcome::Fails) {
+  let reason = if let Some(fails) = state.counterexample() {
     format!(
       "the code under test fails a check a blind attack wrote: {}",
       fails.note
     )
-  } else if on_state(AttackOutcome::Survived).is_some() {
+  } else if state
+    .attacks
+    .iter()
+    .any(|mark| mark.at == state.state && mark.outcome == AttackOutcome::Survived)
+  {
     "the checks also passed wrong code a blind attack wrote".to_owned()
   } else {
     judges_only(&state.checks)

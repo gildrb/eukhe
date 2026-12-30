@@ -5,7 +5,8 @@ use eukhe_bend::rules::job_notice::{self, Notice, Stopper};
 use eukhe_chord::context::BACKGROUND_CONTEXT;
 use eukhe_core::orchestration::jobs::NoticeAdmission;
 use eukhe_core::session::context::messages::create_job_settled_message;
-use eukhe_core::session::{EukheSession, SessionConfig, SessionStorage};
+use eukhe_core::session::submission::withdrawn::InputTurn;
+use eukhe_core::session::{EukheSession, SessionConfig};
 use eukhe_durable::harness::types::WhenBusy;
 use eukhe_types::input_origin::InputOrigin;
 use eukhe_types::job::{BashStopper, JobSettled};
@@ -16,9 +17,9 @@ use tokio::sync::Notify;
 
 use eukhe_core::execution::kernel::shared::{host_handler, HostRequestHandlers};
 
-use crate::agent_message_ingest::{withdraw_queued, WithdrawnLane};
+use crate::agent_message_ingest::withdraw_queued;
 use crate::worker::{
-  lock_core, submit_input, InputRequest, RunAdmission, SessionCore, SessionSlot, Worker,
+  lock_core, EventPump, InputRequest, RunAdmission, SessionCore, SessionSlot, Worker, WorkerInputs,
 };
 
 #[derive(Debug, Clone, Copy)]
@@ -38,6 +39,7 @@ enum WakeTarget {
   Worker {
     session: SessionSlot,
     core: Arc<Mutex<SessionCore>>,
+    events: Arc<EventPump>,
   },
   Headless(Arc<OnceLock<Weak<EukheSession>>>),
 }
@@ -72,8 +74,12 @@ pub(crate) struct JobNotices {
 }
 
 impl JobNotices {
-  pub(crate) fn new(session: SessionSlot, core: Arc<Mutex<SessionCore>>) -> Self {
-    Self::with_target(WakeTarget::Worker { session, core })
+  pub(crate) fn new(worker: &Worker) -> Self {
+    Self::with_target(WakeTarget::Worker {
+      session: worker.session.clone(),
+      core: Arc::clone(&worker.core),
+      events: Arc::clone(&worker.events),
+    })
   }
 
   fn with_target(target: WakeTarget) -> Self {
@@ -157,7 +163,11 @@ impl JobNotices {
       origin: InputOrigin::Report { report },
     };
     match &self.target {
-      WakeTarget::Worker { session, core } => {
+      WakeTarget::Worker {
+        session,
+        core,
+        events,
+      } => {
         {
           let core = lock_core(core);
           if !core.created || core.shutdown_requested {
@@ -168,7 +178,11 @@ impl JobNotices {
           return Ok(());
         };
         let admission = RunAdmission::enter(core).await;
-        submit_input(&hosted.main()?, &request, &admission, &BACKGROUND_CONTEXT).await?;
+        let inputs = WorkerInputs::new(&hosted, core, events)?;
+        InputTurn::enter(&inputs)
+          .await
+          .submit(request.into_draft()?)
+          .await?;
         drop(admission);
       }
       WakeTarget::Headless(slot) => {
@@ -193,19 +207,32 @@ impl JobNotices {
   }
 
   async fn withdraw(&self, notice: BashConsumedNotice<'_>) -> anyhow::Result<()> {
-    let (harness, main) = match &self.target {
-      WakeTarget::Worker { session, .. } => {
+    let (harness, main, inputs) = match &self.target {
+      WakeTarget::Worker {
+        session,
+        core,
+        events,
+      } => {
         let Some(hosted) = session.get() else {
           return Ok(());
         };
-        (hosted.harness().clone(), hosted.main()?)
+        (
+          hosted.harness().clone(),
+          hosted.main()?,
+          Some(WorkerInputs::new(&hosted, core, events)?),
+        )
       }
       WakeTarget::Headless(slot) => {
         let Some(session) = slot.get().and_then(Weak::upgrade) else {
           return Ok(());
         };
-        (session.harness().clone(), session.main())
+        (session.harness().clone(), session.main(), None)
       }
+    };
+    let turn = if let Some(inputs) = &inputs {
+      Some(InputTurn::enter(inputs).await)
+    } else {
+      None
     };
     let candidates: Vec<String> = self
       .pending()
@@ -219,13 +246,15 @@ impl JobNotices {
         queued == request_id.as_str() || queued == row_id.as_str()
       })
       .await?;
+      let parked = if let Some(turn) = &turn {
+        turn.cancel(&request_id).await?
+      } else {
+        false
+      };
       self
         .pending()
         .retain(|pending| pending.request_id != request_id);
-      if withdrawn
-        .iter()
-        .any(|item| item.lane != WithdrawnLane::Write)
-      {
+      if parked || withdrawn {
         break;
       }
     }
@@ -239,16 +268,13 @@ impl Worker {
     request: &mut crate::worker::durable_host::HostRequest,
   ) -> JobNotices {
     let config = &mut request.config;
-    let storage_dir = match &config.storage {
-      SessionStorage::Jsonl { dir, .. } => Some(dir.clone()),
-      SessionStorage::Memory => None,
-    };
+    let storage_dir = config.storage.directory();
     config.cron = Some(self.kernel_cron_wiring(
       &config.session_id,
       storage_dir.as_deref(),
       &config.cwd.to_string_lossy(),
     ));
-    let notices = JobNotices::new(self.session.clone(), Arc::clone(&self.core));
+    let notices = JobNotices::new(self);
     let handlers = config
       .extra_host_handlers
       .get_or_insert_with(HostRequestHandlers::default);

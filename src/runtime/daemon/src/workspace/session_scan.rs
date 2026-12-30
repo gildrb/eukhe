@@ -1,13 +1,13 @@
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::time::SystemTime;
 
 use eukhe_chord::context::BACKGROUND_CONTEXT;
+use eukhe_core::storage::{session_candidates, SessionLocation};
 
 use crate::session_store::{
-  is_durable_storage, read_durable_session_info, read_first_line_bounded_from,
-  read_session_info_from, session_header_value, storage_modified, SessionInfo,
-  SESSION_LIST_HEADER_READ_MAX_BYTES,
+  read_durable_session_info, read_first_line_bounded_from, read_session_info_from,
+  session_header_value, storage_modified, SessionInfo, SESSION_LIST_HEADER_READ_MAX_BYTES,
 };
 
 enum HeaderGate {
@@ -44,35 +44,14 @@ fn roster_session_info(path: &Path) -> Option<SessionInfo> {
   }
 }
 
-pub(crate) enum RosterItem {
-  Legacy(PathBuf),
-  Durable(PathBuf),
-}
-
-pub(crate) fn roster_items(session_dir: &Path) -> Vec<(RosterItem, SystemTime)> {
-  let Ok(read) = fs::read_dir(session_dir) else {
-    return Vec::new();
-  };
-  read
-    .flatten()
-    .filter_map(|entry| {
-      let path = entry.path();
-      let file_type = entry.file_type().ok()?;
-      if file_type.is_dir() {
-        let hidden = entry.file_name().to_string_lossy().starts_with('.');
-        if hidden || !is_durable_storage(&path) {
-          return None;
-        }
-        let modified = storage_modified(&path)?;
-        return Some((RosterItem::Durable(path), modified));
-      }
-      if path.extension().and_then(|e| e.to_str()) != Some("jsonl")
-        || is_durable_storage(&path.with_extension(""))
-      {
-        return None;
-      }
-      let modified = fs::metadata(&path).and_then(|m| m.modified()).ok()?;
-      Some((RosterItem::Legacy(path), modified))
+pub(crate) fn roster_items(session_dir: &Path) -> Vec<(SessionLocation, SystemTime)> {
+  session_candidates(session_dir)
+    .filter_map(|location| {
+      let modified = match &location {
+        SessionLocation::Durable(dir) => storage_modified(dir)?,
+        SessionLocation::Legacy(path) => fs::metadata(path).and_then(|m| m.modified()).ok()?,
+      };
+      Some((location, modified))
     })
     .collect()
 }
@@ -110,8 +89,8 @@ pub(crate) fn list_sessions_with(
       };
       for (index, (item, _)) in items.into_iter().enumerate() {
         let info = match item {
-          RosterItem::Legacy(path) => roster_session_info(&path),
-          RosterItem::Durable(dir) => {
+          SessionLocation::Legacy(path) => roster_session_info(&path),
+          SessionLocation::Durable(dir) => {
             runtime.block_on(read_durable_session_info(&dir, &BACKGROUND_CONTEXT))
           }
         };

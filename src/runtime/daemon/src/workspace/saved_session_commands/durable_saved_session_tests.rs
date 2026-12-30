@@ -31,6 +31,51 @@ async fn renames_a_durable_storage() {
   assert_eq!(info.name.as_deref(), Some("renamed"));
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn rename_never_replaces_a_blocked_legacy_twin() -> anyhow::Result<()> {
+  let fixture = Fixture::new();
+  let dir = fixture.storage_dir(SESSION_ID);
+  std::fs::create_dir(&dir)?;
+  let file = dir.with_added_extension("jsonl");
+  let header = json!({
+    "type": "session", "version": 3, "id": SESSION_ID, "cwd": fixture.cwd,
+    "timestamp": "2026-01-01T00:00:00.000Z",
+  });
+  let history = format!("{header}\n");
+  std::fs::write(&file, &history)?;
+  let marker = dir.join(MAIN_FILE);
+  std::fs::write(&marker, "")?;
+  let rows = crate::workspace::session_scan::list_sessions(&fixture.sessions);
+  assert_eq!(rows.len(), 1);
+  assert_eq!(rows[0].path, file);
+  for path in [&file, &dir] {
+    let result = rename_saved_session_storage(path, "renamed", &fixture.agent_dir, cx()).await;
+    assert!(matches!(
+      result
+        .as_ref()
+        .err()
+        .and_then(|error| error.downcast_ref::<eukhe_core::session::OpenError>()),
+      Some(eukhe_core::session::OpenError::Import {
+        source: eukhe_core::storage::ImportError::AlreadyExists { .. },
+        ..
+      })
+    ));
+  }
+  assert_eq!(std::fs::read_to_string(&file)?, history);
+  assert_eq!(std::fs::read(&marker)?, b"");
+  std::fs::remove_file(marker)?;
+  std::fs::remove_dir(&dir)?;
+  rename_saved_session_storage(&dir, "renamed", &fixture.agent_dir, cx()).await?;
+  assert_eq!(
+    read_saved_session(&file, cx())
+      .await
+      .and_then(|info| info.name)
+      .as_deref(),
+    Some("renamed")
+  );
+  Ok(())
+}
+
 /// Offline writes need the session lease: a session another owner
 /// holds is neither renamed nor deleted.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -98,7 +143,7 @@ async fn renames_and_deletes_a_legacy_file() {
     .await
     .expect("rename");
   let storage = fixture.storage_dir(SESSION_ID);
-  assert!(is_durable_storage(&storage));
+  assert!(storage.join(MAIN_FILE).is_file());
   let info = read_saved_session(&legacy, cx()).await.expect("saved");
   assert_eq!(info.name.as_deref(), Some("imported"));
   assert_eq!(

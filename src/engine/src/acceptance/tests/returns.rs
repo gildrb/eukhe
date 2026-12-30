@@ -62,9 +62,10 @@ async fn a_refuted_claim_returns_its_evidence_then_ends_failed() {
   );
   assert_eq!(setup.runner.commands(), vec!["cargo test".to_owned()]);
   assert_eq!(
-    acceptance_exit_code(&harness, root.id(), 0, cx())
+    acceptance_report(&harness, root.id(), 0, cx())
       .await
-      .expect("exit"),
+      .expect("report")
+      .exit_code,
     1
   );
   setup.runner.script(vec![exited(1, "2 tests failed")]);

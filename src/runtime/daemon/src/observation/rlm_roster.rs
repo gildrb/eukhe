@@ -115,16 +115,7 @@ pub(crate) fn walk_passive_rlm_children_with(
 
 pub(crate) fn session_family_key(path: &Path) -> PathBuf {
   let canonical = canonical_session_path(path);
-  if canonical
-    .extension()
-    .is_some_and(|extension| extension == "jsonl")
-  {
-    let storage = canonical.with_extension("");
-    if storage.is_dir() {
-      return storage;
-    }
-  }
-  canonical
+  crate::session_store::durable_storage_of(&canonical).unwrap_or(canonical)
 }
 
 pub(crate) fn bucket_by_family(

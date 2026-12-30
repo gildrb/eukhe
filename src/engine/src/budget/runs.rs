@@ -5,6 +5,11 @@ use std::sync::{Arc, LazyLock, Mutex, OnceLock, PoisonError};
 use eukhe_ai::quota::{PlanQuota, QuotaBoard};
 use eukhe_bend::rules::limits as core;
 use eukhe_budget::{LedgerError, RunRecord, REQUEST_MIN_MS};
+use eukhe_chord::context::Context;
+use eukhe_chord::json::{from_json, JsonError, JsonValue};
+use eukhe_durable::harness::{LiveState, LIVE_DOC};
+use eukhe_durable::session::SessionError;
+use eukhe_durable::types::DocumentReaderExt;
 use eukhe_types::budget::{
   AuthClass, BudgetAmounts, BudgetDimension, BudgetLimits, BudgetReport, BudgetSources,
   LimitSource, LimitValue, NextRun, PlanNotice, PlanShare, RunKind, RunLimits,
@@ -15,6 +20,7 @@ use tokio::sync::broadcast;
 use super::gate::least_first;
 use super::BudgetGate;
 use crate::resources::settings::BudgetLimitsMode;
+use crate::session::EukheSession;
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct RunFacts {
@@ -84,6 +90,50 @@ pub struct RunStart {
 pub enum BudgetScope {
   Run,
   Standing,
+}
+
+pub enum BudgetChange {
+  Set(RunLimits, BudgetScope),
+  Add(BudgetAmounts),
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum BudgetChangeError {
+  #[error(transparent)]
+  Session(#[from] SessionError),
+  #[error(transparent)]
+  Decode(#[from] JsonError),
+  #[error(transparent)]
+  Run(#[from] RunError),
+  #[error("the budget ledger call did not finish: {0}")]
+  Task(#[from] tokio::task::JoinError),
+}
+
+impl EukheSession {
+  /// # Errors
+  pub async fn change_budget(
+    &self,
+    change: BudgetChange,
+    cx: &Context,
+  ) -> Result<BudgetReport, BudgetChangeError> {
+    let live = !matches!(change, BudgetChange::Set(_, BudgetScope::Standing))
+      && self
+        .harness()
+        .snapshot(&LIVE_DOC, self.main().id(), cx)
+        .await?
+        .map(|value| from_json::<LiveState>(&JsonValue::Object(value)))
+        .transpose()?
+        .is_some_and(|state| state.run.is_some());
+    let gate = self.budget();
+    Ok(
+      tokio::task::spawn_blocking(move || match change {
+        BudgetChange::Set(limits, scope) => gate.set_scoped(limits, scope, live),
+        BudgetChange::Add(amounts) if live => gate.add(amounts),
+        BudgetChange::Add(amounts) => gate.add_next(amounts),
+      })
+      .await??,
+    )
+  }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

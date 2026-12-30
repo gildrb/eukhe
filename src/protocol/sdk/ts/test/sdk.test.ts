@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 
+import { Acceptance, RunReportNotification } from "../src/extensions.ts";
 import {
   Eukhe,
   EukheError,
@@ -16,6 +17,129 @@ import {
   UnknownModel,
   type EukheEvent,
 } from "../src/index.ts";
+
+test("reports and acceptance reads retain the observed output and the state it belongs to", () => {
+  const observation = {
+    at: 4, attackedAt: 12, path: "sum.py", witness: "sum(-1,2)", required: "1",
+    outcome: "fails", got: "3", note: "original failed",
+  };
+  const mutant = { ...observation, outcome: "survived", got: "0", note: "replacement passed" };
+  const stale = { ...observation, at: 3, attackedAt: 10 };
+  const common = { state: 4, revision: 7, label: "checks_passed_not_certified", checks: [] };
+  const acceptance = Acceptance.parse({
+    acceptance: { ...common, attacks: [stale, mutant, observation], claimed: true, tries: 1, maxReturns: 2 },
+  });
+  const report = RunReportNotification.parse({
+    ...common, sessionId: "session", promptTurnId: 1, stopReason: "end_turn", answer: "done",
+    certified: false, attacks: [mutant, observation], ran: [], unknown: [], left: [],
+  });
+  assert.deepEqual(acceptance.attacks, [stale, mutant, observation]);
+  assert.equal(report.state, acceptance.state);
+  assert.equal(report.revision, acceptance.revision);
+  assert.deepEqual(report.attacks, acceptance.attacks?.filter((mark) => mark.at === acceptance.state));
+});
+
+test("acceptance checks retain typed verdict, evidence, state and strength details, and accept legacy checks", () => {
+  const base = {
+    label: "checks_passed_not_certified",
+    state: 4,
+    revision: 7,
+    claimed: true,
+    tries: 1,
+    maxReturns: 2,
+  };
+  const acceptance = Acceptance.parse({
+    acceptance: {
+      ...base,
+      checks: [
+        {
+          spec: { kind: "command", command: "npm test" },
+          result: { verdict: "confirmed", at: 4, summary: "passed", evidence: "exit 0", judgedAt: 5, extra: "kept" },
+          strength: {
+            caught: 8,
+            ran: 10,
+            planned: 10,
+            at: 4,
+            survivors: [{ path: "src/a.ts", line: 12, change: "x !== y", extra: "kept" }],
+            note: "two survived",
+            measuredAt: 6,
+            extra: "kept",
+          },
+          extra: "kept",
+        },
+        { spec: { kind: "intent" }, extra: "kept" },
+        { spec: { kind: "judge", condition: "good" }, strength: { caught: 1, ran: 1, planned: 1, at: 4, measuredAt: 5 } },
+      ],
+    },
+  });
+  const [evidenced, legacy, measured] = acceptance.checks;
+  assert.ok(evidenced);
+  assert.ok(legacy);
+  assert.ok(measured);
+  assert.equal(evidenced.result?.verdict, "confirmed");
+  assert.equal(evidenced.result?.evidence, "exit 0");
+  assert.equal(evidenced.result?.at, 4);
+  assert.equal(evidenced.result?.judgedAt, 5);
+  assert.equal(evidenced.result?.["extra"], "kept");
+  assert.equal(evidenced.strength?.measuredAt, 6);
+  assert.equal(evidenced.strength?.caught, 8);
+  assert.equal(evidenced.strength?.["extra"], "kept");
+  assert.deepEqual(evidenced.strength?.survivors, [
+    { path: "src/a.ts", line: 12, change: "x !== y", extra: "kept" },
+  ]);
+  assert.equal(evidenced["extra"], "kept");
+  assert.equal(legacy.result, undefined);
+  assert.equal(legacy.strength, undefined);
+  assert.equal(legacy["extra"], "kept");
+  assert.equal(measured.strength?.survivors, undefined);
+  assert.equal(measured.strength?.note, undefined);
+
+  const accepts = (check: unknown): boolean => Acceptance.safeParse({ acceptance: { ...base, checks: [check] } }).success;
+  assert.equal(
+    accepts({ spec: { kind: "intent" }, result: { verdict: "confirmed", at: 1, summary: "", evidence: "", judgedAt: 1 } }),
+    true,
+  );
+  assert.equal(
+    accepts({ spec: { kind: "intent" }, result: { verdict: "maybe", at: 1, summary: "", evidence: "", judgedAt: 1 } }),
+    false,
+  );
+  assert.equal(
+    accepts({ spec: { kind: "intent" }, result: { verdict: "confirmed", at: 1, summary: "", evidence: 1, judgedAt: 1 } }),
+    false,
+  );
+  assert.equal(
+    accepts({ spec: { kind: "intent" }, result: { verdict: "confirmed", at: 1, summary: "", judgedAt: 1 } }),
+    false,
+  );
+  assert.equal(accepts({ spec: { kind: "intent" }, result: "confirmed" }), false);
+  assert.equal(
+    accepts({
+      spec: { kind: "intent" },
+      strength: { caught: 1, ran: 1, planned: 1, at: 1, survivors: [{ path: "a", line: "1", change: "x" }], measuredAt: 1 },
+    }),
+    false,
+  );
+  assert.equal(
+    accepts({ spec: { kind: "intent" }, strength: { caught: 1, ran: 1, planned: 1, at: 1, survivors: "none", measuredAt: 1 } }),
+    false,
+  );
+  assert.equal(accepts({ spec: { kind: "intent" }, strength: { caught: 1, ran: 1, planned: 1, at: 1 } }), false);
+
+  const report = {
+    sessionId: "session",
+    promptTurnId: 1,
+    stopReason: "end_turn",
+    answer: "done",
+    label: "checks_passed_not_certified",
+    certified: false,
+    ran: [],
+    unknown: [],
+    left: [],
+  };
+  const reportCheck = (verdict: string) => [{ kind: "intent", text: "done", verdict, summary: null }];
+  assert.equal(RunReportNotification.safeParse({ ...report, checks: reportCheck("confirmed") }).success, true);
+  assert.equal(RunReportNotification.safeParse({ ...report, checks: reportCheck("maybe") }).success, false);
+});
 
 const STUB = fileURLToPath(new URL("./fixtures/stub-agent.ts", import.meta.url));
 

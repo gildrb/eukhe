@@ -5,6 +5,7 @@ use std::process::Command;
 use std::time::Duration;
 
 use anyhow::{anyhow, Context, Result};
+use eukhe_core::storage::SessionLocation;
 
 use crate::args::Resume;
 use crate::config;
@@ -447,9 +448,10 @@ fn build_tui_options(
   let script_path = std::env::var_os("EUKHE_FAUX_SCRIPT").map(PathBuf::from);
   let session = if let Some(selector) = &options.session.fork {
     fork_startup_selection(options, selector)?
+  } else if let Some(selection) = continue_startup_selection(options)? {
+    selection
   } else {
-    continue_startup_selection(options)?
-      .unwrap_or_else(|| session_selection(&options.session, &session_dir))
+    session_selection(&options.session, &session_dir)?
   };
   let settings =
     eukhe_core::resources::settings::SettingsManager::create(&config.cwd, &config.agent_dir);
@@ -556,13 +558,14 @@ fn build_tui_options(
   Ok(tui_options_value)
 }
 
+/// # Errors
 fn session_selection(
   session: &crate::mode::SessionOptions,
   session_dir: &Path,
-) -> SessionSelection {
+) -> std::io::Result<SessionSelection> {
   match &session.resume {
     Resume::Selector(selector) => resolve_resume_selector(selector, session_dir),
-    Resume::Absent | Resume::Bare => SessionSelection::New,
+    Resume::Absent | Resume::Bare => Ok(SessionSelection::New),
   }
 }
 
@@ -612,14 +615,18 @@ fn should_open_agents_view(options: &RunOptions) -> bool {
   }
 }
 
-fn resolve_resume_selector(selector: &str, session_dir: &Path) -> SessionSelection {
-  let path = config::expand_tilde_path(selector);
-  if path.is_file() {
-    return SessionSelection::Resume(path);
+/// # Errors
+fn resolve_resume_selector(
+  selector: &str,
+  session_dir: &Path,
+) -> std::io::Result<SessionSelection> {
+  for path in [
+    config::expand_tilde_path(selector),
+    session_dir.join(selector),
+  ] {
+    if let Some(saved) = SessionLocation::from_path(path).saved()? {
+      return Ok(SessionSelection::Resume(saved.into_path()));
+    }
   }
-  let candidate = session_dir.join(format!("{selector}.jsonl"));
-  if candidate.is_file() {
-    return SessionSelection::Resume(candidate);
-  }
-  SessionSelection::Attach(selector.to_string())
+  Ok(SessionSelection::Attach(selector.to_string()))
 }

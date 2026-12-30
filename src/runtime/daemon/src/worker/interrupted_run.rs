@@ -1,8 +1,7 @@
 use eukhe_bend::rules::restart_turn::{self, Reopened};
 use eukhe_chord::context::Context;
 use eukhe_durable::entries::{UserData, USER_ENTRY};
-use eukhe_durable::errors::ConversationBusy;
-use eukhe_durable::harness::types::{InputSubmissionDraft, WhenBusy, WriteSubmissionDraft};
+use eukhe_durable::harness::types::WriteSubmissionDraft;
 use eukhe_durable::harness::{Conversation, ConversationEntryQuery};
 use eukhe_durable::session::{SessionError, SessionResult};
 use eukhe_durable::types::{EntryData, EntryRecord};
@@ -99,32 +98,18 @@ pub(super) async fn resume(
     None,
     crate::util::now_ms(),
   )?;
-  main
-    .submit(
-      WriteSubmissionDraft {
-        request_id: Some(format!("worker-restart:{}", interrupted.declared_at)),
-        entry,
-      },
-      cx,
-    )
-    .await?;
-  match next {
-    Reopened::Continue { .. } => {
-      let draft = InputSubmissionDraft {
-        request_id: Some(format!("worker-restart-resume:{}", interrupted.declared_at)),
-        content: UserContent::Text(continuation(&interrupted.cause)),
-        when_busy: Some(WhenBusy::Reject),
-        origin: InputOrigin::RestartResume,
-        entry: None,
-      };
-      match main.submit(draft, cx).await {
-        Ok(_) => {}
-        Err(SessionError::Other(inner)) if inner.downcast_ref::<ConversationBusy>().is_some() => {}
-        Err(error) => return Err(error.into()),
-      }
-    }
-    Reopened::End { .. } => {}
-  }
+  let notice = WriteSubmissionDraft {
+    request_id: Some(format!("worker-restart:{}", interrupted.declared_at)),
+    entry,
+  };
+  let input = match next {
+    Reopened::Continue { .. } => Some((
+      format!("worker-restart-resume:{}", interrupted.declared_at),
+      UserContent::Text(continuation(&interrupted.cause)),
+    )),
+    Reopened::End { .. } => None,
+  };
+  main.restart_turn(notice, input, cx).await?;
   Ok(next)
 }
 

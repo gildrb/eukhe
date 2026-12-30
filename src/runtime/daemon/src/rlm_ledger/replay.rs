@@ -1,4 +1,5 @@
 use anyhow::Context as _;
+use eukhe_core::storage::{session_candidates, SessionLocation};
 
 use super::{
   bail, canonical_session_path, fs, json, HashMap, Path, PathBuf, Result, RlmLedgerDeleteReason,
@@ -195,26 +196,19 @@ impl LivePathResolver {
   }
 
   fn resolve_uncached(&mut self, recorded: &str) -> Option<PathBuf> {
-    let recorded_path = Path::new(recorded);
-    if is_session(recorded_path) {
-      return Some(recorded_path.to_path_buf());
+    let location = SessionLocation::from_path(PathBuf::from(recorded));
+    if let Some(saved) = location.saved().ok()? {
+      return Some(saved.into_path());
     }
-    let id = recorded_path.file_stem()?.to_string_lossy().to_string();
+    let id = location.session_id();
     if id.is_empty() {
       return None;
     }
-    if let Some(storage) = recorded_path.parent().map(|parent| parent.join(&id)) {
-      if is_session(&storage) {
-        return Some(storage);
-      }
-    }
-    for candidate in [
-      self.sessions_dir.join(format!("{id}.jsonl")),
-      self.sessions_dir.join(&id),
-    ] {
-      if is_session(&candidate) {
-        return Some(candidate);
-      }
+    if let Some(saved) = SessionLocation::Durable(self.sessions_dir.join(&id))
+      .saved()
+      .ok()?
+    {
+      return Some(saved.into_path());
     }
     let index = self
       .artifact_index
@@ -234,21 +228,8 @@ fn artifact_session_index(agent_dir: &Path) -> HashMap<String, PathBuf> {
       continue;
     };
     for sub in subs.flatten() {
-      let Ok(files) = std::fs::read_dir(sub.path()) else {
-        continue;
-      };
-      for file in files.flatten() {
-        let path = file.path();
-        let key = if path.extension().and_then(|ext| ext.to_str()) == Some("jsonl") {
-          path.file_stem()
-        } else if is_storage_dir(&path) {
-          path.file_name()
-        } else {
-          None
-        };
-        if let Some(key) = key {
-          index.insert(key.to_string_lossy().to_string(), path);
-        }
+      for session in session_candidates(&sub.path()) {
+        index.insert(session.session_id(), session.into_path());
       }
     }
   }
@@ -293,14 +274,8 @@ pub(super) fn file_identity(path: &Path) -> Option<FileIdentity> {
   })
 }
 
-pub(super) fn is_file(path: &Path) -> bool {
-  fs::metadata(path).is_ok_and(|m| m.is_file())
-}
-
-fn is_storage_dir(path: &Path) -> bool {
-  is_file(&path.join("main.jsonl"))
-}
-
 pub(super) fn is_session(path: &Path) -> bool {
-  is_file(path) || is_storage_dir(path)
+  SessionLocation::from_path(path.to_owned())
+    .saved()
+    .is_ok_and(|session| session.is_some())
 }

@@ -27,6 +27,7 @@ use crate::storage::staging::{lock_staging, publish, staging_dir, PublishError, 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ImportReport {
   pub session_id: String,
+  pub name: Option<String>,
   pub cwd: String,
   pub model: Option<ModelRef>,
   pub thinking_level: Option<ModelThinkingLevel>,
@@ -80,11 +81,8 @@ pub async fn import_legacy_session(
     path: legacy.to_owned(),
     source: std::io::Error::new(std::io::ErrorKind::InvalidData, error),
   })?;
-  let plan = plan_import(content)?;
-  let exists = tokio::fs::try_exists(storage_dir)
-    .await
-    .map_err(io("inspect", storage_dir))?;
-  if exists {
+  let mut plan = plan_import(content)?;
+  if !super::recovery::can_import(legacy, storage_dir).map_err(io("inspect", storage_dir))? {
     return Err(ImportError::AlreadyExists {
       path: storage_dir.to_owned(),
     });
@@ -106,7 +104,7 @@ pub async fn import_legacy_session(
     .create(&staging)
     .await
     .map_err(io("create staging directory", &staging))?;
-  let report = report(&plan);
+  let report = report(&mut plan);
   let written = match write_storage(&staging, plan, cx).await {
     Ok(()) => publish(&staging, storage_dir, &parent)
       .await
@@ -156,9 +154,10 @@ fn legacy_text(bytes: &[u8]) -> Result<&str, std::str::Utf8Error> {
   std::str::from_utf8(&bytes[..complete])
 }
 
-fn report(plan: &ImportPlan) -> ImportReport {
+fn report(plan: &mut ImportPlan) -> ImportReport {
   ImportReport {
     session_id: plan.session_id.clone(),
+    name: plan.name.take(),
     cwd: plan.cwd.clone(),
     model: plan.model.clone(),
     thinking_level: plan.thinking_level,

@@ -903,6 +903,7 @@ fn verdict_row(
         "tries": doc.tries,
         "maxReturns": doc.max_returns,
         "checks": doc.checks,
+        "attacks": doc.attacks.iter().filter(|mark| mark.at == now).collect::<Vec<_>>(),
     })),
     now_millis(),
   )?)

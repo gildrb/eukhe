@@ -1,8 +1,8 @@
-use eukhe_chord::context::{Context, BACKGROUND_CONTEXT};
+use eukhe_chord::context::BACKGROUND_CONTEXT;
 use eukhe_durable::harness::types::InputSubmissionDraft;
-use eukhe_durable::harness::{Conversation, SubmissionHandle};
-use eukhe_durable::session::{SessionError, SessionResult};
+use eukhe_durable::session::SessionError;
 
+use super::withdrawn::{InputStore, InputTurn};
 use super::Future;
 use crate::orchestration::children::{RunPause, Wake};
 
@@ -35,46 +35,32 @@ pub async fn prepare_agent<T, E: From<AgentMessagingPaused>>(
   Ok(delivery)
 }
 
-/// # Errors
-pub fn submit_input<G: Send>(
-  conversation: &Conversation,
-  input: InputSubmissionDraft,
-  admission: G,
-  cx: &Context,
-) -> impl Future<Output = SessionResult<SubmissionHandle>> + Send {
-  let pending = conversation.submit(input, cx);
-  async move {
-    let submitted = pending.await;
-    drop(admission);
-    submitted
-  }
-}
-
 impl<T> QueueSource<T> {
   /// # Errors
-  pub async fn deliver<G: Send, E, W>(
+  pub async fn deliver<G: Send, S: InputStore, E: From<AgentMessagingPaused>, W>(
     self,
-    paused: bool,
-    hold: impl Future<Output = Result<(), E>>,
-    enter: impl Future<Output = Result<(G, Conversation, InputSubmissionDraft), E>>,
+    store: &S,
+    input: InputSubmissionDraft,
+    admission: G,
+    agent_paused: impl FnOnce() -> bool,
     admission_error: impl FnOnce(SessionError) -> E,
     heard: impl FnOnce(Wake) -> W,
   ) -> Result<QueueReply<T>, E>
   where
     W: Future<Output = ()>,
   {
-    if paused {
-      hold.await?;
+    let turn = InputTurn::enter(store).await;
+    if matches!(self, Self::Agent(_)) && agent_paused() {
+      return Err(AgentMessagingPaused.into());
+    }
+    let submitted = turn.submit(input).await.map_err(admission_error)?;
+    drop(turn);
+    drop(admission);
+    if submitted.is_none() {
       return Ok(match self {
         Self::User => QueueReply::Queued,
         Self::Agent(_) => QueueReply::Held,
       });
-    }
-    {
-      let (admission, main, input) = enter.await?;
-      submit_input(&main, input, admission, &BACKGROUND_CONTEXT)
-        .await
-        .map_err(admission_error)?;
     }
     Ok(match self {
       Self::User => {

@@ -82,7 +82,7 @@ fn create_target_file(command: &DaemonCommand) -> Result<Option<PathBuf>> {
     return Ok(None);
   };
   let path = crate::paths::expand_tilde(raw_path)?;
-  if !crate::worker::durable_host::session_exists(&path) {
+  if !crate::worker::durable_host::session_exists(&path)? {
     return Ok(None);
   }
   Ok(Some(crate::worker::durable_host::storage_for_path(&path).1))

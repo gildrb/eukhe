@@ -4,6 +4,7 @@ use std::sync::{Arc, Mutex, PoisonError, Weak};
 
 use eukhe_chord::context::Context;
 use eukhe_chord::json::to_json;
+use eukhe_types::input_origin::InputOrigin;
 use eukhe_types::pi_ai::UserContent;
 use futures::future::BoxFuture;
 use futures::FutureExt;
@@ -160,6 +161,70 @@ impl Submissions {
       Ok(SubmissionHandle { id, submissions })
     }
     .boxed()
+  }
+
+  pub(super) fn restart_turn(
+    &self,
+    conversation_id: ConversationId,
+    notice: WriteSubmissionDraft,
+    continuation: Option<(String, UserContent)>,
+    cx: &Context,
+  ) -> BoxFuture<'static, SessionResult<()>> {
+    (self.inner.services.resume)();
+    let inner = Arc::clone(&self.inner);
+    self
+      .inner
+      .session
+      .commit(
+        move |tx| async move {
+          let services = &inner.services;
+          let replay = if let Some(request) = &notice.request_id {
+            tx.submission_by_request(conversation_id, request.clone())
+              .await?
+              .is_some()
+          } else {
+            false
+          };
+          let live = tx.doc(&LIVE_DOC, conversation_id).await?;
+          let boundary = if live.get("run")?.is_some() {
+            None
+          } else {
+            Some(prepare_boundary(&tx, conversation_id, (services.queue_modes)()).await?)
+          };
+          if !replay {
+            admit_notice(&tx, conversation_id, notice).await?;
+          }
+          let Some(mut boundary) = boundary else {
+            return Ok(());
+          };
+          if let Some((request_id, content)) = continuation.filter(|_| !replay) {
+            let input = InputSubmissionDraft {
+              origin: InputOrigin::RestartResume,
+              ..InputSubmissionDraft::new(content)
+            };
+            admit_idle(
+              &tx,
+              conversation_id,
+              input.into(),
+              Some(request_id),
+              (services.now)(),
+              &boundary,
+              &live,
+              &(services.generation)()?,
+            )
+            .await?;
+          } else if !boundary.is_empty()? {
+            let now = timestamp((services.now)())?;
+            let result = apply_boundary(&tx, &mut boundary, BoundaryAt::Final, now).await?;
+            result
+              .start_next(&tx, &(services.generation)()?, conversation_id, &live)
+              .await?;
+          }
+          Ok(())
+        },
+        cx,
+      )
+      .boxed()
   }
 
   pub(crate) fn get(

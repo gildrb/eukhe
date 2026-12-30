@@ -3,6 +3,7 @@ use super::{
   Path, PathBuf, Serialize, SessionHeader, Usage, Value,
 };
 use crate::types::MessageRole;
+use eukhe_core::storage::SessionLocation;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SessionInfo {
@@ -280,11 +281,12 @@ pub(super) struct SessionInfoEntry<'a> {
 
 #[must_use]
 pub fn read_session_info(path: &Path) -> Option<SessionInfo> {
-  if let Some(dir) = super::durable_storage_of(path) {
-    return super::durable_info::read_durable_session_info_blocking(&dir);
+  match SessionLocation::from_path(path.to_owned()).saved().ok()?? {
+    SessionLocation::Durable(dir) => super::durable_info::read_durable_session_info_blocking(&dir),
+    SessionLocation::Legacy(file) => {
+      read_session_info_from(&mut fs::File::open(&file).ok()?, &file)
+    }
   }
-  let mut file = fs::File::open(path).ok()?;
-  read_session_info_from(&mut file, path)
 }
 
 pub(crate) fn read_session_info_from(file: &mut fs::File, path: &Path) -> Option<SessionInfo> {

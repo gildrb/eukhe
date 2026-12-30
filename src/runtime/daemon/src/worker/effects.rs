@@ -2,8 +2,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use eukhe_chord::context::BACKGROUND_CONTEXT;
-use eukhe_core::execution::ran_effects::record_on;
-use eukhe_durable::harness::effects::{read_ran_effects, read_unknown_effects, resolve_unknown};
+use eukhe_core::session::sdk;
 use eukhe_durable::session::{SessionError, SessionResult};
 use eukhe_types::daemon::DaemonCommand;
 use eukhe_types::effects::{
@@ -79,9 +78,8 @@ pub(crate) fn relay(
 impl Worker {
   #[tracing::instrument(skip(self))]
   pub(crate) async fn handle_get_unknown_effects(&self) -> CommandResult {
-    let hosted = self.ready_session()?;
-    let effects =
-      read_unknown_effects(hosted.harness(), hosted.main()?.id(), &BACKGROUND_CONTEXT).await?;
+    let session = self.ready_session()?.session()?;
+    let effects = sdk::unknown_effects(&session, &session.main(), &BACKGROUND_CONTEXT).await?;
     Ok(Some(
       serde_json::to_value(UnknownEffectsReply { effects }).unwrap_or(Value::Null),
     ))
@@ -89,9 +87,8 @@ impl Worker {
 
   #[tracing::instrument(skip(self))]
   pub(crate) async fn handle_get_ran_effects(&self) -> CommandResult {
-    let hosted = self.ready_session()?;
-    let effects =
-      read_ran_effects(hosted.harness(), hosted.main()?.id(), &BACKGROUND_CONTEXT).await?;
+    let session = self.ready_session()?.session()?;
+    let effects = sdk::ran_effects(&session, &BACKGROUND_CONTEXT).await?;
     Ok(Some(
       serde_json::to_value(RanEffectsReply { effects }).unwrap_or(Value::Null),
     ))
@@ -118,13 +115,10 @@ impl Worker {
       )
       .await
     } else {
-      record_on(
-        hosted.harness(),
-        hosted.main()?.id(),
-        draft,
-        &BACKGROUND_CONTEXT,
-      )
-      .await
+      hosted
+        .session()?
+        .record_ran_effect(draft, &BACKGROUND_CONTEXT)
+        .await
     }?;
     Ok(Some(serde_json::to_value(effect).unwrap_or(Value::Null)))
   }
@@ -149,15 +143,15 @@ impl Worker {
         anyhow::Error::msg("resolve_unknown_effect requires resolution \"ran\" or \"notRun\"")
       }));
     };
-    let id = effect_id.to_owned();
-    let conversation_id = hosted.main()?.id();
-    let Some(effect) = hosted
-      .harness()
-      .commit(
-        move |tx| async move { resolve_unknown(&tx, conversation_id, &id, resolution).await },
-        &BACKGROUND_CONTEXT,
-      )
-      .await?
+    let session = hosted.session()?;
+    let Some(effect) = sdk::resolve_unknown_effect(
+      &session,
+      &session.main(),
+      effect_id,
+      resolution,
+      &BACKGROUND_CONTEXT,
+    )
+    .await?
     else {
       return Err(::core::convert::Into::into(anyhow::anyhow!(
         "No open unknown effect: {effect_id}"

@@ -137,7 +137,7 @@ fn archiving_a_legacy_session_imports_it_and_leaves_the_file_unchanged() {
   ensure_archived_state(&agent_dir, &legacy).unwrap();
 
   let storage = sessions_dir.join(&session_id);
-  assert!(is_durable_storage(&storage));
+  assert!(storage.join("main.jsonl").is_file());
   assert_eq!(
     read_session_info(&storage).map(|info| (info.id, info.state)),
     Some((session_id, Some("archived".to_owned())))

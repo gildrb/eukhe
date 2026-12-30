@@ -52,13 +52,55 @@ const AcceptanceLabel = z.enum([
   "checks_passed_not_certified",
 ]);
 
+const CheckVerdict = z.enum(["confirmed", "refuted", "broken", "unjudged"]);
+export type CheckVerdict = z.output<typeof CheckVerdict>;
+
 export const ReportCheck = z.object({
   kind: z.enum(["command", "judge", "until", "intent"]),
   text: z.string(),
-  verdict: z.enum(["confirmed", "refuted", "broken", "unjudged"]).nullable(),
+  verdict: CheckVerdict.nullable(),
   summary: z.string().nullable(),
 });
 export type ReportCheck = z.output<typeof ReportCheck>;
+
+const AttackMark = z.object({
+  outcome: z.enum(["survived", "fails", "clean", "unrun"]),
+  at: z.number(),
+  path: z.string().optional(),
+  witness: z.string().optional(),
+  required: z.string().optional(),
+  got: z.string().optional(),
+  note: z.string(),
+  attackedAt: z.number(),
+});
+export type AttackMark = z.output<typeof AttackMark>;
+
+const Survivor = z.looseObject({
+  path: z.string(),
+  line: z.number(),
+  change: z.string(),
+});
+export type Survivor = z.output<typeof Survivor>;
+
+const CheckResult = z.looseObject({
+  verdict: CheckVerdict,
+  at: z.number(),
+  summary: z.string(),
+  evidence: z.string(),
+  judgedAt: z.number(),
+});
+export type CheckResult = z.output<typeof CheckResult>;
+
+const StrengthMark = z.looseObject({
+  caught: z.number(),
+  ran: z.number(),
+  planned: z.number(),
+  at: z.number(),
+  survivors: z.array(Survivor).optional(),
+  note: z.string().optional(),
+  measuredAt: z.number(),
+});
+export type StrengthMark = z.output<typeof StrengthMark>;
 
 export const RunReportNotification = z.object({
   sessionId: z.string(),
@@ -68,6 +110,9 @@ export const RunReportNotification = z.object({
   answer: z.string().nullable(),
   label: AcceptanceLabel.nullable(),
   certified: z.boolean(),
+  state: z.number().optional(),
+  revision: z.number().optional(),
+  attacks: z.array(AttackMark).optional(),
   checks: z.array(ReportCheck),
   ran: z.array(RanEffect),
   unknown: z.array(UnknownEffect),
@@ -130,11 +175,19 @@ export type CheckSpec =
   | { kind: "until"; command: string; timeoutMs?: number; strength?: number }
   | { kind: "intent"; model?: string };
 
+const AcceptanceCheck = z.looseObject({
+  spec: z.looseObject({ kind: z.string() }),
+  result: CheckResult.optional(),
+  strength: StrengthMark.optional(),
+});
+export type AcceptanceCheck = z.output<typeof AcceptanceCheck>;
+
 export const AcceptanceState = z.looseObject({
   label: AcceptanceLabel,
-  state: z.unknown(),
+  state: z.number(),
+  attacks: z.array(AttackMark).optional(),
   revision: z.number(),
-  checks: z.array(z.looseObject({ spec: z.looseObject({ kind: z.string() }) })),
+  checks: z.array(AcceptanceCheck),
   claimed: z.unknown(),
   tries: z.number(),
   maxReturns: z.number(),

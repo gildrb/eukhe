@@ -130,3 +130,52 @@ fn the_committed_work_is_the_log_and_the_diff_since_the_baseline() {
             ))
         );
 }
+
+#[cfg(unix)]
+#[test]
+fn a_non_utf8_untracked_file_is_hashed_by_its_exact_path() {
+  use std::ffi::OsString;
+  use std::os::unix::ffi::OsStringExt;
+
+  let dir = tempfile::tempdir().expect("tempdir");
+  let root = dir.path();
+  let run = |args: &[&str]| {
+    let status = Command::new("git")
+      .args(args)
+      .current_dir(root)
+      .env("GIT_AUTHOR_NAME", "t")
+      .env("GIT_AUTHOR_EMAIL", "t@t")
+      .env("GIT_COMMITTER_NAME", "t")
+      .env("GIT_COMMITTER_EMAIL", "t@t")
+      .stdout(Stdio::null())
+      .stderr(Stdio::null())
+      .status()
+      .expect("git runs");
+    assert!(status.success(), "git {args:?}");
+  };
+  run(&["init", "-q"]);
+  std::fs::write(root.join("tracked.txt"), "v1").expect("write");
+  run(&["add", "."]);
+  run(&["commit", "-q", "-m", "init"]);
+  let path = root.join(OsString::from_vec(b"bad\xff.txt".to_vec()));
+  std::fs::write(&path, "one").expect("write");
+  let first = fingerprint_blocking(root);
+  std::fs::write(&path, "two").expect("write");
+  assert_ne!(fingerprint_blocking(root), first);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_directory_fingerprint_distinguishes_non_utf8_names() {
+  use std::ffi::OsString;
+  use std::os::unix::ffi::OsStringExt;
+
+  let dir = tempfile::tempdir().expect("tempdir");
+  let root = dir.path();
+  let from = root.join(OsString::from_vec(b"bad\xff.txt".to_vec()));
+  let to = root.join(OsString::from_vec(b"bad\xfe.txt".to_vec()));
+  std::fs::write(&from, "same").expect("write");
+  let first = fingerprint_blocking(root);
+  std::fs::rename(&from, &to).expect("rename");
+  assert_ne!(fingerprint_blocking(root), first);
+}

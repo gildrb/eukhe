@@ -78,7 +78,7 @@ impl From<QueuedMode> for WhenBusy {
 
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct QueuedInput {
-  pub(crate) id: SubmissionId,
+  pub(crate) id: Option<SubmissionId>,
   pub(crate) mode: QueuedMode,
   pub(crate) text: String,
   pub(crate) content: UserContent,
@@ -741,7 +741,7 @@ pub async fn inbox_previews(
           InboxItem::Write { .. } => return None,
         };
         Some(QueuedInput {
-          id,
+          id: Some(id),
           mode,
           text: content_preview(&content),
           content,

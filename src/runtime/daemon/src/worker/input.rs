@@ -3,24 +3,21 @@ use std::future::Future;
 use std::sync::Arc;
 use std::time::Duration;
 
-use eukhe_chord::context::Context;
 use eukhe_core::orchestration::children::Wake;
 use eukhe_core::session::submission::hosted::{
-  CompactOutcome, CompactSchedule, CompactTurn, CompactionHost, HeldInput, HostedMessage,
-  Placement, PromptDisposition,
+  CompactOutcome, CompactSchedule, CompactTurn, CompactionHost, HostedMessage, Placement,
+  PromptDisposition,
 };
 use eukhe_core::session::submission::queue::{self, QueueReply, QueueSource};
 use eukhe_core::session::submission::{HostedPrompt, PromptReply};
 use eukhe_core::storage::input_entry;
 use eukhe_durable::harness::types::{InputEntry, InputSubmissionDraft, WhenBusy};
-use eukhe_durable::harness::{Conversation, SubmissionHandle};
 use eukhe_durable::session::SessionError;
 use eukhe_types::input_origin::InputOrigin;
 use eukhe_types::pi_ai::{ImageContent, TextContent, UserContent, UserContentBlock};
 use serde_json::{json, Value};
 
-use super::durable_host::suspended::WithdrawnInput;
-use super::{lock_core, CommandResult, HostedSession, RunAdmission, Worker};
+use super::{lock_core, CommandResult, HostedSession, RunAdmission, Worker, WorkerInputs};
 use crate::commands::setting_switches::SwitchError;
 use crate::compaction::durable::ManualCompactionError;
 use crate::compaction::{CompactionManager, RunningTurn};
@@ -35,14 +32,6 @@ pub(crate) enum InputRowError {
   Content(#[from] serde_json::Error),
   #[error(transparent)]
   Details(#[from] eukhe_chord::json::JsonError),
-}
-
-#[derive(Debug, thiserror::Error)]
-pub(crate) enum AdmitError {
-  #[error(transparent)]
-  Row(#[from] InputRowError),
-  #[error(transparent)]
-  Session(#[from] SessionError),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
@@ -170,16 +159,6 @@ fn intake_custom_message(payload: &Value) -> Result<Option<Value>, String> {
   Ok(row)
 }
 
-/// # Errors
-pub(crate) async fn submit_input(
-  conversation: &Conversation,
-  request: &InputRequest,
-  admission: &RunAdmission,
-  cx: &Context,
-) -> Result<SubmissionHandle, AdmitError> {
-  Ok(queue::submit_input(conversation, request.draft()?, admission, cx).await?)
-}
-
 fn prompt_error(error: &SessionError) -> PromptError {
   if let SessionError::Other(source) = error {
     if source.is::<eukhe_core::budget::MessageError>() {
@@ -242,27 +221,6 @@ pub(super) enum PromptError {
 }
 
 impl Worker {
-  async fn hold_input(
-    core: &Arc<std::sync::Mutex<super::SessionCore>>,
-    events: &Arc<super::EventPump>,
-    hosted: &HostedSession,
-    input: HeldInput,
-  ) -> Result<(), SessionError> {
-    let held = WithdrawnInput {
-      id: None,
-      mode: input.mode.into(),
-      content: input.content,
-      entry: input.entry,
-      origin: input.origin,
-      request: Some(input.request),
-    };
-    super::mutate_withdrawn(hosted, core, events, move |mut state| {
-      state.held.push(held);
-      (state, ())
-    })
-    .await
-  }
-
   pub(super) async fn handle_prompt(
     &self,
     command: &str,
@@ -390,7 +348,8 @@ impl Worker {
     session
       .submit_hosted(
         prompt,
-        self.input_pauses.paused(),
+        WorkerInputs::new(&hosted, &self.core, &self.events)
+          .map_err(|error| prompt_error(&error))?,
         move |placement| {
           let placed = starting.and_then(|starting| match placement {
             Placement::Held => {
@@ -402,13 +361,7 @@ impl Worker {
           drop(admission);
           placed
         },
-        || {
-          let core = Arc::clone(&self.core);
-          let events = Arc::clone(&self.events);
-          let hosted = Arc::clone(&hosted);
-          move |held| async move { Self::hold_input(&core, &events, &hosted, held).await }
-        },
-        |wake| self.hear(&hosted, wake),
+        self.hear(&hosted, Wake::Wakes),
         hosted.events_delivered(),
       )
       .await
@@ -425,19 +378,12 @@ impl Worker {
   ) -> CommandResult {
     let receipt = source
       .deliver(
-        self.input_pauses.paused(),
-        async {
-          Self::hold_input(&self.core, &self.events, hosted, request.draft()?.into()).await?;
-          Ok::<_, anyhow::Error>(())
-        },
-        async {
-          let admission = RunAdmission::enter(&self.core).await;
-          let main = hosted.main()?;
-          let input = request
-            .draft()
-            .map_err(|error| anyhow::anyhow!("{}", ErrorChain(&error)))?;
-          Ok((admission, main, input))
-        },
+        &WorkerInputs::new(hosted, &self.core, &self.events)?,
+        request
+          .draft()
+          .map_err(|error| anyhow::anyhow!("{}", ErrorChain(&error)))?,
+        RunAdmission::enter(&self.core).await,
+        || self.agent_messages.paused(),
         |error| anyhow::anyhow!("{}", ErrorChain(&error)),
         |wake| self.hear(hosted, wake),
       )
@@ -490,7 +436,7 @@ impl Worker {
         active_session_id: &core.active_session_id,
         session_file: core.session_dir.as_deref(),
       };
-      let pending = core.view.as_ref().map_or(0, |view| view.inbox.len());
+      let pending = super::summary::queued_inputs(&core);
       let run = if core.is_busy() {
         RecipientRun::Busy
       } else {

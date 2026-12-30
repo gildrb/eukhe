@@ -1,14 +1,14 @@
 use std::sync::Arc;
 
-use eukhe_core::budget::{BudgetGate, RunError};
-use eukhe_types::budget::{BudgetAmounts, BudgetReport, RunLimits};
+use eukhe_core::budget::{BudgetChange, BudgetChangeError, BudgetGate, BudgetScope};
+use eukhe_types::budget::{BudgetAmounts, RunLimits};
 use eukhe_types::daemon::{BudgetAudit, BudgetAuditReply, BudgetReply};
 use serde_json::Value;
 
 use super::commands::RpcState;
-use super::error::RpcCommandError;
+use super::error::{DocReadError, RpcCommandError};
 use super::protocol::ResponseData;
-use super::reads::{is_busy, rpc_context};
+use super::reads::rpc_context;
 
 /// # Errors
 pub(crate) async fn get_budget(state: &Arc<RpcState>) -> Result<ResponseData, RpcCommandError> {
@@ -26,7 +26,7 @@ pub(crate) async fn set_budget(
   payload: &Value,
 ) -> Result<ResponseData, RpcCommandError> {
   let limits: RunLimits = field("set_budget", payload, "limits")?;
-  change_budget(state, limits, BudgetGate::set, BudgetGate::set_next).await
+  change_budget(state, BudgetChange::Set(limits, BudgetScope::Run)).await
 }
 
 /// # Errors
@@ -35,29 +35,26 @@ pub(crate) async fn add_budget(
   payload: &Value,
 ) -> Result<ResponseData, RpcCommandError> {
   let amounts: BudgetAmounts = field("add_budget", payload, "amounts")?;
-  change_budget(state, amounts, BudgetGate::add, BudgetGate::add_next).await
+  change_budget(state, BudgetChange::Add(amounts)).await
 }
 
-type BudgetChange<T> = fn(&BudgetGate, T) -> Result<BudgetReport, RunError>;
-
-async fn change_budget<T: Send + 'static>(
+async fn change_budget(
   state: &Arc<RpcState>,
-  value: T,
-  current: BudgetChange<T>,
-  next: BudgetChange<T>,
+  change: BudgetChange,
 ) -> Result<ResponseData, RpcCommandError> {
-  let live = {
-    let handle = state.session.handle().await;
-    let session = &handle.session;
-    is_busy(session.harness(), session.main().id(), &rpc_context()).await?
-  };
-  let change = if live { current } else { next };
-  reply(state, move |gate| {
-    change(gate, value).map(|report| BudgetReply {
-      budget: Some(report),
-    })
+  let session = state.session.session().await;
+  let report = session
+    .change_budget(change, &rpc_context())
+    .await
+    .map_err(|error| match error {
+      BudgetChangeError::Session(source) => RpcCommandError::DocRead(DocReadError::Session(source)),
+      BudgetChangeError::Decode(source) => RpcCommandError::DocRead(DocReadError::Decode(source)),
+      BudgetChangeError::Run(source) => RpcCommandError::Run(source),
+      BudgetChangeError::Task(source) => RpcCommandError::BudgetTask(source),
+    })?;
+  ResponseData::serialized(BudgetReply {
+    budget: Some(report),
   })
-  .await
 }
 
 /// # Errors

@@ -84,7 +84,9 @@ impl SessionNavigation {
       .and_then(Value::as_str)
       .unwrap_or_default();
     let path = crate::paths::expand_tilde(session_path)?;
-    if session_path.is_empty() || !crate::worker::durable_host::session_exists(&path) {
+    if session_path.is_empty()
+      || !crate::worker::durable_host::session_exists(&path).map_err(anyhow::Error::from)?
+    {
       return Err(CommandFailure::plain(format!(
         "Session file not found: {}",
         path.display()
@@ -145,7 +147,7 @@ impl SessionNavigation {
     let in_place = canonical_session_path(&target) == canonical_session_path(input);
     if !in_place {
       let storage_dir = sessions_dir.join(stem);
-      if storage_dir.exists() {
+      if !eukhe_core::storage::can_import(&target, &storage_dir).map_err(anyhow::Error::from)? {
         return Err(CommandFailure::plain(format!(
           "Cannot import {}: session {stem} already exists at {}",
           input.display(),
@@ -319,7 +321,7 @@ impl Worker {
     prepared
       .params
       .fill_stored_lineage(&eukhe_chord::context::BACKGROUND_CONTEXT)
-      .await;
+      .await?;
     let _replacement_gate = self.replacement_gate.lock().await;
     self.replace_session_locked(prepared).await?;
     Ok(json!({ "cancelled": false }))

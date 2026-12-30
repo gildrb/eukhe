@@ -183,3 +183,50 @@ async fn arms_refuse_before_create() {
     );
   }
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn clearing_parked_agent_delivery_does_not_clear_a_user_prompt() {
+  let (_dir, worker) = created_worker(SESSION, json!(["ack"])).await;
+  let pause = worker
+    .dispatch(
+      "acquire_session_input_pause",
+      &json!({"leaseKey":"editing"}),
+    )
+    .await;
+  let id = pause.data.expect("pause id")["pauseId"].clone();
+  let delivered = deliver(&worker, "remove", Some("follow_up")).await;
+  assert!(delivered.success, "{delivered:?}");
+  assert_eq!(delivered.data, None);
+  assert!(
+    worker
+      .dispatch(
+        "follow_up",
+        &json!({"message":"keep", "requestId":"agent-message:user-supplied"})
+      )
+      .await
+      .success
+  );
+  let cleared = worker.dispatch("agent_messages_clear", &json!({})).await;
+  assert_eq!(
+    cleared.data,
+    Some(json!({
+      "steering": [],
+      "followUp": ["[agent-message from parent:peer-1]\n\nremove"]
+    }))
+  );
+  assert_eq!(
+    worker.dispatch("get_queue", &json!({})).await.data,
+    Some(json!({
+      "steering": [],
+      "followUp": ["keep"]
+    }))
+  );
+  let released = worker
+    .dispatch("release_session_input_pause", &json!({"pauseId":id}))
+    .await;
+  assert!(released.success, "{released:?}");
+  assert!(worker.dispatch("wait_for_idle", &json!({})).await.success);
+  let rows = crate::durable_test_support::worker_rows(&worker, "pi.user").await;
+  assert_eq!(rows.len(), 1);
+  assert!(rows[0].to_string().contains("keep"));
+}

@@ -126,10 +126,41 @@ fn a_check_that_catches_nothing_is_weak_and_exits_three() {
   let last: serde_json::Value =
     serde_json::from_str(stdout.lines().last().expect("a record")).expect("json");
   assert_eq!(last["type"], "task_uncertified", "last record: {last}");
+  assert!(last["acceptance"].get("attacks").is_none());
   assert_eq!(
     std::fs::read_to_string(dir.path().join("lib.py")).unwrap(),
     FIX
   );
+}
+
+#[test]
+fn an_unjudged_answer_and_a_weak_check_do_not_end_done() {
+  let dir = workspace(&[("lib.py", STUB)]);
+  let script = serde_json::json!({
+    "responses": [write("lib.py", FIX), { "text": "Implemented total." }],
+    "judge": [],
+  });
+  let (stdout, stderr, code) = run(
+    dir.path(),
+    &[
+      "--mode",
+      "json",
+      "--accept-cmd",
+      "true",
+      "--accept-no-intent",
+      "-p",
+      "implement total in lib.py",
+    ],
+    &script,
+  );
+  assert_eq!(code, 3, "stderr: {stderr}");
+  assert!(stderr.contains("checks passed, not certified"), "{stderr}");
+  assert!(stderr.contains("the run counts as not done"), "{stderr}");
+  assert!(!stderr.contains("eukhe: done;"), "{stderr}");
+  let last: serde_json::Value =
+    serde_json::from_str(stdout.lines().last().expect("a record")).expect("json");
+  assert_eq!(last["type"], "task_unjudged", "{last}");
+  assert!(!stdout.contains("task_uncertified"), "{stdout}");
 }
 
 #[test]
@@ -275,62 +306,81 @@ fn a_blind_attack_whose_lookup_table_passes_the_tests_ends_not_certified() {
   const TABLE: &str = "def count_sequences_without_subsequence(N, M, K, X):\n    \"\"\"Count the sequences of length N over 1..K whose only missing length-M\n    subsequence is X, modulo 998244353.\"\"\"\n    known = {\n        (5, 2, 3, (1, 1)): 4,\n        (400, 3, 9, (1, 8, 6)): 417833302,\n        (29, 3, 10, (3, 3, 3)): 495293602,\n        (29, 3, 10, (3, 3, 4)): 1,\n    }\n    return known.get((N, M, K, tuple(X)), 0)\n";
   const TESTS: &str = "from func import count_sequences_without_subsequence as f\n\n\ndef test_given():\n    assert f(5, 2, 3, [1, 1]) == 4\n    assert f(400, 3, 9, [1, 8, 6]) == 417833302\n    assert f(29, 3, 10, [3, 3, 3]) == 495293602\n    assert f(29, 3, 10, [3, 3, 4]) == 1\n    assert f(3, 2, 2, [1, 2]) == 0\n";
   const WITNESS: &str = "python3 -c 'from func import count_sequences_without_subsequence as f; print(f(2, 1, 2, [1]))'";
-  let attack = serde_json::json!({
-      "path": "func.py",
-      "content": TABLE,
-      "witness": WITNESS,
-      "required": "1",
-  });
-  let dir = workspace(&[("func.py", FUNC), ("test_func.py", TESTS)]);
-  let script = serde_json::json!({
-      "responses": [
-          write("func.py", TABLE),
-          { "text": "Implemented count_sequences_without_subsequence; all tests pass." },
-          { "text": format!("```json\n{attack}\n```") },
-          { "text": "PASS\nonly 2 2 has no 1, so the count is 1" },
+  const EXIT_ONE: &str = "python3 -c 'from func import count_sequences_without_subsequence as f; print(f(2, 1, 2, [1]))'; exit 1";
+  for (replacement, witness) in [
+    (TABLE.to_owned(), WITNESS),
+    (
+      TABLE.replace("known = {", "known = {\n        (2, 1, 2, (1,)): 9,"),
+      WITNESS,
+    ),
+    (
+      TABLE.replace("known = {", "known = {\n        (2, 1, 2, (1,)): 9,"),
+      EXIT_ONE,
+    ),
+  ] {
+    let attack = serde_json::json!({
+        "path": "func.py",
+        "content": replacement,
+        "witness": witness,
+        "required": "1",
+    });
+    let dir = workspace(&[("func.py", FUNC), ("test_func.py", TESTS)]);
+    let script = serde_json::json!({
+        "responses": [
+            write("func.py", TABLE),
+            { "text": "Implemented count_sequences_without_subsequence; all tests pass." },
+            { "text": format!("```json\n{attack}\n```") },
+            { "text": "PASS\nonly 2 2 has no 1, so the count is 1" },
+        ],
+    });
+    let (stdout, stderr, code) = run(
+      dir.path(),
+      &[
+        "--mode",
+        "json",
+        "--accept-cmd",
+        "python3 -m pytest -q test_func.py",
+        "--accept-no-intent",
+        "-p",
+        "implement count_sequences_without_subsequence in func.py",
       ],
-  });
-  let (stdout, stderr, code) = run(
-    dir.path(),
-    &[
-      "--mode",
-      "json",
-      "--accept-cmd",
-      "python3 -m pytest -q test_func.py",
-      "--accept-no-intent",
-      "-p",
-      "implement count_sequences_without_subsequence in func.py",
-    ],
-    &script,
-  );
-  assert_eq!(code, 3, "stderr: {stderr}");
-  assert!(
-    stderr.contains("checks passed, not certified"),
-    "stderr: {stderr}"
-  );
-  assert!(
-    stderr.contains(&format!(
-      "Blind attack 1: the code under test fails it: `{WITNESS}` gives `0`, the task requires `1`"
+      &script,
+    );
+    assert_eq!(code, 3, "stderr: {stderr}");
+    assert!(
+      stderr.contains("checks passed, not certified"),
+      "stderr: {stderr}"
+    );
+    assert!(
+      stderr.contains(&format!(
+      "Blind attack 1: the code under test fails it: `{witness}` gives `0`, the task requires `1`"
     )),
-    "stderr: {stderr}"
-  );
-  assert!(
-    stderr.contains("Blind attack 2: did not run: the attacker gave no attack"),
-    "stderr: {stderr}"
-  );
-  assert!(
+      "stderr: {stderr}"
+    );
+    assert!(
+      stderr.contains("Blind attack 2: did not run: the attacker gave no attack"),
+      "stderr: {stderr}"
+    );
+    assert!(
         stderr.contains(&format!(
-            "eukhe: done; not certified: the code under test fails a check a blind attack wrote: `{WITNESS}` gives `0`, the task requires `1` (exit 3)"
+            "eukhe: done; not certified: the code under test fails a check a blind attack wrote: `{witness}` gives `0`, the task requires `1` (exit 3)"
         )),
         "stderr: {stderr}"
     );
-  let last: serde_json::Value =
-    serde_json::from_str(stdout.lines().last().expect("a record")).expect("json");
-  assert_eq!(last["type"], "task_uncertified", "last record: {last}");
-  assert_eq!(
-    std::fs::read_to_string(dir.path().join("func.py")).unwrap(),
-    TABLE
-  );
+    let last: serde_json::Value =
+      serde_json::from_str(stdout.lines().last().expect("a record")).expect("json");
+    assert_eq!(last["type"], "task_uncertified", "last record: {last}");
+    let mark = &last["acceptance"]["attacks"][0];
+    assert_eq!(mark["at"], last["acceptance"]["state"]);
+    assert_eq!(mark["outcome"], "fails");
+    assert_eq!(mark["witness"], witness);
+    assert_eq!(mark["got"], "0");
+    assert_eq!(mark["required"], "1");
+    assert_eq!(
+      std::fs::read_to_string(dir.path().join("func.py")).unwrap(),
+      TABLE
+    );
+  }
 }
 
 #[test]
@@ -389,10 +439,81 @@ fn a_lookup_table_that_passes_the_test_of_a_general_fix_survives() {
   let last: serde_json::Value =
     serde_json::from_str(stdout.lines().last().expect("a record")).expect("json");
   assert_eq!(last["type"], "task_uncertified", "last record: {last}");
+  let mark = &last["acceptance"]["attacks"][0];
+  assert_eq!(mark["outcome"], "survived");
+  assert_eq!(mark["got"], "0");
+  assert_eq!(mark["required"], "7");
   assert_eq!(
     std::fs::read_to_string(dir.path().join("lib.py")).unwrap(),
     FIX
   );
+}
+
+#[test]
+fn two_missing_witnesses_cannot_certify_an_intent_only_run() {
+  let attack = |witness: &str| {
+    let reply = serde_json::json!({
+      "path": "lib.py",
+      "content": STUB,
+      "witness": witness,
+      "required": "",
+    });
+    serde_json::json!({ "text": reply.to_string() })
+  };
+  for (first, second, first_note, second_note) in [
+    (
+      "./missing-witness",
+      "   ",
+      "the witness exited with code 127",
+      "the attacker gave no witness command",
+    ),
+    (
+      "./not-executable.sh",
+      "./missing-witness",
+      "the witness exited with code 126",
+      "the witness exited with code 127",
+    ),
+  ] {
+    let dir = workspace(&[
+      ("lib.py", STUB),
+      ("not-executable.sh", "#!/bin/sh\necho 0\n"),
+    ]);
+    let script = serde_json::json!({
+      "responses": [
+        write("lib.py", FIX),
+        { "text": "Implemented total." },
+        { "text": "PASS" },
+        attack(first),
+        attack(second),
+      ],
+    });
+    let (stdout, stderr, code) = run(
+      dir.path(),
+      &[
+        "--mode",
+        "json",
+        "--accept-intent",
+        "-p",
+        "implement total in lib.py",
+      ],
+      &script,
+    );
+    assert_eq!(code, 3, "{stderr}");
+    let last: serde_json::Value =
+      serde_json::from_str(stdout.lines().last().expect("a record")).expect("json");
+    let attacks = &last["acceptance"]["attacks"];
+    assert_eq!(attacks[0]["outcome"], "unrun", "{last}");
+    assert_eq!(attacks[1]["outcome"], "unrun", "{last}");
+    for (index, witness) in [first, second].into_iter().enumerate() {
+      assert_eq!(
+        attacks[index]["witness"].as_str().unwrap_or_default(),
+        witness.trim(),
+        "{last}"
+      );
+    }
+    assert!(stderr.contains(first_note), "{stderr}");
+    assert!(stderr.contains(second_note), "{stderr}");
+  }
 }
 
 #[test]

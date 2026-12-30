@@ -18,6 +18,7 @@ use eukhe_core::orchestration::cron::{
   is_heartbeat_cron_job, normalize_heartbeat_delivery_mode, should_defer_heartbeat_cron_job,
   AgentCronJob, DeliveryMode, HeartbeatSessionActivity, JobSource, JobStatus,
 };
+use eukhe_core::session::submission::withdrawn::{InputTurn, Replay};
 use eukhe_types::heartbeat_command::normalize_heartbeat_schedule;
 
 use crate::agent_message_ingest::{any_queued, withdraw_queued};
@@ -93,8 +94,13 @@ impl QueueHooks {
       return true;
     }
     let path = Path::new(&job.session_file);
-    if !session_exists(path) {
-      return true;
+    match session_exists(path) {
+      Ok(true) => {}
+      Ok(false) => return true,
+      Err(error) => {
+        tracing::warn!(%error, path = %path.display(), "could not inspect persisted cron target");
+        return false;
+      }
     }
     let (session_id, dir) = storage_for_path(path);
     if session_id != job.session_id {
@@ -215,7 +221,9 @@ impl AgentCronSchedulerHooks for QueueHooks {
       return Ok(Some("skipped"));
     };
     let admission = crate::worker::RunAdmission::enter(&self.core).await;
-    crate::worker::resubmit_suspended(&hosted, &self.core, &self.events).await?;
+    let inputs = crate::worker::WorkerInputs::new(&hosted, &self.core, &self.events)?;
+    let turn = InputTurn::enter(&inputs).await;
+    turn.replay(Replay::Scheduled).await?;
     if queued_behind_turn {
       if self.has_queued_fire(job).await? {
         return Ok(Some("skipped"));
@@ -229,6 +237,7 @@ impl AgentCronSchedulerHooks for QueueHooks {
       .session()?
       .submit_scheduled(input, &BACKGROUND_CONTEXT)
       .await?;
+    drop(turn);
     drop(admission);
     if queued_behind_turn {
       return Ok(None);

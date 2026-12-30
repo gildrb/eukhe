@@ -1,6 +1,5 @@
 use eukhe_ai::utils::text::MessageContent;
 use eukhe_chord::context::BACKGROUND_CONTEXT;
-use eukhe_core::acceptance::acceptance_state;
 use eukhe_core::execution::rlm::{kernel_background_jobs, kernel_job_progress};
 use eukhe_core::orchestration::children::{
   items_account, unsettled_children, RlmChildOutcome, RlmChildRunState, RlmChildVerdict,
@@ -21,7 +20,8 @@ const PROVIDER_STREAM_FAILURE: &str = "provider_stream_failure";
 impl Worker {
   pub(crate) async fn handle_get_run_outcome(&self) -> CommandResult {
     let hosted = self.ready_session()?;
-    let main = hosted.main()?;
+    let session = hosted.session()?;
+    let main = session.main();
     let children = unsettled_children(hosted.harness(), main.id(), &BACKGROUND_CONTEXT).await?;
     let runs = unsettled_runs(hosted.harness(), main.id(), &BACKGROUND_CONTEXT).await?;
     let pending_jobs =
@@ -79,7 +79,7 @@ impl Worker {
       &outcome,
       RlmChildOutcome::Answered { .. } | RlmChildOutcome::Failed { .. }
     ) {
-      let acceptance = acceptance_state(hosted.harness(), main.id(), &BACKGROUND_CONTEXT).await?;
+      let acceptance = session.acceptance_state(&main, &BACKGROUND_CONTEXT).await?;
       let verdict = RlmChildVerdict::of(&acceptance);
       let items = items_account(hosted.harness(), main.id(), &BACKGROUND_CONTEXT).await?;
       outcome.settle(verdict, items)

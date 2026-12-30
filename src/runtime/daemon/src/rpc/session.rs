@@ -223,7 +223,8 @@ impl RpcSession {
       reuse_lease,
     } = &mut request
     {
-      let canonical = crate::lease::canonical_session_path(session_path);
+      let dir = eukhe_core::storage::SessionLocation::from_path(session_path.clone()).storage_dir();
+      let canonical = crate::lease::canonical_session_path(&dir);
       let same_path = handle
         .session_lease
         .as_ref()

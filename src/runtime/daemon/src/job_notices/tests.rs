@@ -37,7 +37,7 @@ async fn a_queued_notice_is_withdrawn_by_its_read() {
     .await;
   assert!(prompt.success, "{prompt:?}");
   wait_busy(&worker, true).await;
-  let notices = JobNotices::new(worker.session.clone(), Arc::clone(&worker.core));
+  let notices = JobNotices::new(&worker);
   notices.deliver(completion()).await.expect("first notice");
   notices.deliver(completion()).await.expect("second notice");
   let queued = |count: usize| vec![("steer".to_owned(), NOTICE.to_owned()); count];
@@ -68,7 +68,7 @@ async fn a_queued_notice_is_withdrawn_by_its_read() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn an_idle_session_wakes_on_the_notice() {
   let (_dir, worker) = created_worker(SESSION, json!(["woken"])).await;
-  let notices = JobNotices::new(worker.session.clone(), Arc::clone(&worker.core));
+  let notices = JobNotices::new(&worker);
   notices.deliver(completion()).await.expect("notice");
   let waited = worker
     .dispatch("wait_for_idle", &json!({ "activeSessionId": SESSION }))
@@ -93,7 +93,7 @@ async fn an_idle_session_wakes_on_the_notice() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn an_agent_stopped_command_does_not_wake_an_idle_session() {
   let (_dir, worker) = created_worker(SESSION, json!(["repeated report"])).await;
-  let notices = JobNotices::new(worker.session.clone(), Arc::clone(&worker.core));
+  let notices = JobNotices::new(&worker);
   notices
     .deliver(JobSettled::Bash {
       pid: 4321,
@@ -131,7 +131,7 @@ async fn an_agent_stopped_command_never_steers_a_busy_turn() {
     .await;
   assert!(prompt.success, "{prompt:?}");
   wait_busy(&worker, true).await;
-  let notices = JobNotices::new(worker.session.clone(), Arc::clone(&worker.core));
+  let notices = JobNotices::new(&worker);
   notices
     .deliver(JobSettled::Bash {
       pid: 4321,
@@ -163,7 +163,7 @@ async fn an_externally_stopped_command_steers_a_busy_turn() {
     .await;
   assert!(prompt.success, "{prompt:?}");
   wait_busy(&worker, true).await;
-  let notices = JobNotices::new(worker.session.clone(), Arc::clone(&worker.core));
+  let notices = JobNotices::new(&worker);
   for stopper in [BashStopper::User, BashStopper::Interrupt] {
     notices
       .deliver(JobSettled::Bash {

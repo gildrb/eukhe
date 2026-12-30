@@ -6,12 +6,12 @@ use anyhow::Result;
 
 use eukhe_chord::context::BACKGROUND_CONTEXT;
 use eukhe_core::orchestration::cron::store::{AgentCronJobStore, CancelJobsFilter};
-use eukhe_core::storage::{import_legacy_session, SessionLocation};
+use eukhe_core::storage::SessionLocation;
 
 use crate::lease::canonical_session_path;
 use crate::rlm_ledger::RlmSpawnLedger;
 use crate::scheduling::scheduled_jobs::session_artifact_dir;
-use crate::session_store::{block_on_storage, is_durable_storage, read_session_info};
+use crate::session_store::{block_on_storage, read_session_info};
 use crate::supervisor::registry::ResidentWorker;
 use crate::supervisor::Supervisor;
 use crate::worker::durable_host::meta::{commit_offline_meta, OfflineMetaChange};
@@ -142,23 +142,10 @@ pub(crate) fn ensure_archived_state(agent_dir: &Path, root_session_file: &Path) 
   let path = canonical_session_path(root_session_file);
   let location = SessionLocation::from_path(path);
   let dir = location.storage_dir();
-  let legacy = match &location {
-    SessionLocation::Legacy(file) if !is_durable_storage(&dir) => {
-      if !file.is_file() {
-        return Ok(());
-      }
-      Some(file)
-    }
-    SessionLocation::Legacy(_) => None,
-    SessionLocation::Durable(_) => {
-      if !is_durable_storage(&dir) {
-        return Ok(());
-      }
-      None
-    }
+  let Some(saved) = location.saved()? else {
+    return Ok(());
   };
-  let state_source = legacy.map_or(dir.as_path(), PathBuf::as_path);
-  if read_session_info(state_source)
+  if read_session_info(saved.path())
     .and_then(|info| info.state)
     .as_deref()
     == Some("archived")
@@ -167,8 +154,8 @@ pub(crate) fn ensure_archived_state(agent_dir: &Path, root_session_file: &Path) 
   }
   let _lease = crate::lease::acquire_runtime_session_lease(&dir, agent_dir)?;
   block_on_storage(async {
-    if let Some(legacy) = legacy.filter(|_| !is_durable_storage(&dir)) {
-      import_legacy_session(legacy, &dir, &BACKGROUND_CONTEXT).await?;
+    if location.recover(&BACKGROUND_CONTEXT).await?.is_none() {
+      return Ok(());
     }
     commit_offline_meta(&dir, OfflineMetaChange::Archive, &BACKGROUND_CONTEXT).await
   })?

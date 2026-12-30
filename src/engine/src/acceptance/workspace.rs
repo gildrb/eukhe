@@ -227,9 +227,33 @@ fn hash_git(top: &Path, hasher: &mut Sha256) {
       break;
     }
     field(hasher, path);
-    hash_file(&top.join(String::from_utf8_lossy(path).as_ref()), hasher);
+    hash_file(&join_git_path(top, path), hasher);
   }
   hasher.update(count.to_le_bytes());
+}
+
+fn join_git_path(top: &Path, raw: &[u8]) -> PathBuf {
+  #[cfg(unix)]
+  {
+    use std::os::unix::ffi::OsStrExt;
+    top.join(Path::new(std::ffi::OsStr::from_bytes(raw)))
+  }
+  #[cfg(not(unix))]
+  {
+    top.join(String::from_utf8_lossy(raw).as_ref())
+  }
+}
+
+fn field_path(hasher: &mut Sha256, path: &Path) {
+  #[cfg(unix)]
+  {
+    use std::os::unix::ffi::OsStrExt;
+    field(hasher, path.as_os_str().as_bytes());
+  }
+  #[cfg(not(unix))]
+  {
+    field(hasher, path.to_string_lossy().as_bytes());
+  }
 }
 
 fn hash_file(path: &Path, hasher: &mut Sha256) {
@@ -265,7 +289,7 @@ fn hash_dir(root: &Path, hasher: &mut Sha256) {
     if count > MAX_FILES {
       return std::ops::ControlFlow::Break(());
     }
-    field(hasher, relative.to_string_lossy().as_bytes());
+    field_path(hasher, relative);
     hash_file(path, hasher);
     std::ops::ControlFlow::Continue(())
   });

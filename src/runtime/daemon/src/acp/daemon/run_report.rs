@@ -90,11 +90,14 @@ pub(super) async fn report(link: &DaemonLink, turn: Turn<'_>) -> Value {
       "answer": turn.answer,
       "label": acceptance.as_ref().map(|state| state.label.as_str()),
       "certified": acceptance.as_ref().is_some_and(|state| state.label.passed()),
-      "checks": acceptance.as_ref().map_or_default(|state| state.checks.iter().map(check_row).collect::<Vec<_>>()),
+      "checks": acceptance.as_ref().map_or_default(|state| state.checks.iter().map(|check| check_row(check, state)).collect::<Vec<_>>()),
       "ran": ran,
       "unknown": unknown,
       "left": left.flatten().unwrap_or_default(),
   });
+  if let Some(state) = acceptance {
+    add_evidence(&mut params, &state);
+  }
   if let Some(error) = error {
     params["error"] = json!(error);
   }
@@ -105,6 +108,19 @@ pub(super) async fn report(link: &DaemonLink, turn: Turn<'_>) -> Value {
       .collect::<Vec<_>>());
   }
   jsonrpc::notification(METHOD, &params)
+}
+
+fn add_evidence(params: &mut Value, state: &AcceptanceState) {
+  params["state"] = json!(state.state);
+  params["revision"] = json!(state.revision);
+  params["attacks"] = Value::Array(
+    state
+      .attacks
+      .iter()
+      .filter(|mark| mark.at == state.state)
+      .map(|mark| json!(mark))
+      .collect(),
+  );
 }
 
 fn turn_end(reply: &Value) -> (Value, Option<String>) {
@@ -144,16 +160,17 @@ fn new_effects(
   )
 }
 
-fn check_row(check: &AcceptanceCheck) -> Value {
+fn check_row(check: &AcceptanceCheck, state: &AcceptanceState) -> Value {
   let kind = serde_json::to_value(&check.spec)
     .ok()
     .and_then(|spec| spec.get("kind").cloned())
     .unwrap_or(Value::Null);
+  let result = check.result_at(state.state);
   json!({
       "kind": kind,
       "text": check_text(&check.spec),
-      "verdict": check.result.as_ref().map(|result| result.verdict.as_str()),
-      "summary": check.result.as_ref().map(|result| result.summary.clone()),
+      "verdict": result.map(|result| result.verdict.as_str()),
+      "summary": result.map(|result| result.summary.as_str()),
   })
 }
 

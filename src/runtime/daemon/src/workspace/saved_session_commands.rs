@@ -3,16 +3,14 @@ use std::process::Command as StdCommand;
 use std::sync::Arc;
 
 use eukhe_chord::context::{Context, BACKGROUND_CONTEXT};
-use eukhe_core::storage::{
-  import_legacy_session, list_sessions, read_session_document, SessionLocation,
-};
+use eukhe_core::storage::{list_sessions, read_session_document, SessionLocation};
 use serde_json::{json, Value};
 
 use eukhe_types::daemon::DaemonCommand;
 
 use crate::lease::canonical_session_path;
 use crate::protocol::{local_reply, response_failure, response_success};
-use crate::session_store::{is_durable_storage, read_session_info};
+use crate::session_store::read_session_info;
 use crate::supervisor::Supervisor;
 use crate::worker::durable_host::meta::{commit_offline_meta, OfflineMetaChange, SESSION_META_DOC};
 use crate::worker::{CommandResult, Worker};
@@ -144,18 +142,11 @@ pub(crate) struct SavedRole {
   pub(crate) parent_session_path: Option<String>,
 }
 
-fn legacy_file(location: SessionLocation) -> Option<PathBuf> {
-  match location {
-    SessionLocation::Legacy(file) if file.is_file() => Some(file),
-    SessionLocation::Legacy(_) | SessionLocation::Durable(_) => None,
-  }
-}
-
 pub(crate) async fn read_saved_session(path: &Path, cx: &Context) -> Option<SavedSessionInfo> {
   let location = SessionLocation::from_path(path.to_path_buf());
-  let storage_dir = location.storage_dir();
-  let legacy = if let Some(file) = legacy_file(location) {
-    tokio::task::spawn_blocking(move || read_session_info(&file))
+  let saved = location.saved().ok()??;
+  if let SessionLocation::Legacy(file) = saved {
+    return tokio::task::spawn_blocking(move || read_session_info(&file))
       .await
       .ok()
       .flatten()
@@ -166,32 +157,33 @@ pub(crate) async fn read_saved_session(path: &Path, cx: &Context) -> Option<Save
           rlm_depth: info.rlm_depth,
           parent_session_path: info.parent_session_path,
         }),
-      })
-  } else {
-    None
-  };
-  if !is_durable_storage(&storage_dir) {
-    return legacy;
+      });
   }
-  let durable = SessionLocation::Durable(storage_dir);
-  let name = (read_session_document(&durable, &SESSION_META_DOC, (), cx).await).map_or_else(
-    |error| {
+  let meta = read_session_document(&saved, &SESSION_META_DOC, (), cx)
+    .await
+    .unwrap_or_else(|error| {
       eprintln!(
         "eukhe-daemon: reading the session name of {} failed: {error}",
-        durable.path().display()
+        saved.path().display()
       );
       None
-    },
-    |meta| meta.and_then(|meta| meta.name),
-  );
-  let id = durable
-    .path()
-    .file_name()
-    .map_or_default(|name| name.to_string_lossy().into_owned());
+    })
+    .unwrap_or_default();
+  let id = saved.session_id();
   Some(SavedSessionInfo {
     id,
-    name,
-    role: legacy.and_then(|info| info.role),
+    name: meta.name,
+    role: if meta.rlm_depth.is_some()
+      || meta.parent_session_path.is_some()
+      || matches!(location, SessionLocation::Legacy(_))
+    {
+      Some(SavedRole {
+        rlm_depth: meta.rlm_depth.unwrap_or(0),
+        parent_session_path: meta.parent_session_path,
+      })
+    } else {
+      None
+    },
   })
 }
 
@@ -233,7 +225,14 @@ fn saved_location(path: &Path, agent_dir: &Path) -> anyhow::Result<SessionLocati
       path.display()
     );
   }
-  Ok(SessionLocation::from_path(path.to_path_buf()))
+  let location = SessionLocation::from_path(path.to_path_buf());
+  if !is_saved_session_path(&location.storage_dir(), agent_dir) {
+    anyhow::bail!(
+      "Session path is outside the sessions directory: {}",
+      path.display()
+    );
+  }
+  Ok(location)
 }
 
 /// # Errors
@@ -246,14 +245,8 @@ pub(crate) async fn rename_saved_session_storage(
   let location = saved_location(path, agent_dir)?;
   let storage_dir = location.storage_dir();
   let _lease = acquire_offline_lease(&storage_dir, agent_dir).await?;
-  if !is_durable_storage(&storage_dir) {
-    let Some(file) = legacy_file(location) else {
-      return Err(::core::convert::Into::into(anyhow::anyhow!(
-        "Session not found: {}",
-        path.display()
-      )));
-    };
-    import_legacy_session(&file, &storage_dir, cx).await?;
+  if location.recover(cx).await?.is_none() {
+    anyhow::bail!("Session not found: {}", path.display());
   }
   commit_offline_meta(&storage_dir, OfflineMetaChange::Rename(name), cx).await
 }
@@ -285,24 +278,21 @@ async fn remove_saved_session(
   let kernel_snapshots =
     eukhe_core::execution::kernel::state_snapshot::session_snapshots_dir(agent_dir, &storage_dir);
   let lease = acquire_offline_lease(&storage_dir, agent_dir).await?;
-  let (legacy, storage_present) = match location {
-    SessionLocation::Durable(dir) => {
-      let twin = dir.file_name().map(|name| {
-        let mut name = name.to_os_string();
-        name.push(".jsonl");
-        dir.with_file_name(name)
-      });
-      (twin, dir.exists())
+  let (legacy, storage_present) = match location.movable()? {
+    Some(SessionLocation::Durable(dir)) => {
+      let file = match location {
+        SessionLocation::Legacy(file) => file,
+        SessionLocation::Durable(_) => dir.with_added_extension("jsonl"),
+      };
+      (file, true)
     }
-    SessionLocation::Legacy(file) => (Some(file), is_durable_storage(&storage_dir)),
+    Some(SessionLocation::Legacy(file)) => (file, false),
+    None => return Err(SavedSessionRemoveError::Missing.into()),
   };
-  let mut sidecars = Vec::new();
+  let sidecars = LEGACY_SIDECAR_EXTENSIONS.map(|extension| legacy.with_extension(extension));
   let mut targets = Vec::new();
-  if let Some(legacy) = legacy {
-    sidecars.extend(LEGACY_SIDECAR_EXTENSIONS.map(|extension| legacy.with_extension(extension)));
-    if std::fs::symlink_metadata(&legacy).is_ok() {
-      targets.push(legacy);
-    }
+  if legacy.is_file() {
+    targets.push(legacy);
   }
   if storage_present {
     targets.push(storage_dir);

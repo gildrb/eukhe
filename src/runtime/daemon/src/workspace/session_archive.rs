@@ -5,9 +5,10 @@ use std::time::{Duration, SystemTime};
 
 use anyhow::{anyhow, Context, Result};
 use eukhe_core::resources::settings::SessionArchivePolicy;
+use eukhe_core::storage::SessionLocation;
 
 use crate::lease::canonical_session_path;
-use crate::session_store::{is_durable_storage, session_file_name};
+use crate::session_store::session_file_name;
 use eukhe_types::session::is_valid_session_id;
 
 pub const ARCHIVE_DIR_NAME: &str = "sessions-archive";
@@ -84,8 +85,10 @@ pub fn sweep_sessions(
     .with_context(|| format!("create archive dir {}", archive_dir.display()))?;
   let mut archived = Vec::new();
   for candidate in doomed {
-    let moves = session_moves(&candidate.path, &candidate.session_id, archive_dir);
-    if moves.iter().any(|(_, destination)| destination.exists()) {
+    let moves = session_moves(&candidate.path, &candidate.session_id, archive_dir)?;
+    if moves.is_empty()
+      || !SessionLocation::Durable(archive_dir.join(&candidate.session_id)).vacant()?
+    {
       continue;
     }
     match move_all(&moves) {
@@ -101,25 +104,26 @@ pub fn sweep_sessions(
   Ok(archived)
 }
 
-fn session_moves(path: &Path, session_id: &str, target_dir: &Path) -> Vec<(PathBuf, PathBuf)> {
-  let Some(parent) = path.parent() else {
-    return Vec::new();
-  };
-  let storage = parent.join(session_id);
-  let legacy = parent.join(session_file_name(session_id));
+fn session_moves(
+  path: &Path,
+  session_id: &str,
+  target_dir: &Path,
+) -> Result<Vec<(PathBuf, PathBuf)>> {
   let mut moves = Vec::with_capacity(2);
-  if is_durable_storage(&storage) {
-    moves.push((storage, target_dir.join(session_id)));
-    if legacy.is_file() {
-      moves.push((legacy, target_dir.join(session_file_name(session_id))));
+  match SessionLocation::from_path(path.to_owned()).movable()? {
+    Some(SessionLocation::Durable(storage)) => {
+      let legacy = storage.with_added_extension("jsonl");
+      moves.push((storage, target_dir.join(session_id)));
+      if legacy.is_file() {
+        moves.push((legacy, target_dir.join(session_file_name(session_id))));
+      }
     }
-  } else {
-    moves.push((
-      path.to_path_buf(),
-      target_dir.join(session_file_name(session_id)),
-    ));
+    Some(SessionLocation::Legacy(file)) => {
+      moves.push((file, target_dir.join(session_file_name(session_id))));
+    }
+    None => {}
   }
-  moves
+  Ok(moves)
 }
 
 fn move_all(moves: &[(PathBuf, PathBuf)]) -> Result<()> {
@@ -137,20 +141,14 @@ pub fn restore_session(
   if !is_valid_session_id(session_id) {
     return Err(anyhow!("invalid session id {session_id:?}"));
   }
-  let storage = archive_dir.join(session_id);
-  let legacy = archive_dir.join(session_file_name(session_id));
-  let source = if is_durable_storage(&storage) {
-    storage
-  } else if legacy.is_file() {
-    legacy
-  } else {
+  let moves = session_moves(&archive_dir.join(session_id), session_id, sessions_dir)?;
+  if moves.is_empty() {
     return Err(anyhow!(
       "archived session \"{session_id}\" not found in {}",
       archive_dir.display()
     ));
-  };
-  let moves = session_moves(&source, session_id, sessions_dir);
-  if moves.iter().any(|(_, destination)| destination.exists()) {
+  }
+  if !SessionLocation::Durable(sessions_dir.join(session_id)).vacant()? {
     return Err(anyhow!(
       "session \"{session_id}\" already exists in {}",
       sessions_dir.display()
@@ -200,7 +198,7 @@ fn collect_candidates(sessions_dir: &Path, protected: &HashSet<PathBuf>) -> Vec<
   let mut candidates = Vec::new();
   for (item, modified) in crate::workspace::session_scan::roster_items(sessions_dir) {
     let (path, session_id) = match item {
-      crate::workspace::session_scan::RosterItem::Durable(path) => {
+      SessionLocation::Durable(path) => {
         let session_id = path
           .file_name()
           .unwrap_or_default()
@@ -208,7 +206,7 @@ fn collect_candidates(sessions_dir: &Path, protected: &HashSet<PathBuf>) -> Vec<
           .into_owned();
         (path, session_id)
       }
-      crate::workspace::session_scan::RosterItem::Legacy(path) => {
+      SessionLocation::Legacy(path) => {
         let Some(header) = crate::session_store::read_session_header(&path) else {
           continue;
         };

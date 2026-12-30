@@ -17,7 +17,7 @@ use eukhe_durable::harness::types::{
 use eukhe_durable::harness::{Conversation, ConversationEntryQuery, Harness};
 use eukhe_durable::session::{SessionError, SessionResult};
 use eukhe_durable::storage::jsonl::{
-  copy_jsonl_storage, has_commit_log, open_native_jsonl_storage, CopyError, JsonlStorageOptions,
+  copy_jsonl_storage, open_native_jsonl_storage, CopyError, JsonlStorageOptions,
 };
 use eukhe_durable::types::{ConversationId, ConversationOwnership, EntryId};
 use eukhe_types::access::PRIVATE_DIR_MODE;
@@ -109,10 +109,10 @@ async fn fork_into(
   new_dir: &Path,
   cx: &Context,
 ) -> Result<ForkedSession, ForkError> {
-  let exists = tokio::fs::try_exists(new_dir)
-    .await
+  let vacant = SessionLocation::Durable(new_dir.to_owned())
+    .vacant()
     .map_err(io("inspect", new_dir))?;
-  if exists {
+  if !vacant {
     return Err(ForkError::TargetExists {
       path: new_dir.to_owned(),
     });
@@ -212,34 +212,40 @@ pub async fn fork_main_conversation(
 }
 
 async fn populate(source: &SessionLocation, staging: &Path, cx: &Context) -> Result<(), ForkError> {
-  let storage_dir = source.storage_dir();
-  if has_commit_log(&storage_dir).await {
-    return copy_jsonl_storage(&storage_dir, staging)
-      .await
-      .map_err(|error| match error {
-        CopyError::Io {
-          action,
-          path,
-          source,
-        } => ForkError::Io {
-          action,
-          path,
-          source,
-        },
-        CopyError::SourceBusy { path, attempts } => ForkError::SourceBusy { path, attempts },
-      });
-  }
-  let file = match source {
-    SessionLocation::Durable(dir) => {
-      return Err(ForkError::MissingSource { path: dir.clone() });
+  let saved = source.saved().map_err(|error| {
+    if error.kind() == std::io::ErrorKind::InvalidInput {
+      ForkError::NotRegularFile {
+        path: source.path().to_owned(),
+      }
+    } else {
+      io("inspect", source.path())(error)
+    }
+  })?;
+  let Some(saved) = saved else {
+    return Err(match source {
+      SessionLocation::Durable(dir) => ForkError::MissingSource { path: dir.clone() },
+      SessionLocation::Legacy(file) => ForkError::InvalidSource { path: file.clone() },
+    });
+  };
+  let file = match saved {
+    SessionLocation::Durable(storage_dir) => {
+      return copy_jsonl_storage(&storage_dir, staging)
+        .await
+        .map_err(|error| match error {
+          CopyError::Io {
+            action,
+            path,
+            source,
+          } => ForkError::Io {
+            action,
+            path,
+            source,
+          },
+          CopyError::SourceBusy { path, attempts } => ForkError::SourceBusy { path, attempts },
+        });
     }
     SessionLocation::Legacy(file) => file,
   };
-  match tokio::fs::metadata(file).await {
-    Ok(metadata) if metadata.is_file() => {}
-    Ok(_) => return Err(ForkError::NotRegularFile { path: file.clone() }),
-    Err(_) => return Err(ForkError::InvalidSource { path: file.clone() }),
-  }
   let header = {
     let path = file.clone();
     tokio::task::spawn_blocking(move || read_session_header(&path))
@@ -251,15 +257,12 @@ async fn populate(source: &SessionLocation, staging: &Path, cx: &Context) -> Res
       })?
   };
   if header.is_none() {
-    return Err(ForkError::InvalidSource { path: file.clone() });
+    return Err(ForkError::InvalidSource { path: file });
   }
-  match import_legacy_session(file, staging, cx).await {
+  match import_legacy_session(&file, staging, cx).await {
     Ok(_) => Ok(()),
-    Err(ImportError::MissingHeader) => Err(ForkError::InvalidSource { path: file.clone() }),
-    Err(source) => Err(ForkError::Import {
-      path: file.clone(),
-      source,
-    }),
+    Err(ImportError::MissingHeader) => Err(ForkError::InvalidSource { path: file }),
+    Err(source) => Err(ForkError::Import { path: file, source }),
   }
 }
 

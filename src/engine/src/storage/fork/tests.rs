@@ -198,6 +198,51 @@ async fn forks_a_legacy_file_without_importing_it_in_place() {
 }
 
 #[tokio::test]
+async fn a_blocked_legacy_import_remains_discoverable_and_forkable() -> anyhow::Result<()> {
+  let fixture = fixture();
+  let cwd = fixture.project("workspace");
+  let legacy = fixture.legacy("old.session", &cwd);
+  let history = std::fs::read(&legacy)?;
+  let dir = fixture.sessions.join("old.session");
+  std::fs::create_dir(&dir)?;
+  std::fs::write(dir.join("main.jsonl"), b"torn")?;
+  std::fs::write(dir.join("doc-1.jsonl"), b"unpublished")?;
+  let before = snapshot_files(&dir);
+  let source = SessionLocation::Durable(dir.clone());
+  let listed = crate::storage::list_sessions(&fixture.sessions, cx()).await;
+  assert_eq!(listed.len(), 1);
+  assert_eq!(listed[0].location, SessionLocation::Legacy(legacy.clone()));
+  assert_eq!(
+    read_session_cwd(&source, cx()).await,
+    Some(cwd_string(&cwd))
+  );
+  let destination = fixture.sessions.join("copy");
+  fork_session(&source, ForkPoint::Latest, None, &destination, cx()).await?;
+  let (_, texts, _) = opened_fork(&fixture, "copy", &cwd).await;
+  assert_eq!(texts, ["legacy question", "legacy answer"]);
+  assert_eq!(snapshot_files(&dir), before);
+  assert_eq!(std::fs::read(legacy)?, history);
+  Ok(())
+}
+
+#[tokio::test]
+async fn a_fork_cannot_shadow_an_unimported_target() -> anyhow::Result<()> {
+  let fixture = fixture();
+  let cwd = fixture.project("workspace");
+  let source = SessionLocation::Legacy(fixture.legacy("source", &cwd));
+  let legacy = fixture.legacy("taken", &cwd);
+  let before = std::fs::read(&legacy)?;
+  let destination = fixture.sessions.join("taken");
+  assert!(matches!(
+    fork_session(&source, ForkPoint::Latest, None, &destination, cx()).await,
+    Err(ForkError::TargetExists { path }) if path == destination
+  ));
+  assert!(!destination.exists());
+  assert_eq!(std::fs::read(legacy)?, before);
+  Ok(())
+}
+
+#[tokio::test]
 async fn rejects_invalid_sources_and_existing_targets() {
   let fixture = fixture();
   let new_dir = fixture.sessions.join("fork-1");

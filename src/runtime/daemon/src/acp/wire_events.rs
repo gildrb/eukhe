@@ -358,7 +358,11 @@ pub fn wire_updates(event: &Value, state: &mut WireMappingState) -> Vec<AcpSessi
       else {
         return Vec::new();
       };
-      let entries: Vec<PlanEntry> = acceptance.checks.iter().map(plan_entry).collect();
+      let entries = acceptance
+        .checks
+        .iter()
+        .map(|check| plan_entry(check, acceptance.state))
+        .collect();
       let (shown, updates) = plan_updates(state.plan, entries);
       state.plan = shown;
       updates
@@ -504,11 +508,11 @@ pub(super) fn check_text(spec: &CheckSpec) -> String {
   }
 }
 
-fn plan_entry(check: &AcceptanceCheck) -> PlanEntry {
+fn plan_entry(check: &AcceptanceCheck, state: u64) -> PlanEntry {
   PlanEntry {
     content: check_text(&check.spec),
     priority: PlanPriority::High,
-    status: match check.result.as_ref().map(|result| result.verdict) {
+    status: match check.result_at(state).map(|result| result.verdict) {
       None => PlanStatus::Pending,
       Some(CheckVerdict::Confirmed) => PlanStatus::Completed,
       Some(CheckVerdict::Refuted | CheckVerdict::Broken | CheckVerdict::Unjudged) => {

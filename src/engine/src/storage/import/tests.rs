@@ -269,6 +269,7 @@ async fn imports_the_active_branch_with_tool_results_and_agent_state() {
     imported.report,
     ImportReport {
       session_id: SESSION_ID.to_owned(),
+      name: None,
       cwd: "/work".to_owned(),
       model: Some(ModelRef {
         provider: "openai".to_owned(),
@@ -692,6 +693,24 @@ async fn an_existing_storage_is_never_overwritten() {
   assert!(matches!(error, ImportError::AlreadyExists { path } if path == storage));
   assert_eq!(std::fs::read_to_string(storage.join("keep")).unwrap(), "x");
   assert_only_storage_and_legacy(dir.path());
+}
+
+#[tokio::test]
+async fn importing_elsewhere_never_hides_the_targets_legacy_history() -> anyhow::Result<()> {
+  let root = tempfile::tempdir()?;
+  let source = root.path().join("source.jsonl");
+  let target = root.path().join("target");
+  let existing = target.with_added_extension("jsonl");
+  let before = jsonl(&[header(), user("u1", None, "preserve", 1)]);
+  std::fs::write(&source, branching_session())?;
+  std::fs::write(&existing, &before)?;
+  assert!(matches!(
+    import_legacy_session(&source, &target, &cx()).await,
+    Err(ImportError::AlreadyExists { path }) if path == target
+  ));
+  assert!(!target.exists());
+  assert_eq!(std::fs::read_to_string(existing)?, before);
+  Ok(())
 }
 
 #[tokio::test(flavor = "multi_thread")]

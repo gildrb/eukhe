@@ -82,39 +82,46 @@ fn a_nul_in_either_key_half_is_refused_at_registration() {
 }
 
 async fn admitted_ticket() -> PromptTicket {
-  use crate::durable_test_support::{answer, cx, Fixture, SESSION_ID};
+  use crate::durable_test_support::{created_worker, cx};
+  use eukhe_core::session::submission::hosted::Placement;
   use eukhe_core::session::submission::{HostedPrompt, PromptReply};
   use eukhe_durable::harness::types::InputSubmissionDraft;
 
-  let fixture = Fixture::new();
-  fixture.faux.append_responses(vec![answer("ready")]);
-  let session = fixture.open(SESSION_ID).await;
+  let (_dir, worker) = created_worker("ticket", json!(["ready"])).await;
+  let hosted = worker.ready_session().expect("ready");
+  let session = hosted.session().expect("session");
+  let store = WorkerInputs::new(&hosted, &worker.core, &worker.events).expect("input store");
   let (sender, ticket) = tokio::sync::oneshot::channel();
   session
-    .deliver_prompt(
+    .submit_hosted(
       HostedPrompt {
         input: InputSubmissionDraft::new("/b calls=9 first"),
         preceding: None,
         reply: PromptReply::Wait,
         title: Box::new(|title| assert_eq!(title, "first")),
       },
+      store,
       move |accepted| {
         sender
           .send(accepted)
+          .map_err(|_| "placement receiver closed")
           .expect("the owner receives its ticket");
         None::<()>
       },
       std::future::ready(()),
+      hosted.events_delivered(),
     )
     .await
     .expect("the prompt is admitted")
     .expect("the prompt is answered");
-  let ticket = ticket.await.expect("a placed prompt has a ticket");
+  let Placement::Admitted(ticket) = ticket.await.expect("a placed prompt has a ticket") else {
+    panic!("an unpaused prompt was parked");
+  };
   assert!(matches!(
     ticket.clone().withdraw(cx()).await,
     Ok(Withdrawal::Settled)
   ));
-  session.close(cx()).await.expect("close session");
+  worker.close_hosted_session().await;
   ticket
 }
 
@@ -395,4 +402,96 @@ async fn a_cancel_owned_of_a_session_command_answers_that_it_ran() {
       "{message}"
     );
   }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn owned_cancellation_follows_suspension_and_a_held_to_live_transfer() {
+  let (_dir, worker) = crate::durable_test_support::created_worker(
+    "cancel-replayed",
+    json!([{ "text":"busy", "delayMs":600_000 }]),
+  )
+  .await;
+  let prompt = worker.dispatch("prompt", &json!({"message":"work"})).await;
+  assert!(prompt.success, "{prompt:?}");
+  let pause = worker
+    .dispatch("acquire_session_input_pause", &json!({"leaseKey":"pause"}))
+    .await;
+  let id = pause.data.expect("pause id")["pauseId"].clone();
+  let parked = worker
+    .dispatch(
+      "prompt",
+      &json!({"message":"withdraw", "admissionId":"adm"}),
+    )
+    .await;
+  assert!(parked.success, "{parked:?}");
+  let hosted = worker.ready_session().expect("ready");
+  let found = worker
+    .prompt_admissions
+    .cancel("adm", CancelScope::Owned)
+    .await;
+  assert!(matches!(found, Cancellation::Held(_)));
+  let released = worker
+    .dispatch("release_session_input_pause", &json!({"pauseId":id}))
+    .await;
+  assert!(released.success, "{released:?}");
+  assert_eq!(
+    crate::durable_test_support::worker_inbox(&worker)
+      .await
+      .len(),
+    1
+  );
+  assert_eq!(
+    worker
+      .withdraw_owned(&hosted, found)
+      .await
+      .expect("withdraw replay"),
+    "owned"
+  );
+  assert_eq!(
+    crate::durable_test_support::worker_inbox(&worker).await,
+    [] as [(String, String); 0]
+  );
+  let queued = worker
+    .dispatch(
+      "prompt",
+      &json!({"message":"withdraw later", "admissionId":"live"}),
+    )
+    .await;
+  assert!(queued.success, "{queued:?}");
+  let live = worker
+    .prompt_admissions
+    .cancel("live", CancelScope::Owned)
+    .await;
+  assert!(matches!(live, Cancellation::Admitted(_, _)));
+  let pause = worker
+    .dispatch("acquire_session_input_pause", &json!({"leaseKey":"again"}))
+    .await;
+  let id = pause.data.expect("pause id")["pauseId"].clone();
+  assert_eq!(
+    worker
+      .withdraw_owned(&hosted, live)
+      .await
+      .expect("withdraw reparked"),
+    "owned"
+  );
+  let parked = worker
+    .dispatch(
+      "prompt",
+      &json!({"message":"suspended", "admissionId":"next"}),
+    )
+    .await;
+  assert!(parked.success, "{parked:?}");
+  assert!(worker.dispatch("abort", &json!({})).await.success);
+  assert_eq!(cancel_owned(&worker, "next").await, status("owned"));
+  let released = worker
+    .dispatch("release_session_input_pause", &json!({"pauseId":id}))
+    .await;
+  assert!(released.success, "{released:?}");
+  assert!(!worker.dispatch("resume_queue", &json!({})).await.success);
+  assert_eq!(
+    crate::durable_test_support::worker_rows(&worker, "pi.user")
+      .await
+      .len(),
+    1
+  );
 }

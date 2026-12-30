@@ -4,13 +4,15 @@ use std::collections::{
 };
 use std::sync::{Arc, Mutex};
 
+use eukhe_core::session::submission::withdrawn::InputTurn;
 use eukhe_core::session::submission::{PromptTicket, Withdrawal};
+use eukhe_durable::types::SubmissionId;
 use serde_json::{json, Value};
 
 use crate::protocol::{local_reply, response_failure, response_success};
 use crate::supervisor::{client_command_payload, client_route, Supervisor, ROUTE_TIMEOUT_MS};
 use crate::transport::backpressure::RouteAdmission;
-use crate::worker::{CommandResult, Worker};
+use crate::worker::{CommandResult, Worker, WorkerInputs};
 
 #[derive(Clone)]
 enum PromptAdmission {
@@ -380,13 +382,13 @@ impl Supervisor {
   }
 }
 
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 enum WorkerAdmission {
   Waiting,
   Committed,
   Starting,
   Admitted(PromptTicket),
-  Held,
+  Held(Arc<str>),
   Command,
 }
 
@@ -445,6 +447,7 @@ impl WorkerAdmissions {
     PendingAdmission {
       admissions: self.clone(),
       id,
+      submission: None,
     }
   }
 
@@ -458,6 +461,30 @@ impl WorkerAdmissions {
       return None;
     };
     Arc::ptr_eq(slot.key(), id).then(|| change(slot))
+  }
+
+  pub(crate) fn parked(&self, submission: SubmissionId, request: &str) {
+    let mut admissions = self.lock();
+    for state in admissions.values_mut() {
+      if matches!(state, WorkerAdmission::Admitted(ticket) if ticket.submission() == submission) {
+        *state = WorkerAdmission::Held(Arc::from(request));
+        break;
+      }
+    }
+  }
+
+  pub(crate) fn replayed(&self, request: &str, ticket: PromptTicket) -> Option<PendingAdmission> {
+    let mut admissions = self.lock();
+    let (id, state) = admissions.iter_mut().find(
+      |(_, state)| matches!(state, WorkerAdmission::Held(parked) if parked.as_ref() == request),
+    )?;
+    let submission = ticket.submission();
+    *state = WorkerAdmission::Admitted(ticket);
+    Some(PendingAdmission {
+      admissions: self.clone(),
+      id: Arc::clone(id),
+      submission: Some(submission),
+    })
   }
 
   async fn cancel(&self, id: &str, scope: CancelScope) -> Cancellation {
@@ -485,12 +512,12 @@ impl WorkerAdmissions {
             WorkerAdmission::Committed
             | WorkerAdmission::Starting
             | WorkerAdmission::Command
-            | WorkerAdmission::Held
+            | WorkerAdmission::Held(_)
             | WorkerAdmission::Admitted(_),
             CancelScope::Waiting,
           ) => return Cancellation::Owned,
           (WorkerAdmission::Command, CancelScope::Owned) => return Cancellation::Ran,
-          (WorkerAdmission::Held, CancelScope::Owned) => {
+          (WorkerAdmission::Held(_), CancelScope::Owned) => {
             return Cancellation::Held(Arc::clone(key))
           }
           (WorkerAdmission::Admitted(submission), CancelScope::Owned) => {
@@ -513,6 +540,7 @@ pub(crate) struct AdmissionCancelled;
 pub(crate) struct PendingAdmission {
   admissions: WorkerAdmissions,
   id: Arc<str>,
+  submission: Option<SubmissionId>,
 }
 
 impl PendingAdmission {
@@ -548,13 +576,14 @@ impl PendingAdmission {
 impl Drop for PendingAdmission {
   fn drop(&mut self) {
     let removed = self.admissions.current(&self.id, |slot| {
-      if *slot.get() == WorkerAdmission::Held {
-        WorkerAdmission::Held
-      } else {
-        slot.remove()
+      if matches!(slot.get(), WorkerAdmission::Held(_))
+        || matches!(slot.get(), WorkerAdmission::Admitted(ticket) if self.submission != Some(ticket.submission()))
+      {
+        return false;
       }
+      slot.remove() == WorkerAdmission::Starting
     });
-    if removed == Some(WorkerAdmission::Starting) {
+    if removed == Some(true) {
       self.admissions.0.changed.notify_waiters();
     }
   }
@@ -580,13 +609,14 @@ impl CommittedAdmission {
 pub(crate) struct StartingAdmission(PendingAdmission);
 
 impl StartingAdmission {
-  pub(crate) fn admitted(self, submission: PromptTicket) -> Self {
+  pub(crate) fn admitted(mut self, submission: PromptTicket) -> Self {
+    self.0.submission = Some(submission.submission());
     self.0.placed(WorkerAdmission::Admitted(submission));
     self
   }
 
   pub(crate) fn held(self) {
-    self.0.placed(WorkerAdmission::Held);
+    self.0.placed(WorkerAdmission::Held(Arc::clone(&self.0.id)));
   }
 }
 
@@ -611,38 +641,42 @@ impl Worker {
     hosted: &crate::worker::HostedSession,
     found: Cancellation,
   ) -> anyhow::Result<&'static str> {
-    let (admission_id, status) = match found {
+    let admission_id = match found {
       Cancellation::Unknown => return Ok("unknown"),
       Cancellation::Cancelled => return Ok("cancelled"),
       Cancellation::Owned => return Ok("owned"),
       Cancellation::Ran => return Ok("ran"),
-      Cancellation::Held(admission_id) => {
-        let removed =
-          crate::worker::mutate_withdrawn(hosted, &self.core, &self.events, |mut state| {
-            let removed = self
-              .prompt_admissions
-              .current(&admission_id, |_| {
-                let before = state.held.len();
-                state
-                  .held
-                  .retain(|input| input.request.as_deref() != Some(admission_id.as_ref()));
-                state.held.len() != before
-              })
-              .unwrap_or(false);
-            (state, removed)
-          })
-          .await?;
-        (admission_id, if removed { "owned" } else { "notWithdrawn" })
+      Cancellation::Held(id) | Cancellation::Admitted(id, _) => id,
+    };
+    let inputs = WorkerInputs::new(hosted, &self.core, &self.events)?;
+    let turn = InputTurn::enter(&inputs).await;
+    let current = self
+      .prompt_admissions
+      .current(&admission_id, |slot| slot.get().clone());
+    let status = match current {
+      Some(WorkerAdmission::Held(request)) => {
+        if turn.cancel(&request).await? {
+          "owned"
+        } else {
+          "notWithdrawn"
+        }
       }
-      Cancellation::Admitted(admission_id, submission) => {
-        let cx = &eukhe_chord::context::BACKGROUND_CONTEXT;
-        let status = match submission.withdraw(cx).await? {
+      Some(WorkerAdmission::Admitted(ticket)) => {
+        let withdrawal = ticket.withdraw(&eukhe_chord::context::BACKGROUND_CONTEXT);
+        drop(turn);
+        match withdrawal.await? {
           Withdrawal::Aborted => "owned",
           Withdrawal::Settled => "ran",
           Withdrawal::NotFound => "notWithdrawn",
-        };
-        (admission_id, status)
+        }
       }
+      Some(
+        WorkerAdmission::Command
+        | WorkerAdmission::Waiting
+        | WorkerAdmission::Committed
+        | WorkerAdmission::Starting,
+      )
+      | None => return Ok("unknown"),
     };
     self.prompt_admissions.current(&admission_id, |slot| {
       slot.remove();

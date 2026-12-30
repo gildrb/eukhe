@@ -91,8 +91,26 @@ pub enum StoredWork {
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum SessionStorage {
-  Jsonl { dir: PathBuf, fsync: bool },
+  Jsonl {
+    dir: PathBuf,
+    fsync: bool,
+  },
+  Saved {
+    location: crate::storage::SessionLocation,
+    fsync: bool,
+  },
   Memory,
+}
+
+impl SessionStorage {
+  #[must_use]
+  pub fn directory(&self) -> Option<std::borrow::Cow<'_, std::path::Path>> {
+    match self {
+      Self::Memory => None,
+      Self::Jsonl { dir, .. } => Some(std::borrow::Cow::Borrowed(dir)),
+      Self::Saved { location, .. } => Some(std::borrow::Cow::Owned(location.storage_dir())),
+    }
+  }
 }
 
 #[derive(Clone, Debug, Default)]

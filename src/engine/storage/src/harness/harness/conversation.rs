@@ -184,6 +184,18 @@ impl Conversation {
     self.core.submissions.submit(self.id, submission.into(), cx)
   }
 
+  pub fn restart_turn(
+    &self,
+    notice: WriteSubmissionDraft,
+    continuation: Option<(String, UserContent)>,
+    cx: &Context,
+  ) -> BoxFuture<'static, SessionResult<()>> {
+    self
+      .core
+      .submissions
+      .restart_turn(self.id, notice, continuation, cx)
+  }
+
   pub fn submit_checked(
     &self,
     input: InputSubmissionDraft,

@@ -95,17 +95,19 @@ pub async fn export_from_path(
   theme: &eukhe_theme::Palette,
   cx: &Context,
 ) -> Result<String> {
-  let exists = tokio::fs::try_exists(input_path)
-    .await
-    .with_context(|| format!("checking {}", input_path.display()))?;
-  if !exists {
-    bail!("File not found: {}", input_path.display());
-  }
   let location = SessionLocation::from_path(input_path.to_path_buf());
+  let location = match location
+    .saved()
+    .with_context(|| format!("checking {}", input_path.display()))?
+  {
+    Some(saved) => saved,
+    None if input_path.try_exists()? => location,
+    None => bail!("File not found: {}", input_path.display()),
+  };
   let data = if let Some(data) = read_export_data(&location, cx).await? {
     data
   } else {
-    let file = input_path.to_path_buf();
+    let file = location.into_path();
     tokio::task::spawn_blocking(move || session_data_from_file(&file))
       .await
       .context("loading the legacy session file")??

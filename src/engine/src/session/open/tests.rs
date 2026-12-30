@@ -1,5 +1,4 @@
 use std::collections::BTreeMap;
-use std::path::Path;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use eukhe_ai::models::{create_models as create_pi_models, CreateModelsOptions};
@@ -1085,18 +1084,60 @@ fn section_keys_follow_the_breakdown_order() {
   }
 }
 
-#[test]
-fn legacy_file_is_imported_only_into_a_missing_directory() {
-  let dir = tempfile::tempdir().expect("tempdir");
-  let storage = dir.path().join("abc");
-  assert_eq!(legacy_session_file(&storage, "abc"), None);
-  std::fs::write(dir.path().join("abc.jsonl"), "{}\n").expect("legacy");
-  assert_eq!(
-    legacy_session_file(&storage, "abc"),
-    Some(dir.path().join("abc.jsonl"))
-  );
-  std::fs::create_dir(&storage).expect("storage");
-  assert_eq!(legacy_session_file(Path::new(&storage), "abc"), None);
+#[tokio::test]
+async fn an_existing_directory_never_shadows_legacy_history() -> anyhow::Result<()> {
+  let fixture = fixture();
+  let storage = fixture.jsonl();
+  let dir = storage
+    .directory()
+    .ok_or_else(|| anyhow::anyhow!("no directory"))?;
+  std::fs::create_dir_all(&dir)?;
+  let legacy = dir.with_added_extension("jsonl");
+  let history = r#"{"type":"session","version":3,"id":"abc","timestamp":"2026-01-01T00:00:00.000Z","cwd":"/work"}"#;
+  std::fs::write(&legacy, history)?;
+  let config = fixture.config(storage.clone());
+  for marker in [None, Some(""), Some("torn")] {
+    let main = dir.join("main.jsonl");
+    if let Some(marker) = marker {
+      std::fs::write(&main, marker)?;
+    }
+    assert!(matches!(
+      open_session(config.clone(), cx()).await,
+      Err(OpenError::Import { path, source: ImportError::AlreadyExists { path: target } })
+        if path == legacy && target == dir.as_ref()
+    ));
+    assert_eq!(std::fs::read_to_string(&legacy)?, history);
+    if let Some(marker) = marker {
+      assert_eq!(std::fs::read_to_string(&main)?, marker);
+    } else {
+      assert!(!main.exists());
+    }
+  }
+  Ok(())
+}
+
+#[tokio::test]
+async fn incomplete_storage_never_bootstraps_a_new_root() -> anyhow::Result<()> {
+  let fixture = fixture();
+  let storage = fixture.jsonl();
+  let dir = storage
+    .directory()
+    .ok_or_else(|| anyhow::anyhow!("no directory"))?;
+  std::fs::create_dir_all(&dir)?;
+  let marker = dir.join("main.jsonl");
+  let sidecar = dir.join("doc-1.jsonl");
+  std::fs::write(&sidecar, "unpublished")?;
+  let config = fixture.config(storage.clone());
+  for bytes in ["", "torn", "invalid\npartial"] {
+    std::fs::write(&marker, bytes)?;
+    assert!(matches!(
+      open_session(config.clone(), cx()).await,
+      Err(OpenError::Storage { .. })
+    ));
+    assert_eq!(std::fs::read_to_string(&marker)?, bytes);
+    assert_eq!(std::fs::read_to_string(&sidecar)?, "unpublished");
+  }
+  Ok(())
 }
 
 fn job_nodes(state: &StateTree) -> Vec<String> {

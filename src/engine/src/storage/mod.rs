@@ -7,6 +7,7 @@ mod fork;
 pub mod history;
 pub(crate) mod import;
 pub(crate) mod main_conversation;
+pub(crate) mod recovery;
 mod staging;
 pub mod undo;
 pub mod workspace_snapshot;
@@ -89,8 +90,8 @@ pub struct OutcomesState {
 
 pub use discovery::{
   list_sessions, most_recent_session_for_cwd, read_main_transcript, read_session_cwd,
-  read_session_document, resolve_session, DiscoveryError, MainTranscript, ResolvedListing,
-  SessionListing, SessionLocation,
+  read_session_document, resolve_session, session_candidates, DiscoveryError, MainTranscript,
+  ResolvedListing, SessionListing, SessionLocation,
 };
 pub use entries::{
   bash_entry_draft, bash_entry_text, custom_entry_content, custom_entry_draft, hidden_input,
@@ -108,4 +109,5 @@ pub use import::{import_legacy_session, ImportError, ImportReport};
 pub use main_conversation::{
   main_conversation, main_conversation_id, set_main_conversation, SessionState, SESSION_DOC,
 };
+pub use recovery::{can_import, RecoveredSession};
 pub use staging::{sweep_stale_staging_dirs, StagingSweep};

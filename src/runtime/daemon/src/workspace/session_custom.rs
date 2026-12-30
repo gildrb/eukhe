@@ -1,5 +1,6 @@
 use eukhe_chord::context::BACKGROUND_CONTEXT;
 use eukhe_core::execution::rlm::{refine_now, RefineRequest};
+use eukhe_core::session::submission::withdrawn::InputTurn;
 use eukhe_core::storage::custom_entry_draft;
 use eukhe_durable::harness::types::{WhenBusy, WriteSubmissionDraft};
 use eukhe_durable::harness::Conversation;
@@ -9,7 +10,7 @@ use eukhe_types::pi_ai::UserContent;
 use serde::Deserialize;
 use serde_json::{json, Value};
 
-use crate::worker::{parse_prompt_images, submit_input, CommandResult, InputRequest, Worker};
+use crate::worker::{parse_prompt_images, CommandResult, InputRequest, Worker, WorkerInputs};
 
 const SESSION_ACTION_RECOVERY_FORMAT_VERSION: u64 = 1;
 
@@ -101,8 +102,9 @@ impl Worker {
         }
       }
     }
-    let main = hosted.main()?;
-    let admission = crate::worker::RunAdmission::enter(&self.core).await;
+    let _admission = crate::worker::RunAdmission::enter(&self.core).await;
+    let inputs = WorkerInputs::new(&hosted, &self.core, &self.events)?;
+    let turn = InputTurn::enter(&inputs).await;
     for action in actions {
       let id = action.get("id").and_then(Value::as_str).unwrap_or_default();
       let payload = action.get("payload").unwrap_or(&Value::Null);
@@ -125,11 +127,9 @@ impl Worker {
         request_id: Some(format!("restored-action:{id}")),
         origin: InputOrigin::User,
       };
-      submit_input(&main, &request, &admission, &BACKGROUND_CONTEXT)
-        .await
-        .map_err(|error| {
-          anyhow::Error::msg(crate::hosting::error_chain::ErrorChain(&error).to_string())
-        })?;
+      turn.submit(request.into_draft()?).await.map_err(|error| {
+        anyhow::Error::msg(crate::hosting::error_chain::ErrorChain(&error).to_string())
+      })?;
     }
     Ok(Some(json!({ "restored": actions.len() })))
   }

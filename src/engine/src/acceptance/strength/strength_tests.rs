@@ -22,6 +22,39 @@ fn the_check_s_files_are_never_broken() {
 }
 
 #[test]
+fn an_inconclusive_run_is_not_a_caught_break() {
+  use eukhe_bend::rules::verify::Evidence;
+
+  let classify = |evidence| {
+    outcome(
+      Pass::Holds,
+      &Ran {
+        evidence,
+        summary: "check".to_owned(),
+        stdout: String::new(),
+        stderr: String::new(),
+      },
+    )
+    .expect("grade")
+  };
+  for evidence in [
+    Evidence::TimedOut,
+    Evidence::NoStatus,
+    Evidence::SpawnFailed,
+    Evidence::Cancelled,
+    Evidence::Exited(126),
+    Evidence::Exited(127),
+  ] {
+    assert!(
+      matches!(classify(evidence), Outcome::NotRun(_)),
+      "{evidence:?}"
+    );
+  }
+  assert!(matches!(classify(Evidence::Exited(1)), Outcome::Caught));
+  assert!(matches!(classify(Evidence::Exited(0)), Outcome::Survived));
+}
+
+#[test]
 fn a_break_replaces_its_line_and_keeps_the_endings() {
   let mutant = Mutant {
     path: "a.py".to_owned(),

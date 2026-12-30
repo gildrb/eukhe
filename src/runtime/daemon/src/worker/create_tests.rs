@@ -58,6 +58,52 @@ fn chat_worker(dir: &Path) -> Arc<Worker> {
   ))
 }
 
+#[tokio::test]
+async fn a_blocked_legacy_worker_reopens_with_its_name_after_recovery() -> anyhow::Result<()> {
+  let dir = tempfile::tempdir()?;
+  let worker = chat_worker(dir.path());
+  let id = "0192a000-0000-7000-8000-00000000c0de";
+  let sessions = dir.path().join("sessions");
+  let storage = sessions.join(id);
+  std::fs::create_dir_all(&storage)?;
+  let file = storage.with_added_extension("jsonl");
+  let header = json!({
+    "type": "session", "version": 3, "id": id, "cwd": dir.path(),
+    "timestamp": "2026-01-01T00:00:00.000Z",
+  });
+  let name = json!({
+    "type": "session_info", "id": "n", "name": "recovered", "parentId": null,
+    "timestamp": "2026-01-01T00:00:01.000Z",
+  });
+  let history = format!("{header}\n{name}\n");
+  std::fs::write(&file, &history)?;
+  let payload = json!({ "cwd": dir.path(), "sessionPath": storage });
+  let refused = worker.dispatch("create", &payload).await;
+  assert!(!refused.success, "{refused:?}");
+  assert!(refused
+    .error
+    .as_deref()
+    .is_some_and(|error| error.contains("already exists")));
+  std::fs::remove_dir(&storage)?;
+  let opened = worker.dispatch("create", &payload).await;
+  assert!(opened.success, "{opened:?}");
+  let hosted = worker
+    .session
+    .get()
+    .ok_or_else(|| anyhow::anyhow!("no hosted session"))?;
+  assert_eq!(
+    meta::read_session_meta(hosted.harness(), &BACKGROUND_CONTEXT)
+      .await?
+      .name
+      .as_deref(),
+    Some("recovered")
+  );
+  assert_eq!(std::fs::read_to_string(file)?, history);
+  let closed = worker.dispatch("kill", &json!({})).await;
+  assert!(closed.success, "{closed:?}");
+  Ok(())
+}
+
 /// Whether the session `worker` hosts is main's worker: it has the chat
 /// view (a memory tree) and the worker doctrine.
 async fn is_main_worker(worker: &Worker) -> (bool, bool) {

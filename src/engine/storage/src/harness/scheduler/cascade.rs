@@ -144,6 +144,9 @@ impl TaskScheduler {
           }
         }
         for id in queued {
+          if id == conversation_id && cause == ConversationAbortCause::Restart {
+            continue;
+          }
           let in_scope = inner
             .lock()
             .in_scope(Node::Conversation(id), scope, background)

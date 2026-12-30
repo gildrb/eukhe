@@ -291,9 +291,10 @@ async fn an_edit_outside_the_session_makes_the_verdict_stale() {
   assert_ne!(stale.state, verified.state);
   assert_eq!(stale.label, AcceptanceLabel::Unverified);
   assert_eq!(
-    acceptance_exit_code(&harness, root.id(), 0, cx())
+    acceptance_report(&harness, root.id(), 0, cx())
       .await
-      .expect("exit"),
+      .expect("report")
+      .exit_code,
     1
   );
 
@@ -466,9 +467,10 @@ async fn a_crash_before_a_verdict_is_recorded_runs_the_check_again() {
     "a restart invents no verdict"
   );
   assert_eq!(
-    acceptance_exit_code(&harness, root.id(), 0, cx())
+    acceptance_report(&harness, root.id(), 0, cx())
       .await
-      .expect("exit"),
+      .expect("report")
+      .exit_code,
     1
   );
   setup.runner.script(vec![exited(0, "ok")]);

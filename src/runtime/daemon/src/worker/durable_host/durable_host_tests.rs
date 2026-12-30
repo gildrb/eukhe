@@ -18,15 +18,20 @@ fn a_session_path_names_its_storage_dir() {
 }
 
 #[test]
-fn a_session_exists_as_its_dir_or_a_legacy_file() {
+fn a_session_exists_as_a_commit_log_or_a_legacy_file() -> std::io::Result<()> {
   let root = tempfile::tempdir().expect("tempdir");
   let legacy = root.path().join("abc.jsonl");
-  assert!(!session_exists(&legacy));
+  assert!(!session_exists(&legacy)?);
   std::fs::write(&legacy, "").expect("legacy file");
-  assert!(session_exists(&legacy));
+  assert!(session_exists(&legacy)?);
+  assert!(session_exists(&root.path().join("abc"))?);
   let stored = root.path().join("def");
-  assert!(!session_exists(&stored));
+  assert!(!session_exists(&stored)?);
   std::fs::create_dir(&stored).expect("storage dir");
-  assert!(session_exists(&stored));
-  assert!(session_exists(&root.path().join("def.jsonl")));
+  assert!(!session_exists(&stored)?);
+  assert!(!session_exists(&root.path().join("def.jsonl"))?);
+  std::fs::write(stored.join("main.jsonl"), "{}\n").expect("log marker");
+  assert!(session_exists(&stored)?);
+  assert!(session_exists(&root.path().join("def.jsonl"))?);
+  Ok(())
 }

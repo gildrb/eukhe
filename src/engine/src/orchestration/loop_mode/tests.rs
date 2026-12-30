@@ -1245,6 +1245,58 @@ async fn a_queued_user_message_runs_before_the_next_iteration() {
 }
 
 #[tokio::test]
+async fn a_deferred_check_waits_for_the_queue_to_drain_before_running_again() {
+  let (notice, mut reached, release) = gated("notice handled");
+  let lab = open(vec![answer("one"), notice, answer("follow-up handled")]).await;
+  let cwd = start_build(
+    &lab,
+    "echo run >> checks; while ! test -f release; do sleep 0.01; done; echo checked",
+  )
+  .await;
+  let main = lab.session.main();
+  let follow_up = |text: &str, origin| InputSubmissionDraft {
+    request_id: None,
+    content: UserContent::Text(text.to_owned()),
+    when_busy: Some(WhenBusy::FollowUp),
+    origin,
+    entry: None,
+  };
+  let notice = InputOrigin::Report {
+    report: eukhe_types::input_origin::Report::BashDone {
+      pid: 1,
+      exit_code: 0,
+      stopped_by: None,
+    },
+  };
+  main
+    .submit(follow_up("job finished", notice), cx())
+    .await
+    .expect("queue notice during check");
+  std::fs::write(cwd.join("release"), "").expect("release check");
+  reached.wait_for(|ready| *ready).await.expect("notice runs");
+  let doc = read_doc(lab.session.harness(), &LOOP_MODE_DOC, main.id(), cx())
+    .await
+    .expect("read loop")
+    .expect("pending loop");
+  assert_eq!(doc.state.phase, LoopPhase::Judging);
+  assert_eq!(doc.check_output, None);
+  main
+    .submit(follow_up("also this", InputOrigin::User), cx())
+    .await
+    .expect("queue follow-up during notice");
+  release.send_replace(true);
+  lab.idle().await;
+  assert_eq!(
+    std::fs::read_to_string(cwd.join("checks")).expect("checks"),
+    "run\nrun\n"
+  );
+  let status = lab.status().await;
+  assert_eq!(status.state.iteration, 1);
+  assert_eq!(status.verdict, Some(LoopVerdict::Confirmed));
+  lab.close().await;
+}
+
+#[tokio::test]
 async fn a_loop_resumes_at_the_same_iteration_after_a_crash() {
   let dir = tempfile::tempdir().expect("tempdir");
   let storage = || SessionStorage::Jsonl {

@@ -637,6 +637,87 @@ async fn the_report_keeps_what_the_run_last_found_left_until_the_next_run() {
 }
 
 #[tokio::test]
+async fn a_failed_continuation_keeps_the_work_the_run_found_left() {
+  let WorkLeftSetup { setup, judge, .. } = work_left_setup(vec![verdict("FAIL\n- step 2")]);
+  let (harness, root) = setup.open(Arc::new(MemoryStorage::new())).await;
+  setup.faux.set_responses(vec![
+    write_call(),
+    answer("Step 1 is done. Step 2 remains."),
+    faux_assistant_message(
+      "",
+      FauxAssistantMessageOptions {
+        stop_reason: Some(StopReason::Error),
+        error_message: Some("invalid request".to_owned()),
+        ..FauxAssistantMessageOptions::default()
+      },
+    )
+    .into(),
+  ]);
+
+  submit(&root, "do both steps").await;
+  harness.wait_for_idle(cx()).await.expect("idle");
+  assert_eq!(judge.asked(), ["Step 1 is done. Step 2 remains."]);
+  assert_eq!(
+    user_origins(&entries(&root).await),
+    [InputOrigin::User, InputOrigin::Director]
+  );
+  assert_eq!(
+    run_left(&harness, &root, cx()).await.expect("read"),
+    Some(vec!["step 2".to_owned()])
+  );
+  harness.close(cx()).await.expect("close");
+}
+
+#[tokio::test]
+async fn an_unread_answer_after_a_user_steer_does_not_inherit_the_previous_task() {
+  let WorkLeftSetup { setup, judge, .. } = work_left_setup(vec![verdict("FAIL\n- step 2")]);
+  let (harness, root) = setup.open(Arc::new(MemoryStorage::new())).await;
+  let steering = root.clone();
+  let steer_then_call = FauxResponseStep::Factory(Arc::new(move |_, _, _, _| {
+    let root = steering.clone();
+    async move {
+      root
+        .submit(
+          InputSubmissionDraft {
+            request_id: None,
+            content: UserContent::Text("Skip step 2. Just tell me what changed.".to_owned()),
+            when_busy: Some(WhenBusy::Steer),
+            origin: InputOrigin::User,
+            entry: None,
+          },
+          cx(),
+        )
+        .await
+        .expect("steer admitted");
+      Ok(faux_assistant_message(
+        faux_tool_call("write", JsonObject::new(), Some("call-next".to_owned())),
+        FauxAssistantMessageOptions {
+          stop_reason: Some(StopReason::ToolUse),
+          ..FauxAssistantMessageOptions::default()
+        },
+      ))
+    }
+    .boxed()
+  }));
+  setup.faux.set_responses(vec![
+    write_call(),
+    answer("Step 1 is done. Step 2 remains."),
+    steer_then_call,
+    answer("I changed the config."),
+  ]);
+
+  submit(&root, "do both steps").await;
+  harness.wait_for_idle(cx()).await.expect("idle");
+  assert_eq!(judge.asked(), ["Step 1 is done. Step 2 remains."]);
+  assert_eq!(
+    user_origins(&entries(&root).await),
+    [InputOrigin::User, InputOrigin::Director, InputOrigin::User]
+  );
+  assert_eq!(run_left(&harness, &root, cx()).await.expect("read"), None);
+  harness.close(cx()).await.expect("close");
+}
+
+#[tokio::test]
 async fn a_rerun_repeats_the_recorded_decision() {
   let WorkLeftSetup {
     setup,

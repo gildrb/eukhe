@@ -6,7 +6,8 @@ pub use eukhe_durable::harness::effects::{
 pub use eukhe_durable::harness::{
   AgentEvent, AgentEventBatch, AgentEventStream, Conversation, SnapshotEvent,
 };
-use eukhe_durable::session::SessionResult;
+pub use eukhe_durable::session::{SessionError, SessionResult};
+pub use eukhe_durable::types::ConversationId;
 use eukhe_types::acceptance::{AcceptanceState, CheckSpec};
 use eukhe_types::budget::{BudgetAmounts, BudgetReport, PlanNotice};
 use eukhe_types::daemon::BudgetAudit;
@@ -22,6 +23,22 @@ impl EukheSession {
     cx: &Context,
   ) -> SessionResult<AcceptanceState> {
     acceptance::acceptance_state(self.harness(), self.conversation_id(conversation)?, cx).await
+  }
+
+  /// # Errors
+  pub async fn acceptance_report(
+    &self,
+    conversation: &Conversation,
+    base: u64,
+    cx: &Context,
+  ) -> SessionResult<acceptance::AcceptanceReport> {
+    acceptance::acceptance_report(
+      self.harness(),
+      self.conversation_id(conversation)?,
+      base,
+      cx,
+    )
+    .await
   }
 
   /// # Errors

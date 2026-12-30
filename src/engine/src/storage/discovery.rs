@@ -57,6 +57,21 @@ impl SessionLocation {
   }
 
   #[must_use]
+  pub fn into_path(self) -> PathBuf {
+    let (Self::Durable(path) | Self::Legacy(path)) = self;
+    path
+  }
+
+  #[must_use]
+  pub fn session_id(&self) -> String {
+    let name = match self {
+      Self::Durable(dir) => dir.file_name(),
+      Self::Legacy(file) => file.file_stem(),
+    };
+    name.map_or_default(|name| name.to_string_lossy().into_owned())
+  }
+
+  #[must_use]
   pub fn storage_dir(&self) -> PathBuf {
     match self {
       Self::Durable(dir) => dir.clone(),
@@ -96,42 +111,77 @@ pub enum ResolvedListing {
   Global(SessionListing),
 }
 
-pub async fn list_sessions(sessions_dir: &Path, cx: &Context) -> Vec<SessionListing> {
-  let Ok(mut entries) = tokio::fs::read_dir(sessions_dir).await else {
+type Listed = (PathBuf, Option<String>, Form);
+
+fn scan_directory(sessions_dir: &Path) -> Vec<Listed> {
+  let Ok(entries) = std::fs::read_dir(sessions_dir) else {
     return Vec::new();
   };
-  let mut listed: Vec<(PathBuf, Option<String>, Form)> = Vec::new();
-  while let Ok(Some(entry)) = entries.next_entry().await {
-    let Ok(file_type) = entry.file_type().await else {
+  let mut listed = Vec::new();
+  for entry in entries {
+    let Ok(entry) = entry else {
+      continue;
+    };
+    let Ok(file_type) = entry.file_type() else {
       continue;
     };
     let path = entry.path();
     let form = if file_type.is_dir() {
-      Form::Dir {
-        main: jsonl::has_commit_log(&path).await,
+      match jsonl::has_commit_log(&path) {
+        Ok(false) => continue,
+        Ok(true) => Form::Dir { main: true },
+        Err(error) => {
+          tracing::debug!(dir = %path.display(), %error, "unreadable session log");
+          Form::Dir { main: false }
+        }
       }
-    } else if file_type.is_file() {
+    } else if file_type.is_file() && path.extension().is_some_and(|ext| ext == LEGACY_EXTENSION) {
       Form::File
     } else {
-      Form::Other
+      continue;
     };
     listed.push((path, entry.file_name().into_string().ok(), form));
   }
-  let seens: Vec<Seen<'_>> = listed
+  listed
+}
+
+fn seen(listed: &[Listed]) -> Vec<Seen<'_>> {
+  listed
     .iter()
     .map(|(_, name, form)| Seen {
       name: name.as_deref(),
       form: *form,
     })
-    .collect();
+    .collect()
+}
+
+pub fn session_candidates(sessions_dir: &Path) -> impl Iterator<Item = SessionLocation> {
+  let listed = scan_directory(sessions_dir);
+  let picks = rule::scan(&seen(&listed));
+  listed
+    .into_iter()
+    .zip(picks)
+    .filter_map(|((path, _, _), pick)| match pick {
+      Pick::Store(_) => Some(SessionLocation::Durable(path)),
+      Pick::Legacy(_) => Some(SessionLocation::Legacy(path)),
+      Pick::Skip => None,
+    })
+}
+
+pub async fn list_sessions(sessions_dir: &Path, cx: &Context) -> Vec<SessionListing> {
+  let dir = sessions_dir.to_owned();
+  let listed = match tokio::task::spawn_blocking(move || scan_directory(&dir)).await {
+    Ok(listed) => listed,
+    Err(error) => {
+      tracing::warn!(%error, "reading session directory failed");
+      return Vec::new();
+    }
+  };
+  let seens = seen(&listed);
   let picks = rule::scan(&seens);
-  let candidates: Vec<(PathBuf, Pick)> = listed
-    .iter()
-    .zip(&picks)
-    .map(|((path, _, _), pick)| (path.clone(), pick.clone()))
-    .collect();
+  let candidates = (0..listed.len()).zip(picks);
   let facts: Vec<(Option<String>, Vec<SystemTime>)> = futures::stream::iter(candidates)
-    .map(|(path, pick)| candidate_facts(path, pick, cx))
+    .map(|(index, pick)| candidate_facts(&listed[index].0, pick, cx))
     .buffered(LISTING_CONCURRENCY)
     .collect()
     .await;
@@ -165,25 +215,29 @@ pub async fn list_sessions(sessions_dir: &Path, cx: &Context) -> Vec<SessionList
 }
 
 async fn candidate_facts(
-  path: PathBuf,
+  path: &Path,
   pick: Pick,
   cx: &Context,
 ) -> (Option<String>, Vec<SystemTime>) {
   match pick {
     Pick::Skip => (None, Vec::new()),
     Pick::Store(_) => {
-      let cwd = read_durable_cwd(&path, cx).await;
+      let cwd = read_durable_cwd(path, cx).await;
+      let path = path.to_owned();
       let times = tokio::task::spawn_blocking(move || jsonl::file_times(&path).collect())
         .await
         .unwrap_or_default();
       (cwd, times)
     }
     Pick::Legacy(_) => {
-      let modified = tokio::fs::metadata(&path)
+      let modified = tokio::fs::metadata(path)
         .await
         .ok()
         .and_then(|metadata| metadata.modified().ok());
-      (read_legacy_cwd(path).await, modified.into_iter().collect())
+      (
+        read_legacy_cwd(path.to_owned()).await,
+        modified.into_iter().collect(),
+      )
     }
   }
 }
@@ -225,16 +279,9 @@ pub async fn resolve_session(
 }
 
 pub async fn read_session_cwd(location: &SessionLocation, cx: &Context) -> Option<String> {
-  match location {
-    SessionLocation::Durable(dir) => read_durable_cwd(dir, cx).await,
-    SessionLocation::Legacy(file) => {
-      let storage_dir = location.storage_dir();
-      if tokio::fs::try_exists(&storage_dir).await.unwrap_or(false) {
-        read_durable_cwd(&storage_dir, cx).await
-      } else {
-        read_legacy_cwd(file.clone()).await
-      }
-    }
+  match location.saved().ok()?? {
+    SessionLocation::Durable(dir) => read_durable_cwd(&dir, cx).await,
+    SessionLocation::Legacy(file) => read_legacy_cwd(file).await,
   }
 }
 
@@ -314,7 +361,7 @@ async fn read_durable_cwd(dir: &Path, cx: &Context) -> Option<String> {
 
 async fn open_view(dir: &Path, cx: &Context) -> Result<JsonlSnapshot, DiscoveryError> {
   let Some(directory) = dir.to_str() else {
-    if !jsonl::has_commit_log(dir).await {
+    if !jsonl::has_commit_log(dir).map_err(StorageError::failed)? {
       return Err(DiscoveryError::NotDurable {
         path: dir.to_owned(),
       });

@@ -1,5 +1,6 @@
 check: fmt
 	cargo clippy --workspace --all-targets --locked -- -D warnings
+	python3 tools/ci/ci_local.py sdk-boundary
 	@command -v uv >/dev/null 2>&1 || { echo "uv not installed: the real-kernel tests build their venv from src/runtime/kernel/uv.lock"; exit 1; }
 	UV_PROJECT_ENVIRONMENT=$(CURDIR)/target/acceptance-venv uv run --no-config --locked --only-group acceptance --python 3.14 --project src/runtime/kernel cargo nextest run --workspace --locked
 	cargo test --workspace --doc --locked

@@ -38,7 +38,7 @@ use super::docs::ACCEPTANCE_DOC;
 use super::evidence::{judge_prompt, ModelJudge};
 use super::strength::{AttackProbe, Measurement, Probe};
 use super::{
-  acceptance_exit_code, acceptance_extension, acceptance_state, read_final_answer, read_work_left,
+  acceptance_extension, acceptance_report, acceptance_state, read_final_answer, read_work_left,
   set_acceptance, uncertified_line, AnswerReading, Attacker, Breaker, Judge, JudgeQuestion,
   JudgeReply, JudgeRequest, Services, ACCEPTANCE_CUSTOM_TYPE,
 };
@@ -825,9 +825,10 @@ async fn a_claim_whose_checks_pass_on_the_final_state_is_verified() {
       .collect::<Vec<_>>()
   );
   assert_eq!(
-    acceptance_exit_code(&harness, root.id(), 0, cx())
+    acceptance_report(&harness, root.id(), 0, cx())
       .await
-      .expect("exit"),
+      .expect("report")
+      .exit_code,
     0
   );
   harness.close(cx()).await.expect("close");
@@ -879,15 +880,17 @@ async fn a_passing_check_that_catches_no_break_ends_not_certified() {
         )
     );
   assert_eq!(
-    acceptance_exit_code(&harness, root.id(), 0, cx())
+    acceptance_report(&harness, root.id(), 0, cx())
       .await
-      .expect("exit"),
+      .expect("report")
+      .exit_code,
     3
   );
   assert_eq!(
-    acceptance_exit_code(&harness, root.id(), 1, cx())
+    acceptance_report(&harness, root.id(), 1, cx())
       .await
-      .expect("exit"),
+      .expect("report")
+      .exit_code,
     1
   );
   harness.close(cx()).await.expect("close");
@@ -937,6 +940,7 @@ async fn a_blind_attack_that_survives_ends_not_certified() {
     )
   );
   let rows = verdict_rows(&entries(&root).await);
+  assert_eq!(rows[0].2["attacks"], json!(got.attacks));
   assert_eq!(
         (rows.len(), rows[0].0.as_str(), &rows[0].2["outcome"]),
         (
@@ -951,9 +955,10 @@ async fn a_blind_attack_that_survives_ends_not_certified() {
     "nothing went back to the worker"
   );
   assert_eq!(
-    acceptance_exit_code(&harness, root.id(), 0, cx())
+    acceptance_report(&harness, root.id(), 0, cx())
       .await
-      .expect("exit"),
+      .expect("report")
+      .exit_code,
     3
   );
 
@@ -1011,9 +1016,10 @@ async fn a_judge_only_task_with_two_clean_attacks_is_certified() {
         )
     );
   assert_eq!(
-    acceptance_exit_code(&harness, root.id(), 0, cx())
+    acceptance_report(&harness, root.id(), 0, cx())
       .await
-      .expect("exit"),
+      .expect("report")
+      .exit_code,
     0
   );
   harness.close(cx()).await.expect("close");
@@ -1053,9 +1059,10 @@ async fn an_attack_that_could_not_run_certifies_nothing() {
         )
     );
   assert_eq!(
-    acceptance_exit_code(&harness, root.id(), 0, cx())
+    acceptance_report(&harness, root.id(), 0, cx())
       .await
-      .expect("exit"),
+      .expect("report")
+      .exit_code,
     3
   );
   harness.close(cx()).await.expect("close");
@@ -1165,6 +1172,35 @@ async fn the_worker_cannot_change_or_skip_its_checks() {
     (1, 1, AcceptanceLabel::Failed)
   );
   assert_eq!(setup.runner.commands(), vec!["cargo test".to_owned()]);
+  harness.close(cx()).await.expect("close");
+}
+
+#[tokio::test]
+async fn an_unreadable_protection_cannot_replace_the_owners_checks() {
+  let setup = setup();
+  let (harness, root) = setup.memory().await;
+  let original = setup
+    .accept(&harness, &root, vec![command("cargo test")], Some(0))
+    .await;
+  for path in ["missing.py", "."] {
+    let spec = CheckSpec::Command {
+      command: "true".to_owned(),
+      expect: 0,
+      timeout_ms: None,
+      protect: vec![path.to_owned()],
+      strength: None,
+    };
+    let refused = set_acceptance(&harness, root.id(), vec![spec], None, setup.cwd(), cx())
+      .await
+      .expect_err("cannot protect an unreadable file");
+    assert!(
+      refused
+        .to_string()
+        .contains(&format!("cannot protect {path}:")),
+      "{refused}"
+    );
+    assert_eq!(state(&harness, &root).await, original);
+  }
   harness.close(cx()).await.expect("close");
 }
 
@@ -1552,9 +1588,10 @@ async fn a_broken_check_goes_back_to_the_worker_up_to_the_cap_then_ends_unverifi
     )
   );
   assert_eq!(
-    acceptance_exit_code(&harness, root.id(), 0, cx())
+    acceptance_report(&harness, root.id(), 0, cx())
       .await
-      .expect("exit"),
+      .expect("report")
+      .exit_code,
     1
   );
   harness.close(cx()).await.expect("close");

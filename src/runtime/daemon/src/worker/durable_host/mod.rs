@@ -17,9 +17,9 @@ use eukhe_ai::providers::faux_script::{
 use eukhe_ai::types::{Model, SimpleStreamOptions};
 use eukhe_chord::context::Context;
 use eukhe_core::session::{
-  compose_models_json, open_session, EukheSession, HostDeps, ModelRequest, OpenError,
-  SessionConfig, SessionStorage,
+  compose_models_json, open_session, EukheSession, HostDeps, ModelRequest, OpenError, SessionConfig,
 };
+use eukhe_core::storage::SessionLocation;
 use eukhe_durable::harness::{Conversation, Harness};
 use eukhe_durable::session::{SessionError, SessionResult};
 
@@ -170,10 +170,7 @@ impl HostedSession {
       rlm_children,
       own_summary,
     } = request;
-    let storage_dir = match &config.storage {
-      SessionStorage::Jsonl { dir, .. } => Some(dir.clone()),
-      SessionStorage::Memory => None,
-    };
+    let storage_dir = config.storage.directory().map(std::borrow::Cow::into_owned);
     let lease = match &storage_dir {
       Some(dir) => {
         let (dir, agent_dir) = (dir.clone(), agent_dir.to_path_buf());
@@ -314,16 +311,14 @@ impl HostedSession {
 
   /// # Errors
   pub(crate) async fn close(&self, cx: &Context) -> SessionResult<()> {
+    let Some(session) = lock(&self.session).take() else {
+      return Ok(());
+    };
     let bridge = lock(&self.bridge).take();
     if let Some(bridge) = bridge {
       bridge.stop(bridge::BridgeStop::Close).await;
     }
-    let session = lock(&self.session).take();
-    let closed = match session.map(Arc::try_unwrap) {
-      Some(Ok(session)) => session.close(cx).await,
-      Some(Err(shared)) => shared.harness().close(cx).await,
-      None => Ok(()),
-    };
+    let closed = session.close(cx).await;
     lock(&self.lease).take();
     closed
   }
@@ -362,27 +357,17 @@ impl SessionSlot {
 
 #[must_use]
 pub(crate) fn storage_for_path(path: &Path) -> (String, PathBuf) {
-  if path
-    .extension()
-    .is_some_and(|extension| extension == "jsonl")
-  {
-    let id = path
-      .file_stem()
-      .map_or_default(|stem| stem.to_string_lossy().into_owned());
-    let dir = path.with_extension("");
-    (id, dir)
-  } else {
-    let id = path
-      .file_name()
-      .map_or_default(|name| name.to_string_lossy().into_owned());
-    (id, path.to_path_buf())
-  }
+  let location = SessionLocation::from_path(path.to_owned());
+  (location.session_id(), location.storage_dir())
 }
 
-#[must_use]
-pub(crate) fn session_exists(path: &Path) -> bool {
-  let (_, dir) = storage_for_path(path);
-  dir.is_dir() || path.is_file()
+/// # Errors
+pub(crate) fn session_exists(path: &Path) -> std::io::Result<bool> {
+  Ok(
+    SessionLocation::from_path(path.to_owned())
+      .saved()?
+      .is_some(),
+  )
 }
 
 #[cfg(test)]

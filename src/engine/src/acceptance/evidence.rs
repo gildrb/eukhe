@@ -259,19 +259,59 @@ pub(crate) fn read_text_answer(text: &str) -> Answer {
   }
 }
 
-fn hash_file(cwd: &Path, path: &str) -> Option<String> {
-  let bytes = std::fs::read(cwd.join(path)).ok()?;
-  let mut hasher = Sha256::new();
-  hasher.update(&bytes);
-  Some(format!("{:x}", hasher.finalize()))
+#[cfg(unix)]
+fn non_regular_reason(metadata: &std::fs::Metadata) -> &'static str {
+  use std::os::unix::fs::FileTypeExt;
+  let file_type = metadata.file_type();
+  if file_type.is_dir() {
+    "is a directory"
+  } else if file_type.is_fifo() {
+    "is a named pipe (FIFO), not a regular file"
+  } else if file_type.is_socket() {
+    "is a socket, not a regular file"
+  } else if file_type.is_char_device() {
+    "is a character device, not a regular file"
+  } else if file_type.is_block_device() {
+    "is a block device, not a regular file"
+  } else {
+    "is not a regular file"
+  }
 }
 
-pub(crate) fn protect(cwd: &Path, paths: &[String]) -> Vec<ProtectedFile> {
+#[cfg(not(unix))]
+fn non_regular_reason(metadata: &std::fs::Metadata) -> &'static str {
+  if metadata.is_dir() {
+    "is a directory"
+  } else {
+    "is not a regular file"
+  }
+}
+
+fn hash_file(cwd: &Path, path: &str) -> std::io::Result<String> {
+  let full = cwd.join(path);
+  let metadata = std::fs::metadata(&full)?;
+  if !metadata.is_file() {
+    return Err(std::io::Error::new(
+      std::io::ErrorKind::InvalidInput,
+      non_regular_reason(&metadata),
+    ));
+  }
+  let bytes = std::fs::read(&full)?;
+  let mut hasher = Sha256::new();
+  hasher.update(&bytes);
+  Ok(format!("{:x}", hasher.finalize()))
+}
+
+pub(crate) fn protect(cwd: &Path, paths: &[String]) -> SessionResult<Vec<ProtectedFile>> {
   paths
     .iter()
-    .map(|path| ProtectedFile {
-      path: path.clone(),
-      sha256: hash_file(cwd, path),
+    .map(|path| {
+      let hash = hash_file(cwd, path)
+        .map_err(|error| SessionError::error(format!("cannot protect {path}: {error}")))?;
+      Ok(ProtectedFile {
+        path: path.clone(),
+        sha256: Some(hash),
+      })
     })
     .collect()
 }
@@ -279,7 +319,7 @@ pub(crate) fn protect(cwd: &Path, paths: &[String]) -> Vec<ProtectedFile> {
 fn changed<'a>(cwd: &Path, protected: &'a [ProtectedFile]) -> Option<&'a ProtectedFile> {
   protected
     .iter()
-    .find(|file| hash_file(cwd, &file.path) != file.sha256)
+    .find(|file| file.sha256.is_none() || hash_file(cwd, &file.path).ok() != file.sha256)
 }
 
 pub(super) fn cut(text: &str, max: usize) -> String {
@@ -411,12 +451,17 @@ impl Gatherer {
     protected: &[ProtectedFile],
     cx: &Context,
   ) -> SessionResult<(Verdict, String, String)> {
+    let before = changed(&self.cwd, protected);
     let ran = self.run(command, timeout_ms, cx).await?;
     let output = ran.output();
-    let tampered = changed(&self.cwd, protected);
+    let tampered = before.or_else(|| changed(&self.cwd, protected));
     let verdict = ran.verdict(pass, tampered)?;
     let summary = tampered.map_or(ran.summary, |file| {
-      format!("protected file changed: {}", file.path)
+      if file.sha256.is_none() {
+        format!("protected file had no readable baseline: {}", file.path)
+      } else {
+        format!("protected file changed: {}", file.path)
+      }
     });
     Ok((verdict, summary, output))
   }

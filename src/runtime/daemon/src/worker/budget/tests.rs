@@ -10,6 +10,10 @@ use crate::worker::{lock_core, OutboundFrame, Worker, WorkerConfig};
 const DEADLINE: Duration = Duration::from_secs(20);
 
 fn worker(dir: &Path) -> Arc<Worker> {
+  scripted_worker(dir, &json!(["ack", "ack"]))
+}
+
+fn scripted_worker(dir: &Path, responses: &Value) -> Arc<Worker> {
   std::fs::create_dir_all(dir.join("agent")).expect("agent dir");
   Arc::new(Worker::new(
     WorkerConfig {
@@ -20,7 +24,7 @@ fn worker(dir: &Path) -> Arc<Worker> {
       active_session_id: "budget-session".to_string(),
       agent_dir: dir.join("agent"),
       recovery_journal_path: dir.join("recovery.jsonl"),
-      script: Some(json!({ "modelId": "faux-1", "responses": ["ack", "ack"] })),
+      script: Some(json!({ "modelId": "faux-1", "responses": responses })),
     },
     None,
   ))
@@ -251,6 +255,44 @@ async fn add_budget_while_idle_adds_up_for_the_next_run() {
         ),
     })
   );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn live_budget_changes_do_not_depend_on_the_display_view() {
+  let dir = tempfile::tempdir().expect("tempdir");
+  let worker = scripted_worker(dir.path(), &json!([{ "text": "later", "delayMs": 30_000 }]));
+  let created = worker
+    .dispatch("create", &json!({ "noSession": true, "cwd": dir.path() }))
+    .await;
+  assert!(created.success, "create failed: {created:?}");
+  data(
+    &worker,
+    "set_budget",
+    &json!({ "limits": { "toolCalls": 40 } }),
+  )
+  .await;
+  let prompted = worker.dispatch("prompt", &json!({ "message": "go" })).await;
+  assert!(prompted.success, "prompt failed: {prompted:?}");
+  crate::durable_test_support::wait_busy(&worker, true).await;
+  let display = lock_core(&worker.core).durable.take();
+  let set = data(
+    &worker,
+    "set_budget",
+    &json!({ "limits": { "toolCalls": 50 } }),
+  )
+  .await;
+  let added = data(
+    &worker,
+    "add_budget",
+    &json!({ "amounts": { "toolCalls": 5 } }),
+  )
+  .await;
+  lock_core(&worker.core).durable = display;
+  let aborted = worker.dispatch("abort", &json!({})).await;
+  assert!(aborted.success, "abort failed: {aborted:?}");
+  assert_eq!(set["budget"]["limits"]["toolCalls"], 50);
+  assert_eq!(added["budget"]["limits"]["toolCalls"], 55);
+  assert!(added["budget"].get("next").is_none());
 }
 
 #[tokio::test]

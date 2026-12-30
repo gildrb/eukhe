@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Instant;
 
-use eukhe_bend::rules::verify::{Evidence, Verdict};
+use eukhe_bend::rules::verify::Verdict;
 use eukhe_budget::PROGRAM_LABEL;
 use eukhe_chord::context::{await_with_context, Context};
 use eukhe_durable::session::{SessionError, SessionResult};
@@ -185,13 +185,12 @@ async fn run_check(
 }
 
 fn outcome(pass: Pass, ran: &Ran) -> SessionResult<Outcome> {
-  Ok(match (ran.verdict(pass, None)?, ran.evidence) {
-    (Verdict::Confirmed, _) => Outcome::Survived,
-    (Verdict::Broken, Evidence::SpawnFailed) => {
+  Ok(match ran.verdict(pass, None)? {
+    Verdict::Confirmed => Outcome::Survived,
+    Verdict::Refuted => Outcome::Caught,
+    Verdict::Broken | Verdict::Unjudged => {
       Outcome::NotRun(format!("a break's run {}", ran.summary))
     }
-    (Verdict::Broken | Verdict::Refuted, _) => Outcome::Caught,
-    (Verdict::Unjudged, _) => Outcome::NotRun("a break's run was cancelled".to_owned()),
   })
 }
 

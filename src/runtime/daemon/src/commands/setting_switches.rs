@@ -8,7 +8,7 @@ use eukhe_core::session::cvar_agent::{
   run_cvar_line, save_agent_cfg, set_cvar, CvarLineError, CvarLineScope,
 };
 use eukhe_core::session::EukheSession;
-use eukhe_durable::harness::types::{Agent, ConversationAbortOptions, ModelRef};
+use eukhe_durable::harness::types::{Agent, ModelRef};
 use eukhe_types::ai::{ServiceTier, Transport};
 use eukhe_types::cvar::ExpandError;
 use eukhe_types::daemon::{CvarFailureData, CvarFailureKind, CycleDirection, SessionEvent};
@@ -18,8 +18,8 @@ use serde_json::{json, Value};
 
 use crate::models::model_switch::{ModelSave, THINKING_LEVELS};
 use crate::protocol::{response_failure, response_success, DaemonResponse};
-use crate::worker::durable_host::suspended::WithdrawnInput;
 use crate::worker::{lock_core, CommandResult, HostedSession, Worker};
+use eukhe_core::session::submission::withdrawn::{AbortQueue, InputTurn};
 
 const QUEUE_MODES: &[&str] = &["all", "one-at-a-time"];
 
@@ -376,29 +376,17 @@ impl Worker {
 
   pub(crate) async fn handle_abort_retry(&self) -> CommandResult {
     let hosted = self.ready_session()?;
-    let withdrawn = {
-      let core = lock_core(&self.core);
-      core
-        .view
-        .as_ref()
-        .filter(|view| view.translator.mirror().retry.is_some())
-        .map(|view| view.inbox.clone())
-    };
-    let Some(withdrawn) = withdrawn else {
+    let inputs = crate::worker::WorkerInputs::new(&hosted, &self.core, &self.events)?;
+    let turn = InputTurn::enter(&inputs).await;
+    if lock_core(&self.core)
+      .view
+      .as_ref()
+      .is_none_or(|view| view.translator.mirror().retry.is_none())
+    {
       return Ok(None);
-    };
-    hosted
-      .main()?
-      .abort(ConversationAbortOptions::default(), &BACKGROUND_CONTEXT)
-      .await?;
-    crate::worker::mutate_withdrawn(&hosted, &self.core, &self.events, move |mut state| {
-      state
-        .suspended
-        .extend(withdrawn.iter().map(WithdrawnInput::from));
-      (state, ())
-    })
-    .await?;
-    self.emit_action_update();
+    }
+    let withdrawn = inputs.inbox().await?;
+    turn.abort(AbortQueue::Retry, withdrawn).await?;
     hosted.events_delivered().await;
     Ok(None)
   }

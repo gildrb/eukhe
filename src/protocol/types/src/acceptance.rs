@@ -199,6 +199,13 @@ pub struct AcceptanceCheck {
   pub strength: Option<StrengthMark>,
 }
 
+impl AcceptanceCheck {
+  #[must_use]
+  pub fn result_at(&self, state: u64) -> Option<&CheckResult> {
+    self.result.as_ref().filter(|result| result.at == state)
+  }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AcceptanceEnd {
@@ -223,6 +230,16 @@ pub struct AcceptanceState {
   pub last_end: Option<AcceptanceEnd>,
   #[serde(default, skip_serializing_if = "Vec::is_empty")]
   pub attacks: Vec<AttackMark>,
+}
+
+impl AcceptanceState {
+  #[must_use]
+  pub fn counterexample(&self) -> Option<&AttackMark> {
+    self
+      .attacks
+      .iter()
+      .find(|mark| mark.at == self.state && mark.outcome == AttackOutcome::Fails)
+  }
 }
 
 impl Default for AcceptanceState {

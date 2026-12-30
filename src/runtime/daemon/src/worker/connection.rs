@@ -9,6 +9,7 @@ use super::{
   PEER_COMMAND_NOT_ALLOWED,
 };
 use std::collections::HashMap;
+use std::future::Future;
 
 use eukhe_chord::context::BACKGROUND_CONTEXT;
 use eukhe_durable::types::{InputSubmission, ScanOrder, SubmissionQuery, SubmissionState};
@@ -399,11 +400,32 @@ struct SupervisorClaimRelease {
 struct SessionAttachGuard {
   worker: Arc<Worker>,
   token: String,
+  pause_command: Option<tokio::task::JoinHandle<()>>,
+}
+
+impl SessionAttachGuard {
+  fn dispatch_pause(&mut self, command: impl Future<Output = ()> + Send + 'static) {
+    let previous = self.pause_command.take();
+    self.pause_command = Some(tokio::spawn(async move {
+      if let Some(previous) = previous {
+        let _ = previous.await;
+      }
+      command.await;
+    }));
+  }
 }
 
 impl Drop for SessionAttachGuard {
   fn drop(&mut self) {
     self.worker.release_session_attachments(&self.token, true);
+    if let Some(last) = self.pause_command.take() {
+      let worker = Arc::clone(&self.worker);
+      let owner = std::mem::take(&mut self.token);
+      tokio::spawn(async move {
+        let _ = last.await;
+        worker.detach_input_owner(&owner).await;
+      });
+    }
   }
 }
 
@@ -611,9 +633,10 @@ impl Worker {
     }
 
     let connection_token = crate::util::new_display_id();
-    let _attach_release = SessionAttachGuard {
+    let mut attachments = SessionAttachGuard {
       worker: Arc::clone(&self),
       token: connection_token.clone(),
+      pause_command: None,
     };
     let mut reader = PrivateFrameReader::new(reader, DEFAULT_PRIVATE_FRAME_LIMITS);
     loop {
@@ -740,10 +763,19 @@ impl Worker {
               .await;
             continue;
           }
+          let pause = matches!(
+            command_type.as_str(),
+            "acquire_session_input_pause" | "release_session_input_pause"
+          );
+          if pause {
+            payload["clientId"] = json!(connection_token);
+          }
+          let ordered =
+            pause || (command == LoopCommand::Detach && attachments.pause_command.is_some());
           let worker = Arc::clone(&self);
           let sink = Arc::downgrade(&sink);
           let session = Arc::clone(session);
-          tokio::spawn(async move {
+          let answer = async move {
             let response = worker.answer(&command_type, &payload).await;
             let success = response.success();
             if success {
@@ -764,7 +796,12 @@ impl Worker {
             worker
               .write_response_frame_weak(&sink, &request_id, response)
               .await;
-          });
+          };
+          if ordered {
+            attachments.dispatch_pause(answer);
+          } else {
+            tokio::spawn(answer);
+          }
         }
         ConnectionRole::PeerWorker { ref session } => {
           if !worker_peer_command_allowed(&command_type, &payload, &session.grant) {
@@ -1220,11 +1257,18 @@ impl Worker {
     self.release_attached_clients(&mut core, &ids);
   }
 
-  pub(crate) fn handle_detach(&self, payload: &Value) -> DaemonResponse {
+  async fn detach_input_owner(&self, owner: &str) {
+    if let Err(error) = self.release_input_pauses_for_detach(owner).await {
+      eprintln!("eukhe-daemon worker: resuming paused inputs failed: {error}");
+    }
+  }
+
+  pub(crate) async fn handle_detach(&self, payload: &Value) -> DaemonResponse {
     let client_id = payload_client_id(payload);
     self.side_questions.abort_for_client(&client_id);
-    self.release_input_pauses_for_detach(&client_id);
-    if let Some(token) = payload.get("connectionToken").and_then(Value::as_str) {
+    let token = payload.get("connectionToken").and_then(Value::as_str);
+    self.detach_input_owner(token.unwrap_or(&client_id)).await;
+    if let Some(token) = token {
       self.release_session_attachments(token, false);
     }
     let mut core = self.core.lock().unwrap();

@@ -338,6 +338,7 @@ struct ParsedLine<T> {
 struct ParsedFile<T> {
   path: String,
   lines: Vec<ParsedLine<T>>,
+  torn_at: Option<usize>,
 }
 
 #[derive(Clone, Debug)]
@@ -1111,13 +1112,6 @@ impl JsonlStorage {
       .list_dir(directory, cx)
       .await
       .map_err(|error| failed(error_from_file("directory listing", error)))?;
-    if let Some(writer) = writer {
-      for info in &listed {
-        if info.kind == FileKind::File && is_reclaim_file_name(&info.name) {
-          let _ = writer.fs.remove(&info.path, REMOVE_FILE, cx).await;
-        }
-      }
-    }
     let mut sidecar_files: Vec<&str> = listed
       .iter()
       .filter(|info| info.kind == FileKind::File && is_sidecar_file_name(&info.name))
@@ -1279,6 +1273,7 @@ impl JsonlStorage {
     }
 
     let mut reclamations: IndexMap<String, String> = IndexMap::new();
+    let mut repairs = Vec::new();
     for (file, sidecar, parsed) in &parsed_files {
       let is_confirmed = |line: &ParsedLine<SidecarRecord>| {
         sidecar.is_some_and(|sidecar| {
@@ -1297,15 +1292,9 @@ impl JsonlStorage {
             "Confirmed record follows an unconfirmed tail in {file}"
           )));
         }
-        if let Some(writer) = writer {
-          writer
-            .fs
-            .truncate_file(&parsed.path, byte_size(first.start), cx)
-            .await
-            .map_err(|error| {
-              failed(error_from_file(format!("tail truncation of {file}"), error))
-            })?;
-        }
+        repairs.push((*file, parsed.path.as_str(), first.start));
+      } else if let Some(size) = parsed.torn_at {
+        repairs.push((*file, parsed.path.as_str(), size));
       }
 
       if writer.is_none() {
@@ -1333,6 +1322,21 @@ impl JsonlStorage {
     let Some(writer) = writer else {
       return Ok(());
     };
+    if let Some(size) = main.torn_at {
+      repairs.push((MAIN_FILE, main_path, size));
+    }
+    for (name, path, size) in repairs {
+      writer
+        .fs
+        .truncate_file(path, byte_size(size), cx)
+        .await
+        .map_err(|error| failed(error_from_file(format!("tail truncation of {name}"), error)))?;
+    }
+    for info in &listed {
+      if info.kind == FileKind::File && is_reclaim_file_name(&info.name) {
+        let _ = writer.fs.remove(&info.path, REMOVE_FILE, cx).await;
+      }
+    }
     let authorized =
       reclamations.is_empty() || !writer.fsync || writer.fs.flush_file(main_path, cx).await.is_ok();
     if authorized {
@@ -1486,6 +1490,7 @@ async fn read_lines<T>(
       return Ok(ParsedFile {
         path: path.to_owned(),
         lines: Vec::new(),
+        torn_at: None,
       })
     }
     Err(error) => return Err(failed(error_from_file(format!("read of {name}"), error))),
@@ -1493,21 +1498,7 @@ async fn read_lines<T>(
   let last = bytes.iter().rposition(|&byte| byte == b'\n');
   let complete_size = match plan::tail(bytes.len(), last).map_err(failed)? {
     Tail::Whole => bytes.len(),
-    Tail::Torn(size) => {
-      if let Some(writer) = writer {
-        writer
-          .fs
-          .truncate_file(path, byte_size(size), cx)
-          .await
-          .map_err(|error| {
-            failed(error_from_file(
-              format!("torn-line truncation of {name}"),
-              error,
-            ))
-          })?;
-      }
-      size
-    }
+    Tail::Torn(size) => size,
     Tail::Odd => {
       return Err(failed(JsonlPlanError(format!(
         "the open of {name} refused its length and last newline"
@@ -1542,6 +1533,7 @@ async fn read_lines<T>(
   Ok(ParsedFile {
     path: path.to_owned(),
     lines,
+    torn_at: (complete_size < bytes.len()).then_some(complete_size),
   })
 }
 

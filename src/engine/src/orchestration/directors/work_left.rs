@@ -299,9 +299,11 @@ pub(crate) fn found_left(
     (Some(stop), _) => vec![stop],
     (None, Reading::Left) => items.to_vec(),
     (None, Reading::Finished | Reading::Unjudged) => Vec::new(),
-    (None, Reading::Unread) => last
-      .filter(|last| last.input == input)
-      .map_or_default(|last| last.items.clone()),
+    (None, Reading::Unread) => {
+      return last
+        .filter(|last| input.is_some() && last.input == input)
+        .cloned();
+    }
   };
   (!items.is_empty()).then_some(FoundLeft {
     input,
@@ -349,7 +351,20 @@ pub async fn run_left(
   else {
     return Ok(None);
   };
-  Ok((newest_input(conversation, cx).await? == found.newest_input).then_some(found.items))
+  let current = newest_match(conversation, cx, |entry| {
+    if !is_input_entry(entry) {
+      return Ok(None);
+    }
+    if Some(entry.id) == found.newest_input {
+      return Ok(Some(true));
+    }
+    match input_origin(entry)? {
+      InputOrigin::Director | InputOrigin::Autonomous { .. } => Ok(None),
+      _ => Ok(Some(false)),
+    }
+  })
+  .await?;
+  Ok((current == Some(true)).then_some(found.items))
 }
 
 fn answer_text(answer: &AssistantMessage) -> Option<String> {

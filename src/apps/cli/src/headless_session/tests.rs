@@ -55,6 +55,39 @@ async fn saved_session(dir: &Path, cwd: &Path) -> String {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn explicit_legacy_resume_preserves_a_blocked_import_and_releases_its_lease(
+) -> anyhow::Result<()> {
+  let root = tempfile::tempdir()?;
+  let mut options = run_options(root.path());
+  options.daemon_socket = Some(root.path().join("daemon.sock").display().to_string());
+  let id = new_session_id();
+  let dir = sessions_dir(&options).join(&id);
+  std::fs::create_dir_all(&dir)?;
+  let file = dir.with_added_extension("jsonl");
+  let header = serde_json::json!({
+    "type": "session", "version": 3, "id": id, "cwd": root.path(),
+    "timestamp": "2026-01-01T00:00:00.000Z",
+  });
+  let before = format!("{header}\n");
+  std::fs::write(&file, &before)?;
+  options.session.resume = crate::args::Resume::Selector(file.display().to_string());
+  assert!(matches!(
+    open_headless_session(&options, RpcEngineRequest::Startup, &BACKGROUND_CONTEXT).await,
+    Err(HeadlessSessionError::Open(OpenError::Import {
+      path, source: eukhe_core::storage::ImportError::AlreadyExists { path: target }
+    })) if path == file && target == dir
+  ));
+  assert_eq!(std::fs::read_to_string(&file)?, before);
+  std::fs::remove_dir(&dir)?;
+  let opened =
+    open_headless_session(&options, RpcEngineRequest::Startup, &BACKGROUND_CONTEXT).await?;
+  assert_eq!(opened.session_id, id);
+  assert!(dir.join("main.jsonl").is_file());
+  opened.session.close(&BACKGROUND_CONTEXT).await?;
+  Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn resuming_another_projects_session_forks_it_here() {
   let dir = tempfile::TempDir::new().expect("temp dir");
   let (project, here) = (dir.path().join("project"), dir.path().join("here"));

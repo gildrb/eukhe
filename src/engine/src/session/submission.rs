@@ -26,6 +26,7 @@ use crate::session::{
 pub mod configured;
 pub mod hosted;
 pub mod queue;
+pub mod withdrawn;
 
 #[derive(Debug, thiserror::Error)]
 #[error("the budget ledger call did not finish: {0}")]
@@ -129,6 +130,11 @@ pub enum Withdrawal {
 }
 
 impl PromptTicket {
+  #[must_use]
+  pub fn submission(&self) -> SubmissionId {
+    self.submission
+  }
+
   /// # Errors
   /// Returns a session error if cancellation or waiting for the active run fails.
   pub fn withdraw(
@@ -311,95 +317,26 @@ impl EukheSession {
     submitted.map_ok(PromptReceipt)
   }
 
-  /// # Errors
-  /// Returns an error if preparation, notice submission, or parking fails.
-  pub fn hold_prompt<F>(
+  fn prepare_held(
     &self,
-    prompt: HostedPrompt,
-    park: impl FnOnce(InputSubmissionDraft) -> F + Send + 'static,
-  ) -> impl Future<Output = SessionResult<()>> + Send
-  where
-    F: Future<Output = SessionResult<()>> + Send + 'static,
-  {
-    let main = self.main();
+    mut input: InputSubmissionDraft,
+    main: &Conversation,
+  ) -> impl Future<Output = SessionResult<InputSubmissionDraft>> + Send + 'static {
     let id = main.id();
-    let mut input = prompt.input;
     let intake = Intake {
       budget: self.budget(),
       run: Run::Interactive,
       literal: input.entry.is_some(),
-      title: Some(prompt.title),
+      title: None,
     };
-    let prepared = main.commit(
+    main.commit(
       move |tx| async move {
         let busy = tx.doc(&LIVE_DOC, id).await?.get("run")?.is_some();
         input.content = intake.prepare(busy, input.content).await?;
         Ok(input)
       },
       &BACKGROUND_CONTEXT,
-    );
-    tokio::spawn(async move {
-      let input = prepared.await?;
-      if let Some(write) = prompt.preceding {
-        main.submit(write, &BACKGROUND_CONTEXT).await?;
-      }
-      park(input).await
-    })
-    .map_err(SessionError::other)
-    .and_then(futures::future::ready)
-  }
-
-  /// # Errors
-  /// The outer result reports admission or wait failures. Waiting can also yield
-  /// an unanswered prompt in the inner result.
-  pub fn deliver_prompt<G, F>(
-    &self,
-    prompt: HostedPrompt,
-    admitted: impl FnOnce(PromptTicket) -> Option<G> + Send + 'static,
-    wake: F,
-  ) -> impl Future<Output = SessionResult<Result<(), Unanswered>>> + Send
-  where
-    G: Send + 'static,
-    F: Future<Output = ()> + Send + 'static,
-  {
-    let main = self.main();
-    let conversation = main.id();
-    let harness = self.harness().clone();
-    let pending = self.admit_prompt(
-      &main,
-      prompt.input,
-      Run::Interactive,
-      prompt.preceding,
-      Some(prompt.title),
-      &BACKGROUND_CONTEXT,
-    );
-    tokio::spawn(async move {
-      let handle = pending.await?;
-      let guard = admitted(PromptTicket {
-        harness,
-        conversation,
-        submission: handle.id(),
-      });
-      wake.await;
-      match prompt.reply {
-        PromptReply::Wait => {
-          let settled = PromptReceipt(handle).completion(&BACKGROUND_CONTEXT).await;
-          drop(guard);
-          settled
-        }
-        PromptReply::Acknowledge => {
-          if let Some(guard) = guard {
-            tokio::spawn(async move {
-              let _ = handle.wait(&BACKGROUND_CONTEXT).await;
-              drop(guard);
-            });
-          }
-          Ok(Ok(()))
-        }
-      }
-    })
-    .map_err(SessionError::other)
-    .and_then(futures::future::ready)
+    )
   }
 }
 

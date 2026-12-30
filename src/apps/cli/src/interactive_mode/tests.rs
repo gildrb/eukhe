@@ -95,40 +95,41 @@ fn tern_still_honors_its_opt_out_and_the_stock_flag() {
 }
 
 #[test]
-fn session_flags_map_to_selections() {
+fn session_flags_map_to_selections() -> std::io::Result<()> {
   let mut session = crate::mode::SessionOptions::default();
   let dir = tempfile::TempDir::new().expect("temp dir");
   let session_dir = dir.path().join("sessions");
   std::fs::create_dir_all(&session_dir).expect("sessions dir");
   assert_eq!(
-    session_selection(&session, &session_dir),
+    session_selection(&session, &session_dir)?,
     SessionSelection::New
   );
   session.continue_recent = true;
   assert_eq!(
-    session_selection(&session, &session_dir),
+    session_selection(&session, &session_dir)?,
     SessionSelection::New
   );
   session.continue_recent = false;
   session.resume = crate::args::Resume::Selector("a1b2c3".to_string());
   assert_eq!(
-    session_selection(&session, &session_dir),
+    session_selection(&session, &session_dir)?,
     SessionSelection::Attach("a1b2c3".to_string())
   );
   let saved = session_dir.join("deadbeefcafe.jsonl");
   std::fs::write(&saved, "{}\n").expect("write file");
   session.resume = crate::args::Resume::Selector("deadbeefcafe".to_string());
   assert_eq!(
-    session_selection(&session, &session_dir),
+    session_selection(&session, &session_dir)?,
     SessionSelection::Resume(saved)
   );
   let file = dir.path().join("saved.jsonl");
   std::fs::write(&file, "{}\n").expect("write file");
   session.resume = crate::args::Resume::Selector(file.to_string_lossy().to_string());
   assert_eq!(
-    session_selection(&session, &session_dir),
+    session_selection(&session, &session_dir)?,
     SessionSelection::Resume(file)
   );
+  Ok(())
 }
 
 fn run_options_for_continue(dir: &std::path::Path) -> RunOptions {

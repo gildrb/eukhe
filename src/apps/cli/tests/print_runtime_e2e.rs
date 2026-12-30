@@ -1353,3 +1353,56 @@ fn a_stalled_autonomous_run_is_steered_once_then_ends_not_done() {
     "last record: {last}"
   );
 }
+
+#[test]
+fn a_stalled_autonomous_run_keeps_the_unfinished_items_in_one_outcome() {
+  let mut responses = vec![write_file()];
+  responses.extend((0..8).map(|_| serde_json::json!({ "text": "Waiting for the build." })));
+  let script = serde_json::json!({
+      "responses": responses,
+      "judge": ["FAIL\n- W2 (blocked)"],
+  });
+  let (stdout, stderr, code) = run(
+    &[
+      "--mode",
+      "json",
+      "--auto",
+      "-p",
+      "/accept clear",
+      "do the work list",
+    ],
+    &script,
+  );
+  assert_eq!(code, 1, "stderr: {stderr}");
+  let reason = "no progress: 6 autonomous continuations in a row made no tool call with a new result, also after the harness asked for another approach";
+  assert!(
+    stderr.contains(&format!(
+      "eukhe: the task is incomplete: the autonomous run ended, not done: {reason}"
+    )),
+    "stderr: {stderr}"
+  );
+  assert!(
+    stderr.contains("eukhe: remaining: W2 (blocked)"),
+    "stderr: {stderr}"
+  );
+  let outcomes: Vec<serde_json::Value> = stdout
+    .lines()
+    .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap())
+    .filter(|record| {
+      record["type"]
+        .as_str()
+        .is_some_and(|kind| kind.starts_with("task_"))
+    })
+    .collect();
+  assert_eq!(outcomes.len(), 1, "one terminal outcome: {stdout}");
+  let last = &outcomes[0];
+  assert_eq!(
+    (&last["type"], &last["reason"], &last["remaining"]),
+    (
+      &serde_json::json!("task_incomplete"),
+      &serde_json::json!(reason),
+      &serde_json::json!(["W2 (blocked)"])
+    ),
+    "last record: {last}"
+  );
+}

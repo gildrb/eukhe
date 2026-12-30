@@ -42,6 +42,7 @@ pub(super) struct PlannedEntry {
 #[derive(Debug, Clone)]
 pub(super) struct ImportPlan {
   pub(super) session_id: String,
+  pub(super) name: Option<String>,
   pub(super) cwd: String,
   pub(super) model: Option<ModelRef>,
   pub(super) thinking_level: Option<ModelThinkingLevel>,
@@ -60,6 +61,20 @@ pub(super) fn plan_import(content: &str) -> Result<ImportPlan, ImportError> {
     };
     (header.id.to_string(), header.cwd.clone())
   };
+  let name = entries
+    .iter()
+    .rev()
+    .find_map(|entry| {
+      if let FileEntry::SessionInfo { payload, .. } = entry {
+        Some(payload.name.as_deref())
+      } else {
+        None
+      }
+    })
+    .flatten()
+    .map(str::trim)
+    .filter(|name| !name.is_empty())
+    .map(str::to_owned);
   let leaf_id = entries
     .last()
     .filter(|entry| !matches!(entry, FileEntry::Header { .. }))
@@ -82,6 +97,7 @@ pub(super) fn plan_import(content: &str) -> Result<ImportPlan, ImportError> {
   let (model, entries, skipped_rows) = (planner.model, planner.entries, planner.skipped_rows);
   Ok(ImportPlan {
     session_id,
+    name,
     cwd,
     model,
     thinking_level,

@@ -14,7 +14,7 @@ use futures::future::BoxFuture;
 use futures::FutureExt;
 use serde_json::Value;
 
-use crate::session::{HostCall, HostDeps, OpenedSession, ServiceStop};
+use crate::session::{EukheSession, HostCall, HostDeps, OpenedSession, ServiceStop};
 
 pub type RanEffectRelay =
   Arc<dyn Fn(RanEffectDraft) -> BoxFuture<'static, SessionResult<RanEffect>> + Send + Sync>;
@@ -43,8 +43,18 @@ pub async fn record_in(
   record_ran(tx, conversation_id, draft, run).await
 }
 
-/// # Errors
-pub async fn record_on(
+impl EukheSession {
+  /// # Errors
+  pub async fn record_ran_effect(
+    &self,
+    draft: RanEffectDraft,
+    cx: &Context,
+  ) -> SessionResult<RanEffect> {
+    record_on(self.harness(), self.main().id(), draft, cx).await
+  }
+}
+
+async fn record_on(
   harness: &Harness,
   conversation_id: ConversationId,
   draft: RanEffectDraft,

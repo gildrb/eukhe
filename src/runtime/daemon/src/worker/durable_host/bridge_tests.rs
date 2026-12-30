@@ -5,7 +5,7 @@ use super::*;
 
 fn queued(id: u64, mode: QueuedMode, text: &str) -> QueuedInput {
   QueuedInput {
-    id: SubmissionId::from_number(id),
+    id: Some(SubmissionId::from_number(id)),
     mode,
     text: text.to_owned(),
     content: UserContent::Text(text.to_owned()),

@@ -210,6 +210,75 @@ async fn disconnect_releases_socket_but_held_prompt_completes() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn dropping_a_peer_while_its_pause_is_in_flight_drains_only_its_own_lease() {
+  let (_dir, worker) =
+    crate::durable_test_support::created_worker("peer-pauses", json!(["ack"])).await;
+  let other = worker
+    .dispatch(
+      "acquire_session_input_pause",
+      &json!({"clientId":"other", "leaseKey":"k"}),
+    )
+    .await;
+  let other_id = other.data.expect("second lease")["pauseId"].clone();
+  let mut peer = super::SessionAttachGuard {
+    worker: Arc::clone(&worker),
+    token: "peer".to_owned(),
+    pause_command: None,
+  };
+  let (resume, wait) = tokio::sync::oneshot::channel();
+  let (paused, acquired) = tokio::sync::oneshot::channel();
+  let session = Arc::clone(&worker);
+  peer.dispatch_pause(async move {
+    wait.await.expect("disconnect before acquire");
+    let response = session
+      .dispatch(
+        "acquire_session_input_pause",
+        &json!({"clientId":"peer", "leaseKey":"k"}),
+      )
+      .await;
+    assert!(response.success, "{response:?}");
+    paused.send(()).expect("peer acquired");
+  });
+  drop(peer);
+  let parked = worker
+    .dispatch("follow_up", &json!({"message":"once"}))
+    .await;
+  assert!(parked.success, "{parked:?}");
+  assert_eq!(
+    crate::durable_test_support::worker_rows(&worker, "pi.user").await,
+    [] as [serde_json::Value; 0]
+  );
+  let mut events = worker.events.subscribe();
+  resume.send(()).expect("finish pending peer command");
+  acquired.await.expect("peer acquired after drop");
+  let released = worker
+    .dispatch(
+      "release_session_input_pause",
+      &json!({
+        "clientId":"other", "pauseId":other_id
+      }),
+    )
+    .await;
+  assert!(released.success, "{released:?}");
+  tokio::time::timeout(DEADLINE, async {
+    loop {
+      let frame = events.recv().await.expect("event pump");
+      if frame.outbound_type == OutboundType::SessionEvent {
+        let payload: Value = serde_json::from_slice(&frame.payload).expect("event");
+        if payload["event"]["type"] == "agent_end" {
+          break;
+        }
+      }
+    }
+  })
+  .await
+  .expect("peer release resumes the parked input");
+  let rows = crate::durable_test_support::worker_rows(&worker, "pi.user").await;
+  assert_eq!(rows.len(), 1);
+  assert!(rows[0].to_string().contains("once"));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn replacing_memory_session_releases_old_session_and_chat_owner() {
   let dir = tempfile::tempdir().expect("tempdir");
   let worker = memory_worker(dir.path()).await;

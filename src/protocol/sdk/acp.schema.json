@@ -33,6 +33,20 @@
     },
     "stopReason": { "enum": ["end_turn", "max_tokens", "max_turn_requests", "refusal", "cancelled"] },
     "acceptanceLabel": { "enum": ["verified", "failed", "unverified", "checks_passed_unconfined", "checks_passed_not_certified"] },
+    "attackMark": {
+      "type": "object",
+      "required": ["outcome", "at", "note", "attackedAt"],
+      "properties": {
+        "outcome": { "enum": ["survived", "fails", "clean", "unrun"] },
+        "at": { "type": "integer", "minimum": 0 },
+        "path": { "type": "string" },
+        "witness": { "type": "string" },
+        "required": { "type": "string" },
+        "got": { "type": "string" },
+        "note": { "type": "string" },
+        "attackedAt": { "type": "integer", "minimum": 0 }
+      }
+    },
     "checkVerdict": { "enum": ["confirmed", "refuted", "broken", "unjudged"] },
     "effectClass": { "enum": ["read", "write", "exec", "net", "outside", "protected", "secret", "unknown"] },
     "ranEffect": {
@@ -75,6 +89,9 @@
         "answer": { "type": ["string", "null"] },
         "label": { "oneOf": [{ "$ref": "#/$defs/acceptanceLabel" }, { "type": "null" }] },
         "certified": { "type": "boolean" },
+        "state": { "type": "integer", "minimum": 0 },
+        "revision": { "type": "integer", "minimum": 0 },
+        "attacks": { "type": "array", "items": { "$ref": "#/$defs/attackMark" } },
         "checks": {
           "type": "array",
           "items": {
@@ -181,6 +198,9 @@
           "required": ["label", "state", "revision", "checks", "claimed", "tries", "maxReturns"],
           "properties": {
             "label": { "$ref": "#/$defs/acceptanceLabel" },
+            "state": { "type": "integer", "minimum": 0 },
+            "revision": { "type": "integer", "minimum": 0 },
+            "attacks": { "type": "array", "items": { "$ref": "#/$defs/attackMark" } },
             "checks": { "type": "array", "items": { "type": "object", "required": ["spec"], "properties": { "spec": { "$ref": "#/$defs/checkSpec" } } } }
           }
         }

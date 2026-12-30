@@ -79,18 +79,21 @@ pub(crate) fn latest_owed_reply(messages: &[Value]) -> Option<(OwedReply, Option
 
 pub(crate) struct AgentReplies {
   supervisor_socket: PathBuf,
-  delivered: Mutex<HashSet<String>>,
+  claimed: Mutex<HashSet<String>>,
 }
 
 impl AgentReplies {
   pub(crate) fn new(supervisor_socket: PathBuf) -> Self {
     Self {
       supervisor_socket,
-      delivered: Mutex::new(HashSet::new()),
+      claimed: Mutex::new(HashSet::new()),
     }
   }
 
-  pub(crate) async fn deliver_latest(&self, core: &Mutex<SessionCore>) {
+  pub(super) fn deliver_latest(self: &Arc<Self>, core: &Mutex<SessionCore>) {
+    if self.supervisor_socket.as_os_str().is_empty() {
+      return;
+    }
     let (owed, answer, from) = {
       let core = lock_core(core);
       let Some(view) = core.view.as_ref() else {
@@ -115,15 +118,19 @@ impl AgentReplies {
         .unwrap_or_else(|| core.active_session_id.clone());
       (owed, answer, from)
     };
-    if self.supervisor_socket.as_os_str().is_empty()
-      || self
-        .delivered
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .contains(&owed.id)
+    if !self
+      .claimed
+      .lock()
+      .unwrap_or_else(PoisonError::into_inner)
+      .insert(owed.id.clone())
     {
       return;
     }
+    let replies = Arc::clone(self);
+    tokio::spawn(async move { replies.deliver(owed, answer, from).await });
+  }
+
+  async fn deliver(&self, owed: OwedReply, answer: String, from: String) {
     let sent = crate::supervisor_link::SupervisorLink::new(self.supervisor_socket.clone())
       .request_success(
         json!({
@@ -136,18 +143,16 @@ impl AgentReplies {
         DELIVERY_TIMEOUT,
       )
       .await;
-    match sent {
-      Ok(_) => {
-        self
-          .delivered
-          .lock()
-          .unwrap_or_else(PoisonError::into_inner)
-          .insert(owed.id);
-      }
-      Err(error) => eprintln!(
+    if let Err(error) = sent {
+      self
+        .claimed
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .remove(&owed.id);
+      eprintln!(
         "eukhe-daemon worker: delivering the reply to session {} failed: {error:#}",
         owed.reply_to
-      ),
+      );
     }
   }
 }
@@ -172,9 +177,7 @@ impl Worker {
   }
 
   pub(crate) fn deliver_owed_reply(&self) {
-    let replies = Arc::clone(&self.agent_replies);
-    let core = Arc::clone(&self.core);
-    tokio::spawn(async move { replies.deliver_latest(&core).await });
+    self.agent_replies.deliver_latest(&self.core);
   }
 
   pub(crate) async fn handle_agent_reply(&self, payload: &Value) -> CommandResult {

@@ -11,6 +11,7 @@ use eukhe_core::session::cvar_agent::CvarAgent;
 use eukhe_core::session::{
   ModelRequest, ParentLink, PromptConfig, SessionConfig, SessionRole, SessionStorage,
 };
+use eukhe_core::storage::{RecoveredSession, SessionLocation};
 use eukhe_durable::harness::types::{AgentChange, FieldChange};
 use eukhe_types::acceptance::AcceptanceSeed;
 use eukhe_types::daemon::agent_tree::TreePlace;
@@ -54,18 +55,6 @@ pub(crate) enum CreatePayloadError {
     #[source]
     source: serde_json::Error,
   },
-}
-
-#[derive(Debug, thiserror::Error)]
-enum LegacyNameError {
-  #[error("read {}: {source}", path.display())]
-  Read {
-    path: PathBuf,
-    #[source]
-    source: std::io::Error,
-  },
-  #[error(transparent)]
-  Commit(#[from] eukhe_durable::session::SessionError),
 }
 
 pub(crate) struct CreateParams {
@@ -139,6 +128,10 @@ impl CreateParams {
     } else {
       paths::sessions_dir(agent_dir).map_err(|source| CreatePayloadError::SessionsDir { source })?
     };
+    let session_dir =
+      std::path::absolute(session_dir).map_err(|source| CreatePayloadError::SessionsDir {
+        source: source.into(),
+      })?;
     let (rlm_depth, rlm_max_depth) = create_payload_rlm_depth(payload)?;
     let cwd =
       crate::workspace::session_cwd::session_cwd(payload.get("cwd").and_then(Value::as_str))?
@@ -216,36 +209,47 @@ impl CreateParams {
       let id = self.session_id.clone().unwrap_or_else(new_session_id);
       return (id, SessionStorage::Memory);
     }
-    let (session_id, dir) = if let Some(path) = &self.session_path {
-      durable_host::storage_for_path(path)
-    } else {
-      let id = self.session_id.clone().unwrap_or_else(new_session_id);
-      let dir = self.session_dir.join(&id);
-      (id, dir)
-    };
+    if let Some(path) = &self.session_path {
+      let location = SessionLocation::from_path(path.clone());
+      return (
+        location.session_id(),
+        SessionStorage::Saved {
+          location,
+          fsync: true,
+        },
+      );
+    }
+    let session_id = self.session_id.clone().unwrap_or_else(new_session_id);
+    let dir = self.session_dir.join(&session_id);
     (session_id, SessionStorage::Jsonl { dir, fsync: true })
   }
 
-  pub(crate) async fn fill_stored_lineage(&mut self, cx: &Context) {
-    if self.parent_session_path.is_some() {
-      return;
+  /// # Errors
+  pub(crate) async fn fill_stored_lineage(&mut self, cx: &Context) -> anyhow::Result<()> {
+    if self.no_session || self.parent_session_path.is_some() {
+      return Ok(());
     }
-    let (session_id, storage) = self.storage();
-    let SessionStorage::Jsonl { dir, .. } = &storage else {
-      return;
-    };
-    let lineage = if crate::session_store::is_durable_storage(dir) {
-      crate::session_store::read_durable_lineage(dir, cx).await
-    } else if let Some(legacy) = legacy_import_source(&session_id, &storage) {
-      legacy_lineage(&legacy)
-        .await
-        .map(|(parent_session_path, rlm_depth)| meta::Lineage {
-          parent_session_path,
-          rlm_depth,
-          worker: false,
-        })
+    let location = if let Some(path) = &self.session_path {
+      SessionLocation::from_path(path.clone())
+    } else if let Some(id) = &self.session_id {
+      SessionLocation::Durable(self.session_dir.join(id))
     } else {
-      None
+      return Ok(());
+    };
+    let lineage = match location.saved()? {
+      Some(SessionLocation::Durable(dir)) => {
+        crate::session_store::read_durable_lineage(&dir, cx).await
+      }
+      Some(SessionLocation::Legacy(file)) => {
+        tokio::task::spawn_blocking(move || legacy_lineage(&file))
+          .await?
+          .map(|(parent_session_path, rlm_depth)| meta::Lineage {
+            parent_session_path,
+            rlm_depth,
+            worker: false,
+          })
+      }
+      None => None,
     };
     if let Some(lineage) = lineage {
       self.parent_session_path = Some(lineage.parent_session_path);
@@ -254,16 +258,7 @@ impl CreateParams {
       }
       self.worker |= lineage.worker;
     }
-  }
-
-  fn reopens(&self, storage: &SessionStorage) -> bool {
-    let SessionStorage::Jsonl { dir, .. } = storage else {
-      return false;
-    };
-    if let Some(path) = &self.session_path {
-      return dir.is_dir() || path.is_file();
-    }
-    self.session_id.is_some() && dir.is_dir()
+    Ok(())
   }
 }
 
@@ -271,66 +266,14 @@ fn new_session_id() -> String {
   uuid::Uuid::now_v7().to_string()
 }
 
-fn legacy_import_source(session_id: &str, storage: &SessionStorage) -> Option<PathBuf> {
-  let SessionStorage::Jsonl { dir, .. } = storage else {
-    return None;
-  };
-  if dir.exists() {
-    return None;
-  }
-  let legacy = dir.parent()?.join(format!("{session_id}.jsonl"));
-  legacy.is_file().then_some(legacy)
-}
-
-async fn legacy_lineage(legacy: &Path) -> Option<(String, u32)> {
-  let content = tokio::fs::read_to_string(legacy).await.ok()?;
-  let header = eukhe_core::storage::history::parse_session_entries(&content)
-    .into_iter()
-    .find_map(|entry| {
-      if let eukhe_types::session::FileEntry::Header { header } = entry {
-        Some(header)
-      } else {
-        None
-      }
-    })?;
+fn legacy_lineage(legacy: &Path) -> Option<(String, u32)> {
+  let header = eukhe_core::storage::history::manager::read_session_header(legacy)?;
   let parent = header.parent_session?;
   let depth = header
     .rlm_depth
     .and_then(|depth| u32::try_from(depth).ok())
     .unwrap_or(1);
   Some((crate::session_store::storage_session_path(&parent), depth))
-}
-
-async fn adopt_legacy_session_name(
-  hosted: &HostedSession,
-  legacy: &Path,
-  cx: &Context,
-) -> Result<(), LegacyNameError> {
-  let content =
-    tokio::fs::read_to_string(legacy)
-      .await
-      .map_err(|source| LegacyNameError::Read {
-        path: legacy.to_path_buf(),
-        source,
-      })?;
-  let name = eukhe_core::storage::history::parse_session_entries(&content)
-    .into_iter()
-    .rev()
-    .find_map(|entry| {
-      if let eukhe_types::session::FileEntry::SessionInfo { payload, .. } = entry {
-        Some(payload.name)
-      } else {
-        None
-      }
-    })
-    .flatten()
-    .map(|name| name.trim().to_string())
-    .filter(|name| !name.is_empty());
-  let Some(name) = name else {
-    return Ok(());
-  };
-  meta::set_session_name(hosted.harness(), Some(name), cx).await?;
-  Ok(())
 }
 
 impl Worker {
@@ -359,7 +302,7 @@ impl Worker {
     let mut params = CreateParams::parse(payload, &self.config.agent_dir)
       .map_err(|error| CommandFailure::plain(error.to_string()))?;
     let cx = BACKGROUND_CONTEXT.clone();
-    params.fill_stored_lineage(&cx).await;
+    params.fill_stored_lineage(&cx).await?;
     let hosted = self.open_hosted(&params, &cx).await?;
     self.install_hosted(hosted, &params, &cx).await?;
     self.rebind_herdr_reporter(payload);
@@ -482,10 +425,10 @@ impl Worker {
     }
     config.model.clone_from(&params.model);
     config.thinking = params.thinking;
-    let session_file = match &config.storage {
-      SessionStorage::Jsonl { dir, .. } => Some(dir.to_string_lossy().into_owned()),
-      SessionStorage::Memory => None,
-    };
+    let session_file = config
+      .storage
+      .directory()
+      .map(|dir| dir.to_string_lossy().into_owned());
     config.prompt = params.prompt.clone();
     let rlm_children = self.rlm_subagent_host(crate::rlm_children::ParentIdentity {
       rlm_depth: config.role.rlm_depth,
@@ -666,8 +609,6 @@ impl Worker {
     cx: &Context,
   ) -> Result<Arc<HostedSession>, CommandFailure> {
     let (session_id, storage) = params.storage();
-    let existed = params.reopens(&storage);
-    let imported_legacy = legacy_import_source(&session_id, &storage);
     let request = self
       .host_request(params, session_id, storage)
       .await
@@ -686,10 +627,11 @@ impl Worker {
       Err(error) => return Err(CommandFailure::plain(error.to_string())),
     };
     let configured = async {
-      if let Some(legacy) = &imported_legacy {
-        adopt_legacy_session_name(&hosted, legacy, cx).await?;
+      let session = hosted.session()?;
+      if let Some(RecoveredSession::Legacy { name: Some(name) }) = session.opened_from() {
+        meta::set_session_name(hosted.harness(), Some(name.clone()), cx).await?;
       }
-      if existed && (model.is_some() || params.thinking.is_some()) {
+      if session.opened_from().is_some() && (model.is_some() || params.thinking.is_some()) {
         reconfigure_main(&hosted, model, params.thinking, cx).await?;
       }
       apply_create_budget(&hosted, &params.budget)

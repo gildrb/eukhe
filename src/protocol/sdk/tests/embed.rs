@@ -11,8 +11,8 @@ use eukhe_sdk::budget::{
 use eukhe_sdk::context::BACKGROUND_CONTEXT;
 use eukhe_sdk::{
   add_budget, audit_budget, available_models, budget_report, new_session_id, open_session, prompt,
-  set_budget, turn_diff, undo_turn, watch, watch_budget, AgentEvent, BudgetAudit, BudgetScope,
-  DiffScope, ModelRequest, SessionConfig, SessionStorage,
+  set_budget, turn_diff, undo_turn, watch, watch_budget, AcceptanceLabel, AgentEvent, BudgetAudit,
+  BudgetScope, CheckSpec, DiffScope, ModelRequest, SessionConfig, SessionStorage,
 };
 use futures::FutureExt;
 
@@ -259,6 +259,81 @@ fn admission_fixture(
 }
 
 #[tokio::test]
+async fn identical_ids_do_not_transfer_authority_between_sessions() -> anyhow::Result<()> {
+  let cx = &*BACKGROUND_CONTEXT;
+  let dir = tempfile::TempDir::new()?;
+  let (config, _) = admission_fixture(&dir, SessionStorage::Memory)?;
+  let first = open_session(config.clone(), cx).await?;
+  let second = open_session(config, cx).await?;
+  let local = first.main();
+  let foreign = second.root();
+  assert_eq!(first.id(), second.id());
+  assert_eq!(first.conversation_id(&local)?, foreign.id());
+  assert!(first.conversation_id(&foreign).is_err());
+  let before = second.acceptance_state(&foreign, cx).await?;
+  let assigned = first
+    .set_acceptance(&local, vec![eukhe_sdk::CheckSpec::intent()], Some(2), cx)
+    .await?;
+  assert_ne!(assigned, before);
+  assert!(first
+    .set_acceptance(&foreign, Vec::new(), None, cx)
+    .await
+    .is_err());
+  assert_eq!(first.acceptance_state(&local, cx).await?, assigned);
+  assert_eq!(second.acceptance_state(&foreign, cx).await?, before);
+  first.close(cx).await?;
+  second.close(cx).await?;
+  Ok(())
+}
+
+#[tokio::test]
+async fn acceptance_report_is_session_local_and_keeps_the_bend_exit() -> anyhow::Result<()> {
+  let cx = &*BACKGROUND_CONTEXT;
+  let dir = tempfile::TempDir::new()?;
+  let (config, _) = admission_fixture(&dir, SessionStorage::Memory)?;
+  let first = open_session(config.clone(), cx).await?;
+  let second = open_session(config, cx).await?;
+  let local = first.main();
+  let foreign = second.root();
+  assert_eq!(local.id(), foreign.id());
+  let state = first
+    .set_acceptance(&local, vec![CheckSpec::intent()], Some(2), cx)
+    .await?;
+  let refused = first.acceptance_report(&foreign, 0, cx).await;
+  assert!(matches!(refused, Err(error) if error.to_string().contains("another session")));
+  let read = first.acceptance_state(&local, cx).await?;
+  let zero = first.acceptance_report(&local, 0, cx).await?;
+  let nonzero = first.acceptance_report(&local, 7, cx).await?;
+  assert_eq!(
+    (
+      state.label,
+      read.state,
+      read.label,
+      zero.acceptance.state,
+      zero.acceptance.label,
+      zero.exit_code,
+      nonzero.acceptance.state,
+      nonzero.acceptance.label,
+      nonzero.exit_code,
+    ),
+    (
+      AcceptanceLabel::Unverified,
+      state.state,
+      state.label,
+      state.state,
+      state.label,
+      1,
+      state.state,
+      state.label,
+      7,
+    )
+  );
+  first.close(cx).await?;
+  second.close(cx).await?;
+  Ok(())
+}
+
+#[tokio::test]
 async fn a_foreign_conversation_cannot_spend_either_sessions_budget() -> anyhow::Result<()> {
   let cx = &*BACKGROUND_CONTEXT;
   let dir = tempfile::TempDir::new()?;
@@ -277,6 +352,10 @@ async fn a_foreign_conversation_cannot_spend_either_sessions_budget() -> anyhow:
   let foreign = second.main();
   let effects = eukhe_sdk::unknown_effects(&first, &foreign, cx).await;
   assert!(matches!(effects, Err(error) if error.to_string().contains("another session")));
+  let resolution =
+    eukhe_sdk::resolve_unknown_effect(&first, &foreign, "e1", eukhe_sdk::EffectResolution::Ran, cx)
+      .await;
+  assert!(matches!(resolution, Err(error) if error.to_string().contains("another session")));
   let updates = eukhe_sdk::watch_unknown_effects(&first, &foreign, cx);
   assert!(matches!(updates, Err(error) if error.to_string().contains("another session")));
   let state = first.acceptance_state(&foreign, cx).await;

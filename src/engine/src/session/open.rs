@@ -1,4 +1,4 @@
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use eukhe_ai::models::{
@@ -13,9 +13,7 @@ use eukhe_durable::harness::registry::Registry;
 use eukhe_durable::harness::types::{
   AgentChange, AgentState, FieldChange, HarnessOptions, ReportFn,
 };
-use eukhe_durable::harness::{
-  watch_events, AgentEventStream, Conversation, Harness, LiveState, RootOptions, LIVE_DOC,
-};
+use eukhe_durable::harness::{watch_events, AgentEventStream, Conversation, Harness, RootOptions};
 use eukhe_durable::session::{SessionError, SessionResult};
 use eukhe_durable::storage::jsonl::{CommitHistory, JsonlStorage, JsonlStorageOptions};
 use eukhe_durable::storage::MemoryStorage;
@@ -48,8 +46,8 @@ use crate::session::observe::semantic_edges::{
 use crate::session::registry::create_eukhe_registry;
 use crate::session::settings::{default_thinking_level, EukheSettings};
 use crate::session::state_tree::LiveStateTree;
-use crate::storage::import::{import_legacy_session, ImportError};
 use crate::storage::main_conversation::{main_conversation, set_main_conversation};
+use crate::storage::{ImportError, RecoveredSession, SessionLocation};
 use eukhe_types::model_roles::ModelRole;
 
 #[derive(Debug, thiserror::Error)]
@@ -76,6 +74,7 @@ pub enum OpenError {
 
 pub struct EukheSession {
   harness: Harness,
+  opened_from: Option<RecoveredSession>,
   root: Conversation,
   main: Mutex<Conversation>,
   registry: Registry,
@@ -86,6 +85,11 @@ pub struct EukheSession {
 }
 
 impl EukheSession {
+  #[must_use]
+  pub fn opened_from(&self) -> Option<&RecoveredSession> {
+    self.opened_from.as_ref()
+  }
+
   #[must_use]
   pub fn harness(&self) -> &Harness {
     &self.harness
@@ -180,16 +184,15 @@ impl EukheSession {
     scope: BudgetScope,
     cx: &Context,
   ) -> anyhow::Result<BudgetReport> {
-    let gate = self.budget();
-    let live = scope == BudgetScope::Run
-      && self
-        .harness()
-        .snapshot(&LIVE_DOC, self.main().id(), cx)
-        .await?
-        .map(|value| from_json::<LiveState>(&JsonValue::Object(value)))
-        .transpose()?
-        .is_some_and(|state| state.run.is_some());
-    Ok(tokio::task::spawn_blocking(move || gate.set_scoped(limits, scope, live)).await??)
+    self
+      .change_budget(budget::BudgetChange::Set(limits, scope), cx)
+      .await
+      .map_err(|error| match error {
+        budget::BudgetChangeError::Session(error) => error.into(),
+        budget::BudgetChangeError::Decode(error) => error.into(),
+        budget::BudgetChangeError::Run(error) => error.into(),
+        budget::BudgetChangeError::Task(error) => error.into(),
+      })
   }
 
   #[must_use]
@@ -225,7 +228,12 @@ impl Drop for EukheSession {
 /// # Errors
 pub async fn open_session(config: SessionConfig, cx: &Context) -> Result<EukheSession, OpenError> {
   let stored_work = config.stored_work;
-  let (storage, storage_dir, jsonl) = open_storage(&config, cx).await?;
+  let OpenedStorage {
+    storage,
+    storage_dir,
+    jsonl,
+    opened_from,
+  } = open_storage(&config, cx).await?;
   let settings = Arc::new(if config.memory.is_some() && config.role.is_root() {
     EukheSettings::chat_memory_root(&config.cwd, &config.agent_dir)
   } else {
@@ -359,7 +367,15 @@ pub async fn open_session(config: SessionConfig, cx: &Context) -> Result<EukheSe
   let _ = deps.state_tree.set(Arc::downgrade(&state_tree));
 
   let opened = async {
-    let (root, root_notice) = open_root(&harness, &config, &models, &manager, cx).await?;
+    let (root, root_notice) = open_root(
+      &harness,
+      &config,
+      &models,
+      &manager,
+      opened_from.is_some(),
+      cx,
+    )
+    .await?;
     let main = main_conversation(&harness, cx).await?;
     settings.set_agent_state(read_agent_state(&harness, &main, cx).await?);
     let main_notice = settle_main_agent(&harness, &main, &config, &models, &manager, cx).await?;
@@ -382,6 +398,7 @@ pub async fn open_session(config: SessionConfig, cx: &Context) -> Result<EukheSe
   }
   let session = EukheSession {
     harness: harness.clone(),
+    opened_from,
     root: root.clone(),
     main: Mutex::new(main),
     registry,
@@ -472,66 +489,85 @@ fn session_local_models(shared: &Models) -> Models {
   models
 }
 
-async fn open_storage(
-  config: &SessionConfig,
-  cx: &Context,
-) -> Result<(Arc<dyn Storage>, Option<PathBuf>, Option<Arc<JsonlStorage>>), OpenError> {
-  match &config.storage {
-    SessionStorage::Memory => Ok((Arc::new(MemoryStorage::new()), None, None)),
-    SessionStorage::Jsonl { dir, fsync } => {
-      if let Some(legacy) = legacy_session_file(dir, &config.session_id) {
-        let report = import_legacy_session(&legacy, dir, cx)
-          .await
-          .map_err(|source| OpenError::Import {
-            path: legacy.clone(),
-            source,
-          })?;
-        tracing::info!(
-            legacy = %legacy.display(),
-            entries = report.entries,
-            skipped_rows = report.skipped_rows,
-            "imported legacy session"
-        );
-      }
-      let fs = Arc::new(NativeExecutionEnv::new(NativeExecutionEnvOptions {
-        cwd: config.cwd.to_string_lossy().into_owned(),
-        creation: CreationModes::Private,
-        ..NativeExecutionEnvOptions::default()
-      }));
-      let storage = JsonlStorage::open(
-        &dir.to_string_lossy(),
-        fs,
-        cx,
-        JsonlStorageOptions {
-          fsync: *fsync,
-          history: CommitHistory::Keep,
-        },
-      )
-      .await
-      .map_err(|source| OpenError::Storage {
-        dir: dir.clone(),
-        source,
-      })?;
-      eukhe_platform::perms::restrict_dir(dir).map_err(|error| OpenError::Storage {
-        dir: dir.clone(),
-        source: StorageError::failed(error),
-      })?;
-      let storage = Arc::new(storage);
-      Ok((
-        Arc::clone(&storage) as Arc<dyn Storage>,
-        Some(dir.clone()),
-        Some(storage),
-      ))
-    }
-  }
+struct OpenedStorage {
+  storage: Arc<dyn Storage>,
+  storage_dir: Option<PathBuf>,
+  jsonl: Option<Arc<JsonlStorage>>,
+  opened_from: Option<RecoveredSession>,
 }
 
-fn legacy_session_file(dir: &Path, session_id: &str) -> Option<PathBuf> {
-  if dir.exists() {
-    return None;
-  }
-  let legacy = dir.parent()?.join(format!("{session_id}.jsonl"));
-  legacy.is_file().then_some(legacy)
+async fn open_storage(config: &SessionConfig, cx: &Context) -> Result<OpenedStorage, OpenError> {
+  let (dir, fsync, opened_from) = match &config.storage {
+    SessionStorage::Memory => {
+      return Ok(OpenedStorage {
+        storage: Arc::new(MemoryStorage::new()),
+        storage_dir: None,
+        jsonl: None,
+        opened_from: None,
+      });
+    }
+    SessionStorage::Jsonl { dir, fsync } => {
+      let dir = config.cwd.join(dir);
+      let source =
+        crate::storage::recovery::recover(&dir, None, Some(&config.session_id), cx).await?;
+      (dir, *fsync, source)
+    }
+    SessionStorage::Saved { location, fsync } => {
+      let path = std::path::absolute(location.path()).map_err(|error| OpenError::Storage {
+        dir: location.storage_dir(),
+        source: StorageError::failed(error),
+      })?;
+      let location = match location {
+        SessionLocation::Durable(_) => SessionLocation::Durable(path),
+        SessionLocation::Legacy(_) => SessionLocation::Legacy(path),
+      };
+      let Some(source) = location.recover(cx).await? else {
+        return Err(OpenError::Storage {
+          dir: location.storage_dir(),
+          source: StorageError::failed(std::io::Error::new(
+            std::io::ErrorKind::NotFound,
+            format!("Session not found: {}", location.path().display()),
+          )),
+        });
+      };
+      (location.storage_dir(), *fsync, Some(source))
+    }
+  };
+  let fs = Arc::new(NativeExecutionEnv::new(NativeExecutionEnvOptions {
+    cwd: config.cwd.to_string_lossy().into_owned(),
+    creation: CreationModes::Private,
+    ..NativeExecutionEnvOptions::default()
+  }));
+  let storage_error = |source| OpenError::Storage {
+    dir: dir.clone(),
+    source,
+  };
+  let directory = dir.to_str().ok_or_else(|| {
+    storage_error(StorageError::failed(std::io::Error::new(
+      std::io::ErrorKind::InvalidInput,
+      "session storage path is not UTF-8",
+    )))
+  })?;
+  let storage = JsonlStorage::open(
+    directory,
+    fs,
+    cx,
+    JsonlStorageOptions {
+      fsync,
+      history: CommitHistory::Keep,
+    },
+  )
+  .await
+  .map_err(storage_error)?;
+  eukhe_platform::perms::restrict_dir(&dir)
+    .map_err(|error| storage_error(StorageError::failed(error)))?;
+  let storage = Arc::new(storage);
+  Ok(OpenedStorage {
+    storage: Arc::clone(&storage) as Arc<dyn Storage>,
+    storage_dir: Some(dir),
+    jsonl: Some(storage),
+    opened_from,
+  })
 }
 
 struct SessionResources {
@@ -633,6 +669,7 @@ async fn open_root(
   config: &SessionConfig,
   models: &eukhe_ai::models::Models,
   manager: &SettingsManager,
+  reopening: bool,
   cx: &Context,
 ) -> Result<(Conversation, Option<String>), OpenError> {
   if let Some(root) = harness.conversation(ROOT_CONVERSATION_ID, cx).await? {
@@ -663,6 +700,14 @@ async fn open_root(
         .await?;
     }
     return Ok((root, notice));
+  }
+  if reopening {
+    return Err(OpenError::Harness(SessionError::other(
+      std::io::Error::new(
+        std::io::ErrorKind::InvalidData,
+        "saved session has no root conversation",
+      ),
+    )));
   }
   let thinking = config
     .thinking

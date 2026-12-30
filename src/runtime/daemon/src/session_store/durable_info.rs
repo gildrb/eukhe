@@ -8,7 +8,6 @@ use eukhe_ai::utils::text::MessageContent;
 use eukhe_chord::context::{Context, BACKGROUND_CONTEXT};
 use eukhe_core::storage::{read_session_document, SessionLocation};
 use eukhe_durable::entries::{ASSISTANT_ENTRY, TOOL_RESULT_ENTRY, USER_ENTRY};
-pub(crate) use eukhe_durable::storage::jsonl::is_durable_storage;
 use eukhe_durable::storage::jsonl::{file_times, JsonlGeneration};
 use eukhe_types::pi_ai::Message;
 
@@ -21,8 +20,10 @@ use crate::worker::durable_host::meta::{Lineage, SessionMeta, SESSION_META_DOC};
 
 #[must_use]
 pub(crate) fn durable_storage_of(path: &Path) -> Option<PathBuf> {
-  let dir = SessionLocation::from_path(path.to_path_buf()).storage_dir();
-  is_durable_storage(&dir).then_some(dir)
+  match SessionLocation::from_path(path.to_owned()).saved().ok()?? {
+    SessionLocation::Durable(dir) => Some(dir),
+    SessionLocation::Legacy(_) => None,
+  }
 }
 
 #[must_use]

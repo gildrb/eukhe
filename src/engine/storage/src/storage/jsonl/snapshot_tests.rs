@@ -44,12 +44,23 @@ async fn missing_is_not_corruption_and_neither_creates_a_store() {
     .expect("no log")
     .is_none());
   let main = path.join(MAIN_FILE);
+  for partial in [b"".as_slice(), b"no complete marker"] {
+    fs::write(&main, partial).expect("partial log");
+    assert!(JsonlSnapshot::open(dir, &BACKGROUND_CONTEXT)
+      .await
+      .expect("no commit")
+      .is_none());
+    assert_eq!(fs::read(&main).expect("unchanged log"), partial);
+  }
   let damaged = b"not JSON\npartial";
   fs::write(&main, damaged).expect("corrupt log");
   let error = JsonlSnapshot::open(dir, &BACKGROUND_CONTEXT)
     .await
     .expect_err("complete invalid line");
   assert!(matches!(error, StorageError::Failed(cause) if cause.is::<JsonlCorruptionError>()));
+  let writer =
+    open_native_jsonl_storage(dir, &BACKGROUND_CONTEXT, JsonlStorageOptions::default()).await;
+  assert!(matches!(writer, Err(StorageError::Failed(cause)) if cause.is::<JsonlCorruptionError>()));
   assert_eq!(fs::read(main).expect("unchanged log"), damaged);
 }
 

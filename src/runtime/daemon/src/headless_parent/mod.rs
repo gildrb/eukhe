@@ -197,13 +197,9 @@ const RAN_EFFECT_DELIVERY: &str = "ranEffect";
 async fn record_ran_effect(session: &EukheSession, effect: &Value) -> Result<Value, DeliverError> {
   let draft = eukhe_types::effects::RanEffectDraft::deserialize(effect)
     .map_err(|_invalid| DeliverError::InvalidRanEffect)?;
-  let recorded = eukhe_core::execution::ran_effects::record_on(
-    session.harness(),
-    session.main().id(),
-    draft,
-    &BACKGROUND_CONTEXT,
-  )
-  .await?;
+  let recorded = session
+    .record_ran_effect(draft, &BACKGROUND_CONTEXT)
+    .await?;
   Ok(serde_json::to_value(recorded).unwrap_or(Value::Null))
 }
 

@@ -11,8 +11,8 @@ use eukhe_bend::rules::headless::{
 };
 use eukhe_chord::context::{Context, BACKGROUND_CONTEXT};
 use eukhe_core::acceptance::{
-  acceptance_exit_code, acceptance_state, format_acceptance_status, read_final_answer,
-  seed_acceptance, session_judge, uncertified_line, AnswerReading, Judge,
+  format_acceptance_status, read_final_answer, seed_acceptance, session_judge, uncertified_line,
+  AcceptanceReport, AnswerReading, Judge,
 };
 use eukhe_core::orchestration::autonomous::config::AutonomousStop;
 use eukhe_core::orchestration::autonomous::{
@@ -27,7 +27,7 @@ use eukhe_daemon::worker::durable_host::{CoalesceMode, EventTranslator};
 use eukhe_durable::harness::{AgentEventStream, Conversation};
 use eukhe_durable::session::SessionError;
 use eukhe_tui::print_trace::PrintTrace;
-use eukhe_types::acceptance::AcceptanceLabel;
+use eukhe_types::acceptance::{AcceptanceLabel, AcceptanceState};
 use eukhe_types::budget::BudgetPhase;
 use eukhe_types::daemon::{SessionEvent, StreamUpdate};
 use eukhe_types::pi_ai::ImageContent;
@@ -353,35 +353,28 @@ async fn run_prompts(
   }
   print_run_reports(opened.reports.take(), json_mode);
   let (exit, result) = run_exit(opened, &conversation, watch, ended?, options, cx).await?;
-  let exit = task_exit(opened, &conversation, &result, exit, since, json_mode, cx).await?;
-  let acceptance = acceptance_state(harness, conversation.id(), cx).await?;
+  let TaskDecision { exit, outcome } =
+    task_exit(opened, &conversation, &result, exit, since, cx).await?;
+  let autonomous_after = autonomous_state(harness, conversation.id(), cx).await?;
+  let stalled = no_progress_end(&autonomous_before, &autonomous_after);
+  let stall = stalled.map(eukhe_core::orchestration::autonomous::config::no_progress_reason);
+  let base = u64::from(exit.code).max(u64::from(stall.is_some()));
+  let AcceptanceReport {
+    acceptance,
+    exit_code,
+  } = session.acceptance_report(&conversation, base, cx).await?;
   if !acceptance.checks.is_empty() {
     eprintln!("{}", format_acceptance_status(&acceptance)?);
   }
-  let mut code = acceptance_exit_code(harness, conversation.id(), u64::from(exit.code), cx).await?;
-  if acceptance.label == AcceptanceLabel::ChecksPassedNotCertified
-    && code == u64::from(UNJUDGED_CODE)
-  {
-    report_task(
-      json_mode,
-      format_args!(
-        "eukhe: {} (exit {UNJUDGED_CODE})",
-        uncertified_line(&acceptance)
-      ),
-      || serde_json::json!({ "type": "task_uncertified" }),
-    );
-  }
-  let autonomous_after = autonomous_state(harness, conversation.id(), cx).await?;
-  if let Some(stalls) = no_progress_end(&autonomous_before, &autonomous_after) {
-    let reason = eukhe_core::orchestration::autonomous::config::no_progress_reason(stalls);
-    report_task(
-      json_mode,
-      format_args!("eukhe: the task is incomplete: the autonomous run ended, not done: {reason}"),
-      || serde_json::json!({ "type": "task_incomplete", "reason": reason, "remaining": [] }),
-    );
-    code = code.max(1);
-  }
-  Ok(i32::try_from(code).unwrap_or(1))
+  report_task_outcome(
+    json_mode,
+    outcome,
+    stall.as_deref(),
+    base,
+    exit_code,
+    &acceptance,
+  );
+  Ok(i32::try_from(exit_code).unwrap_or(1))
 }
 
 fn print_run_reports(reports: Vec<eukhe_types::effects::RunReport>, json_mode: bool) {
@@ -419,6 +412,114 @@ fn report_task(
   eprintln!("{message}");
   if json_mode {
     println!("{}", record());
+  }
+}
+
+enum TaskOutcome {
+  Stands,
+  Incomplete { remaining: Vec<String> },
+  Unjudged { reason: String },
+}
+
+struct TaskDecision {
+  exit: TaskExit,
+  outcome: TaskOutcome,
+}
+
+fn with_acceptance(
+  mut record: serde_json::Value,
+  acceptance: &AcceptanceState,
+) -> serde_json::Value {
+  if !acceptance.checks.is_empty() {
+    record["acceptance"] = serde_json::json!(acceptance);
+  }
+  record
+}
+
+fn report_task_outcome(
+  json_mode: bool,
+  outcome: TaskOutcome,
+  stall: Option<&str>,
+  base: u64,
+  exit_code: u64,
+  acceptance: &AcceptanceState,
+) {
+  match (outcome, stall) {
+    (TaskOutcome::Incomplete { remaining }, Some(stall)) => {
+      let message = format!("{}\n{}", stalled_text(stall), remaining_block(&remaining));
+      report_task(json_mode, message, || {
+        with_acceptance(
+          serde_json::json!({
+            "type": "task_incomplete",
+            "reason": stall,
+            "remaining": remaining,
+          }),
+          acceptance,
+        )
+      });
+    }
+    (TaskOutcome::Incomplete { remaining }, None) => {
+      let message = incomplete_text(&remaining);
+      report_task(json_mode, message, || {
+        with_acceptance(
+          serde_json::json!({ "type": "task_incomplete", "remaining": remaining }),
+          acceptance,
+        )
+      });
+    }
+    (TaskOutcome::Unjudged { reason }, Some(stall)) => {
+      let message = format!(
+        "{}\neukhe: the autonomous run ended, not done: {stall}",
+        unjudged_text(&reason)
+      );
+      report_task(json_mode, message, || {
+        with_acceptance(
+          serde_json::json!({
+            "type": "task_unjudged",
+            "reason": reason,
+            "stallReason": stall,
+          }),
+          acceptance,
+        )
+      });
+    }
+    (TaskOutcome::Unjudged { reason }, None) => {
+      let message = unjudged_text(&reason);
+      report_task(json_mode, message, || {
+        with_acceptance(
+          serde_json::json!({ "type": "task_unjudged", "reason": reason }),
+          acceptance,
+        )
+      });
+    }
+    (TaskOutcome::Stands, Some(stall)) => {
+      let message = stalled_text(stall);
+      report_task(json_mode, message, || {
+        with_acceptance(
+          serde_json::json!({
+            "type": "task_incomplete",
+            "reason": stall,
+            "remaining": [],
+          }),
+          acceptance,
+        )
+      });
+    }
+    (TaskOutcome::Stands, None)
+      if base == 0
+        && acceptance.label == AcceptanceLabel::ChecksPassedNotCertified
+        && exit_code == u64::from(UNJUDGED_CODE) =>
+    {
+      report_task(
+        json_mode,
+        format_args!(
+          "eukhe: {} (exit {UNJUDGED_CODE})",
+          uncertified_line(acceptance)
+        ),
+        || serde_json::json!({ "type": "task_uncertified", "acceptance": acceptance }),
+      );
+    }
+    (TaskOutcome::Stands, None) => {}
   }
 }
 
@@ -597,9 +698,8 @@ async fn task_exit(
   result: &HeadlessTerminalResult,
   exit: Exit,
   since: Option<eukhe_durable::types::EntryId>,
-  json_mode: bool,
   cx: &Context,
-) -> Result<TaskExit, HeadlessModeError> {
+) -> Result<TaskDecision, HeadlessModeError> {
   let activity = activity::run_activity(conversation, since, cx).await?;
   let decide = |report| {
     eukhe_bend::rules::headless::task(exit.cause, activity, report).map_err(HeadlessModeError::Exit)
@@ -621,32 +721,23 @@ async fn task_exit(
     }
     Task::Stands | Task::Incomplete | Task::Unjudged => (first, None),
   };
-  match task.task {
-    Task::Stands => {}
-    Task::Incomplete => {
-      let remaining = remaining_items(reading.as_ref());
-      report_task(
-        json_mode,
-        incomplete_text(&remaining),
-        || serde_json::json!({ "type": "task_incomplete", "remaining": remaining }),
-      );
-    }
-    Task::Unjudged | Task::Ask => {
-      let reason = if let Some(AnswerReading::Unjudged(reason)) = &reading {
+  let outcome = match task.task {
+    Task::Stands => TaskOutcome::Stands,
+    Task::Incomplete => TaskOutcome::Incomplete {
+      remaining: remaining_items(reading.as_ref()),
+    },
+    Task::Unjudged | Task::Ask => TaskOutcome::Unjudged {
+      reason: if let Some(AnswerReading::Unjudged(reason)) = &reading {
         crate::sanitize::text(reason)
       } else {
         String::new()
-      };
-      report_task(
-                json_mode,
-                format_args!(
-                    "eukhe: the final answer could not be judged ({reason}): exit {UNJUDGED_CODE}, the run counts as not done"
-                ),
-                || serde_json::json!({ "type": "task_unjudged", "reason": reason }),
-            );
-    }
-  }
-  Ok(task)
+      },
+    },
+  };
+  Ok(TaskDecision {
+    exit: task,
+    outcome,
+  })
 }
 
 fn final_answer(result: &HeadlessTerminalResult) -> Option<Cow<'_, str>> {
@@ -676,14 +767,30 @@ fn remaining_items(reading: Option<&AnswerReading>) -> Vec<String> {
   }
 }
 
-fn incomplete_text(remaining: &[String]) -> String {
-  let why = "its final answer states work left";
-  let remaining = match remaining {
+fn remaining_block(remaining: &[String]) -> String {
+  match remaining {
     [] => "eukhe: remaining: not listed; see the final answer".to_owned(),
     [item] => format!("eukhe: remaining: {item}"),
     items => format!("eukhe: remaining:\n- {}", items.join("\n- ")),
-  };
-  format!("eukhe: the task is incomplete: {why}\n{remaining}")
+  }
+}
+
+fn incomplete_text(remaining: &[String]) -> String {
+  let why = "its final answer states work left";
+  format!(
+    "eukhe: the task is incomplete: {why}\n{}",
+    remaining_block(remaining)
+  )
+}
+
+fn unjudged_text(reason: &str) -> String {
+  format!(
+    "eukhe: the final answer could not be judged ({reason}): exit {UNJUDGED_CODE}, the run counts as not done"
+  )
+}
+
+fn stalled_text(reason: &str) -> String {
+  format!("eukhe: the task is incomplete: the autonomous run ended, not done: {reason}")
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

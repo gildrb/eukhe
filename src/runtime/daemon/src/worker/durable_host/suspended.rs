@@ -2,9 +2,11 @@ use std::sync::Arc;
 
 use eukhe_chord::context::Context;
 use eukhe_chord::json::{from_json, to_json, JsonObject, JsonValue};
+use eukhe_core::session::submission::hosted::HeldInput;
+use eukhe_core::session::submission::withdrawn::{DeferredInput, Withdrawn};
 use eukhe_durable::documents::{CallbackError, ConversationDoc, DocDefinition};
 use eukhe_durable::harness::json::assign_json;
-use eukhe_durable::harness::types::InputEntry;
+use eukhe_durable::harness::types::{InputEntry, InputSubmissionDraft};
 use eukhe_durable::harness::Harness;
 use eukhe_durable::session::{SessionError, SessionResult};
 use eukhe_durable::types::{CheckpointInfo, ConversationId, DocumentReaderExt, LatestFork};
@@ -30,12 +32,25 @@ pub(crate) struct WithdrawnInput {
 impl From<&QueuedInput> for WithdrawnInput {
   fn from(input: &QueuedInput) -> Self {
     Self {
-      id: Some(input.id),
+      id: input.id,
       mode: input.mode,
       content: input.content.clone(),
       entry: input.entry.clone(),
       origin: input.origin.clone(),
       request: input.request.clone(),
+    }
+  }
+}
+
+impl From<QueuedInput> for WithdrawnInput {
+  fn from(input: QueuedInput) -> Self {
+    Self {
+      id: input.id,
+      mode: input.mode,
+      content: input.content,
+      entry: input.entry,
+      origin: input.origin,
+      request: input.request,
     }
   }
 }
@@ -49,9 +64,7 @@ impl WithdrawnInput {
   #[must_use]
   pub(crate) fn queued(&self) -> QueuedInput {
     QueuedInput {
-      id: self
-        .id
-        .unwrap_or_else(|| eukhe_durable::types::SubmissionId::from_number(0)),
+      id: self.id,
       mode: self.mode,
       text: content_preview(&self.content),
       content: self.content.clone(),
@@ -65,25 +78,40 @@ impl WithdrawnInput {
   }
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
-pub(crate) struct SuspendedState {
-  #[serde(default)]
-  pub(crate) suspended: Vec<WithdrawnInput>,
-  #[serde(default)]
-  pub(crate) held: Vec<WithdrawnInput>,
-}
-
-impl SuspendedState {
-  #[must_use]
-  pub(crate) fn queued(&self) -> Vec<QueuedInput> {
-    self
-      .suspended
-      .iter()
-      .chain(&self.held)
-      .map(WithdrawnInput::queued)
-      .collect()
+impl From<HeldInput> for WithdrawnInput {
+  fn from(input: HeldInput) -> Self {
+    Self {
+      id: None,
+      mode: input.mode.into(),
+      content: input.content,
+      entry: input.entry,
+      origin: input.origin,
+      request: Some(input.request),
+    }
   }
 }
+
+impl DeferredInput for WithdrawnInput {
+  fn submission(&self) -> Option<eukhe_durable::types::SubmissionId> {
+    self.id
+  }
+
+  fn request(&self) -> Option<&str> {
+    self.request.as_deref()
+  }
+
+  fn into_draft(self) -> InputSubmissionDraft {
+    InputSubmissionDraft {
+      request_id: self.request.or_else(|| self.id.map(resubmit_request)),
+      content: self.content,
+      when_busy: Some(self.mode.into()),
+      origin: self.origin,
+      entry: self.entry,
+    }
+  }
+}
+
+pub(crate) type SuspendedState = Withdrawn<WithdrawnInput>;
 
 fn suspended_checkpoint_when(
   value: &JsonObject,

@@ -786,6 +786,18 @@ fn set_writable(dir: &Path, writable: bool) {
   std::fs::set_permissions(dir, std::fs::Permissions::from_mode(dir_mode)).expect("dir mode");
 }
 
+#[tokio::test]
+async fn shutdown_revokes_the_harness_even_with_an_outstanding_session_handle() {
+  let dir = tempfile::tempdir().expect("tempdir");
+  let worker = created(dir.path(), json!({ "responses": ["done"] })).await;
+  let hosted = worker.ready_session().expect("host");
+  let retained = hosted.session().expect("session");
+  assert!(retained.deps().harness.require().is_ok());
+  worker.close_hosted_session().await;
+  assert!(retained.deps().harness.require().is_err());
+  assert!(hosted.session().is_err());
+}
+
 async fn crash(worker: &Worker) {
   let hosted = worker.session.take().expect("a hosted session");
   hosted.close(&BACKGROUND_CONTEXT).await.expect("close");

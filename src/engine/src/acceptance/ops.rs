@@ -69,20 +69,58 @@ pub(crate) async fn doc_parts(
   state_parts(conversation, doc.workspace.as_deref(), cx).await
 }
 
-pub(crate) fn served(doc: &AcceptanceDoc, now: u64) -> SessionResult<AcceptanceState> {
-  let checked = verify::label(now, &doc.slots()).map_err(core_error)?;
-  let label = attack::label(checked, now, &doc.gauges(), &doc.outcomes(now)).map_err(core_error)?;
-  Ok(AcceptanceState {
+pub struct AcceptanceReport {
+  pub acceptance: AcceptanceState,
+  pub exit_code: u64,
+}
+
+struct Observation {
+  acceptance: AcceptanceState,
+  slots: Vec<verify::Slot>,
+  gauges: Vec<strength::Gauge>,
+  outcomes: Vec<attack::Outcome>,
+}
+
+async fn observe(
+  conversation: &Conversation,
+  doc: AcceptanceDoc,
+  cx: &Context,
+) -> SessionResult<Observation> {
+  let now = doc_state(conversation, &doc, cx).await?;
+  let slots = doc.slots();
+  let gauges = doc.gauges();
+  let outcomes = doc.outcomes(now);
+  let checked = verify::label(now, &slots).map_err(core_error)?;
+  let label = attack::label(checked, now, &gauges, &outcomes).map_err(core_error)?;
+  let acceptance = AcceptanceState {
     label: label_of(label),
     state: now,
     revision: doc.revision,
-    checks: doc.checks.clone(),
+    checks: doc.checks,
     claimed: doc.claimed,
     tries: doc.tries,
     max_returns: doc.max_returns,
-    last_end: doc.last_end.clone(),
-    attacks: doc.attacks.clone(),
+    last_end: doc.last_end,
+    attacks: doc.attacks,
+  };
+  Ok(Observation {
+    acceptance,
+    slots,
+    gauges,
+    outcomes,
   })
+}
+
+async fn observation(
+  harness: &Harness,
+  conversation_id: ConversationId,
+  cx: &Context,
+) -> SessionResult<Observation> {
+  let doc = stored(harness, conversation_id, cx)
+    .await?
+    .unwrap_or_default();
+  let conversation = conversation_of(harness, conversation_id, cx).await?;
+  observe(&conversation, doc, cx).await
 }
 
 /// # Errors
@@ -91,11 +129,7 @@ pub async fn acceptance_state(
   conversation_id: ConversationId,
   cx: &Context,
 ) -> SessionResult<AcceptanceState> {
-  let doc = read_doc(harness, &ACCEPTANCE_DOC, conversation_id, cx)
-    .await?
-    .unwrap_or_default();
-  let conversation = conversation_of(harness, conversation_id, cx).await?;
-  served(&doc, doc_state(&conversation, &doc, cx).await?)
+  Ok(observation(harness, conversation_id, cx).await?.acceptance)
 }
 
 pub(crate) async fn stored(
@@ -128,18 +162,25 @@ pub(crate) async fn protected_files(
 }
 
 /// # Errors
-pub async fn acceptance_exit_code(
+pub(crate) async fn acceptance_report(
   harness: &Harness,
   conversation_id: ConversationId,
   base: u64,
   cx: &Context,
-) -> SessionResult<u64> {
-  let doc = stored(harness, conversation_id, cx)
-    .await?
-    .unwrap_or_default();
-  let conversation = conversation_of(harness, conversation_id, cx).await?;
-  let now = doc_state(&conversation, &doc, cx).await?;
-  attack::exit(base, now, &doc.slots(), &doc.gauges(), &doc.outcomes(now)).map_err(core_error)
+) -> SessionResult<AcceptanceReport> {
+  let seen = observation(harness, conversation_id, cx).await?;
+  let exit_code = attack::exit(
+    base,
+    seen.acceptance.state,
+    &seen.slots,
+    &seen.gauges,
+    &seen.outcomes,
+  )
+  .map_err(core_error)?;
+  Ok(AcceptanceReport {
+    acceptance: seen.acceptance,
+    exit_code,
+  })
 }
 
 pub(crate) struct MissingRequirement {
@@ -181,17 +222,17 @@ pub(crate) async fn assign(
     .into_iter()
     .map(|spec| {
       let protected = match &spec {
-        CheckSpec::Command { protect: paths, .. } => protect(cwd, paths),
+        CheckSpec::Command { protect: paths, .. } => protect(cwd, paths)?,
         CheckSpec::Judge { .. } | CheckSpec::Until { .. } | CheckSpec::Intent { .. } => Vec::new(),
       };
-      AcceptanceCheck {
+      Ok(AcceptanceCheck {
         spec,
         protected,
         result: None,
         strength: None,
-      }
+      })
     })
-    .collect();
+    .collect::<SessionResult<_>>()?;
   let conversation = conversation_of(harness, conversation_id, cx).await?;
   let workspace = cwd.to_path_buf();
   let baseline = super::strength::baseline(cwd).await;
@@ -224,7 +265,7 @@ pub(crate) async fn assign(
       cx,
     )
     .await?;
-  served(&doc, doc_state(&conversation, &doc, cx).await?)
+  Ok(observe(&conversation, doc, cx).await?.acceptance)
 }
 
 /// # Errors

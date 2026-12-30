@@ -271,6 +271,8 @@ fn checks_map_to_the_plan_and_the_name_to_the_title() {
   let frames: Vec<Value> = [
     acceptance(json!([
         { "spec": { "kind": "command", "command": "cargo test" } },
+        { "spec": { "kind": "command", "command": "make" }, "result": {
+            "verdict": "confirmed", "at": 0, "summary": "passed", "evidence": "", "judgedAt": 1 } },
         { "spec": { "kind": "intent" }, "result": {
             "verdict": "confirmed", "at": 1, "summary": "met", "evidence": "", "judgedAt": 2 } },
     ])),
@@ -287,6 +289,7 @@ fn checks_map_to_the_plan_and_the_name_to_the_title() {
     [
       json!({ "sessionUpdate": "plan", "entries": [
           { "content": "`cargo test` passes", "priority": "high", "status": "pending" },
+          { "content": "`make` passes", "priority": "high", "status": "pending" },
           { "content": "The result meets the task's intent", "priority": "high", "status": "completed" },
       ]}),
       json!({ "sessionUpdate": "plan", "entries": [] }),

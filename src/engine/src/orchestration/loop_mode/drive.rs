@@ -291,7 +291,9 @@ pub(crate) async fn decide(
             {
               return Ok((before, LoopAct::Rest));
             }
-            doc.check_output = (!output.trim().is_empty()).then_some(output);
+            if !facts.blocked {
+              doc.check_output = (!output.trim().is_empty()).then_some(output);
+            }
             LoopEvent::Judged {
               iteration,
               evidence,
@@ -576,6 +578,7 @@ impl LoopHost {
       let facts = self.facts(&harness, conversation.id(), mode, cx).await?;
       let (doc, act) = decide(conversation, input, facts, mode, true, cx).await?;
       let settled = match (act, mode) {
+        (LoopAct::Judge { .. }, _) if facts.blocked => return Ok(None),
         (LoopAct::Judge { iteration }, _) => {
           let (evidence, output) = match &doc.state.condition {
             Some(condition) if condition.stated => {

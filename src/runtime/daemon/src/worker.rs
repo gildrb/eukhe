@@ -11,7 +11,7 @@ mod checks;
 mod effects;
 pub(crate) use budget::CreateBudget;
 mod input;
-pub(crate) use input::{parse_prompt_images, submit_input, InputRequest, InputRowError};
+pub(crate) use input::{parse_prompt_images, InputRequest, InputRowError};
 mod harness_end;
 mod lifecycle;
 mod memory_updates;
@@ -42,8 +42,7 @@ pub(crate) use summary::{
 
 mod commands;
 pub(crate) type CommandResult = Result<Option<Value>>;
-pub(crate) use commands::resubmit_suspended;
-pub(crate) use commands::{drain_withdrawn, mutate_withdrawn, set_withdrawn, WithdrawnList};
+pub(crate) use commands::WorkerInputs;
 
 #[cfg(test)]
 mod tests;
@@ -153,12 +152,12 @@ impl Worker {
     ));
     let worker_token = std::env::var(WORKER_TOKEN_ENV).unwrap_or_default();
     let roster_delta_sequence = std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0));
-    let input_pauses = crate::session_input_pause::InputPauseTable::new();
+    let input_pauses = lock_core(&core).input_pauses.clone();
     let herdr_slot = std::sync::Arc::new(std::sync::Mutex::new(
       crate::observation::herdr::HerdrReporter::default(),
     ));
     let herdr_generation = std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0));
-    let prompt_admissions = crate::prompt_admission::WorkerAdmissions::new();
+    let prompt_admissions = lock_core(&core).prompt_admissions.clone();
     let user_bash = std::sync::Arc::new(crate::hosting::user_bash::UserBash::new());
     let scheduled = std::sync::Arc::new(crate::scheduling::scheduled_jobs::ScheduledJobs::new(
       Arc::clone(&core),
@@ -343,8 +342,7 @@ impl Worker {
         drop(reporter);
         if !busy {
           park_notify.notify_one();
-          let (replies, core) = (Arc::clone(&agent_replies), Arc::clone(&core));
-          tokio::spawn(async move { replies.deliver_latest(&core).await });
+          agent_replies.deliver_latest(&core);
         }
         roster_pushes.push();
       }),

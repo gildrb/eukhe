@@ -1,14 +1,11 @@
 use std::collections::HashMap;
 use std::sync::Mutex;
 
-use eukhe_chord::context::BACKGROUND_CONTEXT;
-use eukhe_durable::harness::AbortSubmissionResult;
+use eukhe_core::session::submission::withdrawn::{InputTurn, Replay};
 use eukhe_durable::session::SessionResult;
 use serde_json::{json, Value};
 
-use crate::worker::durable_host::bridge::{inbox_previews, QueuedInput};
-use crate::worker::durable_host::suspended::WithdrawnInput;
-use crate::worker::{mutate_withdrawn, CommandResult, HostedSession, Worker};
+use crate::worker::{CommandResult, RunAdmission, Worker, WorkerInputs};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct InputPauseEntry {
@@ -23,7 +20,7 @@ pub(crate) struct InputPauseTable {
 }
 
 enum ReleaseOutcome {
-  Released,
+  Released(String, InputPauseEntry),
   Unknown,
   OwnedByAnotherClient,
 }
@@ -82,8 +79,10 @@ impl InputPauseTable {
     if entry.owner_client_id != owner_client_id || entry.active_session_id != active_session_id {
       return ReleaseOutcome::OwnedByAnotherClient;
     }
-    pauses.remove(pause_id);
-    ReleaseOutcome::Released
+    match pauses.remove_entry(pause_id) {
+      Some((id, lease)) => ReleaseOutcome::Released(id, lease),
+      None => ReleaseOutcome::Unknown,
+    }
   }
 
   fn release_all_for_owner(&self, owner_client_id: &str) -> bool {
@@ -97,39 +96,22 @@ impl InputPauseTable {
   }
 }
 
-impl HostedSession {
-  pub(crate) async fn withdraw_inbox(
-    &self,
-    inbox: Vec<QueuedInput>,
-    main_id: Option<eukhe_durable::types::ConversationId>,
-  ) -> SessionResult<Vec<QueuedInput>> {
-    let mut withdrawn = Vec::new();
-    for input in inbox {
-      if let AbortSubmissionResult::Aborted = self
-        .harness()
-        .abort_submission(input.id, main_id, &BACKGROUND_CONTEXT)
-        .await?
-      {
-        withdrawn.push(input);
-      }
-    }
-    Ok(withdrawn)
-  }
-}
-
 impl Worker {
   pub(crate) async fn handle_acquire_session_input_pause(&self, payload: &Value) -> CommandResult {
-    self.ready()?;
+    let hosted = self.ready_session()?;
     let Some(lease_key) = payload.get("leaseKey").and_then(Value::as_str) else {
       return Err(::core::convert::Into::into(anyhow::Error::msg(
         "acquire_session_input_pause requires a leaseKey",
       )));
     };
     let (active_session_id, owner_client_id) = self.pause_owner(payload);
+    let inputs = WorkerInputs::new(&hosted, &self.core, &self.events)?;
+    let turn = InputTurn::enter(&inputs).await;
+    let inbox = inputs.inbox().await?;
+    turn.pause(inbox).await?;
     let pause_id = self
       .input_pauses
       .acquire(active_session_id, owner_client_id, lease_key);
-    self.hold_queued_inputs().await?;
     Ok(Some(json!({ "pauseId": pause_id })))
   }
 
@@ -145,39 +127,33 @@ impl Worker {
     (active_session_id, owner_client_id)
   }
 
-  async fn hold_queued_inputs(&self) -> SessionResult<()> {
-    let Some(hosted) = self.session.get() else {
-      return Ok(());
-    };
-    let main = hosted.main()?;
-    let inbox = inbox_previews(hosted.harness(), main.id(), &BACKGROUND_CONTEXT).await?;
-    let withdrawn = hosted.withdraw_inbox(inbox, Some(main.id())).await?;
-    if withdrawn.is_empty() {
-      return Ok(());
-    }
-    mutate_withdrawn(&hosted, &self.core, &self.events, move |mut state| {
-      state
-        .held
-        .extend(withdrawn.iter().map(WithdrawnInput::from));
-      (state, ())
-    })
-    .await?;
-    self.admit_held_inputs().await
-  }
-
   pub(crate) async fn handle_release_session_input_pause(&self, payload: &Value) -> CommandResult {
-    self.ready()?;
+    let hosted = self.ready_session()?;
     let pause_id = payload
       .get("pauseId")
       .and_then(Value::as_str)
       .unwrap_or_default();
     let (active_session_id, owner_client_id) = self.pause_owner(payload);
+    let inputs = WorkerInputs::new(&hosted, &self.core, &self.events)?;
+    let (turn, _admission) = InputTurn::for_release(&inputs, RunAdmission::enter(&self.core)).await;
     match self
       .input_pauses
       .release(pause_id, owner_client_id, active_session_id)
     {
-      ReleaseOutcome::Released => self.admit_held_inputs().await?,
       ReleaseOutcome::Unknown => {}
+      ReleaseOutcome::Released(id, lease) => {
+        if let Err(error) = turn.replay(Replay::Release).await {
+          if payload.get("detached") != Some(&Value::Bool(true)) {
+            self
+              .input_pauses
+              .pauses
+              .lock()
+              .unwrap_or_else(std::sync::PoisonError::into_inner)
+              .insert(id, lease);
+          }
+          return Err(error.into());
+        }
+      }
       ReleaseOutcome::OwnedByAnotherClient => {
         return Err(anyhow::anyhow!(
           "Session input pause is owned by another client: {pause_id}"
@@ -187,40 +163,20 @@ impl Worker {
     Ok(None)
   }
 
-  pub(crate) fn release_input_pauses_for_detach(&self, owner_client_id: &str) {
-    if !self.input_pauses.release_all_for_owner(owner_client_id) || self.input_pauses.paused() {
-      return;
-    }
+  pub(crate) async fn release_input_pauses_for_detach(
+    &self,
+    owner_client_id: &str,
+  ) -> SessionResult<()> {
     let Some(hosted) = self.session.get() else {
-      return;
-    };
-    let core = std::sync::Arc::clone(&self.core);
-    let events = std::sync::Arc::clone(&self.events);
-    tokio::spawn(async move {
-      if let Err(error) =
-        crate::worker::drain_withdrawn(&hosted, &core, &events, crate::worker::WithdrawnList::Held)
-          .await
-      {
-        eprintln!("eukhe-daemon worker: resuming paused inputs failed: {error}");
-      }
-    });
-  }
-
-  async fn admit_held_inputs(&self) -> SessionResult<()> {
-    if self.input_pauses.paused() {
-      return Ok(());
-    }
-    let Some(hosted) = self.session.get() else {
+      self.input_pauses.release_all_for_owner(owner_client_id);
       return Ok(());
     };
-    crate::worker::drain_withdrawn(
-      &hosted,
-      &self.core,
-      &self.events,
-      crate::worker::WithdrawnList::Held,
-    )
-    .await
-    .map(|_| ())
+    let inputs = WorkerInputs::new(&hosted, &self.core, &self.events)?;
+    let (turn, _admission) = InputTurn::for_release(&inputs, RunAdmission::enter(&self.core)).await;
+    if self.input_pauses.release_all_for_owner(owner_client_id) {
+      turn.replay(Replay::Release).await?;
+    }
+    Ok(())
   }
 }
 

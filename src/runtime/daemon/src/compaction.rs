@@ -4,10 +4,10 @@ use eukhe_chord::context::{Context, BACKGROUND_CONTEXT};
 use eukhe_types::daemon::{CompactionReason, CompactionResult, ErrorSeverity, SessionEvent};
 use serde_json::Value;
 
-use crate::worker::durable_host::bridge::resubmit_queued;
 use crate::worker::durable_host::translator::ManualSettle;
 use crate::worker::{
   emit_worker_event_with, CommandResult, EventPump, RunAdmission, SessionCore, SessionSlot, Worker,
+  WorkerInputs,
 };
 use durable::{
   abort_compactions, interrupt_turn, resumes_interrupted_turn, run_manual_compaction,
@@ -174,7 +174,9 @@ impl CompactionManager {
     }
     let restored = !queued.is_empty();
     if restored {
-      if let Err(error) = resubmit_queued(&main, queued, cx()).await {
+      if let Err(error) =
+        WorkerInputs::restore_queue(&hosted, &self.core, &self.events, queued).await
+      {
         eprintln!(
           "eukhe-daemon: the inputs queued behind the compacted turn failed to resubmit: {error}"
         );

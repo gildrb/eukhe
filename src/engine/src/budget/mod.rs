@@ -33,7 +33,10 @@ pub use notices::{BUDGET_NOTICE_CUSTOM_TYPE, BUDGET_STATUS_CUSTOM_TYPE};
 pub use prefix::MessageError;
 pub(crate) use rows::gate_provider;
 pub use rows::wrap_models_with_budget;
-pub use runs::{active_profile, BelowFloor, BudgetScope, RunError, RunFacts, RunFactsFn, RunStart};
+pub use runs::{
+  active_profile, BelowFloor, BudgetChange, BudgetChangeError, BudgetScope, RunError, RunFacts,
+  RunFactsFn, RunStart,
+};
 
 pub type BudgetError = LedgerError;
 

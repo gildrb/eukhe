@@ -9,8 +9,7 @@ mod storage;
 pub use copy::{copy_jsonl_storage, CopyError};
 pub use native::open_native_jsonl_storage;
 pub use snapshot::{
-  file_times, has_commit_log, has_regular_marker, is_durable_storage, JsonlGeneration,
-  JsonlSnapshot,
+  file_times, has_commit_log, has_regular_marker, JsonlGeneration, JsonlSnapshot,
 };
 pub use storage::{
   CommitHistory, HistoryCommit, JsonlCommitCancelledError, JsonlCorruptionError, JsonlFileError,

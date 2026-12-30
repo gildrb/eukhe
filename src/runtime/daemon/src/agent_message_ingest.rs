@@ -2,11 +2,12 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use eukhe_chord::context::BACKGROUND_CONTEXT;
 use eukhe_chord::json::{from_json, JsonValue};
+use eukhe_core::session::submission::withdrawn::InputTurn;
 use eukhe_durable::harness::{
   AbortSubmissionResult, Conversation, Harness, InboxItem, InboxState, INBOX_DOC,
 };
 use eukhe_durable::types::SubmissionId;
-use eukhe_types::pi_ai::UserContent;
+use eukhe_types::input_origin::{InputOrigin, Report};
 use serde_json::{json, Value};
 
 use eukhe_core::orchestration::agent_messaging::{
@@ -14,10 +15,8 @@ use eukhe_core::orchestration::agent_messaging::{
   DEFAULT_AGENT_MESSAGE_RATE_LIMIT_CAPACITY, DEFAULT_AGENT_MESSAGE_RATE_LIMIT_REFILL_MS,
 };
 
-use crate::worker::durable_host::bridge::content_preview;
-use crate::worker::{CommandResult, HostedSession, Worker};
-
-const AGENT_MESSAGE_REQUEST_PREFIX: &str = "agent-message:";
+use crate::worker::durable_host::bridge::{content_preview, QueuedMode};
+use crate::worker::{CommandResult, Worker, WorkerInputs};
 
 pub(crate) struct AgentMessageIngest {
   paused: AtomicBool,
@@ -45,24 +44,9 @@ impl Default for AgentMessageIngest {
   }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum WithdrawnLane {
-  Steer,
-  FollowUp,
-  Write,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct Withdrawn {
-  pub(crate) request_id: String,
-  pub(crate) lane: WithdrawnLane,
-  pub(crate) text: String,
-}
-
 struct QueuedSubmission {
   id: SubmissionId,
-  lane: WithdrawnLane,
-  content: Option<UserContent>,
+  input: bool,
   request_id: String,
 }
 
@@ -77,10 +61,9 @@ async fn queued_submissions(
   let inbox: InboxState = from_json(&JsonValue::Object(value))?;
   let mut queued = Vec::new();
   for item in inbox.items {
-    let (id, lane, content): (SubmissionId, WithdrawnLane, Option<UserContent>) = match item {
-      InboxItem::Steer { id, content, .. } => (id, WithdrawnLane::Steer, Some(content)),
-      InboxItem::FollowUp { id, content, .. } => (id, WithdrawnLane::FollowUp, Some(content)),
-      InboxItem::Write { id, .. } => (id, WithdrawnLane::Write, None),
+    let (id, input) = match item {
+      InboxItem::Steer { id, .. } | InboxItem::FollowUp { id, .. } => (id, true),
+      InboxItem::Write { id, .. } => (id, false),
     };
     let Some(handle) = harness.submission(id, cx).await? else {
       continue;
@@ -90,8 +73,7 @@ async fn queued_submissions(
     };
     queued.push(QueuedSubmission {
       id,
-      lane,
-      content,
+      input,
       request_id,
     });
   }
@@ -117,8 +99,8 @@ pub(crate) async fn withdraw_queued(
   harness: &Harness,
   main: &Conversation,
   mut select: impl FnMut(&str) -> bool,
-) -> anyhow::Result<Vec<Withdrawn>> {
-  let mut withdrawn = Vec::new();
+) -> anyhow::Result<bool> {
+  let mut withdrawn = false;
   for queued in queued_submissions(harness, main).await? {
     if !select(&queued.request_id) {
       continue;
@@ -127,11 +109,7 @@ pub(crate) async fn withdraw_queued(
       .abort_submission(queued.id, Some(main.id()), &BACKGROUND_CONTEXT)
       .await?
     {
-      AbortSubmissionResult::Aborted => withdrawn.push(Withdrawn {
-        request_id: queued.request_id,
-        lane: queued.lane,
-        text: queued.content.as_ref().map_or_default(content_preview),
-      }),
+      AbortSubmissionResult::Aborted => withdrawn |= queued.input,
       AbortSubmissionResult::AlreadyPlaced
       | AbortSubmissionResult::Settled
       | AbortSubmissionResult::NotFound => {}
@@ -159,7 +137,7 @@ impl Worker {
   pub(crate) async fn handle_agent_messages_pause(&self) -> CommandResult {
     let hosted = self.ready_session()?;
     self.agent_messages.set_paused(true);
-    clear_queued_agent_messages(&hosted).await?;
+    self.clear_queued_agent_messages(&hosted).await?;
     Ok(Some(self.agent_message_safety_status()))
   }
 
@@ -171,26 +149,32 @@ impl Worker {
 
   pub(crate) async fn handle_agent_messages_clear(&self) -> CommandResult {
     let hosted = self.ready_session()?;
-    Ok(Some(clear_queued_agent_messages(&hosted).await?))
+    Ok(Some(self.clear_queued_agent_messages(&hosted).await?))
   }
-}
 
-async fn clear_queued_agent_messages(hosted: &HostedSession) -> anyhow::Result<Value> {
-  let withdrawn = withdraw_queued(hosted.harness(), &hosted.main()?, |request_id| {
-    request_id.starts_with(AGENT_MESSAGE_REQUEST_PREFIX)
-  })
-  .await?;
-  let texts = |lane: WithdrawnLane| {
-    withdrawn
-      .iter()
-      .filter(|item| item.lane == lane)
-      .map(|item| item.text.clone())
-      .collect::<Vec<_>>()
-  };
-  Ok(json!({
-      "steering": texts(WithdrawnLane::Steer),
-      "followUp": texts(WithdrawnLane::FollowUp),
-  }))
+  async fn clear_queued_agent_messages(
+    &self,
+    hosted: &crate::worker::HostedSession,
+  ) -> anyhow::Result<Value> {
+    let inputs = WorkerInputs::new(hosted, &self.core, &self.events)?;
+    let turn = InputTurn::enter(&inputs).await;
+    let withdrawn = turn
+      .clear(inputs.inbox().await?, |input| {
+        matches!(
+          input.origin,
+          InputOrigin::Report {
+            report: Report::AgentMessage { .. }
+          }
+        )
+      })
+      .await?;
+    let (steering, follow_up) = QueuedMode::split(
+      withdrawn
+        .into_iter()
+        .map(|input| (input.mode, content_preview(&input.content))),
+    );
+    Ok(json!({ "steering": steering, "followUp": follow_up }))
+  }
 }
 
 #[cfg(test)]

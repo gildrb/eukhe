@@ -392,3 +392,54 @@ async fn the_kernel_cron_wiring_binds_the_live_session() {
     artifacts.display()
   );
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn scheduled_replay_cannot_bypass_an_input_pause_after_abort() {
+  let (_dir, worker) = created_worker(SESSION, json!(["scheduled", "another", "resumed"])).await;
+  let pause = worker
+    .dispatch(
+      "acquire_session_input_pause",
+      &json!({"leaseKey":"editing"}),
+    )
+    .await;
+  let id = pause.data.expect("pause id")["pauseId"].clone();
+  let held = worker
+    .dispatch("prompt", &json!({"message":"parked prompt"}))
+    .await;
+  assert!(held.success, "{held:?}");
+  assert!(worker.dispatch("abort", &json!({})).await.success);
+  let job = job_for(&worker, "unrelated", "cron fire", None);
+  assert_eq!(
+    worker.scheduled.hooks.run_job(&job).await.expect("fire"),
+    None
+  );
+  let rows = worker_rows(&worker, "pi.user").await;
+  assert_eq!(rows.len(), 1, "{rows:?}");
+  assert!(rows[0].to_string().contains("cron fire"));
+  assert_eq!(lock(&worker.core).suspended.len(), 1);
+  assert!(worker.dispatch("resume_queue", &json!({})).await.success);
+  assert_eq!(worker_rows(&worker, "pi.user").await, rows);
+  let job = job_for(&worker, "another", "second fire", None);
+  assert_eq!(
+    worker
+      .scheduled
+      .hooks
+      .run_job(&job)
+      .await
+      .expect("fire while held"),
+    None
+  );
+  let rows = worker_rows(&worker, "pi.user").await;
+  assert_eq!(rows.len(), 2, "{rows:?}");
+  assert!(rows[1].to_string().contains("second fire"));
+  for _ in 0..2 {
+    let response = worker
+      .dispatch("release_session_input_pause", &json!({"pauseId":id}))
+      .await;
+    assert!(response.success, "{response:?}");
+  }
+  assert!(worker.dispatch("wait_for_idle", &json!({})).await.success);
+  let rows = worker_rows(&worker, "pi.user").await;
+  assert_eq!(rows.len(), 3, "{rows:?}");
+  assert!(rows[2].to_string().contains("parked prompt"));
+}

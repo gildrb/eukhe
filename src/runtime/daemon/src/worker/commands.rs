@@ -9,13 +9,16 @@ use eukhe_core::orchestration::agent_messaging::AgentFamilyRelationship;
 use eukhe_core::orchestration::children::PauseAction;
 use eukhe_core::resources::settings::cvar::table;
 use eukhe_core::session::context::messages::SESSION_RENAMED_CUSTOM_TYPE;
+use eukhe_core::session::submission::withdrawn::{AbortQueue, InputGate, InputStore, InputTurn};
+use eukhe_core::session::submission::PromptTicket;
 use eukhe_durable::entries::ASSISTANT_ENTRY;
-use eukhe_durable::harness::types::{ConversationAbortOptions, InputSubmissionDraft, WhenBusy};
+use eukhe_durable::harness::types::{ConversationAbortOptions, WhenBusy};
+use eukhe_durable::harness::{Conversation, Harness};
 use eukhe_durable::session::SessionResult;
 use eukhe_types::daemon::SessionEvent;
 use serde_json::{json, Value};
 
-use super::durable_host::bridge::{content_preview, QueuedMode};
+use super::durable_host::bridge::{content_preview, QueuedInput, QueuedMode};
 use super::durable_host::meta;
 use super::durable_host::suspended::{write_suspended, SuspendedState, WithdrawnInput};
 use super::durable_host::wire_messages::entry_wire_message;
@@ -58,7 +61,7 @@ impl Worker {
     match command_type {
       "create" => data(self.handle_create(payload).await),
       "attach" => self.handle_attach(payload, self.run_limit_error().await),
-      "detach" => self.handle_detach(payload),
+      "detach" => self.handle_detach(payload).await,
       "prompt" | "prompt_and_wait" => match self.handle_prompt(command_type, payload).await {
         Ok(data) => response_success(None, command_type, data),
         Err(PromptError::Empty) => response_failure(None, "prompt", "Prompt cannot be empty", None),
@@ -329,68 +332,30 @@ impl Worker {
 
   async fn handle_abort(&self, queue: AbortQueue) -> CommandResult {
     let hosted = self.ready_session()?;
-    let main = hosted.main()?;
-    let withdrawn =
-      super::durable_host::bridge::inbox_previews(hosted.harness(), main.id(), &BACKGROUND_CONTEXT)
-        .await?;
-    eukhe_core::orchestration::loop_mode::interrupt_loop(
-      hosted.harness(),
-      &main,
-      &BACKGROUND_CONTEXT,
-    )
-    .await?;
-    main
-      .abort(ConversationAbortOptions::default(), &BACKGROUND_CONTEXT)
-      .await?;
-    eukhe_core::orchestration::children::cancel_tree(
-      hosted.harness(),
-      main.id(),
-      &BACKGROUND_CONTEXT,
-    )
-    .await?;
-    let paused = self.input_pauses.paused();
     let admission = if queue == AbortQueue::Send {
       Some(RunAdmission::enter(&self.core).await)
     } else {
       None
     };
-    let (resend, data) = mutate_withdrawn(&hosted, &self.core, &self.events, move |mut state| {
-      state
-        .suspended
-        .extend(withdrawn.iter().map(WithdrawnInput::from));
-      state.suspended.append(&mut state.held);
-      let mut resend = Vec::new();
-      let mut data = None;
-      match queue {
-        AbortQueue::Suspend => {}
-        AbortQueue::Send => {
-          if paused {
-            state.held = std::mem::take(&mut state.suspended);
-          } else {
-            resend.clone_from(&state.suspended);
-          }
-        }
-        AbortQueue::Clear => {
-          data = Some(lane_texts(
-            state
-              .suspended
-              .drain(..)
-              .map(|input| (input.mode, content_preview(&input.content))),
-          ));
-        }
-      }
-      (state, (resend, data))
-    })
+    let inputs = WorkerInputs::new(&hosted, &self.core, &self.events)?;
+    let main = inputs.main();
+    eukhe_core::orchestration::loop_mode::interrupt_loop(
+      hosted.harness(),
+      main,
+      &BACKGROUND_CONTEXT,
+    )
     .await?;
-    self.emit_action_update();
-    if let Some(admission) = &admission {
-      resubmit(&hosted, resend.clone(), admission).await?;
-      mutate_withdrawn(&hosted, &self.core, &self.events, move |mut state| {
-        state.suspended.retain(|input| !resend.contains(input));
-        (state, ())
-      })
-      .await?;
-    }
+    let turn = InputTurn::enter(&inputs).await;
+    let withdrawn = inputs.inbox().await?;
+    let cleared = turn.abort(queue, withdrawn).await?;
+    drop(admission);
+    let data = cleared.map(|inputs| {
+      lane_texts(
+        inputs
+          .into_iter()
+          .map(|input| (input.mode, content_preview(&input.content))),
+      )
+    });
     hosted.events_delivered().await;
     Ok(data)
   }
@@ -477,21 +442,14 @@ impl Worker {
 
   async fn handle_clear_queue(&self) -> CommandResult {
     let hosted = self.ready_session()?;
-    let inbox = {
-      let core = lock_core(&self.core);
-      core.view.as_ref().map_or_default(|view| view.inbox.clone())
-    };
-    let main_id = hosted.main().ok().map(|main| main.id());
-    let mut cleared = hosted.withdraw_inbox(inbox, main_id).await?;
-    let withdrawn = mutate_withdrawn(&hosted, &self.core, &self.events, |state| {
-      let cleared = state.queued();
-      (SuspendedState::default(), cleared)
-    })
-    .await?;
-    cleared.extend(withdrawn);
-    self.emit_action_update();
+    let inputs = WorkerInputs::new(&hosted, &self.core, &self.events)?;
+    let turn = InputTurn::enter(&inputs).await;
+    let cleared = turn.clear(inputs.inbox().await?, |_| true).await?;
+    drop(turn);
     Ok(Some(lane_texts(
-      cleared.into_iter().map(|input| (input.mode, input.text)),
+      cleared
+        .into_iter()
+        .map(|input| (input.mode, content_preview(&input.content))),
     )))
   }
 
@@ -679,34 +637,58 @@ impl Worker {
   }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum AbortQueue {
-  Suspend,
-  Send,
-  Clear,
+#[derive(Clone)]
+pub(crate) struct WorkerInputs {
+  main: Conversation,
+  harness: Harness,
+  core: Arc<std::sync::Mutex<super::SessionCore>>,
+  events: Arc<super::EventPump>,
+  gate: Arc<InputGate>,
 }
 
-async fn resubmit(
-  hosted: &HostedSession,
-  inputs: Vec<WithdrawnInput>,
-  _admission: &RunAdmission,
-) -> SessionResult<()> {
-  let main = hosted.main()?;
-  for input in inputs {
-    main
-      .submit(
-        InputSubmissionDraft {
-          request_id: input.request,
-          content: input.content,
-          when_busy: Some(input.mode.into()),
-          origin: input.origin,
-          entry: input.entry,
-        },
-        &BACKGROUND_CONTEXT,
-      )
-      .await?;
+impl WorkerInputs {
+  pub(crate) fn new(
+    hosted: &HostedSession,
+    core: &Arc<std::sync::Mutex<super::SessionCore>>,
+    events: &Arc<super::EventPump>,
+  ) -> SessionResult<Self> {
+    Ok(Self {
+      main: hosted.main()?,
+      harness: hosted.harness().clone(),
+      core: Arc::clone(core),
+      events: Arc::clone(events),
+      gate: Arc::clone(&lock_core(core).withdrawn_gate),
+    })
   }
-  Ok(())
+
+  pub(crate) async fn inbox(&self) -> SessionResult<Vec<WithdrawnInput>> {
+    let inbox = super::durable_host::bridge::inbox_previews(
+      &self.harness,
+      self.main.id(),
+      &BACKGROUND_CONTEXT,
+    )
+    .await?;
+    Ok(inbox.into_iter().map(WithdrawnInput::from).collect())
+  }
+
+  pub(crate) async fn restore_queue(
+    hosted: &HostedSession,
+    core: &Arc<std::sync::Mutex<super::SessionCore>>,
+    events: &Arc<super::EventPump>,
+    queued: Vec<QueuedInput>,
+  ) -> SessionResult<()> {
+    if queued.is_empty() {
+      return Ok(());
+    }
+    let inputs = Self::new(hosted, core, events)?;
+    let turn = InputTurn::enter(&inputs).await;
+    turn
+      .restore(
+        inputs.read(),
+        queued.into_iter().map(WithdrawnInput::from).collect(),
+      )
+      .await
+  }
 }
 
 fn lane_texts(inputs: impl Iterator<Item = (QueuedMode, String)>) -> Value {
@@ -718,131 +700,56 @@ fn lane_texts(inputs: impl Iterator<Item = (QueuedMode, String)>) -> Value {
   ]))
 }
 
-fn withdrawn_of(core: &super::SessionCore) -> SuspendedState {
-  SuspendedState {
-    suspended: core.suspended.iter().map(WithdrawnInput::from).collect(),
-    held: core.held.iter().map(WithdrawnInput::from).collect(),
+impl InputStore for WorkerInputs {
+  type Input = WithdrawnInput;
+  type Guard = crate::prompt_admission::PendingAdmission;
+
+  fn gate(&self) -> &InputGate {
+    &self.gate
   }
-}
 
-fn install_withdrawn(
-  core: &mut super::SessionCore,
-  events: &Arc<super::EventPump>,
-  state: &SuspendedState,
-) {
-  core.suspended = state.suspended.iter().map(WithdrawnInput::queued).collect();
-  core.held = state.held.iter().map(WithdrawnInput::queued).collect();
-  super::emit_action_update_locked(core, events);
-}
-
-pub(crate) async fn mutate_withdrawn<T, F>(
-  hosted: &HostedSession,
-  core: &Arc<std::sync::Mutex<super::SessionCore>>,
-  events: &Arc<super::EventPump>,
-  decide: F,
-) -> SessionResult<T>
-where
-  F: FnOnce(SuspendedState) -> (SuspendedState, T),
-{
-  let gate = {
-    let core = lock_core(core);
-    std::sync::Arc::clone(&core.withdrawn_gate)
-  };
-  let _serialized = gate.lock().await;
-  let current = {
-    let core = lock_core(core);
-    withdrawn_of(&core)
-  };
-  let (next, outcome) = decide(current);
-  let main = hosted.main()?;
-  write_suspended(hosted.harness(), main.id(), &next, &BACKGROUND_CONTEXT).await?;
-  {
-    let mut core = lock_core(core);
-    install_withdrawn(&mut core, events, &next);
+  fn paused(&self) -> bool {
+    lock_core(&self.core).input_pauses.paused()
   }
-  Ok(outcome)
-}
 
-pub(crate) async fn set_withdrawn(
-  hosted: &HostedSession,
-  core: &Arc<std::sync::Mutex<super::SessionCore>>,
-  events: &Arc<super::EventPump>,
-  state: SuspendedState,
-) -> SessionResult<()> {
-  mutate_withdrawn(hosted, core, events, move |_| (state, ())).await
-}
+  fn has_held(&self) -> bool {
+    !lock_core(&self.core).held.is_empty()
+  }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum WithdrawnList {
-  Suspended,
-  Held,
-}
+  fn main(&self) -> &Conversation {
+    &self.main
+  }
 
-impl WithdrawnList {
-  fn select<T>(self, suspended: T, held: T) -> T {
-    match self {
-      Self::Suspended => suspended,
-      Self::Held => held,
+  fn harness(&self) -> &Harness {
+    &self.harness
+  }
+
+  fn read(&self) -> SuspendedState {
+    let core = lock_core(&self.core);
+    SuspendedState {
+      suspended: core.suspended.iter().map(WithdrawnInput::from).collect(),
+      held: core.held.iter().map(WithdrawnInput::from).collect(),
     }
   }
-}
 
-pub(crate) async fn drain_withdrawn(
-  hosted: &HostedSession,
-  core: &Arc<std::sync::Mutex<super::SessionCore>>,
-  events: &Arc<super::EventPump>,
-  list: WithdrawnList,
-) -> SessionResult<bool> {
-  let gate = {
-    let core = lock_core(core);
-    let inputs = list.select(&core.suspended, &core.held);
-    if inputs.is_empty() {
-      return Ok(false);
-    }
-    std::sync::Arc::clone(&core.withdrawn_gate)
-  };
-  let admission = RunAdmission::enter(core).await;
-  let _serialized = gate.lock().await;
-  let mut next = {
-    let core = lock_core(core);
-    withdrawn_of(&core)
-  };
-  let inputs = std::mem::take(list.select(&mut next.suspended, &mut next.held));
-  if inputs.is_empty() {
-    return Ok(false);
+  async fn save(&self, state: &SuspendedState) -> SessionResult<()> {
+    write_suspended(&self.harness, self.main.id(), state, &BACKGROUND_CONTEXT).await?;
+    let mut core = lock_core(&self.core);
+    core.suspended = state.suspended.iter().map(WithdrawnInput::queued).collect();
+    core.held = state.held.iter().map(WithdrawnInput::queued).collect();
+    super::emit_action_update_locked(&mut core, &self.events);
+    Ok(())
   }
-  let main = hosted.main()?;
-  let mut drained = Vec::new();
-  for input in inputs {
-    if still_owed(hosted, &input).await? {
-      drained.push(input);
-    }
-  }
-  resubmit(hosted, drained, &admission).await?;
-  drop(admission);
-  write_suspended(hosted.harness(), main.id(), &next, &BACKGROUND_CONTEXT).await?;
-  {
-    let mut core = lock_core(core);
-    install_withdrawn(&mut core, events, &next);
-  }
-  Ok(true)
-}
 
-async fn still_owed(hosted: &HostedSession, input: &WithdrawnInput) -> SessionResult<bool> {
-  let Some(id) = input.id else {
-    return Ok(true);
-  };
-  let Some(submission) = hosted.harness().submission(id, &BACKGROUND_CONTEXT).await? else {
-    return Ok(true);
-  };
-  let state = submission.status(&BACKGROUND_CONTEXT).await?.state;
-  Ok(state.entry().is_none() && state.reason() == Some("aborted"))
-}
+  fn parked(&self, submission: eukhe_durable::types::SubmissionId, request: &str) {
+    lock_core(&self.core)
+      .prompt_admissions
+      .parked(submission, request);
+  }
 
-pub(crate) async fn resubmit_suspended(
-  hosted: &HostedSession,
-  core: &Arc<std::sync::Mutex<super::SessionCore>>,
-  events: &Arc<super::EventPump>,
-) -> SessionResult<bool> {
-  drain_withdrawn(hosted, core, events, WithdrawnList::Suspended).await
+  fn replayed(&self, request: &str, ticket: PromptTicket) -> Option<Self::Guard> {
+    lock_core(&self.core)
+      .prompt_admissions
+      .replayed(request, ticket)
+  }
 }

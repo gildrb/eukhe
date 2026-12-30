@@ -2,7 +2,7 @@ use std::ffi::OsString;
 use std::fs;
 use std::future::Future;
 use std::io;
-use std::os::unix::fs::MetadataExt;
+use std::os::unix::fs::{FileExt, MetadataExt};
 use std::path::Path;
 use std::time::SystemTime;
 
@@ -22,19 +22,44 @@ const SNAPSHOT_ATTEMPTS: usize = 8;
 const ENTRY_PAGE_SIZE: usize = 256;
 
 #[must_use]
-pub fn is_durable_storage(dir: &Path) -> bool {
-  dir.join(MAIN_FILE).is_file()
-}
-
-#[must_use]
 pub fn has_regular_marker(dir: &Path) -> bool {
   fs::symlink_metadata(dir.join(MAIN_FILE)).is_ok_and(|metadata| metadata.is_file())
 }
 
-pub async fn has_commit_log(dir: &Path) -> bool {
-  tokio::fs::metadata(dir.join(MAIN_FILE))
-    .await
-    .is_ok_and(|metadata| metadata.is_file())
+/// # Errors
+pub fn has_commit_log(dir: &Path) -> io::Result<bool> {
+  Ok(commit_log(dir)?.is_some())
+}
+
+fn commit_log(dir: &Path) -> io::Result<Option<FileStamp>> {
+  let path = dir.join(MAIN_FILE);
+  let stamp = match fs::symlink_metadata(&path) {
+    Ok(metadata) if metadata.is_file() && metadata.len() > 0 => FileStamp::from(&metadata),
+    Ok(_) => return Ok(None),
+    Err(error)
+      if matches!(
+        error.kind(),
+        io::ErrorKind::NotFound | io::ErrorKind::NotADirectory
+      ) =>
+    {
+      return Ok(None);
+    }
+    Err(error) => return Err(error),
+  };
+  let file = fs::File::open(path)?;
+  let mut bytes = [0; 1024];
+  let mut end = stamp.len;
+  while end > 0 {
+    let count = usize::try_from(end).map_or(bytes.len(), |len| len.min(bytes.len()));
+    let start = end - count as u64;
+    let chunk = &mut bytes[..count];
+    file.read_exact_at(chunk, start)?;
+    if chunk.contains(&b'\n') {
+      return Ok(Some(stamp));
+    }
+    end = start;
+  }
+  Ok(None)
 }
 
 pub fn file_times(dir: &Path) -> impl Iterator<Item = SystemTime> {
@@ -93,18 +118,8 @@ impl JsonlGeneration {
   }
 
   fn inspect(dir: &Path) -> io::Result<Option<Self>> {
-    let main = match fs::metadata(dir.join(MAIN_FILE)) {
-      Ok(metadata) if metadata.is_file() => FileStamp::from(&metadata),
-      Ok(_) => return Ok(None),
-      Err(error)
-        if matches!(
-          error.kind(),
-          io::ErrorKind::NotFound | io::ErrorKind::NotADirectory
-        ) =>
-      {
-        return Ok(None);
-      }
-      Err(error) => return Err(error),
+    let Some(main) = commit_log(dir)? else {
+      return Ok(None);
     };
     let mut sidecars = Vec::new();
     for entry in fs::read_dir(dir)? {

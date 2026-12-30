@@ -240,6 +240,39 @@ fn a_header_id_that_is_not_one_path_component_never_drives_a_move() {
   assert!(!dir.path().join("outside.jsonl").exists());
 }
 
+#[test]
+fn retention_keeps_blocked_imports_and_protects_the_destination_twin() -> Result<()> {
+  let root = tempfile::tempdir()?;
+  let sessions = root.path().join("sessions");
+  let archive = root.path().join("archive");
+  fs::create_dir_all(&sessions)?;
+  fs::create_dir_all(&archive)?;
+  let id = "77777777-7777-7777-7777-777777777777";
+  let legacy = write_session(&sessions, id);
+  set_mtime_days_ago(&legacy, 40);
+  let target = sessions.join(id);
+  fs::create_dir(&target)?;
+  let sweep = || {
+    sweep_sessions(
+      &sessions,
+      &archive,
+      &HashSet::new(),
+      &policy(Some(30), None),
+      SystemTime::now(),
+    )
+  };
+  assert_eq!(sweep()?, [] as [String; 0]);
+  assert!(legacy.is_file());
+  fs::remove_dir(&target)?;
+  let existing = archive.join(id);
+  fs::create_dir(&existing)?;
+  fs::write(existing.join("main.jsonl"), "{}\n")?;
+  assert_eq!(sweep()?, [] as [String; 0]);
+  assert!(legacy.is_file());
+  assert!(!archive.join(session_file_name(id)).exists());
+  Ok(())
+}
+
 /// A minimal valid session file: the `session` header line carries the
 /// id, and the file name matches it (the sessions-dir layout).
 fn write_session(dir: &Path, id: &str) -> PathBuf {

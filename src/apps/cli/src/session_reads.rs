@@ -210,10 +210,10 @@ fn transcript_entries(
 fn resolve_location(runtime: &tokio::runtime::Runtime, selector: &str) -> Result<SessionLocation> {
   if looks_like_session_path(selector) {
     let path = absolute(selector);
-    if !path.exists() {
-      return Err(anyhow!("File not found: {}", path.display()));
-    }
-    return Ok(SessionLocation::from_path(path));
+    let location = SessionLocation::from_path(path);
+    return location
+      .saved()?
+      .ok_or_else(|| anyhow!("File not found: {}", location.path().display()));
   }
   let agent_dir = crate::config::get_agent_dir();
   let home = eukhe_platform::home_dir().context("HOME is not set")?;
