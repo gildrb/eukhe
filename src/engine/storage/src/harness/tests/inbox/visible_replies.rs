@@ -1,8 +1,10 @@
+use eukhe_ai::providers::faux::faux_thinking;
 use eukhe_ai::types::ToolChoice;
 use eukhe_types::input_origin::{InputOrigin, Report};
 use eukhe_types::pi_ai::{TextContent, UserContentBlock};
 
 use super::*;
+use crate::harness::types::InputEntry;
 
 #[derive(Debug, PartialEq, Eq)]
 enum Request {
@@ -102,6 +104,58 @@ fn calls(ids: &[&str]) -> AssistantMessage {
       ..FauxAssistantMessageOptions::default()
     },
   )
+}
+
+fn custom(draft: InputSubmissionDraft) -> InputSubmissionDraft {
+  InputSubmissionDraft {
+    entry: Some(InputEntry {
+      kind: "card".to_owned(),
+      data: None,
+    }),
+    ..draft
+  }
+}
+
+#[tokio::test]
+async fn a_custom_user_steer_requests_text_during_a_director_run() {
+  let work = Work::new();
+  work.setup.faux.set_responses(vec![
+    work.step(calls(&["a"])),
+    work.step(calls(&["b"])),
+    work.step(answer("two files")),
+    work.step(answer("complete")),
+  ]);
+  let OpenChat { harness, root } = open_chat(memory(), &work.setup, None).await.unwrap();
+  let task = submit(
+    &root,
+    InputSubmissionDraft {
+      origin: InputOrigin::Director,
+      ..input("index files")
+    },
+  )
+  .await;
+  tool_running(&harness, &root).await;
+  let steer = submit(&root, custom(input_when("status", WhenBusy::Steer))).await;
+  work.gate.resolve(());
+  let settled = settle(&steer).await;
+  let entries = all_entries(&root, context()).await.unwrap();
+  assert_eq!(
+    last(&transcript(&entries), 5),
+    [
+      "card:status",
+      "pi.assistant",
+      "pi.tool-result",
+      "pi.assistant:two files",
+      "pi.assistant:complete",
+    ]
+  );
+  let final_id = entries.last().unwrap().id;
+  assert_done(&settled, Some(final_id));
+  assert_done(&status(&task).await, Some(final_id));
+  harness.close(context()).await.unwrap();
+  let observed = work.observed.lock().unwrap();
+  assert_eq!(observed.requests, [Ordinary, Prompted, TextOnly, Ordinary]);
+  assert_eq!(observed.yields, 1);
 }
 
 #[tokio::test]
@@ -211,7 +265,76 @@ async fn answering_alongside_a_call_keeps_tools_available_without_an_extra_turn(
 }
 
 #[tokio::test]
+async fn a_queued_custom_user_starts_updates_after_a_silent_custom_report_run() {
+  let work = Work::new();
+  let mut responses: Vec<_> = (0..8)
+    .map(|id| work.step(calls(&[&id.to_string()])))
+    .collect();
+  responses.push(work.step(answer("report processed")));
+  let step = FauxResponseStep::factory(|_, options, state, _| {
+    let choice = options.and_then(|options| options.tool_choice.as_ref());
+    if matches!(choice, Some(ToolChoice::None)) {
+      Ok(answer("working"))
+    } else {
+      Ok(calls(&[&state.call_count.to_string()]))
+    }
+  });
+  responses.extend(std::iter::repeat_n(step, 8));
+  responses.push(answer("complete").into());
+  work.setup.faux.set_responses(responses);
+  let OpenChat { harness, root } = open_chat(memory(), &work.setup, None).await.unwrap();
+  let report = submit(
+    &root,
+    custom(InputSubmissionDraft {
+      origin: InputOrigin::Report {
+        report: Report::BashDone {
+          pid: 7,
+          exit_code: 0,
+          stopped_by: None,
+        },
+      },
+      ..input("job finished")
+    }),
+  )
+  .await;
+  tool_running(&harness, &root).await;
+  let user = submit(&root, custom(input_when("index files", WhenBusy::FollowUp))).await;
+  work.gate.resolve(());
+  let settled = settle(&user).await;
+  let entries = all_entries(&root, context()).await.unwrap();
+  let rows = transcript(&entries);
+  assert!(rows
+    .windows(2)
+    .any(|pair| pair == ["pi.assistant:report processed", "card:index files"]));
+  assert!(rows.iter().any(|row| row == "pi.assistant:working"));
+  assert_done(&status(&report).await, None);
+  assert_done(&settled, Some(entries.last().unwrap().id));
+  harness.close(context()).await.unwrap();
+  let observed = work.observed.lock().unwrap();
+  assert!(observed.requests.iter().all(|mode| *mode == Ordinary));
+  assert_eq!(observed.yields, 2);
+}
+
+#[tokio::test]
 async fn prolonged_silence_gets_recurring_updates_without_resetting_the_tool_cap() {
+  recurring_updates(input("index files"), None).await;
+}
+
+#[tokio::test]
+async fn a_custom_user_turn_gets_updates_during_prolonged_silence() {
+  recurring_updates(custom(input("index files")), None).await;
+}
+
+#[tokio::test]
+async fn a_thinking_only_first_attempt_does_not_disable_updates_on_retry() {
+  let thinking = faux_assistant_message(
+    vec![faux_thinking("I should check the files.")],
+    FauxAssistantMessageOptions::default(),
+  );
+  recurring_updates(input("index files"), Some(thinking)).await;
+}
+
+async fn recurring_updates(draft: InputSubmissionDraft, initial: Option<AssistantMessage>) {
   let work = Work::new();
   work.gate.resolve(());
   work
@@ -226,9 +349,14 @@ async fn prolonged_silence_gets_recurring_updates_without_resetting_the_tool_cap
       Ok(calls(&[&state.call_count.to_string()]))
     }
   });
-  work.setup.faux.set_responses(vec![step; 32]);
+  let responses = initial
+    .into_iter()
+    .map(FauxResponseStep::from)
+    .chain(std::iter::repeat_n(step, 32))
+    .collect();
+  work.setup.faux.set_responses(responses);
   let OpenChat { harness, root } = open_chat(memory(), &work.setup, None).await.unwrap();
-  let task = submit(&root, input("index files")).await;
+  let task = submit(&root, draft).await;
   assert_unanswered(&settle(&task).await, "run_limit");
   let entries = all_entries(&root, context()).await.unwrap();
   let mut since_update = 0;

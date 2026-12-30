@@ -196,7 +196,12 @@ pub struct LoadPromptTemplatesOptions {
 #[must_use]
 pub fn load_prompt_templates(options: &LoadPromptTemplatesOptions) -> LoadPromptTemplatesResult {
   let mut result = LoadPromptTemplatesResult::default();
-  let roots = resource_roots(&options.agent_dir, &options.cwd, "prompts");
+  let roots = resource_roots(
+    &options.agent_dir,
+    &options.cwd,
+    "prompts",
+    options.include_defaults,
+  );
   let get_source_info = |path: &Path| -> SourceInfo {
     let (scope, base) = if let Some((source, root)) = roots.iter().find(|(_, root)| {
       std::fs::canonicalize(root).is_ok_and(|real| path.starts_with(real)) || path.starts_with(root)

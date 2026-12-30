@@ -186,6 +186,51 @@ async fn open_submit_answers_and_commits_entries() {
 }
 
 #[tokio::test]
+async fn overlapping_memory_sessions_cannot_take_over_the_same_budget() -> anyhow::Result<()> {
+  use eukhe_types::budget::LimitValue;
+
+  let fixture = fixture();
+  let config = fixture.config(SessionStorage::Memory);
+  let (left, right) = tokio::join!(
+    open_session(config.clone(), cx()),
+    open_session(config.clone(), cx())
+  );
+  let owner = match (left, right) {
+    (Ok(session), Err(OpenError::Budget(budget::BudgetError::Active(id))))
+    | (Err(OpenError::Budget(budget::BudgetError::Active(id))), Ok(session))
+      if id == config.session_id =>
+    {
+      session
+    }
+    _ => anyhow::bail!("exactly one session must own the budget"),
+  };
+  let limits = RunLimits {
+    requests: Some(LimitValue::At(4)),
+    ..RunLimits::default()
+  };
+  owner
+    .set_budget(limits, BudgetScope::Standing, cx())
+    .await?;
+  let stale = owner.budget();
+  owner.close(cx()).await?;
+  let reopened = open_session(config.clone(), cx()).await?;
+  assert!(matches!(
+    stale.ledger().run(),
+    Err(budget::BudgetError::Closed(_))
+  ));
+  assert!(stale.set_standing(RunLimits::default()).is_err());
+  owner.close(cx()).await?;
+  assert!(matches!(
+    open_session(config, cx()).await,
+    Err(OpenError::Budget(budget::BudgetError::Active(_)))
+  ));
+  let next = reopened.budget().start_run(budget::RunStart::default())?;
+  assert_eq!(next.and_then(|report| report.limits.requests), Some(4));
+  reopened.close(cx()).await?;
+  Ok(())
+}
+
+#[tokio::test]
 async fn reopening_the_storage_keeps_the_root_and_its_entries() {
   let fixture = fixture();
   fixture.faux.set_responses(vec![answer("first answer")]);

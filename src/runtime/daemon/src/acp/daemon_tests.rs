@@ -131,7 +131,7 @@ async fn admit_prompt_matches_the_ts_refusal_order() {
   );
 
   let clean = Arc::new(Mutex::new(state(Some(hosted_session()))));
-  let admitted = admit_prompt(&json!({ "sessionId": "acp-1" }), &clean)
+  let (admitted, _done) = admit_prompt(&json!({ "sessionId": "acp-1" }), &clean)
     .await
     .unwrap();
   assert!(admitted.starts_with("prompt-admission:"));
@@ -203,4 +203,80 @@ fn a_cancel_while_a_stop_runs_never_arms_a_second_stop() {
     arm_cancel_locked("acp-1", &mut stopping),
     CancelOrder::None
   ));
+}
+
+#[tokio::test]
+async fn a_cancel_queued_behind_close_cannot_stop_a_resumed_turn() {
+  let mut closing = state(Some(hosted_session()));
+  let (_done, watch) = tokio::sync::watch::channel(false);
+  closing.session_close_done = Some(watch);
+  let shared = Arc::new(Mutex::new(closing));
+  let params = json!({ "sessionId": "acp-1" });
+  let CancelOrder::WaitForClose {
+    session_id,
+    producer,
+  } = cancel_order(&params, &shared).await
+  else {
+    panic!("a cancel while closing must wait for the outcome");
+  };
+  *shared.lock().await = state(Some(hosted_session()));
+  let (id, _done) = admit_prompt(&params, &shared).await.unwrap();
+  let mut guard = shared.lock().await;
+  let order = stop::retry_cancel(&session_id, &producer, &mut guard);
+  assert!(matches!(order, CancelOrder::None));
+  assert!(!turn_cancelled(&guard, &id));
+}
+
+#[test]
+fn a_replacement_worker_must_match_the_attachment_and_be_pinned_before_publishing() {
+  let mut hosted = hosted_session();
+  hosted.session_file = Some("/a/acp-1".to_string());
+  let mut binding = json!({
+    "previousActiveSessionId": "daemon-1",
+    "activeSessionId": "daemon-2",
+    "sessionId": "acp-1",
+    "sessionFile": "/b/acp-1"
+  });
+  hosted.note_binding(&binding);
+  assert!(hosted.accepts_worker("daemon-1"));
+  assert!(!hosted.accepts_worker("daemon-2"));
+  binding["sessionFile"] = json!("/a/acp-1");
+  hosted.note_binding(&binding);
+  assert!(!hosted.accepts_worker("daemon-1"));
+  assert!(!hosted.accepts_worker("daemon-2"));
+}
+
+#[tokio::test]
+async fn late_assistant_events_cannot_replace_the_settled_answer_or_stop_reason() {
+  let mut hosted = hosted_session();
+  hosted.turn = TurnState::Running {
+    admission_id: "one".into(),
+  };
+  let message = |text: &str, reason: &str| {
+    json!({
+      "type": "message_end",
+      "message": { "role": "assistant", "content": [{"type": "text", "text": text}], "stopReason": reason }
+    })
+  };
+  let id = hosted.producer.begin_prompt().await;
+  let input = |id: &str| {
+    json!({
+      "type": "message_end",
+      "message": { "role": "user", "admissionId": id, "content": "same text" }
+    })
+  };
+  assert!(!hosted.accepts_event(&input("earlier"), id));
+  assert!(!hosted.accepts_event(&message("earlier answer", "length"), id));
+  assert!(!hosted.accepts_event(&input("one"), id));
+  assert!(hosted.accepts_event(&message("mine", "stop"), id));
+  assert!(!hosted.accepts_event(&input("other"), id));
+  assert!(!hosted.accepts_event(&message("overlap", "length"), id));
+  hosted.producer.finish_prompt(id).await;
+  let late = hosted.producer.active_prompt_turn().await;
+  assert!(!hosted.accepts_event(&message("other turn", "length"), late));
+  assert_eq!(hosted.turn_answer.as_deref(), Some("mine"));
+  assert_eq!(
+    hosted.assistant_stop_reason,
+    Some(eukhe_types::ai::StopReason::Stop)
+  );
 }

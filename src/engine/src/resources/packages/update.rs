@@ -73,7 +73,7 @@ impl PackageManager {
           super::git::update_git(
             &candidate.parsed,
             candidate.scope.into(),
-            self.cwd(),
+            &self.project_root(),
             self.agent_dir(),
             npm_command.as_deref(),
           )
@@ -85,7 +85,7 @@ impl PackageManager {
 
   fn should_update_npm_source(&self, source: &NpmSource, scope: UserOrProject) -> bool {
     let root = self.global_npm_root().unwrap_or_default();
-    let installed_path = npm::npm_install_path(source, scope.into(), self.cwd(), &root);
+    let installed_path = npm::npm_install_path(source, scope.into(), &self.project_root(), &root);
     let installed_version = if installed_path.exists() {
       npm::installed_npm_version(&installed_path)
     } else {

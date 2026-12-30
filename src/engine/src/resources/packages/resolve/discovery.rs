@@ -484,15 +484,14 @@ fn collect_resource_files_with_boundary(
   }
 }
 
-pub(crate) fn collect_ancestor_agents_skill_dirs(start_dir: &Path) -> Vec<PathBuf> {
-  let mut dirs = Vec::new();
-  for dir in start_dir.ancestors() {
-    dirs.push(dir.join(".agents").join("skills"));
-    if dir.join(".git").exists() {
-      break;
-    }
-  }
-  dirs
+pub(crate) fn collect_ancestor_agents_skill_dirs<'a>(
+  start_dir: &'a Path,
+  project_root: &'a Path,
+) -> impl Iterator<Item = PathBuf> + 'a {
+  start_dir
+    .ancestors()
+    .take_while(move |dir| dir.starts_with(project_root))
+    .map(|dir| dir.join(".agents/skills"))
 }
 
 #[cfg(test)]

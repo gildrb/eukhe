@@ -190,7 +190,7 @@ async fn open_with_host(
     shape: SessionShape::Single,
     pause: Arc::new(RunPause::new(harness_cell.clone())),
     place: None,
-    budget: BudgetGate::open(absent, "batch-parent", None),
+    budget: BudgetGate::side(absent, "batch-parent"),
     checks: tokio::sync::broadcast::Sender::new(16),
   });
   let registry = create_registry();
@@ -566,7 +566,17 @@ impl RlmSubagentHost for ControlledHost {
     &self,
     request: RlmChildHandbackRequest,
   ) -> RlmHostFuture<'_, Option<crate::orchestration::child_workspace::ScopedHandback>> {
-    NO_RUNTIME.hand_back(request)
+    Box::pin(async move {
+      Ok(Some(
+        crate::orchestration::child_workspace::ScopedHandback {
+          taken: Vec::new(),
+          outside: Vec::new(),
+          conflicts: Vec::new(),
+          kept: None,
+          patch: vec![None; request.units.len()],
+        },
+      ))
+    })
   }
 
   fn check(&self, request: RlmChildCheckRequest) -> RlmHostFuture<'_, Option<HandbackChecks>> {

@@ -136,6 +136,7 @@ import ./ffi_tree.bend as ffi_tree
 import ./ffi_tui_color.bend as ffi_tui_color
 import ./ffi_undo.bend as ffi_undo
 import ./ffi_verify.bend as ffi_verify
+import ./ffi_verify_defaults.bend as ffi_verify_defaults
 import ./ffi_wait_any.bend as ffi_wait_any
 import ./ffi_wait_race.bend as ffi_wait_race
 import ./ffi_wire.bend as ffi_wire
@@ -414,6 +415,8 @@ def ffi.go(+entry: U32, input: String) -> String:
       ffi_account.ffi(input)
     case 482:
       ffi_workflow_admission.ffi(input)
+    case 483:
+      ffi_verify_defaults.ffi(input)
     case _:
       W.err("unknown entry")
 

@@ -22,7 +22,7 @@ use serde_json::{json, Value};
 
 use super::budget::{apply_create_budget, CreateBudget};
 use super::durable_host::{self, meta, HostRequest, HostedSession};
-use super::{emit_worker_event_with, lock_core, paths, Worker};
+use super::{emit_event_locked, lock_core, paths, Worker};
 use crate::protocol::CommandFailure;
 
 #[derive(Debug, thiserror::Error)]
@@ -39,6 +39,8 @@ pub(crate) enum CreatePayloadError {
   },
   #[error("Session cannot be both no-session and session-pathed")]
   NoSessionWithPath,
+  #[error("Invalid sessionId: expected a single file name. Use sessionPath to open a path.")]
+  InvalidSessionId,
   #[error(
     "Invalid thinking level \"{level}\". Valid values: off, minimal, low, medium, high, xhigh, max"
   )]
@@ -102,6 +104,16 @@ impl CreateParams {
       .unwrap_or(false);
     if session_path.is_some() && no_session {
       return Err(CreatePayloadError::NoSessionWithPath);
+    }
+    let session_id = payload
+      .get("sessionId")
+      .and_then(Value::as_str)
+      .filter(|id| !id.is_empty());
+    if !no_session
+      && session_path.is_none()
+      && session_id.is_some_and(|id| !eukhe_types::session::is_valid_session_id(id))
+    {
+      return Err(CreatePayloadError::InvalidSessionId);
     }
     let thinking =
       match payload.get("thinking") {
@@ -167,7 +179,7 @@ impl CreateParams {
       thinking,
       cwd,
       session_dir,
-      session_id: text(Some(payload), "sessionId").filter(|id| !id.is_empty()),
+      session_id: session_id.map(str::to_owned),
       rlm_depth,
       rlm_max_depth,
       rlm_child_id: text(metadata, "rlmChildId"),
@@ -382,7 +394,7 @@ impl Worker {
     super::interrupted_run::resume(&hosted.main()?, &interrupted, cx).await
   }
 
-  async fn host_request(
+  fn host_request(
     &self,
     params: &CreateParams,
     session_id: String,
@@ -457,40 +469,45 @@ impl Worker {
         .then_some(None)
     };
     if let (Some(summarizer), true) = (memory_summarizer, config.role.has_chat_memory()) {
-      config.memory = Some(self.chat_memory(&config.session_id, summarizer).await?);
+      config.memory = Some(self.chat_memory(&config.session_id, summarizer));
     }
-    let summary_core = Arc::clone(&self.core);
-    let summary_events = Arc::clone(&self.events);
+    let binding = self.session.binding();
+    let emit = {
+      let owner = Arc::clone(&binding);
+      let core = Arc::clone(&self.core);
+      let events = Arc::clone(&self.events);
+      move |event| {
+        let mut core = lock_core(&core);
+        if owner.current().is_some() {
+          emit_event_locked(&mut core, &events, event);
+        }
+      }
+    };
     config.admission = self.supervisor_admission();
     let admission_core = Arc::clone(&self.core);
     let admission_pushes = self.roster_pushes.clone();
+    let admission_owner = Arc::clone(&binding);
     config.admission_state = Some(Arc::new(move |admission| {
-      admission_core
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .model_admission = admission;
+      let mut core = lock_core(&admission_core);
+      if admission_owner.current().is_none() {
+        return;
+      }
+      core.model_admission = admission;
+      drop(core);
       admission_pushes.push();
     }));
+    let summary = emit.clone();
     config.summary_delta = Some(Arc::new(move |delta: &str| {
-      emit_worker_event_with(
-        &summary_core,
-        &summary_events,
-        SessionEvent::CompactionSummaryDelta {
-          delta: delta.to_owned(),
-        },
-      );
+      summary(SessionEvent::CompactionSummaryDelta {
+        delta: delta.to_owned(),
+      });
     }));
-    let late_core = Arc::clone(&self.core);
-    let late_events = Arc::clone(&self.events);
+    let late = emit.clone();
     config.late_agent_message = Some(Arc::new(move |tool_call_id: &str, message| {
-      emit_worker_event_with(
-        &late_core,
-        &late_events,
-        SessionEvent::PythonSentAgentMessage {
-          tool_call_id: tool_call_id.to_owned(),
-          message: message.to_json(),
-        },
-      );
+      late(SessionEvent::PythonSentAgentMessage {
+        tool_call_id: tool_call_id.to_owned(),
+        message: message.to_json(),
+      });
     }));
     let editor_permissions = self.editor_permissions.clone();
     config.editor_permission = Some(Arc::new(move |request| {
@@ -498,15 +515,18 @@ impl Worker {
       Box::pin(async move { editor_permissions.ask(request).await })
     }));
     let progress_core = Arc::clone(&self.core);
+    let progress_owner = Arc::clone(&binding);
     let progress_pushes = self.roster_pushes.clone();
     config.progress_note = Some(Arc::new(move |text: &str, at_ms: f64| {
-      progress_core
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .progress_note = Some(super::summary::TimedNote {
+      let mut core = lock_core(&progress_core);
+      if progress_owner.current().is_none() {
+        return;
+      }
+      core.progress_note = Some(super::summary::TimedNote {
         text: text.to_string(),
         at_ms: at_ms as u64,
       });
+      drop(core);
       progress_pushes.push();
     }));
     if params.parent_session_id.is_some() {
@@ -516,43 +536,29 @@ impl Worker {
         self.config.active_session_id.clone(),
       ));
     } else {
-      let (report_core, report_events, report_slot) = (
-        Arc::clone(&self.core),
-        Arc::clone(&self.events),
-        self.session.clone(),
-      );
+      let report_owner = Arc::clone(&binding);
       config.run_report = Some(Arc::new(move |report: eukhe_types::effects::RunReport| {
-        let (core, events, slot) = (
-          Arc::clone(&report_core),
-          Arc::clone(&report_events),
-          report_slot.clone(),
-        );
+        let owner = Arc::clone(&report_owner);
+        let send = emit.clone();
         tokio::spawn(async move {
-          if let Some(hosted) = slot.get() {
+          if let Some(hosted) = owner.current() {
             hosted.events_delivered().await;
-          }
-          emit_worker_event_with(
-            &core,
-            &events,
-            SessionEvent::RunReport {
+            send(SessionEvent::RunReport {
               ran: report.ran,
               unknown: report.unknown,
-            },
-          );
+            });
+          }
         });
       }));
     }
     let mut request = HostRequest {
+      binding,
       config,
       scripted,
       rlm_children,
       own_summary: Arc::default(),
     };
-    let notices = self.wire_session_host(&mut request);
-    *self
-      .job_notices
-      .lock()
-      .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(notices);
+    self.wire_session_host(&mut request);
     Ok(request)
   }
 
@@ -567,14 +573,12 @@ impl Worker {
     })
   }
 
-  async fn chat_memory(
+  fn chat_memory(
     &self,
     session_id: &str,
     scripted: Option<durable_host::ScriptedSummarizer>,
-  ) -> anyhow::Result<eukhe_core::session::memory::Memory> {
+  ) -> eukhe_core::session::memory::Memory {
     let agent_dir = self.config.agent_dir.clone();
-    let chat = eukhe_core::session::memory::session_chat_dir(&agent_dir, session_id);
-    let _open = self.chat_memory_open.lock().await;
     let summarizer: Arc<dyn eukhe_core::session::memory::Summarizer> =
       match (scripted, self.supervisor_admission()) {
         (Some(scripted), _) => Arc::new(scripted),
@@ -587,7 +591,7 @@ impl Worker {
             .for_session(session_id),
         ),
       };
-    eukhe_core::session::memory::Memory::open(chat, summarizer).await
+    eukhe_core::session::memory::Memory::for_session(&self.config.agent_dir, summarizer)
   }
 
   /// # Errors
@@ -611,7 +615,6 @@ impl Worker {
     let (session_id, storage) = params.storage();
     let request = self
       .host_request(params, session_id, storage)
-      .await
       .map_err(|error| CommandFailure::plain(format!("{error:#}")))?;
     let model = params.model.as_ref().filter(|model| {
       !request
@@ -660,6 +663,7 @@ impl Worker {
     params: &CreateParams,
     cx: &Context,
   ) -> Result<(), CommandFailure> {
+    let _side_questions = self.suspend_side_questions();
     let installed = async {
       if let Some(name) = &params.name {
         meta::set_session_name(hosted.harness(), Some(name.trim().to_string()), cx).await?;
@@ -684,54 +688,64 @@ impl Worker {
       let main = hosted.main()?;
       let withdrawn =
         durable_host::suspended::read_suspended(hosted.harness(), main.id(), cx).await?;
-      {
-        let mut core = lock_core(&self.core);
-        core.session_id = hosted.session_id().to_string();
-        core.session_dir = hosted.storage_dir().map(Path::to_path_buf);
-        core.session_name = session_meta.name;
-        core.anthropic_warning_shown = session_meta.anthropic_warning_shown;
-        core.created_at = Some(crate::util::iso_from_unix_ms(crate::util::now_ms()));
-        core.cwd.clone_from(&params.cwd);
-        core.rlm_depth = params.rlm_depth.unwrap_or(0);
-        core.runtime_kind = if params.rlm_child_id.is_some() {
-          RuntimeKind::Subagent
-        } else {
-          RuntimeKind::TopLevel
-        };
-        core.rlm_child_id.clone_from(&params.rlm_child_id);
-        core
-          .parent_active_session_id
-          .clone_from(&params.parent_active_session_id);
-        core.parent_session_id.clone_from(&params.parent_session_id);
-        core
-          .parent_session_path
-          .clone_from(&params.parent_session_path);
-        core.tree.clone_from(&params.tree);
-        core.child_script.clone_from(&params.child_script);
-        core.prompt = params.prompt.clone();
-        core.scoped_models = self.resolve_scoped_models(params);
-        let tier = Some(hosted.deps().settings.manager().get_default_service_tier());
-        core.service_tier = tier;
-        core.active_service_tier = tier;
-        core.suspended = withdrawn
-          .suspended
-          .iter()
-          .map(durable_host::suspended::WithdrawnInput::queued)
-          .collect();
-        core.held = withdrawn
-          .held
-          .iter()
-          .map(durable_host::suspended::WithdrawnInput::queued)
-          .collect();
-        core.last_activity_ms = crate::util::now_ms();
-      }
-      self.show_conversation(&hosted, &main).await
+      let inputs = super::WorkerInputs::new(&hosted, &self.core, &self.events)?;
+      let turn = eukhe_core::session::submission::withdrawn::InputTurn::enter(&inputs).await;
+      let mut previous = None;
+      hosted
+        .show(&main, self.bridge_sink(), |core| {
+          previous = self.session.replace(Arc::clone(&hosted));
+          core.reset_activity();
+          core.session_id = hosted.session_id().to_string();
+          core.session_dir = hosted.storage_dir().map(Path::to_path_buf);
+          core.session_name = session_meta.name;
+          core.anthropic_warning_shown = session_meta.anthropic_warning_shown;
+          core.created_at = Some(crate::util::iso_from_unix_ms(crate::util::now_ms()));
+          core.cwd.clone_from(&params.cwd);
+          core.rlm_depth = params.rlm_depth.unwrap_or(0);
+          core.runtime_kind = if params.rlm_child_id.is_some() {
+            RuntimeKind::Subagent
+          } else {
+            RuntimeKind::TopLevel
+          };
+          core.rlm_child_id.clone_from(&params.rlm_child_id);
+          core
+            .parent_active_session_id
+            .clone_from(&params.parent_active_session_id);
+          core.parent_session_id.clone_from(&params.parent_session_id);
+          core
+            .parent_session_path
+            .clone_from(&params.parent_session_path);
+          core.tree.clone_from(&params.tree);
+          core.child_script.clone_from(&params.child_script);
+          core.prompt = params.prompt.clone();
+          core.scoped_models = self.resolve_scoped_models(params);
+          let tier = Some(hosted.deps().settings.manager().get_default_service_tier());
+          core.service_tier = tier;
+          core.active_service_tier = tier;
+          core.suspended = withdrawn
+            .suspended
+            .iter()
+            .map(durable_host::suspended::WithdrawnInput::queued)
+            .collect();
+          core.held = withdrawn
+            .held
+            .iter()
+            .map(durable_host::suspended::WithdrawnInput::queued)
+            .collect();
+          core.last_activity_ms = crate::util::now_ms();
+        })
+        .await?;
+      drop(turn);
+      Ok::<_, anyhow::Error>(previous)
     }
     .await;
-    if let Err(error) = installed {
-      let _ = hosted.close(cx).await;
-      return Err(error.into());
-    }
+    let previous = match installed {
+      Ok(previous) => previous,
+      Err(error) => {
+        let _ = hosted.close(cx).await;
+        return Err(error.into());
+      }
+    };
     self
       .follow_memory_updates(hosted.deps().memory.as_ref())
       .await;
@@ -742,7 +756,7 @@ impl Worker {
       self.roster_pushes.clone(),
     );
     self.watch_harness_end(&hosted);
-    if let Some(previous) = self.session.replace(Arc::clone(&hosted)) {
+    if let Some(previous) = previous {
       if let Err(error) = previous.close(cx).await {
         eprintln!("eukhe-daemon worker: closing the replaced session failed: {error}");
       }

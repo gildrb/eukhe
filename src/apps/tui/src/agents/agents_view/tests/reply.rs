@@ -102,6 +102,30 @@ fn armed_keys_route_to_the_editor_and_the_cancels_disarm() {
 }
 
 #[test]
+fn reply_prediction_dismisses_before_disarming_and_right_still_moves() {
+  let mut mode = armed_live();
+  for key in ["e", "x", "p", "l"] {
+    mode.handle_key(key);
+  }
+  assert!(frame_text(&mut mode).contains("> explain"));
+  mode.handle_key("escape");
+  assert!(!frame_text(&mut mode).contains("> explain"));
+  for key in ["a", "left", "right"] {
+    mode.handle_key(key);
+  }
+  assert!(matches!(
+    &mode.composer,
+    Composer::Reply(reply) if reply.editor.get_text() == "expla"
+  ));
+  mode.handle_key("right");
+  mode.handle_key("enter");
+  assert_eq!(
+    mode.pending_reply.map(|request| request.text).as_deref(),
+    Some("explain")
+  );
+}
+
+#[test]
 fn a_selection_move_off_the_target_disarms() {
   let mut mode = armed_live();
   mode.move_selection(1);

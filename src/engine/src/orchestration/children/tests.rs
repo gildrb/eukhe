@@ -98,6 +98,7 @@ struct FakeState {
   tokens: HashMap<String, u64>,
   ticking: bool,
   handback: Option<RlmChildHandback>,
+  handback_error: Option<String>,
   patch: Option<Patch>,
   answers: HashMap<String, String>,
   pauses: Vec<RlmChildPauseRequest>,
@@ -316,6 +317,9 @@ impl RlmSubagentHost for FakeHost {
     let handback = {
       let mut fake = lock(&self.state);
       fake.handbacks.push(request);
+      if let Some(error) = fake.handback_error.clone() {
+        return Box::pin(async move { Err(anyhow::Error::msg(error)) });
+      }
       fake.handback.clone().map(|handback| handback.handback)
     };
     Box::pin(async move { Ok(handback) })
@@ -548,10 +552,9 @@ fn setup() -> Setup {
     reports: Arc::new(Mutex::new(Vec::new())),
     now: None,
     settings: default_settings(),
-    budget: BudgetGate::open(
+    budget: BudgetGate::side(
       std::path::Path::new("/nonexistent/eukhe-children-tests"),
       PARENT_SESSION_ID,
-      None,
     ),
   }
 }

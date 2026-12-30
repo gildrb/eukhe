@@ -313,6 +313,101 @@ test("leaving the loop early cancels the turn and frees the session", async () =
   }
 });
 
+test("return interrupts a pending read even before the first update", { timeout: 10_000 }, async () => {
+  const eukhe = await stub("eukhe");
+  try {
+    const session = await eukhe.session();
+    const turn = session.prompt("silent");
+    const pending = turn.next();
+    await assert.rejects(collect(session.prompt("overlap")), { $: "TurnInProgress" });
+    const [read, ended] = await Promise.all([pending, turn.return(undefined)]);
+    assert.equal(read.done, true);
+    assert.equal(ended.done, true);
+    const next = await collect(session.prompt("report-only"));
+    assert.deepEqual(next.at(-1), { $: "TurnEnd", stopReason: "end_turn" });
+  } finally {
+    await eukhe.close();
+  }
+});
+
+test("a cancelled stream can drain after the next turn without cancelling it", { timeout: 10_000 }, async () => {
+  const eukhe = await stub("eukhe");
+  try {
+    const session = await eukhe.session();
+    const old = session.prompt("wait");
+    await old.next();
+    await Promise.all([session.cancel(), session.cancel()]);
+    const current = session.prompt("wait");
+    await current.next();
+    const rest = await collect(old);
+    assert.deepEqual(rest.at(-1), { $: "TurnEnd", stopReason: "cancelled" });
+    await assert.rejects(collect(session.prompt("overlap")), { $: "TurnInProgress" });
+    await current.return(undefined);
+  } finally {
+    await eukhe.close();
+  }
+});
+
+test("only current updates and the current report reach parallel and resumed sessions", async () => {
+  const eukhe = await Eukhe.start({
+    cwd: ".", bin: STUB, env: { STUB_MODE: "eukhe", STUB_VERSION: MINIMUM_EUKHE_VERSION },
+  });
+  try {
+    const [a, b] = await Promise.all([eukhe.session(), eukhe.session({ model: "faux/faux-2" })]);
+    await collect(a.prompt("first"));
+    const streams = await Promise.all([collect(a.prompt("mixed")), collect(b.prompt("mixed"))]);
+    assert.deepEqual(streams.map((events) => events.map((event) => {
+      if (event.$ === "RunReport") return [event.report.promptTurnId, event.report.answer];
+      return event;
+    })), [
+      [{ $: "Text", text: 'model=["faux","faux-1"]' }, [2, 'model=["faux","faux-1"]'], { $: "TurnEnd", stopReason: "end_turn" }],
+      [{ $: "Text", text: 'model=["faux","faux-2"]' }, [1, 'model=["faux","faux-2"]'], { $: "TurnEnd", stopReason: "end_turn" }],
+    ]);
+    await assert.rejects(eukhe.resume(a.id), { $: "AgentFailed", method: "session/resume" });
+    await a.close();
+    await assert.rejects(eukhe.resume("missing"), { $: "AgentFailed", method: "session/resume", code: -32002 });
+    const resumed = await eukhe.resume(a.id, { model: "faux/faux-2" });
+    assert.equal(resumed.id, a.id);
+    const events = await collect(resumed.prompt("mixed"));
+    assert.deepEqual(events, streams[1]);
+  } finally {
+    await eukhe.close();
+  }
+});
+
+test("a failed request preserves its report and error; a report-only answer becomes visible once", { timeout: 10_000 }, async () => {
+  const eukhe = await stub("eukhe");
+  try {
+    const session = await eukhe.session();
+    await assert.rejects(collect(session.prompt("rejected")), { $: "AgentFailed", method: "session/prompt", code: -32602 });
+    const failed: EukheEvent[] = [];
+    await assert.rejects(async () => {
+      for await (const event of session.prompt("failed")) failed.push(event);
+    }, { $: "AgentFailed", method: "session/prompt", code: -32603, data: { details: "offline" } });
+    assert.deepEqual(failed.map((event) => event.$), ["Thinking", "RunReport"]);
+    const report = failed.at(-1);
+    assert.ok(report?.$ === "RunReport");
+    assert.equal(report.report.error, "provider failed");
+    assert.equal(report.report.stopReason, null);
+    for (const prompt of ["inconsistent", "missing", "malformed-while-running"]) {
+      await assert.rejects(collect(session.prompt(prompt)), { $: "AgentFailed", method: "_eukhe/run_report" });
+    }
+    const ok = await collect(session.prompt("report-only"));
+    assert.deepEqual(ok.map((event) => event.$), ["Thinking", "Text", "RunReport", "TurnEnd"]);
+    assert.deepEqual(ok[1], { $: "Text", text: "done" });
+  } finally {
+    await eukhe.close();
+  }
+});
+
+test("closing the client also owns agents still launching and prevents new launches", { timeout: 10_000 }, async () => {
+  const eukhe = await stub("eukhe");
+  await eukhe.session();
+  const opening = assert.rejects(eukhe.session(), (error: unknown) => error instanceof EukheError);
+  await Promise.all([opening, eukhe.close(), eukhe.close()]);
+  await assert.rejects(eukhe.session(), { $: "AgentFailed", method: "session/new" });
+});
+
 test("a malformed run report fails the turn as AgentFailed and frees the session", async () => {
   const eukhe = await stub("eukhe");
   try {

@@ -4,6 +4,109 @@ use super::*;
 mod provider_mock;
 
 #[test]
+fn acp_fresh_sessions_send_only_their_own_conversation_and_workspace_to_the_model(
+) -> anyhow::Result<()> {
+  let home = tempfile::tempdir()?;
+  let socket = home.path().join("daemon.sock");
+  let agent = home.path().join("agent");
+  let first = home.path().join("first");
+  let second = home.path().join("second");
+  for dir in [&agent, &first, &second] {
+    std::fs::create_dir(dir)?;
+  }
+  std::fs::write(first.join("FIRST-WORKSPACE-MARKER"), "")?;
+  std::fs::write(second.join("SECOND-WORKSPACE-MARKER"), "")?;
+  let mock = provider_mock::ProviderMock::start();
+  std::fs::write(agent.join("models.json"), mock.models_json().to_string())?;
+  std::fs::write(
+    agent.join("settings.json"),
+    json!({
+      "defaultProvider": "mock-anthropic", "defaultModel": "claude-mock",
+      "modelRoles": { "all": "mock-anthropic/claude-mock" },
+    })
+    .to_string(),
+  )?;
+  let process = daemon_attached_command(
+    home.path(),
+    &socket,
+    &[
+      "--mode",
+      "acp",
+      "--provider",
+      "mock-anthropic",
+      "--model",
+      "claude-mock",
+    ],
+  )
+  .env_remove("EUKHE_FAUX_SCRIPT")
+  .env("EUKHE_CODING_AGENT_DIR", &agent)
+  .spawn()?;
+  let mut client = AcpChild::wrap(process, Some(home), socket);
+  let init = client.request("initialize", &initialize_params());
+  let _ = client.wait_response(init, TIMEOUT);
+  let mut ids = Vec::<String>::new();
+  let mut before = 0;
+  for (dir, text, marker) in [
+    (
+      &first,
+      "Remember the violet canoe.",
+      "FIRST-WORKSPACE-MARKER",
+    ),
+    (&second, "What files are here?", "SECOND-WORKSPACE-MARKER"),
+    (&first, "Which directory is this?", "FIRST-WORKSPACE-MARKER"),
+  ] {
+    let new = client.request("session/new", &json!({"cwd": dir, "mcpServers": []}));
+    let (reply, _) = client.wait_response(new, TIMEOUT);
+    let id = reply["result"]["sessionId"]
+      .as_str()
+      .ok_or_else(|| anyhow::anyhow!("new: {reply}"))?;
+    assert!(!ids.iter().any(|old| old == id));
+    assert_prompt_ends_turn(&mut client, id, text);
+    let log = mock.log();
+    let sent = &log[before..];
+    before = log.len();
+    assert!(sent
+      .iter()
+      .any(|call| call.body["messages"].to_string().contains(text)));
+    assert!(sent
+      .iter()
+      .any(|call| call.body["messages"].to_string().contains(marker)));
+    if !ids.is_empty() {
+      for call in sent {
+        assert!(!call.body.to_string().contains("violet canoe"));
+      }
+    }
+    let close = client.request("session/close", &json!({"sessionId": id}));
+    assert_eq!(client.wait_response(close, TIMEOUT).0["result"], json!({}));
+    ids.push(id.to_owned());
+  }
+  for method in ["session/load", "session/resume"] {
+    let wrong = client.request(
+      method,
+      &json!({"sessionId": ids[0], "cwd": second, "mcpServers": []}),
+    );
+    let (reply, frames) = client.wait_response(wrong, TIMEOUT);
+    assert_eq!(reply["error"]["code"], -32602, "{reply}");
+    assert!(!frames
+      .iter()
+      .any(|frame| frame.to_string().contains("violet canoe")));
+  }
+  let load = client.request(
+    "session/load",
+    &json!({"sessionId": ids[0], "cwd": first, "mcpServers": []}),
+  );
+  let (reply, frames) = client.wait_response(load, TIMEOUT);
+  assert!(reply["result"].is_object(), "{reply}");
+  assert!(frames
+    .iter()
+    .any(|frame| frame.to_string().contains("violet canoe")));
+  assert!(!frames
+    .iter()
+    .any(|frame| frame.to_string().contains("What files are here?")));
+  Ok(())
+}
+
+#[test]
 fn acp_daemon_attached_default_session_persists_and_resumes() {
   let home = tempfile::TempDir::new().unwrap();
   let home_path = home.path().to_path_buf();
@@ -88,6 +191,34 @@ fn acp_daemon_attached_default_session_persists_and_resumes() {
     saved.iter().any(|text| text == "Name a river.")
       && saved.iter().any(|text| text == "Name a mountain."),
     "{saved:?}"
+  );
+  second.close_stdin();
+  assert!(second.child.wait().expect("the ACP child exits").success());
+  let child = daemon_attached_command(
+    &home_path,
+    &socket,
+    &["--mode", "acp", "--resume", &session_file],
+  )
+  .spawn()
+  .expect("binary present");
+  let mut third = AcpChild::wrap(child, None, socket);
+  let init = third.request("initialize", &initialize_params());
+  let _ = third.wait_response(init, TIMEOUT);
+  let load = third.request(
+    "session/load",
+    &json!({"sessionId": session_id, "cwd": home_path, "mcpServers": []}),
+  );
+  let (reply, updates) = third.wait_response(load, TIMEOUT);
+  assert!(reply["result"].is_object(), "{reply}");
+  assert!(updates
+    .iter()
+    .any(|frame| frame.to_string().contains("Name a mountain.")));
+  let close = third.request("session/close", &json!({"sessionId": session_id}));
+  assert_eq!(third.wait_response(close, TIMEOUT).0["result"], json!({}));
+  assert_ne!(
+    new_session(&mut third),
+    session_id,
+    "an explicit load consumed the startup selection"
   );
 }
 
@@ -271,6 +402,44 @@ fn acp_daemon_attached_prompt_during_cancel_is_refused() {
   assert_eq!(
     chunk["params"]["update"]["content"],
     json!({ "type": "text", "text": "AFTER-STOP" })
+  );
+}
+
+#[test]
+fn acp_a_chat_never_reports_thoughts_or_a_previous_answer_as_the_reply() {
+  let thought = json!({
+    "content": [{"type":"thinking", "thinking":"I should answer their question."}],
+    "stopReason": "stop",
+  });
+  let mut responses = vec![thought.clone(), json!("The Nile.")];
+  responses.extend(vec![thought; 9]);
+  let mut client = AcpChild::spawn(
+    &["--mode", "acp", "--no-session"],
+    &json!({"responses": responses}),
+  );
+  let session = initialize_and_new_session(&mut client);
+  let answered = assert_prompt_ends_turn(&mut client, &session, "Name a river.");
+  assert_eq!(turn_run_report(&answered, &session)["answer"], "The Nile.");
+  let next = client.request(
+    "session/prompt",
+    &json!({
+      "sessionId": session, "prompt": [{"type": "text", "text": "Name a mountain."}]
+    }),
+  );
+  let (reply, frames) = client.wait_response(next, TIMEOUT);
+  assert!(
+    reply["error"]
+      .to_string()
+      .contains("The model gave no answer"),
+    "{reply}"
+  );
+  let report = turn_run_report(&frames, &session);
+  assert!(report["answer"].is_null(), "{report}");
+  assert!(
+    report["error"]
+      .to_string()
+      .contains("The model gave no answer"),
+    "{report}"
   );
 }
 

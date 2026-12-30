@@ -1,7 +1,6 @@
 use serde_json::{json, Value};
 
 use super::super::CustomNotice;
-use crate::orchestration::refinement::executor::AutoRefineReview;
 use crate::orchestration::refinement::{
   format_refinement_notice_body, HarnessScope, RefinementResult,
 };
@@ -23,7 +22,7 @@ impl Default for AutoRefineGates {
   fn default() -> Self {
     Self {
       enabled: true,
-      turn_interval: 25,
+      turn_interval: 1,
       compact: true,
       cooldown_ms: 20 * 60 * 1000,
     }
@@ -44,24 +43,6 @@ impl AutoRefineGates {
       cooldown_ms: raw.cooldown_ms.unwrap_or(defaults.cooldown_ms),
     }
   }
-}
-
-#[must_use]
-pub fn auto_refine_instructions(reason: &str, review: &AutoRefineReview) -> String {
-  let detail = review
-    .instructions
-    .as_deref()
-    .map_or_default(|instructions| {
-      format!(
-        "
-
-Reviewer instructions: {instructions}"
-      )
-    });
-  format!(
-        "Automatic refine review triggered by {reason}. Only create/update/delete local harness entries if there is clear evidence that should help this session continue. Prefer an empty edits array over speculative or one-off memories. Do not promote anything global unless explicitly requested. Reviewer rationale: {}{detail}",
-        review.rationale
-    )
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

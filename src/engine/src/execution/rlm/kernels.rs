@@ -21,7 +21,7 @@ use crate::execution::kernel::shared::{
 use crate::execution::kernel::state_snapshot::{
   manifest_path_in, move_storage_snapshots, session_snapshots_dir, snapshot_path_in, RestoreResult,
 };
-use crate::execution::kernel::transport::KernelTransport;
+use crate::execution::kernel::transport::{KernelTransport, HARNESS_STATE_ENV};
 use crate::providers::auth::AUTH_FILE_NAME;
 use crate::providers::mcp::McpServerConfig;
 use crate::session::{HostCall, HostDeps};
@@ -136,7 +136,12 @@ impl KernelPool {
         lock(&notices).push(skills_unavailable_notice::notice(errors));
       })
     };
-    let env = session_env(&deps);
+    let mut env = session_env(&deps);
+    env.insert(
+      HARNESS_STATE_ENV.to_owned(),
+      super::refine_harness_dir(&deps).map_or_default(|dir| dir.to_string_lossy().into_owned()),
+    );
+    env.insert("RLM_SESSION_DIR".to_owned(), String::new());
     let mut kept: Vec<String> = Vec::new();
     for integration in lock(deps.mcp.as_ref()).integrations().values() {
       match &integration.config {

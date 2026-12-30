@@ -33,12 +33,12 @@ Split when two halves write disjoint files: `rlm.split(left, right)`. For more w
 ## Continual harness
 
 <!-- eukhe:harness-memory -->
-Memories, prompt notes, skills and subagent specs survive sessions and compactions. Saved memories and prompt notes are not injected: use `rlm.harness.overview()` or `rlm.harness.search(query)`.
+Session memories and prompt notes survive compaction. Find earlier observations with `rlm.harness.overview()` or `rlm.harness.search(query)`.
 <!-- /eukhe:harness-memory -->
 <!-- eukhe:chat-memory -->
-Skills and subagent specs persist across sessions. They are tools, not memory: the chat is the only memory.
+The chat keeps facts and decisions. Skills and subagent specs are tools, not memory.
 <!-- /eukhe:chat-memory -->
-Change entries with `await refine.run()` (triggers: `refine` skill), the user's `/refine`, or `rlm.harness.*` (`refine/references/api.md`).
+Adapt to the project without changing the user's defaults. Session tools: `refine` skill. Only the user's `/refine --global` promotes changes across sessions.
 
 Compaction: near the context limit or on request (`compact` skill). REPL variables ≤16 MiB survive; store larger data on disk.
 

@@ -1,6 +1,6 @@
 # The `rlm.harness` API
 
-The calls are synchronous: call them without `await`. `global_=True` targets the global store (every session; Python reserves `global`, so the parameter is spelled `global_`); the default is this session's store.
+These calls are synchronous. Writes are session-local. `global_=True` reads global entries; writes to them are refused.
 
 - `rlm.harness.create_skill(title: str, content: str, *, id: str | None = None, path: str = "general", reference: dict | None = None, arguments: dict | None = None, metadata: dict | None = None, global_: bool = False) -> HarnessEntry`: `reference`/`arguments` describe the Python callable (`reference` requires `{"type": "python"}`, a Python import, and a callable or call pattern)
 - `rlm.harness.update_skill(id: str, title: str, content: str, *, path: str | None = None, reference: dict | None = None, arguments: dict | None = None, metadata: dict | None = None, global_: bool = False) -> HarnessEntry`

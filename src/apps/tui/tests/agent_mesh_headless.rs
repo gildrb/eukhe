@@ -34,6 +34,7 @@ fn child(id: &str, name: &str) -> Value {
 
 fn roster() -> Value {
   let mut busy = child("c1", "worker-1");
+  busy["sessionFile"] = json!("/sessions/c1");
   busy["isStreaming"] = json!(true);
   busy["model"] = json!("local/local");
   busy["admission"] = json!("generating");
@@ -84,12 +85,14 @@ fn serve(listener: &UnixListener) -> Vec<Value> {
 }
 
 fn attach_data() -> Value {
-  Snapshot {
+  let mut data = Snapshot {
     model: json!("faux-1"),
     messages: &settled::messages(),
     ..Snapshot::from("lead")
   }
-  .data()
+  .data();
+  data["snapshot"]["state"]["sessionFile"] = json!("/sessions/sess-1");
+  data
 }
 
 fn options(socket: PathBuf) -> InteractiveOptions {
@@ -147,9 +150,13 @@ fn at_name_talks_to_an_agent_and_agents_lists_the_family() {
     vec![json!({
         "type": "prompt",
         "activeSessionId": "c1-live",
+        "expectedSessionId": "c1",
+        "expectedSessionFile": "/sessions/c1",
         "message": "check the tests",
         "streamingBehavior": "steer",
         "replyTo": "s1",
+        "replyToSessionId": "sess-1",
+        "replyToSessionFile": "/sessions/sess-1",
     })]
   );
 }

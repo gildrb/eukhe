@@ -473,6 +473,25 @@ impl Supervisor {
     let delete_failure =
       |error: anyhow::Error| failure(&format!("Failed to delete RLM subagent: {error:#}"));
     let success = || local_reply(&response_success(Some(command_id), type_name, None));
+    let reply_origin = match command {
+      DaemonCommand::Prompt { input, rest, .. }
+      | DaemonCommand::PromptAndWait { input, rest, .. }
+        if !rest.contains_key("replyToSessionId") && !rest.contains_key("replyToSessionFile") =>
+      {
+        input.reply_to.as_deref().and_then(|active| {
+          let roster = self
+            .roster
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+          let summary = &roster.by_active_session_id(active)?.summary;
+          Some((
+            summary.get("sessionId")?.clone(),
+            summary.get("sessionFile").cloned(),
+          ))
+        })
+      }
+      _ => None,
+    };
     let attach = attach_target(command);
     let Some(selector) = command.active_session_id() else {
       return failure(&format!(
@@ -582,6 +601,12 @@ impl Supervisor {
       Ok(payload) => payload,
       Err(error) => return failure(&error.to_string()),
     };
+    if let Some((id, file)) = reply_origin {
+      payload["replyToSessionId"] = id;
+      if let Some(file) = file {
+        payload["replyToSessionFile"] = file;
+      }
+    }
     let mut worker_command = worker_command;
     if let Some(current) = &rebound_to {
       payload["activeSessionId"] = json!(current);

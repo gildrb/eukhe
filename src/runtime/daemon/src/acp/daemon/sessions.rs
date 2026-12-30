@@ -8,11 +8,11 @@ use tokio::sync::Mutex;
 
 use super::error::DaemonCommandError;
 use super::{
-  fetch_rlm_children, jsonrpc, meta, permission, producer, types, wire_events, DaemonAcpOptions,
+  fetch_rlm_children, jsonrpc, permission, producer, types, wire_events, DaemonAcpOptions,
   DaemonAcpState, DaemonLink, HostedSession, SessionStorage,
 };
 use crate::acp::auth::{self, TerminalLogin};
-use crate::acp::meta::{EukheEventPhase, EukheSessionMeta};
+use crate::acp::meta::EukheEventPhase;
 use crate::acp::producer::UpdateProducer;
 use crate::acp::replay;
 use crate::acp::wire_config::{
@@ -112,7 +112,13 @@ pub(super) async fn handle_session_start(
   connection: &Connection,
   tx: producer::FrameSink,
 ) {
-  let params = types::NewSessionParams::parse(&params);
+  let params = match types::NewSessionParams::parse(&params) {
+    Ok(params) => params,
+    Err(reason) => {
+      let _ = tx.send(jsonrpc::invalid_params(&id, reason));
+      return;
+    }
+  };
   let (first, terminal) = {
     let mut guard = state.lock().await;
     if guard.session.is_some() || guard.session_new_in_flight || guard.session_close_done.is_some()
@@ -121,11 +127,7 @@ pub(super) async fn handle_session_start(
       return;
     }
     guard.session_new_in_flight = true;
-    let first = match kind {
-      StartKind::New => guard.first_session.take(),
-      StartKind::Load | StartKind::Resume => None,
-    };
-    (first, guard.terminal_login)
+    (guard.first_session.take(), guard.terminal_login)
   };
   let outcome = start(
     kind,
@@ -141,9 +143,7 @@ pub(super) async fn handle_session_start(
   if let Err(error) = outcome {
     let mut guard = state.lock().await;
     guard.session_new_in_flight = false;
-    if guard.first_session.is_none() {
-      guard.first_session = first;
-    }
+    guard.first_session = first;
     drop(guard);
     let _ = tx.send(error.response(&id, terminal));
   }
@@ -174,7 +174,7 @@ async fn start(
       return Err(error);
     }
   };
-  host(kind, params, daemon, prepared, link, state, id, tx).await;
+  host(kind, daemon, prepared, link, state, id, tx).await;
   Ok(())
 }
 
@@ -185,34 +185,49 @@ async fn target(
   link: &DaemonLink,
   connection: &Connection,
 ) -> Result<Target, StartError> {
-  let cwd = connection.options.cwd.clone();
-  match kind {
-    StartKind::New => Ok(match (first, connection.options.storage) {
-      (Some(saved), _) => Target::Saved(saved),
-      (None, SessionStorage::Saved) => Target::Fresh { cwd },
-      (None, SessionStorage::Memory) => Target::Memory { cwd },
-    }),
-    StartKind::Load | StartKind::Resume => {
-      let Some(session_id) = params.session_id.clone() else {
-        return Err(::core::convert::Into::into(StartError::InvalidParams(
-          "sessionId is required".to_string(),
-        )));
+  let requested = params.cwd.as_deref();
+  let options = &connection.options;
+  let target = match (kind, first) {
+    (StartKind::New, Some(saved)) => Target::Saved(saved),
+    (StartKind::New, None) => {
+      let cwd = match requested {
+        Some(path) => crate::workspace::session_cwd::session_cwd(Some(path))
+          .map_err(|error| StartError::InvalidParams(error.to_string()))?,
+        None => options.cwd.clone(),
       };
-      let Some(row) = saved_sessions(link, connection, None)
-        .await?
-        .into_iter()
-        .find(|row| row.id == session_id)
-      else {
-        return Err(::core::convert::Into::into(StartError::NotFound(
-          session_id,
-        )));
+      match options.storage {
+        SessionStorage::Saved => Target::Fresh { cwd },
+        SessionStorage::Memory => Target::Memory { cwd },
+      }
+    }
+    (StartKind::Load | StartKind::Resume, _) => {
+      let Some(session_id) = params.session_id.as_deref().filter(|id| !id.is_empty()) else {
+        return Err(StartError::InvalidParams(
+          "sessionId is required".to_owned(),
+        ));
       };
-      Ok(Target::Saved(SavedSessionTarget {
+      let Some(row) = saved_by_id(link, connection, session_id).await? else {
+        return Err(StartError::NotFound(session_id.to_owned()));
+      };
+      Target::Saved(SavedSessionTarget {
         session_path: row.path,
         cwd: PathBuf::from(row.cwd),
-      }))
+      })
     }
+  };
+  if options.cwd_from_flag && !crate::acp::same_cwd(&options.cwd, target.cwd()) {
+    return Err(StartError::InvalidParams(
+      "session workspace conflicts with --cwd".to_owned(),
+    ));
   }
+  if matches!(target, Target::Saved(_))
+    && requested.is_some_and(|cwd| !crate::acp::same_cwd(Path::new(cwd), target.cwd()))
+  {
+    return Err(StartError::InvalidParams(
+      "saved session belongs to a different workspace".to_owned(),
+    ));
+  }
+  Ok(target)
 }
 
 async fn open_session(
@@ -265,7 +280,19 @@ async fn open_session(
     lifecycle,
     cwd: target.cwd().to_path_buf(),
   };
-  let attached = link
+  attach(link, &session).await?;
+  Ok(session)
+}
+
+pub(super) async fn attach(
+  link: &DaemonLink,
+  session: &DaemonSession,
+) -> Result<(), DaemonCommandError> {
+  let mut expected = Map::from_iter([("expectedSessionId".to_owned(), json!(session.session_id))]);
+  if let Some(file) = &session.session_file {
+    expected.insert("expectedSessionFile".to_owned(), json!(file));
+  }
+  link
     .request_ok(DaemonCommand::Attach {
       id: None,
       active_session_id: session.active_session_id.clone(),
@@ -281,14 +308,9 @@ async fn open_session(
       recovery_config: None,
       env: None,
       launch_env: None,
-      rest: Map::default(),
+      rest: expected,
     })
-    .await;
-  if let Err(error) = attached {
-    release(link, connection, &session).await;
-    return Err(error);
-  }
-  Ok(session)
+    .await
 }
 
 struct Prepared {
@@ -305,10 +327,25 @@ async fn prepare(
   link: &Arc<DaemonLink>,
   connection: &Connection,
 ) -> Result<Prepared, StartError> {
-  let _ = params;
+  if matches!(kind, StartKind::Load | StartKind::Resume)
+    && params.session_id.as_deref() != Some(daemon.session_id.as_str())
+  {
+    return Err(StartError::InvalidParams(
+      "saved session identity changed".to_owned(),
+    ));
+  }
   let state_value = fetch_connection_state(link, &daemon.active_session_id).await;
   if !has_model(state_value.as_ref())? {
     return Err(StartError::AuthRequired);
+  }
+  let actual = state_value
+    .as_ref()
+    .and_then(|state| state["cwd"].as_str())
+    .ok_or(DaemonCommandError::MissingField("cwd"))?;
+  if !crate::acp::same_cwd(Path::new(actual), &daemon.cwd) {
+    return Err(StartError::InvalidParams(
+      "active session belongs to a different workspace".to_owned(),
+    ));
   }
   let models = fetch_available_models(link, &daemon.active_session_id)
     .await
@@ -351,10 +388,8 @@ fn has_model(state: Option<&Value>) -> Result<bool, StartError> {
   Ok(!state.get("model").is_none_or(Value::is_null))
 }
 
-#[allow(clippy::too_many_arguments)] // The handler's whole context, passed once.
 async fn host(
   kind: StartKind,
-  params: &types::NewSessionParams,
   daemon: DaemonSession,
   prepared: Prepared,
   link: &Arc<DaemonLink>,
@@ -384,17 +419,6 @@ async fn host(
   let mut result = json!({ "configOptions": *prepared.config.published.lock().await });
   if kind == StartKind::New {
     result["sessionId"] = json!(acp_session_id);
-  }
-  if let Some(requested) = params.cwd.as_deref().filter(|cwd| !cwd.is_empty()) {
-    if !crate::acp::same_cwd(Path::new(requested), &daemon.cwd) {
-      result["_meta"] = meta::eukhe_meta(&EukheSessionMeta {
-        cwd: Some(meta::EukheCwdMeta {
-          requested: requested.to_string(),
-          actual: daemon.cwd.display().to_string(),
-        }),
-        ..Default::default()
-      });
-    }
   }
   let daemon_session_id = daemon.active_session_id.clone();
   {
@@ -562,6 +586,12 @@ struct SavedRow {
   parent_session_path: Option<String>,
 }
 
+impl SavedRow {
+  fn is_root(&self) -> bool {
+    self.rlm_depth.unwrap_or(0) == 0 && self.parent_session_path.is_none()
+  }
+}
+
 #[derive(Debug, Deserialize)]
 struct SavedList {
   sessions: Vec<SavedRow>,
@@ -572,6 +602,12 @@ async fn saved_sessions(
   connection: &Connection,
   cwd: Option<&str>,
 ) -> Result<Vec<SavedRow>, DaemonCommandError> {
+  let pinned = connection.options.cwd_from_flag;
+  if pinned
+    && cwd.is_some_and(|path| !crate::acp::same_cwd(Path::new(path), &connection.options.cwd))
+  {
+    return Ok(Vec::new());
+  }
   let data = link
     .request_data(DaemonCommand::ListSavedSessions {
       id: None,
@@ -586,13 +622,36 @@ async fn saved_sessions(
         .get("sessionDir")
         .and_then(Value::as_str)
         .map(str::to_string),
-      scope: cwd.map_or(Value::Null, |_| json!("current")),
+      scope: if pinned || cwd.is_some() {
+        json!("current")
+      } else {
+        Value::Null
+      },
       rest: Map::default(),
     })
     .await?;
   SavedList::deserialize(data)
     .map(|list| list.sessions)
     .map_err(DaemonCommandError::Decode)
+}
+
+fn unique_root(rows: Vec<SavedRow>, id: &str) -> Result<Option<SavedRow>, DaemonCommandError> {
+  let mut matches = rows.into_iter().filter(|row| row.id == id && row.is_root());
+  let found = matches.next();
+  if matches.next().is_some() {
+    return Err(DaemonCommandError::Refused {
+      message: Some(format!("Multiple saved sessions have ID {id}")),
+    });
+  }
+  Ok(found)
+}
+
+async fn saved_by_id(
+  link: &DaemonLink,
+  connection: &Connection,
+  session_id: &str,
+) -> Result<Option<SavedRow>, DaemonCommandError> {
+  unique_root(saved_sessions(link, connection, None).await?, session_id)
 }
 
 pub(super) async fn handle_session_list(
@@ -602,7 +661,14 @@ pub(super) async fn handle_session_list(
   connection: &Connection,
   tx: producer::FrameSink,
 ) {
-  let cwd = params.get("cwd").and_then(Value::as_str);
+  let cwd = match types::requested_cwd(&params) {
+    Ok(cwd) => cwd,
+    Err(_) if params["cwd"].is_null() => None,
+    Err(reason) => {
+      let _ = tx.send(jsonrpc::invalid_params(&id, reason));
+      return;
+    }
+  };
   let reply = (saved_sessions(link, connection, cwd).await).map_or_else(
     |error| crate::acp::internal_error(&id, &error.to_string()),
     |rows| {
@@ -610,7 +676,7 @@ pub(super) async fn handle_session_list(
         &id,
         &json!({ "sessions": rows
                 .into_iter()
-                .filter(|row| row.rlm_depth.unwrap_or(0) == 0 && row.parent_session_path.is_none())
+                .filter(SavedRow::is_root)
                 .map(session_info)
                 .collect::<Vec<_>>() }),
       )
@@ -642,7 +708,11 @@ pub(super) async fn handle_session_delete(
   connection: &Connection,
   tx: producer::FrameSink,
 ) {
-  let Some(session_id) = params.get("sessionId").and_then(Value::as_str) else {
+  let Some(session_id) = params
+    .get("sessionId")
+    .and_then(Value::as_str)
+    .filter(|id| !id.is_empty())
+  else {
     let _ = tx.send(jsonrpc::invalid_params(&id, "sessionId is required"));
     return;
   };
@@ -690,8 +760,7 @@ async fn delete_by_id(
   connection: &Connection,
   session_id: &str,
 ) -> Result<bool, DaemonCommandError> {
-  let rows = saved_sessions(link, connection, None).await?;
-  let Some(row) = rows.into_iter().find(|row| row.id == session_id) else {
+  let Some(row) = saved_by_id(link, connection, session_id).await? else {
     return Ok(false);
   };
   delete_saved(link, &row.path).await?;
@@ -834,4 +903,28 @@ pub(super) async fn publish_usage(link: &DaemonLink, session: &str, producer: &U
       None,
     )
     .await;
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  #[test]
+  fn saved_session_lookup_never_picks_a_child_or_the_first_of_duplicate_roots() -> anyhow::Result<()>
+  {
+    let rows = |depth: u32| -> Result<Vec<SavedRow>, serde_json::Error> {
+      serde_json::from_value(json!([
+        { "path": "/first/old", "id": "old", "cwd": "/first", "rlmDepth": depth },
+        { "path": "/second/old", "id": "old", "cwd": "/second" },
+        { "path": "/second/child", "id": "child", "cwd": "/second", "parentSessionPath": "/second/old" },
+      ]))
+    };
+    assert!(unique_root(rows(0)?, "old").is_err());
+    assert_eq!(
+      unique_root(rows(1)?, "old")?.map(|row| row.path).as_deref(),
+      Some("/second/old")
+    );
+    assert!(unique_root(rows(1)?, "child")?.is_none());
+    Ok(())
+  }
 }

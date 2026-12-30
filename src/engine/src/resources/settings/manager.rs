@@ -188,6 +188,19 @@ impl SettingsManager {
     &self.project_trust
   }
 
+  pub(in crate::resources) fn project_is_global(&self) -> bool {
+    self.storage.project_is_global()
+  }
+
+  pub(in crate::resources) fn check_project_write(&self) -> Result<()> {
+    if self.project_is_global() && self.project_trust.level == super::TrustLevel::Untrusted {
+      return Err(anyhow!(
+        "Cannot write project resources through a link to the user configuration"
+      ));
+    }
+    Ok(())
+  }
+
   #[must_use]
   pub fn global_load_error(&self) -> Option<&str> {
     self.global_load_error.as_deref()
@@ -395,6 +408,7 @@ impl SettingsManager {
   fn write_scope(&mut self, scope: SettingsScope, edit: &mut DocumentEdit<'_>) -> Result<()> {
     // A project scope that is the global one writes the global file.
     let scope = if scope == SettingsScope::Project && self.storage.project_is_global() {
+      self.check_project_write()?;
       SettingsScope::Global
     } else {
       scope

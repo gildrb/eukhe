@@ -22,6 +22,39 @@ fn consumed() -> BashConsumedNotice<'static> {
   }
 }
 
+fn notices_for(worker: &Worker) -> JobNotices {
+  JobNotices::new(worker, &worker.session.get().expect("installed").binding)
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_retired_jobs_callback_cannot_steer_the_replacement_session() -> anyhow::Result<()> {
+  let (_dir, worker) = created_worker(SESSION, json!(["woken"])).await;
+  let previous = worker.session.get().expect("first session");
+  let retired = notices_for(&worker);
+  let changed = worker.dispatch("new_session", &json!({})).await;
+  assert!(changed.success, "{changed:?}");
+  retired.deliver(completion()).await?;
+  let idle = worker.dispatch("wait_for_idle", &json!({})).await;
+  assert!(idle.success, "{idle:?}");
+  for kind in ["eukhe.custom", "pi.assistant"] {
+    assert_eq!(
+      worker_rows(&worker, kind).await,
+      Vec::<serde_json::Value>::new()
+    );
+  }
+  let active = notices_for(&worker);
+  active.deliver(completion()).await?;
+  let idle = worker.dispatch("wait_for_idle", &json!({})).await;
+  assert!(idle.success, "{idle:?}");
+  assert_eq!(
+    worker_rows(&worker, "eukhe.custom").await[0]["details"]["pid"],
+    4321
+  );
+  assert_eq!(worker_rows(&worker, "pi.assistant").await.len(), 1);
+  drop(previous);
+  Ok(())
+}
+
 /// A busy session queues the notice (a steer placed as its card); the
 /// kernel's read withdraws exactly one queued notice, and a read for
 /// another command withdraws nothing.
@@ -37,7 +70,7 @@ async fn a_queued_notice_is_withdrawn_by_its_read() {
     .await;
   assert!(prompt.success, "{prompt:?}");
   wait_busy(&worker, true).await;
-  let notices = JobNotices::new(&worker);
+  let notices = notices_for(&worker);
   notices.deliver(completion()).await.expect("first notice");
   notices.deliver(completion()).await.expect("second notice");
   let queued = |count: usize| vec![("steer".to_owned(), NOTICE.to_owned()); count];
@@ -68,7 +101,7 @@ async fn a_queued_notice_is_withdrawn_by_its_read() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn an_idle_session_wakes_on_the_notice() {
   let (_dir, worker) = created_worker(SESSION, json!(["woken"])).await;
-  let notices = JobNotices::new(&worker);
+  let notices = notices_for(&worker);
   notices.deliver(completion()).await.expect("notice");
   let waited = worker
     .dispatch("wait_for_idle", &json!({ "activeSessionId": SESSION }))
@@ -93,7 +126,7 @@ async fn an_idle_session_wakes_on_the_notice() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn an_agent_stopped_command_does_not_wake_an_idle_session() {
   let (_dir, worker) = created_worker(SESSION, json!(["repeated report"])).await;
-  let notices = JobNotices::new(&worker);
+  let notices = notices_for(&worker);
   notices
     .deliver(JobSettled::Bash {
       pid: 4321,
@@ -131,7 +164,7 @@ async fn an_agent_stopped_command_never_steers_a_busy_turn() {
     .await;
   assert!(prompt.success, "{prompt:?}");
   wait_busy(&worker, true).await;
-  let notices = JobNotices::new(&worker);
+  let notices = notices_for(&worker);
   notices
     .deliver(JobSettled::Bash {
       pid: 4321,
@@ -163,7 +196,7 @@ async fn an_externally_stopped_command_steers_a_busy_turn() {
     .await;
   assert!(prompt.success, "{prompt:?}");
   wait_busy(&worker, true).await;
-  let notices = JobNotices::new(&worker);
+  let notices = notices_for(&worker);
   for stopper in [BashStopper::User, BashStopper::Interrupt] {
     notices
       .deliver(JobSettled::Bash {

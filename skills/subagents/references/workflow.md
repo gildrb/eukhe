@@ -13,7 +13,7 @@ export const meta = { name: "review", description: "Review the changed files", p
 API (globals):
 
 - `agent(prompt, opts?) -> Promise<string | object | null>`: run one subagent with `prompt` and return its final message. `opts`: `label` (short roster name), `phase` (phase title; default: the current `phase()`), `schema` (a JSON Schema object: the agent must end with a matching JSON block, the call returns the parsed object), `model` (model id), `effort` (thinking level), `scope` (the files and directories the agent writes). Returns `null` when the agent fails, is cancelled, or misses the schema after one retry.
-  - Without `scope`: a read-only agent (reads, runs read-only commands, reports); its writes are refused.
+  - Without `scope`: read-only research and review. No shell, builds or test runs.
   - With `scope`: a writing agent. It returns `{ result, conflicts }`: `result` as above, `conflicts` the paths it changed outside its scope (or that changed under it); those changes are kept apart, never applied. A `scope` that names no file is refused: `a writing agent needs its files`.
 - `parallel(thunks) -> Promise<array>`: run `() => agent(...)` thunks at once (a barrier). A thunk that throws gives `null` in its slot; its error is listed under `Problems` in the result message.
 - `pipeline(items, ...stages) -> Promise<array>`: pass each item through the stages in order, with no barrier between stages: item 1 can be in stage 3 while item 2 is in stage 1. A stage gets `(value, item, index)`; a `null` value or a throw stops that item with `null` (a throw is listed under `Problems`).
@@ -53,22 +53,20 @@ const done = await pipeline(topics,
 return topics.map((topic, i) => ({ topic, text: done[i] }));
 ```
 
-Phased plan, implement, verify:
+Phased plan and implementation. The parent builds and tests the integrated change after the workflow returns.
 
 ```js
-export const meta = { name: "change", description: "Plan, implement in parts, verify", phases: [{ title: "Plan" }, { title: "Implement" }, { title: "Verify" }] };
+export const meta = { name: "change", description: "Plan and implement in parts", phases: [{ title: "Plan" }, { title: "Implement" }] };
 phase("Plan");
 const plan = await agent(`Plan this change as independent parts on disjoint files: ${args}`, {
   label: "planner",
   schema: { type: "object", required: ["parts"], properties: { parts: { type: "array", items: { type: "object", required: ["task", "files"], properties: { task: { type: "string" }, files: { type: "array", items: { type: "string" } } } } } } },
 });
-if (plan === null) return "planning failed";
+if (plan === null) throw new Error("planning failed");
 phase("Implement");
 const parts = await parallel(plan.parts.map((part, i) => () => agent(`Implement: ${part.task}`, { label: `part ${i + 1}`, scope: part.files })));
-phase("Verify");
-const verdict = await agent(`Build and test the change. Parts:\n${plan.parts.map((p) => p.task).join("\n")}`, { label: "verifier" });
-log(`${parts.filter((p) => p !== null).length}/${parts.length} parts done`);
-return { parts: parts.map((p) => (p === null ? "failed" : { done: true, conflicts: p.conflicts })), verdict };
+if (parts.some(p => p === null || p.conflicts.length)) throw new Error(JSON.stringify(parts));
+return parts.map(p => p.result);
 ```
 
 ## Resume

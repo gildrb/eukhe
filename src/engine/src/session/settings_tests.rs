@@ -95,6 +95,21 @@ fn settings_changes_are_reflected_on_the_next_read() {
   assert_eq!(resolved.follow_up_mode, QueueMode::All);
 }
 
+#[test]
+fn nested_session_follows_project_changes_without_moving_its_working_directory() {
+  let dir = tempfile::tempdir().expect("tempdir");
+  let root = dir.path().join("repo");
+  let cwd = root.join("src/nested");
+  std::fs::create_dir_all(&cwd).expect("cwd");
+  std::fs::create_dir(root.join(".jj")).expect("repository");
+  let settings = EukheSettings::new(&cwd, dir.path().join("agent"));
+  write(&root.join(".eukhe/settings.json"), r#"{"theme":"dark"}"#);
+  assert_eq!(settings.manager().get_theme().as_deref(), Some("dark"));
+  write(&root.join(".eukhe/config.cfg"), "set theme light\n");
+  assert_eq!(settings.manager().get_theme().as_deref(), Some("light"));
+  assert_eq!(settings.cwd(), cwd);
+}
+
 /// A chat-memory root takes every queued follow-up into its next run
 /// (`OptChat` §6) whatever `followUpMode` says, also after a reload;
 /// the steering mode stays the setting's.

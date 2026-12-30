@@ -42,6 +42,7 @@ pub(crate) struct SessionCore {
   pub(crate) cwd: String,
   pub(crate) attached_client_ids: Vec<String>,
   pub(crate) editor_client_ids: Vec<String>,
+  pub(crate) pinned_client_ids: Vec<String>,
   pub(crate) shutdown_requested: bool,
   pub(crate) last_activity_ms: u64,
   pub(crate) left_at_ms: Option<u64>,
@@ -90,6 +91,7 @@ impl SessionCore {
       prompt_admissions: crate::prompt_admission::WorkerAdmissions::new(),
       attached_client_ids: Vec::new(),
       editor_client_ids: Vec::new(),
+      pinned_client_ids: Vec::new(),
       shutdown_requested: false,
       last_activity_ms: 0,
       left_at_ms: None,
@@ -113,6 +115,14 @@ impl SessionCore {
       pending_child_reports: None,
       run_gate: super::run_gate::RunGate::default(),
     }
+  }
+
+  pub(super) fn reset_activity(&mut self) {
+    self.progress_note = None;
+    self.work_ledger = eukhe_core::orchestration::children::WorkLedger::default();
+    self.model_admission = None;
+    self.waiting_on = None;
+    self.pending_child_reports = None;
   }
 
   pub(crate) fn parent(&self) -> Option<String> {
@@ -176,6 +186,25 @@ impl SessionCore {
       .flat_map(|view| &view.inbox)
       .chain(&self.suspended)
       .chain(&self.held)
+  }
+
+  pub(crate) fn matches_expected_session(&self, payload: &Value) -> bool {
+    if payload["expectedSessionId"].as_str() != Some(self.session_id.as_str()) {
+      return false;
+    }
+    match (
+      payload.get("expectedSessionFile"),
+      self.session_dir.as_deref(),
+    ) {
+      (Some(Value::String(file)), Some(actual)) => {
+        let expected = std::path::Path::new(file);
+        expected == actual
+          || crate::lease::canonical_session_path(expected)
+            == crate::lease::canonical_session_path(actual)
+      }
+      (None | Some(Value::Null), None) => true,
+      _ => false,
+    }
   }
 
   pub(crate) fn session_file(&self) -> Option<String> {

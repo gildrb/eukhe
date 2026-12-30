@@ -1,5 +1,24 @@
 use super::*;
 
+#[test]
+fn reuse_rejects_a_worker_that_changed_to_a_different_file_with_the_same_id() -> Result<()> {
+  let home = tempfile::tempdir()?;
+  let path = home.path().join("saved");
+  let alias = home.path().join("alias");
+  std::fs::create_dir(&path)?;
+  std::os::unix::fs::symlink(&path, &alias)?;
+  let expected = path.to_string_lossy();
+  let other = home.path().join("other/saved");
+  let summary = json!({"sessionId":"saved","sessionFile":alias});
+  let ReuseAnswer::Summary(same) = checked_summary(&expected, summary.clone())? else {
+    bail!("a symlink to the same session lost the binding");
+  };
+  assert_eq!(same, summary);
+  assert!(checked_summary(&expected, json!({"sessionId":"saved","sessionFile":other})).is_err());
+  assert!(checked_summary(&expected, json!({"sessionId":"saved"})).is_err());
+  Ok(())
+}
+
 fn resident_with(
   owner_client_id: Option<&str>,
   root_active_session_id: &str,

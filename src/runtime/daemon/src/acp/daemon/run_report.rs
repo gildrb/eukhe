@@ -1,7 +1,7 @@
 use std::collections::HashSet;
 
 use eukhe_types::acceptance::{AcceptanceCheck, AcceptanceState};
-use eukhe_types::daemon::DaemonCommand;
+use eukhe_types::daemon::{DaemonCommand, SessionSummary};
 use eukhe_types::effects::{RanEffect, UnknownEffect};
 use serde_json::{json, Map, Value};
 
@@ -55,7 +55,6 @@ impl Part {
 }
 
 pub(super) async fn report(link: &DaemonLink, turn: Turn<'_>) -> Value {
-  let mut unreadable: Vec<Part> = Vec::new();
   let acceptance = reply::<AcceptanceState>(
     link,
     DaemonCommand::GetAcceptance {
@@ -65,22 +64,50 @@ pub(super) async fn report(link: &DaemonLink, turn: Turn<'_>) -> Value {
     },
   )
   .await
-  .inspect_err(|_| unreadable.push(Part::Acceptance))
   .ok();
   let effects = match (
     turn.before.as_ref(),
     effect_ledgers(link, turn.daemon_session_id).await,
   ) {
     (Some(before), Ok((ran, unknown))) => Some(new_effects(before, ran.effects, unknown.effects)),
-    (None, _) | (_, Err(_)) => {
-      unreadable.push(Part::Effects);
-      None
-    }
+    (None, _) | (_, Err(_)) => None,
   };
-  let left = work_left(link, turn.daemon_session_id)
-    .await
-    .inspect_err(|_| unreadable.push(Part::Left))
-    .ok();
+  let state = reply::<SessionSummary>(
+    link,
+    DaemonCommand::GetState {
+      id: None,
+      active_session_id: turn.daemon_session_id.to_string(),
+      rest: Map::default(),
+    },
+  )
+  .await;
+  notification(&turn, acceptance.as_ref(), effects, state)
+}
+
+fn notification(
+  turn: &Turn<'_>,
+  acceptance: Option<&AcceptanceState>,
+  effects: Option<(Vec<RanEffect>, Vec<UnknownEffect>)>,
+  state: Result<SessionSummary, ExtensionError>,
+) -> Value {
+  let mut unreadable = Vec::new();
+  if acceptance.is_none() {
+    unreadable.push(Part::Acceptance);
+  }
+  if effects.is_none() {
+    unreadable.push(Part::Effects);
+  }
+  let left = if let Ok(SessionSummary {
+    left,
+    left_error: None,
+    ..
+  }) = state
+  {
+    left.unwrap_or_default()
+  } else {
+    unreadable.push(Part::Left);
+    Vec::new()
+  };
   let (stop_reason, error) = turn_end(turn.reply);
   let (ran, unknown) = effects.unwrap_or_default();
   let mut params = json!({
@@ -88,15 +115,15 @@ pub(super) async fn report(link: &DaemonLink, turn: Turn<'_>) -> Value {
       "promptTurnId": turn.turn_id,
       "stopReason": stop_reason,
       "answer": turn.answer,
-      "label": acceptance.as_ref().map(|state| state.label.as_str()),
-      "certified": acceptance.as_ref().is_some_and(|state| state.label.passed()),
-      "checks": acceptance.as_ref().map_or_default(|state| state.checks.iter().map(|check| check_row(check, state)).collect::<Vec<_>>()),
+      "label": acceptance.map(|state| state.label.as_str()),
+      "certified": acceptance.is_some_and(|state| state.label.passed()),
+      "checks": acceptance.map_or_default(|state| state.checks.iter().map(|check| check_row(check, state)).collect::<Vec<_>>()),
       "ran": ran,
       "unknown": unknown,
-      "left": left.flatten().unwrap_or_default(),
+      "left": left,
   });
   if let Some(state) = acceptance {
-    add_evidence(&mut params, &state);
+    add_evidence(&mut params, state);
   }
   if let Some(error) = error {
     params["error"] = json!(error);
@@ -172,23 +199,6 @@ fn check_row(check: &AcceptanceCheck, state: &AcceptanceState) -> Value {
       "verdict": result.map(|result| result.verdict.as_str()),
       "summary": result.map(|result| result.summary.as_str()),
   })
-}
-
-async fn work_left(
-  link: &DaemonLink,
-  session: &str,
-) -> Result<Option<Vec<String>>, ExtensionError> {
-  let state = reply::<Value>(
-    link,
-    DaemonCommand::GetState {
-      id: None,
-      active_session_id: session.to_string(),
-      rest: Map::default(),
-    },
-  )
-  .await?;
-  serde_json::from_value(state.get("left").cloned().unwrap_or(Value::Null))
-    .map_err(ExtensionError::Decode)
 }
 
 #[cfg(test)]

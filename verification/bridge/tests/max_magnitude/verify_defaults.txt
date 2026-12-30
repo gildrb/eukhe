@@ -1,0 +1,7 @@
+call TTTT
+call FFFF
+call FTFT
+call FTTT
+refuse FTT
+refuse FTTTT
+refuse FTTX

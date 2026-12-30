@@ -55,7 +55,6 @@ async fn review_and_plan_carry_their_own_system_prompts() {
   });
   let review = review_auto_refine(
     &super::super::empty_harness_state(),
-    &[],
     &AutoRefineReviewContext {
       reason: "compact".to_string(),
       turns_since_last_review: 0,
@@ -212,7 +211,6 @@ async fn auto_refine_review_parses_verdict() {
   let state = super::super::empty_harness_state();
   let review = review_auto_refine(
     &state,
-    &[],
     &AutoRefineReviewContext {
       reason: "checkpoint".to_string(),
       turns_since_last_review: 4,
@@ -228,7 +226,6 @@ async fn auto_refine_review_parses_verdict() {
   assert_eq!(review.instructions.as_deref(), Some("note the tactic"));
   let rejected = review_auto_refine(
     &state,
-    &[],
     &AutoRefineReviewContext {
       reason: "checkpoint".to_string(),
       turns_since_last_review: 1,
@@ -240,6 +237,35 @@ async fn auto_refine_review_parses_verdict() {
   assert!(!rejected.should_refine);
   assert_eq!(rejected.rationale, "No rationale provided.");
   assert_eq!(rejected.instructions, None);
+}
+
+#[tokio::test]
+async fn automatic_memory_ignores_behavior_edits_and_cannot_promote_or_delete() {
+  let mut state = super::super::empty_harness_state();
+  let reply = r#"{"summary":"change defaults","edits":[
+    {"action":"create","kind":"skill","id":"skill","title":"Tool","content":"run","reference":{"type":"python","import":"x","callable":"y"},"arguments":{}},
+    {"action":"create","kind":"prompt","title":"Rule","content":"change behavior"},
+    {"action":"create","kind":"subagent","title":"Worker","content":"delegate"},
+    {"action":"create","kind":"factory","title":"Flow","content":"run","arguments":{"dag":{}}},
+    {"action":"create","kind":"memory","id":"global:test","title":"Test","content":"overwrite"},
+    {"action":"create","kind":"memory","id":"local:test","title":"Build","content":"make builds this workspace","metadata":{"scope":"global"}},
+    {"action":"delete","kind":"memory","id":"test"}
+  ]}"#;
+  let plan = plan_session_memory(
+    &[],
+    &state,
+    &test_model(),
+    &AutoRefineReview::default(),
+    seam(reply),
+  )
+  .await
+  .unwrap();
+  let result = apply_refinement_plan(&mut state, plan, &RefineOptions::default(), None, true);
+  assert_eq!(result.scope, Some(HarnessScope::Local));
+  assert_eq!(result.applied_edits.len(), 1);
+  let fact = &state.entries[&RefinementKind::Memory]["test"];
+  assert_eq!(fact.content, "make builds this workspace");
+  assert!(fact.metadata.is_empty());
 }
 
 use eukhe_types::pi_ai::Api;

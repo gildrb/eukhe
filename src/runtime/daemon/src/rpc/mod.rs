@@ -207,6 +207,11 @@ struct Dispatch {
 
 impl Dispatch {
   fn submit(&mut self, state: Arc<commands::RpcState>, command: RpcCommand) {
+    while let Some(done) = self.pending.try_join_next() {
+      if let Err(error) = done {
+        tracing::error!(%error, "RPC request did not complete");
+      }
+    }
     // A replacement must neither overtake queued input nor let later input
     // reach the old session. Reads and aborts still run while a turn is busy.
     if !matches!(

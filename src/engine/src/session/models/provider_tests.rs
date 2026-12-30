@@ -93,7 +93,7 @@ fn fixture_wired(
     &config,
     ResolvedServices {
       storage_dir: None,
-      budget: crate::budget::BudgetGate::open(&agent_dir, "session-test", None),
+      budget: crate::budget::BudgetGate::open(&agent_dir, "session-test", None).unwrap(),
       settings,
       models: models.clone(),
       resources: Arc::new(LoadedResources::default()),

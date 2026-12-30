@@ -8,6 +8,8 @@ fn context_files_global_then_ancestors_root_first() {
   let deep = tmp.path().join("a").join("b");
   fs::create_dir_all(&agent_dir).unwrap();
   fs::create_dir_all(&deep).unwrap();
+  fs::create_dir(tmp.path().join("a/.git")).unwrap();
+  fs::write(tmp.path().join("AGENTS.md"), "outside the project").unwrap();
   fs::write(agent_dir.join("AGENTS.md"), "global").unwrap();
   fs::write(tmp.path().join("a").join("AGENTS.md"), "level-a").unwrap();
   fs::write(deep.join("AGENTS.md"), "deep").unwrap();
@@ -89,6 +91,7 @@ fn an_untrusted_project_keeps_the_global_prompt_files() {
   let (system, append) = project_prompt_files(&cwd);
   let prompts = load_system_prompts(&SystemPromptRequest {
     cwd: &cwd,
+    project: &cwd,
     agent_dir: &agent_dir,
     trust: TrustLevel::Untrusted,
     system: None,
@@ -156,6 +159,7 @@ fn a_missing_explicit_prompt_file_is_an_error() {
   };
   let error = load_system_prompts(&SystemPromptRequest {
     cwd: tmp.path(),
+    project: tmp.path(),
     agent_dir: &tmp.path().join("agent"),
     trust: TrustLevel::Trusted,
     system: Some(&input),
@@ -182,6 +186,7 @@ fn a_text_input_stays_text_when_it_names_a_file() {
   let input = SystemPromptInput::Text(file.display().to_string());
   let prompts = load_system_prompts(&SystemPromptRequest {
     cwd: tmp.path(),
+    project: tmp.path(),
     agent_dir: &tmp.path().join("agent"),
     trust: TrustLevel::Trusted,
     system: Some(&input),
@@ -218,6 +223,7 @@ fn an_unreadable_discovered_system_prompt_is_a_diagnostic() {
   };
   let prompts = load_system_prompts(&SystemPromptRequest {
     cwd: &tmp.path().join("proj"),
+    project: &tmp.path().join("proj"),
     agent_dir: &agent_dir,
     trust: TrustLevel::Untrusted,
     system: None,
@@ -314,7 +320,7 @@ fn package_provided_skills_and_prompts_load_into_a_session() {
 }
 
 #[test]
-fn project_auto_skills_win_name_collisions_over_user_auto() {
+fn only_trusted_project_auto_skills_win_name_collisions_over_user_auto() {
   let tmp = tempfile::tempdir().unwrap();
   let agent_dir = tmp.path().join("agent");
   let cwd = tmp.path().join("proj");
@@ -336,7 +342,23 @@ fn project_auto_skills_win_name_collisions_over_user_auto() {
   )
   .unwrap();
 
-  let resources = load_resources(ResourceLoaderOptions::new(&cwd, &agent_dir)).unwrap();
+  let nested = cwd.join("src/nested");
+  fs::create_dir_all(&nested).unwrap();
+  let load = || load_resources(ResourceLoaderOptions::new(&nested, &agent_dir)).unwrap();
+  let resources = load();
+  let user = resources
+    .skills
+    .iter()
+    .find(|skill| skill.name == "alpha")
+    .unwrap();
+  assert_eq!(user.description, "User alpha");
+  assert_eq!(user.source_info.scope, skills::SourceScope::User);
+  fs::write(
+    agent_dir.join("settings.json"),
+    serde_json::json!({"trustedProjects": [&cwd]}).to_string(),
+  )
+  .unwrap();
+  let resources = load();
   let alpha: Vec<_> = resources
     .skills
     .iter()
@@ -353,4 +375,58 @@ fn project_auto_skills_win_name_collisions_over_user_auto() {
     .skill_diagnostics
     .iter()
     .any(|d| matches!(d, ResourceDiagnostic::Collision { .. })));
+}
+
+#[test]
+fn nested_resources_share_the_nearest_project_while_flags_stay_cwd_relative() {
+  let tmp = tempfile::tempdir().unwrap();
+  let agent = tmp.path().join("agent");
+  let root = tmp.path().join("outer");
+  let inner = root.join("inner");
+  let cwd = inner.join("src/nested");
+  fs::create_dir_all(&agent).unwrap();
+  fs::create_dir_all(&cwd).unwrap();
+  fs::create_dir(root.join(".git")).unwrap();
+  let (outer, _) = project_prompt_files(&root);
+  fs::write(
+    agent.join("settings.json"),
+    serde_json::json!({"trustedProjects": [&root]}).to_string(),
+  )
+  .unwrap();
+  fs::write(cwd.join("flag.md"), "explicit").unwrap();
+  let load = || {
+    load_resources(ResourceLoaderOptions {
+      bundled_skills_dir: BundledSkillsDir::Disabled,
+      append_system_prompt: vec![SystemPromptInput::File {
+        file: "flag.md".into(),
+      }],
+      ..ResourceLoaderOptions::new(&cwd, &agent)
+    })
+    .unwrap()
+  };
+  let resources = load();
+  assert_eq!(
+    resources.system_prompt.unwrap().origin,
+    PromptOrigin::File(outer)
+  );
+  assert_eq!(resources.append_system_prompt[0].text, "explicit");
+  for marker in [".git", ".jj"] {
+    let path = inner.join(marker);
+    fs::create_dir(&path).unwrap();
+    assert!(load().system_prompt.is_none());
+    fs::remove_dir(path).unwrap();
+  }
+  let (local, _) = project_prompt_files(&inner);
+  fs::create_dir(inner.join(".eukhe/prompts")).unwrap();
+  fs::write(inner.join(".eukhe/prompts/fix.md"), "local prompt").unwrap();
+  let resources = load();
+  assert_eq!(
+    resources.system_prompt.unwrap().origin,
+    PromptOrigin::File(local)
+  );
+  assert_eq!(resources.prompts[0].content, "local prompt");
+  assert_eq!(
+    resources.prompts[0].source_info.scope,
+    skills::SourceScope::Project
+  );
 }

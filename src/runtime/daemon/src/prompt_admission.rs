@@ -48,6 +48,32 @@ fn prompt_admission_key(active_session_id: &str, admission_id: &str) -> String {
   format!("{active_session_id}\u{0}{admission_id}")
 }
 
+pub(crate) const ATTACHMENT_CHANGED: &str =
+  "Session attachment changed; reconnect before sending a prompt";
+
+const ACP_ADMISSION: &str = "prompt-admission:";
+const WORKER_ADMISSION: &str = "supervisor-admission:";
+
+pub(crate) fn new_acp_admission() -> String {
+  format!("{ACP_ADMISSION}{}", uuid::Uuid::new_v4())
+}
+
+// Keep cancellation private and unique per route even when two clients use
+// the same id. Only ACP's public correlation UUID may accompany that token.
+fn worker_admission(token: uuid::Uuid, client_id: &str) -> String {
+  if let Some(id) = client_id.strip_prefix(ACP_ADMISSION) {
+    if let Ok(id) = id.parse::<uuid::Uuid>() {
+      return format!("{WORKER_ADMISSION}{token}:{ACP_ADMISSION}{id}");
+    }
+  }
+  format!("{WORKER_ADMISSION}{token}")
+}
+
+pub(crate) fn acp_admission(request: &str) -> Option<&str> {
+  let (_, public) = request.strip_prefix(WORKER_ADMISSION)?.split_once(':')?;
+  public.starts_with(ACP_ADMISSION).then_some(public)
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub(crate) enum AdmissionRegisterError {
   #[error("admissionId must not be empty")]
@@ -252,6 +278,14 @@ impl Supervisor {
     let resident = if let Ok(resident) = self.resolve_session(active_session_id).await {
       resident
     } else if let Some(resident) = self.binding_target(active_session_id).await {
+      use eukhe_types::daemon::DaemonCommand;
+      if matches!(
+        command,
+        DaemonCommand::Prompt { rest, .. } | DaemonCommand::PromptAndWait { rest, .. }
+          if rest.get("requirePinnedSession").and_then(Value::as_bool) == Some(true)
+      ) {
+        return Self::admission_failure(&command_id, &type_name, ATTACHMENT_CHANGED);
+      }
       let admission_id = &route.key[route.session_len + 1..];
       let rekeyed = prompt_admission_key(&resident.worker_id, admission_id);
       if !table.rekey(&route.key, &rekeyed) {
@@ -289,7 +323,8 @@ impl Supervisor {
       Ok(payload) => payload,
       Err(error) => return Self::admission_failure(&command_id, &type_name, &error.to_string()),
     };
-    payload["admissionId"] = Value::String(format!("supervisor-admission:{token}"));
+    let admission_id = payload["admissionId"].as_str().unwrap_or_default();
+    payload["admissionId"] = Value::String(worker_admission(token, admission_id));
     if let Some(current) = &rebound_to {
       payload["activeSessionId"] = json!(current);
     }
@@ -339,7 +374,7 @@ impl Supervisor {
         };
         let mut payload = json!({
             "activeSessionId": worker_id,
-            "admissionId": format!("supervisor-admission:{token}"),
+            "admissionId": worker_admission(token, admission_id),
         });
         if cancel_owned == Some(true) {
           payload["cancelOwned"] = json!(true);

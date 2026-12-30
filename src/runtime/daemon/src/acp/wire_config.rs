@@ -45,7 +45,10 @@ pub(super) async fn handle_set_config_option(
   let _guard = config.queue.lock().await;
   let live = {
     let guard = state.lock().await;
-    guard.session_close_done.is_none() && guard.hosted(&params.session_id).is_some()
+    guard.session_close_done.is_none()
+      && guard.hosted(&params.session_id).is_some_and(|hosted| {
+        Arc::ptr_eq(&hosted.config, &config) && hosted.daemon_active_session_id == daemon_session_id
+      })
   };
   let outcome = async {
     if !live {

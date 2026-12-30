@@ -678,6 +678,7 @@ async fn admit_idle(
         entry,
         origin,
       };
+      let human = input.human();
       let entry = append_input(tx, conversation_id, input, timestamp(now)?).await?;
       let input = SubmissionCreate {
         conversation_id,
@@ -685,7 +686,7 @@ async fn admit_idle(
         state: SubmissionState::Input(InputSubmission::Placed { entry }),
       };
       let id = tx.create_submission(input).await?.id;
-      start_run(tx, generation, conversation_id, live, vec![id]).await?;
+      start_run(tx, generation, conversation_id, live, vec![id], human).await?;
       Ok(id)
     }
   }

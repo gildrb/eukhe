@@ -13,6 +13,9 @@ use std::time::Duration;
 use anyhow::{ensure, Context, Result};
 
 use crate::resources::settings::storage::{atomic_write_with, AtomicWriteOptions};
+use crate::resources::settings::{SettingsError, SettingsScope, TrustLevel, CONFIG_DIR_NAME};
+use crate::session::EukheSettings;
+pub(crate) use ast::language;
 use candidate::Rule;
 use eukhe_platform::LockDir;
 pub(crate) use generate::generate;
@@ -20,12 +23,37 @@ use judge::judge;
 use outputs::outputs;
 pub(crate) use runtime::extension;
 
-fn load(cwd: &Path, agent_dir: &Path) -> Vec<Rule> {
+fn project_rules(settings: &EukheSettings) -> (PathBuf, Option<SettingsError>) {
+  let manager = settings.manager();
+  let trust = manager.project_trust();
+  let dir = trust
+    .root(settings.cwd(), settings.agent_dir())
+    .join(CONFIG_DIR_NAME)
+    .join("rules");
+  let withheld = (trust.level == TrustLevel::Untrusted).then(|| SettingsError {
+    scope: SettingsScope::Project,
+    message: trust.withheld(&format!(
+      "did not load project rules from {}",
+      dir.display()
+    )),
+  });
+  (dir, withheld)
+}
+
+fn load(settings: &EukheSettings) -> Vec<Rule> {
   let mut rules = BTreeMap::new();
-  let project = cwd.join(".eukhe/rules");
-  let global = agent_dir.join("rules");
-  for dir in std::iter::once(&project).chain((project != global).then_some(&global)) {
-    let entries = match fs::read_dir(dir) {
+  let (project, withheld) = project_rules(settings);
+  let global = settings.agent_dir().join("rules");
+  let local = if let Some(error) = withheld {
+    if project.is_dir() {
+      settings.report([error]);
+    }
+    None
+  } else {
+    (project != global).then_some(project)
+  };
+  for dir in local.into_iter().chain([global]) {
+    let entries = match fs::read_dir(&dir) {
       Ok(entries) => entries,
       Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
       Err(error) => {

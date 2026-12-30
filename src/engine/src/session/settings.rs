@@ -21,7 +21,7 @@ use crate::execution::rlm::CustomNotice;
 use crate::resources::settings::cvar::{AgentLayer, CvarError, CvarWriteError, Target};
 use crate::resources::settings::types::{QueueModeSetting, TransportSetting};
 use crate::resources::settings::{
-  RetiredSetting, SettingsError, SettingsManager, SettingsScope, CONFIG_DIR_NAME,
+  project_root, RetiredSetting, SettingsError, SettingsManager, SettingsScope, CONFIG_DIR_NAME,
 };
 use crate::session::cvar_agent::{AgentState, CvarAgent};
 use crate::session::deps::{HostDeps, OpenedSession, ServiceStop};
@@ -112,11 +112,12 @@ impl EukheSettings {
   }
 
   fn open(cwd: PathBuf, agent_dir: PathBuf, agent: CvarAgent, follow_ups_at_once: bool) -> Self {
+    let project = project_root(&cwd, &agent_dir).join(CONFIG_DIR_NAME);
     let mut paths = vec![
       agent_dir.join("settings.json"),
-      cwd.join(CONFIG_DIR_NAME).join("settings.json"),
+      project.join("settings.json"),
       agent_dir.join("config.cfg"),
-      cwd.join(CONFIG_DIR_NAME).join("config.cfg"),
+      project.join("config.cfg"),
     ];
     paths.extend(
       agent

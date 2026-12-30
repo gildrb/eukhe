@@ -22,10 +22,7 @@ async def status() -> dict[str, Any]:
   return await host_request("refine.status")
 
 
-async def run(
-  instructions: str | None = None,
-  global_: bool = False,
-) -> dict[str, Any]:
+async def run(instructions: str | None = None) -> dict[str, Any]:
   """Schedule continual harness refinement.
 
   Refinement never runs mid-cell: it runs when the current turn ends and
@@ -33,18 +30,13 @@ async def run(
   you automatically. Returns `{"scheduled": True}`, or
   `{"scheduled": False, "reason": ...}` when refinement cannot start.
   Optional `instructions` focus the refinement on a specific observation.
-  Set `global_=True` to target the global (cross-session) harness store;
-  omit for local (session-scoped) refinement.
+  Changes apply to this session only.
   """
   if instructions is not None and not isinstance(instructions, str):
     raise TypeError(
       f"instructions must be str or None, got {type(instructions).__name__}"
     )
-  if not isinstance(global_, bool):
-    raise TypeError(f"global_ must be bool, got {type(global_).__name__}")
   payload: dict[str, Any] = {}
   if instructions is not None:
     payload["instructions"] = instructions
-  if global_:
-    payload["global"] = True
   return await host_request("refine.run", payload)

@@ -624,16 +624,17 @@ impl<T: ObservedValue> CommittedWatch<T> {
   }
 
   fn terminate(&self, end: WatchEnd) {
-    let detach = {
+    let (detach, listener) = {
       let mut state = self.lock();
       let Some(detach) = state.detach.take() else {
         return;
       };
       state.phase = WatchPhase::Terminated(end);
       state.pending.clear();
-      detach
+      (detach, state.listener.take())
     };
     detach();
+    drop(listener);
     self
       .inner
       .delivery

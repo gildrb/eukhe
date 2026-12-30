@@ -9,7 +9,7 @@ use eukhe_types::budget::BudgetAmounts;
 use futures::FutureExt as _;
 
 use super::notices::{self, NoticeKind};
-use super::{Admission, BudgetGate, Held};
+use super::{Admission, BudgetGate};
 use crate::execution::tool_contract;
 
 pub(super) const TOOL_OFFER: BudgetAmounts = BudgetAmounts {
@@ -52,7 +52,7 @@ impl BudgetGate {
         TOOL_MIN_MS,
       )
       .await;
-    let (reservation, report) = match reserved {
+    let (held, report) = match reserved {
       Ok(Admission::Pass) => return ToolOutcome::Ran(run(cx).await),
       Err(error) => {
         return ToolOutcome::Refused(notices::ledger_failed("this tool call was not run", &error))
@@ -60,23 +60,18 @@ impl BudgetGate {
       Ok(Admission::Refused { short, .. }) => {
         return ToolOutcome::Refused(notices::tool_refused(short))
       }
-      Ok(Admission::Granted {
-        reservation,
-        report,
-        ..
-      }) => (reservation, report),
+      Ok(Admission::Granted { held, report, .. }) => (held, report),
     };
-    if reservation.low {
+    if held.reservation.low {
       let keep = self.keep();
       self.tell(NoticeKind::Low, &report, || {
         notices::low_text(&report, keep)
       });
     }
-    let held = Held::start(self, &reservation, Use::Work);
     let outcome = if report.deadline_ms.is_none() {
       ToolOutcome::Ran(run(cx).await)
     } else {
-      let stop_after = Duration::from_millis(reservation.amount.time_ms);
+      let stop_after = Duration::from_millis(held.reservation.amount.time_ms);
       let (stoppable, stop) = with_cancel(&cx);
       let call = run(stoppable);
       tokio::pin!(call);

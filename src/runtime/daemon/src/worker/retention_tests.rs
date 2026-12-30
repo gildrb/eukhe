@@ -74,7 +74,10 @@ async fn memory_worker_with_role(dir: &Path, worker_role: bool) -> Arc<Worker> {
 }
 
 fn memory_chat(worker: &Worker) -> PathBuf {
-  eukhe_core::session::memory::session_chat_dir(&worker.config.agent_dir, MEMORY_SESSION_ID)
+  let mut chats = std::fs::read_dir(worker.config.agent_dir.join("chat/sessions")).unwrap();
+  let chat = chats.next().expect("opened session chat").unwrap().path();
+  assert!(chats.next().is_none(), "only the active chat was opened");
+  chat
 }
 
 async fn assert_memory_owner(chat: PathBuf, agent_dir: &Path) {
@@ -276,6 +279,64 @@ async fn dropping_a_peer_while_its_pause_is_in_flight_drains_only_its_own_lease(
   let rows = crate::durable_test_support::worker_rows(&worker, "pi.user").await;
   assert_eq!(rows.len(), 1);
   assert!(rows[0].to_string().contains("once"));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn pinned_attachments_check_the_full_identity_and_release_independently() {
+  let dir = tempfile::tempdir().expect("tempdir");
+  let worker = memory_root_worker(dir.path()).await;
+  let mut params = json!({
+    "clientId": "gateway", "clientKind": "gateway", "supervisorConnectionToken": "shared",
+    "expectedSessionId": MEMORY_SESSION_ID,
+    "expectedSessionFile": dir.path().join("elsewhere").join(MEMORY_SESSION_ID),
+  });
+  let wrong_file = worker.dispatch("attach", &params).await;
+  assert!(
+    !wrong_file.success,
+    "same id but another file: {wrong_file:?}"
+  );
+  params["expectedSessionFile"] = json!(dir.path().join("sessions").join(MEMORY_SESSION_ID));
+  params["expectedSessionId"] = json!("another-session");
+  let wrong_id = worker.dispatch("attach", &params).await;
+  assert!(!wrong_id.success, "same path but another id: {wrong_id:?}");
+  params["expectedSessionId"] = json!(MEMORY_SESSION_ID);
+  let gateway = worker.dispatch("attach", &params).await;
+  assert!(gateway.success, "{gateway:?}");
+  params["clientId"] = json!("editor");
+  params["clientKind"] = json!("interactive");
+  let editor = worker.dispatch("attach", &params).await;
+  assert!(editor.success, "{editor:?}");
+  let detached = worker.dispatch("detach", &params).await;
+  assert!(detached.success, "{detached:?}");
+  let stale_prompt = worker
+    .dispatch(
+      "prompt",
+      &json!({ "message": "stale", "clientId": "editor", "requirePinnedSession": true }),
+    )
+    .await;
+  assert!(
+    !stale_prompt.success,
+    "a different client still holds the pin"
+  );
+  let blocked = worker.dispatch("new_session", &json!({})).await;
+  assert!(!blocked.success, "the gateway still owns its attachment");
+  assert_eq!(
+    worker.ready_session().unwrap().session_id(),
+    MEMORY_SESSION_ID
+  );
+  worker.release_session_attachments("shared", true);
+  let replaced = worker.dispatch("new_session", &json!({})).await;
+  assert!(replaced.success, "connection loss must unpin: {replaced:?}");
+  assert_ne!(
+    worker.ready_session().unwrap().session_id(),
+    MEMORY_SESSION_ID
+  );
+  params["message"] = json!("for the old root");
+  let misdirected = worker.dispatch("prompt", &params).await;
+  assert!(
+    !misdirected.success,
+    "a stale root must not receive the prompt"
+  );
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

@@ -1,4 +1,71 @@
 use super::*;
+use crate::durable_test_support::{created_worker, cx, worker_entries};
+use eukhe_core::orchestration::directors::{FoundLeft, DIRECTORS_DOC};
+
+async fn worker_report(worker: &crate::worker::Worker) -> anyhow::Result<Value> {
+  let response = worker.dispatch("get_state", &json!({})).await;
+  assert!(response.success, "{response:?}");
+  let summary = serde_json::from_value(response.data.expect("worker state"))?;
+  let turn = Turn {
+    acp_session_id: "acp",
+    daemon_session_id: "worker",
+    turn_id: 1,
+    reply: &json!({ "result": { "stopReason": "end_turn" } }),
+    answer: None,
+    before: None,
+  };
+  Ok(notification(
+    &turn,
+    Some(&AcceptanceState::default()),
+    Some((Vec::new(), Vec::new())),
+    Ok(summary),
+  ))
+}
+
+#[tokio::test]
+async fn report_distinguishes_empty_present_and_unreadable_work() -> anyhow::Result<()> {
+  let (_dir, worker) = created_worker("worker", json!(["Step one is done."])).await;
+  let prompt = worker
+    .dispatch("prompt_and_wait", &json!({ "message": "Do both steps" }))
+    .await;
+  assert!(prompt.success, "{prompt:?}");
+  let empty = worker_report(&worker).await?;
+  assert_eq!(empty["params"]["left"], json!([]));
+  assert!(empty["params"].get("unreadable").is_none());
+
+  let hosted = worker.ready_session()?;
+  let main = hosted.main()?;
+  let id = main.id();
+  let input = worker_entries(&worker)
+    .await
+    .into_iter()
+    .find(eukhe_core::storage::is_input_entry)
+    .expect("prompt input");
+  main
+    .commit(
+      move |tx| async move {
+        let draft = tx.doc(&DIRECTORS_DOC, id).await?;
+        let found = FoundLeft {
+          input: None,
+          items: vec!["Step two".to_owned()],
+          newest_input: Some(input.id),
+        };
+        draft.set("foundLeft", eukhe_chord::json::to_json(&found)?)?;
+        Ok(())
+      },
+      cx(),
+    )
+    .await?;
+  let present = worker_report(&worker).await?;
+  assert_eq!(present["params"]["left"], json!(["Step two"]));
+  assert!(present["params"].get("unreadable").is_none());
+
+  hosted.close(cx()).await?;
+  let unreadable = worker_report(&worker).await?;
+  assert_eq!(unreadable["params"]["left"], json!([]));
+  assert_eq!(unreadable["params"]["unreadable"], json!(["left"]));
+  Ok(())
+}
 
 #[test]
 fn the_turn_end_reads_the_reply() {

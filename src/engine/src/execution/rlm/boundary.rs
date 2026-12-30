@@ -34,7 +34,6 @@ const NO_TURN_REFINE: &str = "no active turn; refine can only be requested while
 pub struct PendingRefine {
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub instructions: Option<String>,
-  pub global: bool,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -251,6 +250,9 @@ async fn refine_run(runtime: Arc<RlmRuntime>, call: HostCall) -> anyhow::Result<
   let global = optional(call.data.get("global"), Value::as_bool, || {
     anyhow::anyhow!("refine.run global must be a boolean when provided")
   })?;
+  if global == Some(true) {
+    anyhow::bail!("refine.run is session-local. Only the user can run /refine --global.");
+  }
   let cx = background();
   let (id, _) = runtime.target(call.call.as_ref(), &cx).await?;
   if live(&runtime, id, &cx).await?.run.is_none() {
@@ -261,14 +263,10 @@ async fn refine_run(runtime: Arc<RlmRuntime>, call: HostCall) -> anyhow::Result<
     let current: PendingRefine = if let Some(item) = draft.get("refine")? {
       from_json(&item.to_value()?)?
     } else {
-      PendingRefine {
-        instructions: None,
-        global: false,
-      }
+      PendingRefine { instructions: None }
     };
     let merged = PendingRefine {
       instructions: instructions.or(current.instructions),
-      global: global.unwrap_or(current.global),
     };
     draft.set("refine", to_json(&merged)?)?;
     Ok(())

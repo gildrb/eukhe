@@ -50,6 +50,7 @@ pub use host::{
   RlmChildRunState, RlmChildSession, RlmChildSpawnRequest, RlmChildVerdict, RlmChildWaitRequest,
   RlmHostFuture, RlmRenameRequest, RlmRenameTarget, RlmSubagentHost, RLM_CHILD_ANSWER_MAX_BYTES,
 };
+pub(super) use registry::tx_children;
 pub(crate) use registry::{child_activity, children_verdicts, ChildActivity};
 pub use registry::{
   has_unsettled_children, unsettled_child_tasks, unsettled_children, UnsettledChildren,

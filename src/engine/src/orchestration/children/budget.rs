@@ -2,7 +2,7 @@ use std::collections::HashSet;
 use std::sync::Arc;
 
 use anyhow::{anyhow, bail};
-use eukhe_budget::{CarveOutcome, Ledger, LedgerError, Refusal};
+use eukhe_budget::{CarveOutcome, LedgerError, Refusal};
 use eukhe_chord::context::Context;
 use eukhe_durable::harness::Harness;
 use eukhe_durable::session::{SessionError, SessionResult};
@@ -100,10 +100,12 @@ fn refusal_text(refusal: Refusal, report: &BudgetReport) -> String {
 
 fn carve_all(gate: &BudgetGate, children: &[Allotment]) -> Result<Vec<String>, String> {
   if !gate.ledger().exists() {
-    let own = gate.ledger().path();
-    let dir = own.parent().unwrap_or_else(|| std::path::Path::new("."));
     for child in children {
-      match Ledger::of(dir, &child.session_id).open_root(child.limits) {
+      match gate
+        .ledger()
+        .sibling(&child.session_id)
+        .open_root(child.limits)
+      {
         Ok(_) | Err(LedgerError::AlreadyOpen(_)) => {}
         Err(error) => return Err(error.to_string()),
       }

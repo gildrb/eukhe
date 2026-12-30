@@ -341,6 +341,125 @@ fn acp_daemon_attached_close_frees_the_session_for_other_clients_and_resume() {
 }
 
 #[test]
+fn closing_a_saved_session_drains_the_cancelled_report_before_resuming() {
+  let mut client = AcpChild::spawn(
+    &["--mode", "acp"],
+    &json!({
+      "engine": "faux", "tokensPerSecond": 2,
+      "responses": ["a paced answer that will be interrupted mid-stream", "resumed"]
+    }),
+  );
+  let session_id = initialize_and_new_session(&mut client);
+  let prompt = client.request(
+    "session/prompt",
+    &json!({ "sessionId": session_id, "prompt": [{ "type": "text", "text": "first" }] }),
+  );
+  client.wait_update("agent_message_chunk", TIMEOUT);
+  let close = client.request("session/close", &json!({ "sessionId": session_id }));
+  let (response, frames) = client.wait_response(close, TIMEOUT);
+  assert_eq!(response["result"], json!({}), "{response}");
+  let end = frames
+    .iter()
+    .position(|frame| frame["id"] == prompt)
+    .expect("the old prompt must settle before close");
+  assert_eq!(frames[end]["result"]["stopReason"], "cancelled");
+  assert_eq!(
+    turn_run_report(&frames[..end], &session_id)["stopReason"],
+    "cancelled"
+  );
+  let resume = client.request(
+    "session/resume",
+    &json!({ "sessionId": session_id, "cwd": client.socket.parent(), "mcpServers": [] }),
+  );
+  let (response, frames) = client.wait_response(resume, TIMEOUT);
+  assert!(response["result"].is_object(), "{response}");
+  assert!(!frames.iter().any(is_run_report), "{frames:?}");
+  let updates = assert_prompt_ends_turn(&mut client, &session_id, "next");
+  assert_eq!(turn_run_report(&updates, &session_id)["answer"], "resumed");
+}
+
+#[test]
+fn acp_keeps_the_selected_root_until_detach_and_can_resume_after_a_worker_switch() {
+  let mut client = AcpChild::spawn(
+    &["--mode", "acp"],
+    &json!({ "engine": "faux", "responses": ["first", "second"] }),
+  );
+  let socket = client.socket.clone();
+  let session_id = initialize_and_new_session(&mut client);
+  assert_prompt_ends_turn(&mut client, &session_id, "one");
+  let original = wait_live_session(&socket);
+  let replace = json!({ "type": "new_session", "activeSessionId": original["activeSessionId"] });
+  let blocked = daemon_request(&socket, "switch-during-acp", &replace);
+  assert_eq!(blocked["success"], false, "{blocked}");
+  let updates = assert_prompt_ends_turn(&mut client, &session_id, "two");
+  assert_eq!(turn_run_report(&updates, &session_id)["answer"], "second");
+  let close = client.request("session/close", &json!({ "sessionId": session_id }));
+  assert_eq!(client.wait_response(close, TIMEOUT).0["result"], json!({}));
+  let switched = daemon_request(&socket, "switch-after-acp", &replace);
+  assert_eq!(switched["success"], true, "{switched}");
+  let resume = client.request(
+    "session/resume",
+    &json!({ "sessionId": session_id, "cwd": socket.parent(), "mcpServers": [] }),
+  );
+  let (response, _) = client.wait_response(resume, TIMEOUT);
+  assert!(response["result"].is_object(), "{response}");
+  assert_prompt_ends_turn(&mut client, &session_id, "three");
+  let dir = original["sessionFile"].as_str().expect("saved session");
+  let texts = durable_store::read_transcript(std::path::Path::new(dir)).message_texts();
+  assert!(texts.iter().any(|text| text == "three"), "{texts:?}");
+}
+
+#[test]
+fn acp_rebinds_the_same_saved_session_and_streams_only_the_successor_answer() {
+  let mut client = AcpChild::spawn(
+    &["--mode", "acp"],
+    &json!({ "engine": "faux", "responses": ["first answer"] }),
+  );
+  let socket = client.socket.clone();
+  let session_id = initialize_and_new_session(&mut client);
+  assert_prompt_ends_turn(&mut client, &session_id, "one");
+  let original = wait_live_session(&socket);
+  let killed = daemon_request(
+    &socket,
+    "retire",
+    &json!({ "type": "kill", "activeSessionId": original["activeSessionId"] }),
+  );
+  assert_eq!(killed["success"], true, "{killed}");
+  let home = socket.parent().expect("test home");
+  let script = home.join("successor.json");
+  std::fs::write(
+    &script,
+    json!({ "engine": "faux", "responses": ["second answer"] }).to_string(),
+  )
+  .expect("script");
+  let replacement = daemon_request(
+    &socket,
+    "replace",
+    &json!({
+      "type": "create",
+      "sessionPath": original["sessionFile"],
+      "config": { "cwd": home, "script": script, "sessionDir": home.join(".eukhe/sessions") }
+    }),
+  );
+  assert_eq!(replacement["success"], true, "{replacement}");
+  let current = &replacement["data"]["activeSessionId"];
+  assert_ne!(current, &original["activeSessionId"]);
+  let updates = assert_prompt_ends_turn(&mut client, &session_id, "two");
+  let streamed = updates
+    .iter()
+    .filter_map(|frame| frame["params"]["update"]["content"]["text"].as_str())
+    .collect::<String>();
+  assert_eq!(streamed, "second answer");
+  assert_eq!(turn_run_report(&updates, &session_id)["answer"], streamed);
+  let blocked = daemon_request(
+    &socket,
+    "switch-after-rebind",
+    &json!({ "type": "new_session", "activeSessionId": current }),
+  );
+  assert_eq!(blocked["success"], false, "{blocked}");
+}
+
+#[test]
 fn acp_truncated_final_response_maps_to_max_tokens_stop_reason() {
   let cut = json!({ "text": "half an answer", "stopReason": "length" });
   let script = json!({

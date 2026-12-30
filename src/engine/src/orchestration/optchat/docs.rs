@@ -10,6 +10,8 @@ use serde::{Deserialize, Serialize};
 #[serde(rename_all = "camelCase")]
 pub struct CallState {
   #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub thread: Option<String>,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
   pub run_key: Option<String>,
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub head: Option<EntryId>,
@@ -27,6 +29,8 @@ pub static CALL_DOC: ConversationDoc<CallState> = v1_doc(
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct LoggedState {
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub thread: Option<String>,
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub through: Option<EntryId>,
   pub lines: u64,

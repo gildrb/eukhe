@@ -87,6 +87,7 @@ pub enum ChildFailure {
   Interrupted,
   WorkerExited,
   Undelivered,
+  Handback,
   Stalled,
   Unreachable,
 }
@@ -99,6 +100,7 @@ impl std::fmt::Display for ChildFailure {
       Self::Interrupted => formatter.write_str("interrupted"),
       Self::WorkerExited => formatter.write_str("worker-exited"),
       Self::Undelivered => formatter.write_str("undelivered"),
+      Self::Handback => formatter.write_str("handback"),
       Self::Stalled => formatter.write_str("stalled"),
       Self::Unreachable => formatter.write_str("unreachable"),
     }

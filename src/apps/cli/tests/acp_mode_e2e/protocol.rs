@@ -173,18 +173,60 @@ fn acp_prompt_chunk_carries_the_assistant_message_id() {
 }
 
 #[test]
-fn acp_cwd_mismatch_is_reported_not_adopted() {
-  let script = json!({ "responses": ["unused"] });
+fn acp_admits_only_a_valid_workspace_and_uses_it_for_the_worker() -> anyhow::Result<()> {
+  let project = tempfile::tempdir()?;
+  let script = json!({ "responses": ["Ready"] });
   let mut client = AcpChild::spawn(&["--mode", "acp", "--no-session"], &script);
   let init = client.request("initialize", &initialize_params());
   let _ = client.wait_response(init, TIMEOUT);
-  let new = client.request("session/new", &json!({ "cwd": "/tmp", "mcpServers": [] }));
-  let (new_response, _) = client.wait_response(new, TIMEOUT);
-  let meta = &new_response["result"]["_meta"]["com.eukhe"]["cwd"];
-  assert_eq!(meta["requested"], "/tmp");
-  assert!(meta["actual"]
-    .as_str()
-    .is_some_and(|actual| actual.starts_with(std::path::MAIN_SEPARATOR)));
+  for cwd in [
+    json!(false),
+    json!(""),
+    json!("relative"),
+    json!(project.path().join("gone")),
+  ] {
+    let new = client.request("session/new", &json!({ "cwd": cwd, "mcpServers": [] }));
+    let (response, _) = client.wait_response(new, TIMEOUT);
+    assert_eq!(response["error"]["code"], -32602, "{response}");
+  }
+  let new = client.request(
+    "session/new",
+    &json!({ "cwd": project.path(), "mcpServers": [] }),
+  );
+  let (response, _) = client.wait_response(new, TIMEOUT);
+  let sessions = live_sessions(&client.socket);
+  assert_eq!(sessions.len(), 1, "{response}");
+  assert_eq!(sessions[0]["cwd"], json!(project.path()));
+  assert_eq!(sessions[0]["sessionId"], response["result"]["sessionId"]);
+  Ok(())
+}
+
+#[test]
+fn acp_an_explicit_workspace_cannot_be_overridden_by_an_editor() -> anyhow::Result<()> {
+  let project = tempfile::tempdir()?;
+  let other = tempfile::tempdir()?;
+  let path = project
+    .path()
+    .to_str()
+    .ok_or_else(|| anyhow::anyhow!("non-UTF-8 test path"))?;
+  let mut client = AcpChild::spawn(
+    &["--mode", "acp", "--cwd", path],
+    &json!({ "responses": ["Ready"] }),
+  );
+  let init = client.request("initialize", &initialize_params());
+  let _ = client.wait_response(init, TIMEOUT);
+  let new = client.request(
+    "session/new",
+    &json!({ "cwd": other.path(), "mcpServers": [] }),
+  );
+  let (response, _) = client.wait_response(new, TIMEOUT);
+  assert_eq!(response["error"]["code"], -32602, "{response}");
+  let id = new_session(&mut client);
+  let sessions = live_sessions(&client.socket);
+  assert_eq!(sessions.len(), 1);
+  assert_eq!(sessions[0]["cwd"], json!(project.path()));
+  assert_eq!(sessions[0]["sessionId"], id);
+  Ok(())
 }
 
 #[test]

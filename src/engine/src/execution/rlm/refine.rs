@@ -14,23 +14,21 @@ use serde::Deserialize;
 use super::boundary::{boundary_state, PendingRefine, BOUNDARY_DOC};
 use super::RlmRuntime;
 use crate::orchestration::refinement::executor::{
-  apply_refinement_plan, plan_refinement, RefineOptions as CoreRefineOptions, RefinementPlan,
-  RefinerFn,
+  apply_refinement_plan, plan_refinement, plan_session_memory, AutoRefineReview,
+  RefineOptions as CoreRefineOptions, RefinementPlan, RefinerFn,
 };
 use crate::orchestration::refinement::{
   append_global_refinement, get_global_harness_state_dir, get_local_harness_state_dir,
   infer_refinement_result_scope, load_global_refinement_history, load_harness_state,
   merge_harness_states, merge_refinement_history, update_harness_state, HarnessMemory,
-  HarnessScope, RefinementResult,
+  HarnessScope, HarnessState, RefinementResult,
 };
 use crate::session::context::messages::REFINEMENT_AUDIT_CUSTOM_TYPE;
 use crate::session::HostDeps;
 use crate::storage::entries::{CustomStateData, CUSTOM_STATE_ENTRY};
 
 mod rows;
-pub use rows::{
-  auto_refine_instructions, AutoRefineGates, RefinementSource, AUTO_REFINE_COMPACT_REASON,
-};
+pub use rows::{AutoRefineGates, RefinementSource, AUTO_REFINE_COMPACT_REASON};
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct RefineRequest {
@@ -98,7 +96,7 @@ async fn run_pending(
   };
   let request = RefineRequest {
     instructions: pending.instructions,
-    global: pending.global,
+    global: false,
     rollback_id: None,
   };
   let refined = refine(&runtime.deps, &conversation, request, cx).await;
@@ -149,7 +147,7 @@ pub(crate) fn outcome_drafts(
   Ok(drafts)
 }
 
-pub(crate) async fn refine(
+async fn refine(
   deps: &HostDeps,
   conversation: &Conversation,
   request: RefineRequest,
@@ -205,6 +203,78 @@ pub(crate) async fn refine(
     .unwrap_or(requested_scope);
   let baseline_state = load_harness_state(&scope_dir(baseline_scope)?, baseline_scope);
 
+  let (messages, model, call) = planning_input(deps, conversation, cx).await?;
+  let plan = plan_refinement(&messages, &planning_state, &history, &model, &options, call).await?;
+  let target_scope = plan.rollback_scope.unwrap_or(requested_scope);
+  let target_dir = scope_dir(target_scope)?;
+  let agent_dir = deps.agent_dir.clone();
+  let factory_enabled = tokio::task::spawn_blocking(move || {
+    crate::orchestration::refinement::factory_enabled(&agent_dir)
+  })
+  .await?;
+  persist_plan(
+    global_harness_dir,
+    target_dir,
+    strip_display_prefixes(plan),
+    options,
+    baseline_state,
+    factory_enabled,
+  )
+  .await
+}
+
+pub(crate) async fn remember_session_facts(
+  deps: &HostDeps,
+  conversation: &Conversation,
+  local_dir: std::path::PathBuf,
+  baseline: HarnessState,
+  review: &AutoRefineReview,
+  cx: &Context,
+) -> anyhow::Result<()> {
+  let plan = deps
+    .closing
+    .admit(|| async {
+      let (messages, model, call) = planning_input(deps, conversation, cx).await?;
+      plan_session_memory(&messages, &baseline, &model, review, call).await
+    })
+    .await
+    .transpose()?;
+  let Some(plan) = plan.filter(|plan| !plan.proposal.edits.is_empty()) else {
+    return Ok(());
+  };
+  conversation.wait_for_idle(cx).await?;
+  deps
+    .closing
+    .admit(|| async move {
+      let result = persist_plan(
+        get_global_harness_state_dir(&deps.agent_dir),
+        local_dir,
+        plan,
+        CoreRefineOptions::default(),
+        baseline,
+        false,
+      )
+      .await?;
+      let drafts = outcome_drafts(&result, RefinementSource::Auto)?;
+      let id = conversation.id();
+      conversation
+        .commit(move |tx| super::append_drafts(tx, id, drafts), cx)
+        .await?;
+      Ok(())
+    })
+    .await
+    .unwrap_or(Ok(()))
+}
+
+async fn planning_input(
+  deps: &HostDeps,
+  conversation: &Conversation,
+  cx: &Context,
+) -> anyhow::Result<(
+  Vec<eukhe_types::session::AgentMessage>,
+  eukhe_types::ai::Model,
+  RefinerFn,
+)> {
   let agent = conversation.agent(cx).await?;
   let Some(model_ref) = agent.model else {
     return Err(::core::convert::Into::into(anyhow::anyhow!(
@@ -229,39 +299,44 @@ pub(crate) async fn refine(
       .await?
       .messages,
   )?;
-  let plan = plan_refinement(
-    &messages,
-    &planning_state,
-    &history,
-    &legacy_model(&model),
-    &options,
+  Ok((
+    messages,
+    legacy_model(&model),
     refiner(deps, model, model_ref),
-  )
-  .await?;
-  let plan = strip_display_prefixes(plan);
-
-  let target_scope = plan.rollback_scope.unwrap_or(requested_scope);
-  let target_dir = scope_dir(target_scope)?;
-  let agent_dir = deps.agent_dir.clone();
-  let factory_enabled = tokio::task::spawn_blocking(move || {
-    crate::orchestration::refinement::factory_enabled(&agent_dir)
-  })
-  .await?;
-  let (mut result, state_path) = tokio::task::spawn_blocking(move || {
-    update_harness_state(&target_dir, target_scope, |state| {
-      apply_refinement_plan(state, plan, &options, Some(baseline_state), factory_enabled)
-    })
-  })
-  .await??;
-  result.harness_state_path = state_path.to_string_lossy().to_string();
-  if target_scope == HarnessScope::Global {
-    append_global_refinement(&global_harness_dir, &result)?;
-  }
-  Ok(result)
+  ))
 }
 
-const LOCAL_REFINEMENT_NEEDS_DIR: &str =
-  "Local harness refinement requires a session directory; use global refinement instead.";
+async fn persist_plan(
+  global_harness_dir: std::path::PathBuf,
+  target_dir: std::path::PathBuf,
+  plan: RefinementPlan,
+  options: CoreRefineOptions,
+  baseline_state: HarnessState,
+  factory_enabled: bool,
+) -> anyhow::Result<RefinementResult> {
+  let target_scope = plan
+    .rollback_scope
+    .unwrap_or_else(|| options.requested_scope());
+  tokio::task::spawn_blocking(move || {
+    if target_scope == HarnessScope::Local {
+      use crate::resources::settings::storage::realpath_if_present;
+      if realpath_if_present(&target_dir)? == realpath_if_present(&global_harness_dir)? {
+        anyhow::bail!("The local harness shares the global store; refusing to write.");
+      }
+    }
+    let (mut result, state_path) = update_harness_state(&target_dir, target_scope, |state| {
+      apply_refinement_plan(state, plan, &options, Some(baseline_state), factory_enabled)
+    })?;
+    result.harness_state_path = state_path.to_string_lossy().to_string();
+    if target_scope == HarnessScope::Global {
+      append_global_refinement(&global_harness_dir, &result)?;
+    }
+    Ok(result)
+  })
+  .await?
+}
+
+const LOCAL_REFINEMENT_NEEDS_DIR: &str = "Local harness refinement requires a session directory.";
 
 pub(crate) async fn session_refinement_history(
   conversation: &Conversation,

@@ -9,6 +9,8 @@ pub(crate) enum DeliveryError {
   NoSessionFile,
   #[error("Daemon returned a session without an active session id")]
   NoActiveSession,
+  #[error("Cannot send a prompt without a session id")]
+  NoSessionId,
   #[error("Preparing session delivery failed: {0}")]
   Preparation(#[from] tokio::task::JoinError),
   #[error(transparent)]
@@ -21,7 +23,7 @@ pub(crate) struct AgentDelivery {
   pub(crate) text: String,
   pub(crate) behavior: Option<StreamingBehavior>,
   pub(crate) resume_config: Value,
-  pub(crate) reply_to: Option<String>,
+  pub(crate) reply_to: Option<super::subagents::SessionIdentity>,
 }
 
 pub(crate) fn delivery_summary(summary: &Value) -> Value {
@@ -166,6 +168,31 @@ pub(crate) async fn deliver_agent_message(
     resumed = Some(summary);
     active
   };
+  let target = resumed.as_ref().unwrap_or(&delivery.summary);
+  let session_id = target["sessionId"]
+    .as_str()
+    .filter(|id| !id.is_empty())
+    .ok_or(DeliveryError::NoSessionId)?;
+  let mut rest =
+    serde_json::Map::from_iter([("expectedSessionId".to_owned(), Value::from(session_id))]);
+  if let Some(file) = target["sessionFile"]
+    .as_str()
+    .filter(|file| !file.is_empty())
+  {
+    rest.insert("expectedSessionFile".to_owned(), Value::from(file));
+  } else if resumed.is_some() {
+    return Err(DeliveryError::NoSessionFile);
+  }
+  let reply_to = delivery.reply_to.and_then(|origin| {
+    rest.insert(
+      "replyToSessionId".to_owned(),
+      Value::from(origin.session_id),
+    );
+    if let Some(file) = origin.session_file {
+      rest.insert("replyToSessionFile".to_owned(), Value::from(file));
+    }
+    origin.active_session_id
+  });
   before_prompt();
   let prompt = client
     .request(DaemonCommand::Prompt {
@@ -185,9 +212,9 @@ pub(crate) async fn deliver_agent_message(
         prefix_messages: None,
         admission_id: None,
         rlm_notice_nonce: None,
-        reply_to: delivery.reply_to,
+        reply_to,
       },
-      rest: serde_json::Map::default(),
+      rest,
     })
     .await;
   CommandFailed::check(prompt)?;

@@ -15,6 +15,7 @@ mod paths_tests;
 mod tests;
 
 use std::collections::{BTreeMap, HashMap};
+use std::fs::{File, OpenOptions, TryLockError};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
@@ -52,6 +53,7 @@ const FIRST_TURN: BudgetAmounts = BudgetAmounts {
 
 pub struct BudgetGate {
   ledger: Ledger,
+  authority: Authority,
   reports: watch::Sender<Option<BudgetReport>>,
   keep: Mutex<BudgetAmounts>,
   told: Mutex<notices::Told>,
@@ -71,10 +73,54 @@ struct Steps {
   longest_request_ms: Option<u64>,
 }
 
+enum Authority {
+  Session(Mutex<Option<Arc<File>>>),
+  Side,
+}
+
+enum Activity {
+  Session { _owner: Arc<File> },
+  Side { _hold: File },
+}
+
+#[derive(Clone, Copy)]
+enum Access {
+  Owner,
+  Recovery,
+  Side,
+}
+
+fn lock(ledger: &Ledger, access: Access) -> Result<File, BudgetError> {
+  let path = ledger.path().with_extension(match access {
+    Access::Owner => "lock",
+    Access::Recovery | Access::Side => "holds",
+  });
+  let io = |source| LedgerError::Io {
+    path: path.clone(),
+    source,
+  };
+  let file = OpenOptions::new()
+    .create(true)
+    .truncate(false)
+    .read(true)
+    .write(true)
+    .open(&path)
+    .map_err(io)?;
+  let locked = match access {
+    Access::Owner | Access::Recovery => file.try_lock(),
+    Access::Side => file.try_lock_shared(),
+  };
+  locked.map_err(|error| match error {
+    TryLockError::WouldBlock => LedgerError::Active(ledger.session_id().to_owned()),
+    TryLockError::Error(source) => io(source),
+  })?;
+  Ok(file)
+}
+
 enum Admission {
   Pass,
   Granted {
-    reservation: Reservation,
+    held: Held,
     report: BudgetReport,
     offers: Vec<BudgetAmounts>,
   },
@@ -85,13 +131,35 @@ enum Admission {
 }
 
 impl BudgetGate {
-  #[must_use]
-  pub fn open(
+  pub(crate) fn open(
     agent_dir: &Path,
     session_id: &str,
     parent_session_id: Option<&str>,
-  ) -> Arc<BudgetGate> {
-    let gate = Self::over(agent_dir, session_id);
+  ) -> Result<Arc<BudgetGate>, BudgetError> {
+    let dir = agent_dir.join("budgets");
+    if !eukhe_types::session::is_valid_session_id(session_id) {
+      return Err(LedgerError::Io {
+        path: dir,
+        source: std::io::Error::new(
+          std::io::ErrorKind::InvalidInput,
+          "invalid budget session id",
+        ),
+      });
+    }
+    std::fs::create_dir_all(&dir).map_err(|source| LedgerError::Io {
+      path: dir.clone(),
+      source,
+    })?;
+    let ledger = Ledger::of(&dir, session_id);
+    let lease = Arc::new(lock(&ledger, Access::Owner)?);
+    let gate = Self::over(
+      ledger.with_lease(&lease),
+      Authority::Session(Mutex::new(Some(lease))),
+    );
+    if parent_session_id.is_none() && !gate.ledger.exists() {
+      return Ok(gate);
+    }
+    let _recovery = lock(&gate.ledger, Access::Recovery)?;
     if let Some(parent) = parent_session_id {
       let entered = gate.ledger.ensure_child(parent).and_then(|existing| {
         if existing.is_some() {
@@ -140,12 +208,26 @@ impl BudgetGate {
         }
       }
     }
-    gate
+    Ok(gate)
+  }
+
+  pub(crate) fn close(&self) {
+    if let Authority::Session(lease) = &self.authority {
+      lease.lock().unwrap_or_else(PoisonError::into_inner).take();
+      self
+        .deferred
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .clear();
+    }
   }
 
   #[must_use]
   pub fn side(agent_dir: &Path, session_id: &str) -> Arc<BudgetGate> {
-    Self::over(agent_dir, session_id)
+    Self::over(
+      Ledger::of(&agent_dir.join("budgets"), session_id),
+      Authority::Side,
+    )
   }
 
   #[must_use]
@@ -153,9 +235,10 @@ impl BudgetGate {
     Self::side(agent_dir, DAEMON_ACCOUNT)
   }
 
-  fn over(agent_dir: &Path, session_id: &str) -> Arc<BudgetGate> {
+  fn over(ledger: Ledger, authority: Authority) -> Arc<BudgetGate> {
     Arc::new(BudgetGate {
-      ledger: Ledger::of(&agent_dir.join("budgets"), session_id),
+      ledger,
+      authority,
       reports: watch::Sender::new(None),
       keep: Mutex::new(BudgetAmounts::default()),
       told: Mutex::new(notices::Told::default()),
@@ -385,9 +468,7 @@ impl BudgetGate {
 
   /// # Errors
   pub fn admit_child(&self, child_session_id: &str) -> Result<(), BudgetError> {
-    let own = self.ledger.path();
-    let dir = own.parent().unwrap_or_else(|| Path::new("."));
-    Ledger::of(dir, child_session_id).join(self.agent())?;
+    self.ledger.sibling(child_session_id).join(self.agent())?;
     drop(self.read()?);
     Ok(())
   }
@@ -451,6 +532,23 @@ impl BudgetGate {
           source: std::io::Error::other(error.to_string()),
         },
       })?;
+      let activity = match &gate.authority {
+        Authority::Session(lease) => Activity::Session {
+          _owner: lease
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+            .ok_or_else(|| LedgerError::Closed(gate.agent().to_owned()))?,
+        },
+        Authority::Side => {
+          if !gate.ledger.exists() && gate.ledger.report(gate.agent())?.is_none() {
+            return Ok(Admission::Pass);
+          }
+          Activity::Side {
+            _hold: lock(&gate.ledger, Access::Side)?,
+          }
+        }
+      };
       let reserved = gate.ledger.reserve_keyed(
         gate.agent(),
         use_,
@@ -461,31 +559,37 @@ impl BudgetGate {
         &offers,
         min_ms,
       )?;
-      Ok((reserved, offers))
+      Ok(match reserved {
+        Reserved::Granted {
+          reservation,
+          report,
+        } => Admission::Granted {
+          held: Held {
+            gate: Some(gate),
+            reservation,
+            use_,
+            activity: Some(activity),
+          },
+          report,
+          offers,
+        },
+        Reserved::Refused { refusal, report } => Admission::Refused {
+          short: notices::short_label(refusal, &report),
+          report,
+        },
+      })
     })
     .await
     .map_err(|error| self.task_failed(error))?;
     match reserved {
-      Ok((
-        Reserved::Granted {
-          reservation,
-          report,
-        },
-        offers,
-      )) => {
-        self.publish(&report);
-        Ok(Admission::Granted {
-          reservation,
-          report,
-          offers,
-        })
-      }
-      Ok((Reserved::Refused { refusal, report }, _)) => {
-        self.publish(&report);
-        Ok(Admission::Refused {
-          short: notices::short_label(refusal, &report),
-          report,
-        })
+      Ok(admission) => {
+        match &admission {
+          Admission::Granted { report, .. } | Admission::Refused { report, .. } => {
+            self.publish(report);
+          }
+          Admission::Pass => {}
+        }
+        Ok(admission)
       }
       Err(LedgerError::NoBudget(_)) => Ok(Admission::Pass),
       Err(error) => Err(error),
@@ -498,72 +602,88 @@ impl BudgetGate {
       }, |report| self.publish(&report));
   }
 
-  fn park_deferred(&self, key: String, held: Held) {
-    let replaced = self
-      .deferred
-      .lock()
-      .unwrap_or_else(PoisonError::into_inner)
-      .insert(key, held);
-    drop(replaced);
+  fn park_deferred(&self, key: String, mut held: Held) {
+    let mut deferred = self.deferred.lock().unwrap_or_else(PoisonError::into_inner);
+    if let Authority::Session(lease) = &self.authority {
+      if lease
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .is_none()
+      {
+        return;
+      }
+    }
+    let gate = held.gate.take();
+    let replaced = deferred.insert(key, held);
+    drop(deferred);
+    if let Some(mut replaced) = replaced {
+      replaced.gate = gate;
+      drop(replaced);
+    }
   }
 
-  fn take_deferred(&self, key: &str) -> Option<Held> {
-    self
+  fn take_deferred(self: &Arc<Self>, key: &str) -> Option<Held> {
+    let mut held = self
       .deferred
       .lock()
       .unwrap_or_else(PoisonError::into_inner)
-      .remove(key)
+      .remove(key)?;
+    held.gate = Some(Arc::clone(self));
+    Some(held)
   }
 }
 
 struct Held {
-  gate: Arc<BudgetGate>,
-  id: u64,
-  full: BudgetAmounts,
+  gate: Option<Arc<BudgetGate>>,
+  reservation: Reservation,
   use_: Use,
-  settled: bool,
+  activity: Option<Activity>,
 }
 
 impl Held {
-  fn start(gate: &Arc<BudgetGate>, reservation: &Reservation, use_: Use) -> Held {
-    Held {
-      gate: Arc::clone(gate),
-      id: reservation.id,
-      full: BudgetAmounts {
-        time_ms: 0,
-        ..reservation.amount
-      },
-      use_,
-      settled: false,
+  fn full(&self) -> BudgetAmounts {
+    BudgetAmounts {
+      time_ms: 0,
+      ..self.reservation.amount
     }
   }
 
+  fn payment(&mut self, spend: BudgetAmounts) -> Option<impl FnOnce() + Send + 'static> {
+    let gate = self.gate.take()?;
+    let id = self.reservation.id;
+    let activity = self.activity.take();
+    Some(move || {
+      gate.settle(id, spend);
+      drop(activity);
+    })
+  }
+
   async fn settle(mut self, mut spend: BudgetAmounts) {
-    self.settled = true;
     match self.use_ {
-      Use::Work => self.gate.step_spent(spend),
+      Use::Work => {
+        if let Some(gate) = &self.gate {
+          gate.step_spent(spend);
+        }
+      }
       Use::Side => spend.requests = 0,
       Use::Final => {}
     }
-    let gate = Arc::clone(&self.gate);
-    let id = self.id;
-    if let Err(error) = tokio::task::spawn_blocking(move || gate.settle(id, spend)).await {
-      tracing::warn!(id, %error, "a budget reservation did not settle");
+    if let Some(payment) = self.payment(spend) {
+      if let Err(error) = tokio::task::spawn_blocking(payment).await {
+        tracing::warn!(id = self.reservation.id, %error, "a budget reservation did not settle");
+      }
     }
   }
 }
 
 impl Drop for Held {
   fn drop(&mut self) {
-    if self.settled {
+    let Some(payment) = self.payment(self.full()) else {
       return;
-    }
-    let spend = self.full;
-    let gate = Arc::clone(&self.gate);
-    let id = self.id;
+    };
     match tokio::runtime::Handle::try_current() {
-      Ok(runtime) => drop(runtime.spawn_blocking(move || gate.settle(id, spend))),
-      Err(_) => gate.settle(id, spend),
+      Ok(runtime) => drop(runtime.spawn_blocking(payment)),
+      Err(_) => payment(),
     }
   }
 }

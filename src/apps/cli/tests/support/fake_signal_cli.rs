@@ -23,7 +23,6 @@ pub enum Seen {
 struct State {
   seen: Vec<Seen>,
   to_gateway: Option<File>,
-  started: usize,
 }
 
 struct Shared {
@@ -109,6 +108,7 @@ impl FakeSignalCli {
       changed: Condvar::new(),
     });
     let served = Arc::clone(&shared);
+    let linked_account = account.to_owned();
     std::thread::spawn(move || loop {
       let Ok(requests) = File::open(&from_gateway) else {
         return;
@@ -116,14 +116,11 @@ impl FakeSignalCli {
       let Ok(answers) = std::fs::OpenOptions::new().write(true).open(&to_gateway) else {
         return;
       };
-      {
-        let mut state = served.lock();
-        state.to_gateway = Some(answers);
-        state.started += 1;
-      }
+      served.lock().to_gateway = Some(answers);
       served.changed.notify_all();
-      serve(BufReader::new(requests), &served);
+      serve(BufReader::new(requests), &served, &linked_account);
       served.lock().to_gateway = None;
+      served.changed.notify_all();
     });
     FakeSignalCli {
       cli_path,
@@ -138,7 +135,15 @@ impl FakeSignalCli {
     self
       .shared
       .wait_for("the gateway starts signal-cli", |state| {
-        (state.started > 0).then_some(())
+        state.to_gateway.as_ref().map(|_| ())
+      });
+  }
+
+  pub fn wait_stopped(&self) {
+    self
+      .shared
+      .wait_for("the gateway stops signal-cli", |state| {
+        state.to_gateway.is_none().then_some(())
       });
   }
 
@@ -147,6 +152,10 @@ impl FakeSignalCli {
   }
 
   pub fn say(&self, text: &str) -> Said {
+    self.say_from(&self.sender, text)
+  }
+
+  pub fn say_from(&self, sender: &str, text: &str) -> Said {
     let timestamp = {
       let mut next = self
         .next_timestamp
@@ -155,25 +164,29 @@ impl FakeSignalCli {
       *next += 1;
       *next
     };
+    let mut envelope = json!({
+      "source": sender,
+      "sourceNumber": sender,
+      "sourceName": "Phone",
+      "sourceDevice": 1,
+      "timestamp": timestamp,
+    });
+    let mut data = json!({
+      "timestamp": timestamp,
+      "message": text,
+      "expiresInSeconds": 0,
+      "viewOnce": false,
+    });
+    if sender == self.account {
+      data["destinationNumber"] = json!(self.account);
+      envelope["syncMessage"] = json!({ "sentMessage": data });
+    } else {
+      envelope["dataMessage"] = data;
+    }
     let notification = json!({
         "jsonrpc": "2.0",
         "method": "receive",
-        "params": {
-            "account": self.account,
-            "envelope": {
-                "source": self.sender,
-                "sourceNumber": self.sender,
-                "sourceName": "Phone",
-                "sourceDevice": 1,
-                "timestamp": timestamp,
-                "dataMessage": {
-                    "timestamp": timestamp,
-                    "message": text,
-                    "expiresInSeconds": 0,
-                    "viewOnce": false,
-                },
-            },
-        },
+        "params": { "account": self.account, "envelope": envelope },
     });
     let mut state = self.shared.lock();
     let from = state.seen.len();
@@ -183,6 +196,23 @@ impl FakeSignalCli {
       .expect("signal-cli runs (wait_started first)");
     writeln!(stream, "{notification}").expect("deliver the phone message");
     Said { from, timestamp }
+  }
+
+  pub fn exchange(&self, sender: &str, text: &str) -> String {
+    let sent = self.say_from(sender, text);
+    self.first_reply(&sent, sender)
+  }
+
+  pub fn first_reply(&self, said: &Said, expected: &str) -> String {
+    self.shared.wait_for("a reply to the sender", |state| {
+      state.seen[said.from..].iter().find_map(|seen| {
+        let Seen::Sent { recipient, text } = seen else {
+          return None;
+        };
+        assert_eq!(recipient, expected, "wrong recipient for {text}");
+        Some(text.clone())
+      })
+    })
   }
 
   pub fn wait_reply(&self, said: &Said, needle: &str) -> String {
@@ -252,7 +282,7 @@ fn receipt_at(seen: &[Seen], timestamp: u64) -> Option<usize> {
     .position(|seen| *seen == Seen::Receipt { timestamp })
 }
 
-fn serve(requests: BufReader<File>, shared: &Shared) {
+fn serve(requests: BufReader<File>, shared: &Shared, account: &str) {
   let mut timestamp = 1_800_000_000_000u64;
   for line in requests.lines() {
     let Ok(line) = line else { return };
@@ -265,7 +295,11 @@ fn serve(requests: BufReader<File>, shared: &Shared) {
     let (seen, key, outcome) = match request["method"].as_str().unwrap_or_default() {
       "send" => {
         timestamp += 1;
-        let recipient = params["recipient"][0].as_str().unwrap_or_default();
+        let recipient = if params["noteToSelf"] == true {
+          account
+        } else {
+          params["recipient"][0].as_str().expect("a recipient")
+        };
         (
           Seen::Sent {
             recipient: recipient.to_owned(),

@@ -146,12 +146,16 @@ fn a_user_message_reply_returns_once_to_the_users_session() {
   })];
   assert_eq!(rows, expected, "one reply row and no root turn");
 
+  let alpha_rows = messages(&mut client, "alpha-messages", &alpha);
+  let origin = &alpha_rows[0]["details"];
   request(
     &mut client,
     "redeliver",
     &json!({
         "type": "agent_reply",
         "activeSessionId": root,
+        "expectedSessionId": origin["replyToSessionId"],
+        "expectedSessionFile": origin["replyToSessionFile"],
         "from": "alpha",
         "text": "I reported 42.\nThe rest of it.",
         "replyId": reply_id,
@@ -159,7 +163,6 @@ fn a_user_message_reply_returns_once_to_the_users_session() {
   );
   wait_idle(&mut client, "root-idle", &root);
   assert_eq!(messages(&mut client, "root-again", &root), expected);
-  let alpha_rows = messages(&mut client, "alpha-messages", &alpha);
   assert_eq!(
     alpha_rows
       .iter()

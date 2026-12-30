@@ -10,9 +10,10 @@ mod waits;
 
 use std::future::Future;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, PoisonError, RwLock};
 use std::time::{Duration, SystemTime};
 
+use eukhe_durable::types::ConversationId;
 use eukhe_types::daemon::MemoryUpdate;
 use eukhe_types::pi_ai::ImageContent;
 use tokio::sync::Mutex;
@@ -220,6 +221,7 @@ struct Inner {
   dir: PathBuf,
   summarizer: Arc<dyn Summarizer>,
   link: Mutex<Option<Link>>,
+  session: Option<RwLock<Option<(ConversationId, Memory)>>>,
 }
 
 #[derive(Clone)]
@@ -239,10 +241,61 @@ impl Memory {
         dir: dir.into(),
         summarizer,
         link: Mutex::new(None),
+        session: None,
       }),
     };
     memory.link().await?;
     Ok(memory)
+  }
+
+  #[must_use]
+  pub fn for_session(agent_dir: &Path, summarizer: Arc<dyn Summarizer>) -> Self {
+    Self {
+      inner: Arc::new(Inner {
+        dir: agent_dir.to_owned(),
+        summarizer,
+        link: Mutex::new(None),
+        session: Some(RwLock::new(None)),
+      }),
+    }
+  }
+
+  pub(crate) fn is_session(&self) -> bool {
+    self.inner.session.is_some()
+  }
+
+  pub(crate) async fn bind(
+    &self,
+    conversation: ConversationId,
+    thread: &str,
+  ) -> anyhow::Result<()> {
+    let Some(session) = &self.inner.session else {
+      anyhow::bail!("cannot bind a standalone chat");
+    };
+    let dir = super::session_chat_dir(&self.inner.dir, thread);
+    if self
+      .selected(Some(conversation))
+      .is_ok_and(|memory| memory.dir() == dir)
+    {
+      return Ok(());
+    }
+    let memory = Self::open(dir, Arc::clone(&self.inner.summarizer)).await?;
+    *session.write().unwrap_or_else(PoisonError::into_inner) = Some((conversation, memory));
+    Ok(())
+  }
+
+  pub(crate) fn selected(&self, conversation: Option<ConversationId>) -> anyhow::Result<Self> {
+    let Some(session) = &self.inner.session else {
+      return Ok(self.clone());
+    };
+    let selected = session.read().unwrap_or_else(PoisonError::into_inner);
+    let Some((id, memory)) = &*selected else {
+      anyhow::bail!("the session chat has not opened");
+    };
+    if conversation.is_some_and(|requested| requested != *id) {
+      anyhow::bail!("the session has changed conversations");
+    }
+    Ok(memory.clone())
   }
 
   #[must_use]
@@ -251,7 +304,11 @@ impl Memory {
   }
 
   pub async fn owns(&self) -> bool {
-    matches!(&*self.inner.link.lock().await, Some(Link::Owner(_)))
+    let Ok(memory) = self.selected(None) else {
+      return false;
+    };
+    let slot = memory.inner.link.lock().await;
+    matches!(&*slot, Some(Link::Owner(_)))
   }
 
   /// # Errors
@@ -367,7 +424,8 @@ impl Memory {
   /// # Errors
   pub async fn finish_calls(&self, within: Duration) -> anyhow::Result<()> {
     let owner = {
-      let slot = self.inner.link.lock().await;
+      let memory = self.selected(None)?;
+      let slot = memory.inner.link.lock().await;
       let Some(Link::Owner(owner)) = slot.as_ref() else {
         return Ok(());
       };
@@ -389,20 +447,21 @@ impl Memory {
   }
 
   async fn update_source(&self) -> anyhow::Result<UpdateSource> {
+    let memory = self.selected(None)?;
     for _ in 0..4 {
-      match self.link().await? {
+      match memory.link().await? {
         Link::Owner(owner) => return owner.subscribe().map(UpdateSource::Local),
         Link::Client(client) => {
-          if let Ok(subscription) = Subscription::open(&self.inner.dir).await {
+          if let Ok(subscription) = Subscription::open(memory.dir()).await {
             return Ok(UpdateSource::Remote(subscription));
           }
-          self.forget(&client).await;
+          memory.forget(&client).await;
         }
       }
     }
     anyhow::bail!(
       "the chat memory at {} keeps losing its owner",
-      self.inner.dir.display()
+      memory.dir().display()
     )
   }
 
@@ -414,16 +473,17 @@ impl Memory {
   }
 
   async fn request(&self, mut request: Request) -> anyhow::Result<Reply> {
+    let memory = self.selected(None)?;
     let deadline = Some(request.reply_deadline());
     for _ in 0..4 {
-      let client = match self.link().await? {
+      let client = match memory.link().await? {
         Link::Owner(owner) => return owner.request(request).await,
         Link::Client(client) => client,
       };
       if let Ok(outcome) = answered(deadline, client.request(&request)).await? {
         return outcome.reply();
       }
-      self.forget(&client).await;
+      memory.forget(&client).await;
       match &mut request {
         Request::Append { dedupe, .. } => *dedupe = true,
         Request::Import { .. } => anyhow::bail!(
@@ -446,7 +506,7 @@ impl Memory {
     }
     anyhow::bail!(
       "the chat memory at {} keeps losing its owner",
-      self.inner.dir.display()
+      memory.dir().display()
     )
   }
 
@@ -516,7 +576,7 @@ impl MemoryUpdates {
         return Ok(update);
       }
       tokio::time::sleep(RESUBSCRIBE_DELAY).await;
-      self.memory.forget_if_closed().await;
+      self.memory.selected(None)?.forget_if_closed().await;
       self.source = self.memory.update_source().await?;
     }
   }

@@ -41,15 +41,15 @@ impl PackageManager {
     let user_overrides = RESOURCE_TYPES.map(|resource_type| settings_array(global, resource_type));
     let project_overrides =
       RESOURCE_TYPES.map(|resource_type| settings_array(project, resource_type));
-    let project_dirs =
-      RESOURCE_TYPES.map(|resource_type| project_base_dir.join(resource_type.names().directory));
+    let project_dirs = (!self.settings().project_is_global()).then(|| {
+      RESOURCE_TYPES.map(|resource_type| project_base_dir.join(resource_type.names().directory))
+    });
     let user_dirs =
       RESOURCE_TYPES.map(|resource_type| global_base_dir.join(resource_type.names().directory));
     let user_agents_skills_dir = home_dir().join(".agents").join("skills");
-    let project_agents_skill_dirs = collect_ancestor_agents_skill_dirs(self.cwd())
-      .into_iter()
-      .filter(|dir| *dir != user_agents_skills_dir)
-      .collect::<Vec<PathBuf>>();
+    let project_root = self.project_root();
+    let project_agents_skill_dirs = collect_ancestor_agents_skill_dirs(self.cwd(), &project_root)
+      .filter(|dir| *dir != user_agents_skills_dir);
     let mut diagnostics: Vec<ResourceDiagnostic> = Vec::new();
 
     let add_resources = |accumulator: &mut ResourceAccumulator,
@@ -74,10 +74,11 @@ impl PackageManager {
       accumulator,
       ResourceType::Skills,
       [
-        collect_skill_entries(&project_dirs[0], SkillDiscoveryMode::Pi, &mut diagnostics),
+        project_dirs.as_ref().map_or_else(Vec::new, |dirs| {
+          collect_skill_entries(&dirs[0], SkillDiscoveryMode::Pi, &mut diagnostics)
+        }),
         project_agents_skill_dirs
-          .iter()
-          .flat_map(|dir| collect_skill_entries(dir, SkillDiscoveryMode::Agents, &mut diagnostics))
+          .flat_map(|dir| collect_skill_entries(&dir, SkillDiscoveryMode::Agents, &mut diagnostics))
           .collect(),
       ]
       .concat(),
@@ -88,7 +89,9 @@ impl PackageManager {
     add_resources(
       accumulator,
       ResourceType::Prompts,
-      collect_auto_prompt_entries(&project_dirs[1], &mut diagnostics),
+      project_dirs.as_ref().map_or_else(Vec::new, |dirs| {
+        collect_auto_prompt_entries(&dirs[1], &mut diagnostics)
+      }),
       &project_metadata,
       project_overrides[1],
       project_base_dir,
@@ -96,7 +99,9 @@ impl PackageManager {
     add_resources(
       accumulator,
       ResourceType::Themes,
-      collect_auto_theme_entries(&project_dirs[2], &mut diagnostics),
+      project_dirs.as_ref().map_or_else(Vec::new, |dirs| {
+        collect_auto_theme_entries(&dirs[2], &mut diagnostics)
+      }),
       &project_metadata,
       project_overrides[2],
       project_base_dir,

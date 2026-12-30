@@ -227,7 +227,8 @@ fn resolves_symlinked_user_and_project_resources_once() {
   use std::os::unix::fs::symlink;
   let _guard = ENV_MUTEX.lock().unwrap();
   let previous_home = std::env::var("HOME").ok();
-  let fixture = Fixture::new();
+  let mut fixture = Fixture::new();
+  fixture.trust_project();
   std::env::set_var("HOME", &fixture.temp_dir);
 
   let shared = fixture.temp_dir.join("shared-resources");
@@ -296,7 +297,7 @@ fn agents_skills_scan_stops_at_git_repo_root() {
 }
 
 #[test]
-fn agents_skills_scan_goes_to_fs_root_without_a_repo() {
+fn agents_skills_do_not_inherit_unrelated_ancestors_without_a_project() {
   let fixture = Fixture::new();
   let non_repo_root = fixture.temp_dir.join("non-repo");
   let nested_cwd = non_repo_root.join("a").join("b");
@@ -315,20 +316,16 @@ fn agents_skills_scan_goes_to_fs_root_without_a_repo() {
 
   let nested_manager = Fixture::with_cwd(fixture.root, nested_cwd, fixture.agent_dir);
   let result = nested_manager.manager.resolve().unwrap();
-  assert!(result
+  assert!(!result
     .skills
     .iter()
-    .any(|r| r.path == root_skill && r.enabled));
-  assert!(result
-    .skills
-    .iter()
-    .any(|r| r.path == middle_skill && r.enabled));
+    .any(|r| r.path == root_skill || r.path == middle_skill));
 }
 
 #[test]
 fn agents_skills_ignores_root_markdown_files() {
   let fixture = Fixture::new();
-  let agents_skills = fixture.temp_dir.join(".agents").join("skills");
+  let agents_skills = fixture.manager.cwd().join(".agents").join("skills");
   let root_file = agents_skills.join("root-file.md");
   write(
     &root_file,

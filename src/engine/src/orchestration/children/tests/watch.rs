@@ -270,6 +270,8 @@ async fn a_reopened_parent_polls_its_child_at_once() {
       run: ChildRun::Error {
         failure: ChildFailure::Interrupted,
         error: error.to_owned(),
+        answer_preview: None,
+        stopped: None,
         acceptance: row.run.acceptance().cloned(),
         settled: true,
         read: row.read(),

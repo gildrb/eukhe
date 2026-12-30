@@ -6,7 +6,7 @@ use anyhow::{anyhow, bail, Result};
 use eukhe_types::daemon::{DaemonCommand, DaemonSessionLifecycle};
 use serde_json::{json, Value};
 
-use crate::supervisor::registry::ResidentWorker;
+use crate::supervisor::registry::{canonical_session_file_string, ResidentWorker};
 use crate::supervisor::{Supervisor, ROUTE_TIMEOUT_MS, WORKER_NOT_CONNECTED};
 use crate::transport::backpressure::RouteAdmission;
 
@@ -19,6 +19,18 @@ const OPENING_LOCK_WAIT: Duration = Duration::from_mins(2);
 enum ReuseAnswer {
   Summary(Value),
   HolderGone,
+}
+
+fn checked_summary(session_path: &str, data: Value) -> Result<ReuseAnswer> {
+  let Some(actual) = data["sessionFile"].as_str().filter(|path| !path.is_empty()) else {
+    bail!("Session \"{session_path}\" worker no longer has a saved session");
+  };
+  if actual != session_path
+    && canonical_session_file_string(actual) != canonical_session_file_string(session_path)
+  {
+    bail!("Session \"{session_path}\" worker changed sessions before reuse");
+  }
+  Ok(ReuseAnswer::Summary(data))
 }
 
 pub(crate) struct OpeningGuard<'a> {
@@ -254,7 +266,7 @@ impl Supervisor {
       Ok(response) => {
         let data = response.data.filter(serde_json::Value::is_object);
         if let (true, Some(data)) = (response.success, data) {
-          Ok(ReuseAnswer::Summary(data))
+          checked_summary(session_path, data)
         } else {
           Err(anyhow!(
             "Session \"{session_path}\" worker is unavailable for reuse: \

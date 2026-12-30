@@ -22,6 +22,7 @@ pub use getters::{
 pub use manager::{IdleEviction, SessionArchivePolicy, SettingsError, SettingsManager};
 pub use persist::{Persisted, Shadow};
 pub use retired::RetiredSetting;
+pub(crate) use storage::project_root;
 pub use storage::{
   FileSettingsStorage, Holding, InMemorySettingsStorage, SettingsScope, SettingsStorage,
   CONFIG_DIR_NAME, PROFILE_DIR,

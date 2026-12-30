@@ -6,7 +6,13 @@ use serde_json::{Map, Value};
 
 const DEFAULT_SANDBOX_PYTHON: &str = "python3";
 
-const PATH_VALUED_ENV: [&str; 2] = ["EUKHE_CODING_AGENT_DIR", "EUKHE_BASH_SHELL"];
+pub(crate) const HARNESS_STATE_ENV: &str = "RLM_HARNESS_STATE_DIR";
+
+const PATH_VALUED_ENV: [&str; 3] = [
+  "EUKHE_CODING_AGENT_DIR",
+  "EUKHE_BASH_SHELL",
+  HARNESS_STATE_ENV,
+];
 
 pub const KERNEL_OWNER_ENV: &str = "EUKHE_KERNEL_OWNER";
 
@@ -470,13 +476,15 @@ impl KernelWrapper {
     let mut unmapped_env = Vec::new();
     let mut assignments: Vec<String> = Vec::new();
     for (key, value) in kernel_env {
-      let assignment = match PATH_VALUED_ENV
-        .contains(&key.as_str())
+      let assignment = match (!value.is_empty() && PATH_VALUED_ENV.contains(&key.as_str()))
         .then(|| self.path_map.to_sandbox(Path::new(value)))
       {
         Some(Ok(mapped)) => format!("{key}={}", mapped.display()),
         Some(Err(_)) => {
           unmapped_env.push(key.clone());
+          if key == HARNESS_STATE_ENV {
+            assignments.push(format!("{key}="));
+          }
           continue;
         }
         None => format!("{key}={value}"),
@@ -484,6 +492,9 @@ impl KernelWrapper {
       assignments.push(shell_quote(&assignment));
     }
     for name in &self.env {
+      if matches!(name.as_str(), HARNESS_STATE_ENV | "RLM_SESSION_DIR") {
+        continue;
+      }
       if let Some(value) = host_env(name) {
         assignments.push(shell_quote(&format!("{name}={value}")));
       }

@@ -28,6 +28,8 @@ use serde_json::{json, Value};
 
 #[path = "support/daemon.rs"]
 mod daemon;
+#[path = "../../../apps/cli/tests/support/durable_store.rs"]
+mod durable_store;
 #[path = "support/process.rs"]
 mod process;
 use daemon::supervisor_command;
@@ -45,7 +47,7 @@ const COMPLETION_BOUND_MS: u64 = 2_000;
 const REVIEW_DECLINE: &str = r#"{"shouldRefine": false, "rationale": "one-off tool output"}"#;
 
 fn deferral_diagnostics(mock: &StallMock, trace_path: &Path) -> String {
-  let requests = mock.requests.lock().expect("mock lock").clone();
+  let requests = mock.requests.lock().expect("mock lock");
   let mut parts: Vec<String> = vec![format!(
     "review_requests={}",
     requests
@@ -90,7 +92,7 @@ fn deferral_diagnostics(mock: &StallMock, trace_path: &Path) -> String {
 const REVIEW_APPROVE: &str =
   r#"{"shouldRefine": true, "rationale": "the fattening markers recur"}"#;
 
-const REFINE_EMPTY_PLAN: &str = r#"{"edits": [], "rationale": "no durable evidence"}"#;
+const REFINE_PLAN: &str = r#"{"edits":[{"action":"create","kind":"memory","title":"Checkpoint","content":"The fixture uses fattening markers."}]}"#;
 
 const CHECKPOINT_SUMMARY: &str = "the checkpoint summary";
 
@@ -98,7 +100,7 @@ struct StallMock {
   requests: Arc<Mutex<Vec<Value>>>,
   turn_requests: Arc<Mutex<Vec<Instant>>>,
   turn_bodies: Arc<Mutex<Vec<Value>>>,
-  review_request_at: Arc<Mutex<Option<Instant>>>,
+  review_request_at: std::sync::mpsc::Receiver<Instant>,
   review_replied_at: Arc<Mutex<Option<Instant>>>,
   summarizer_delay_ms: Arc<AtomicU64>,
   review_delay_ms: Arc<AtomicU64>,
@@ -112,14 +114,13 @@ impl StallMock {
     let requests = Arc::new(Mutex::new(Vec::new()));
     let turn_requests = Arc::new(Mutex::new(Vec::new()));
     let turn_bodies = Arc::new(Mutex::new(Vec::new()));
-    let review_request_at = Arc::new(Mutex::new(None));
+    let (review_request_for_thread, review_request_at) = std::sync::mpsc::channel();
     let review_replied_at = Arc::new(Mutex::new(None));
     let listener = TcpListener::bind("127.0.0.1:0").expect("bind mock");
     let port = listener.local_addr().expect("mock addr").port();
     let requests_for_thread = Arc::clone(&requests);
     let turn_requests_for_thread = Arc::clone(&turn_requests);
     let turn_bodies_for_thread = Arc::clone(&turn_bodies);
-    let review_request_for_thread = Arc::clone(&review_request_at);
     let review_replied_for_thread = Arc::clone(&review_replied_at);
     let summarizer_delay = Arc::new(AtomicU64::new(0));
     let review_delay = Arc::new(AtomicU64::new(REVIEW_DELAY_MS));
@@ -135,7 +136,7 @@ impl StallMock {
         let requests = Arc::clone(&requests_for_thread);
         let turn_requests = Arc::clone(&turn_requests_for_thread);
         let turn_bodies = Arc::clone(&turn_bodies_for_thread);
-        let review_request = Arc::clone(&review_request_for_thread);
+        let review_request = review_request_for_thread.clone();
         let review_replied = Arc::clone(&review_replied_for_thread);
         let summarizer_delay = Arc::clone(&summarizer_delay_thread);
         let review_delay = Arc::clone(&review_delay_thread);
@@ -178,18 +179,27 @@ impl StallMock {
   fn turn_request_count(&self) -> usize {
     self.turn_requests.lock().expect("turn lock").len()
   }
+
+  fn wait_for_review(&self, trace_path: &Path) -> Instant {
+    self
+      .review_request_at
+      .recv_timeout(Duration::from_millis(COMPLETION_BOUND_MS))
+      .unwrap_or_else(|error| {
+        panic!(
+          "review: {error}: {}",
+          deferral_diagnostics(self, trace_path)
+        )
+      })
+  }
 }
 
 #[path = "support/completion.rs"]
 mod completion;
 use completion::{chunk, small_usage};
 
-fn crossing_usage() -> Value {
-  json!({
-      "prompt_tokens": 126_000, "completion_tokens": 10, "total_tokens": 126_010,
-      "prompt_tokens_details": {"cached_tokens": 80},
-  })
-}
+#[path = "support/threshold.rs"]
+mod threshold;
+use threshold::{crossing_usage, is_summarizer_request};
 
 fn is_status_line_request(body: &Value) -> bool {
   body["messages"].as_array().is_some_and(|messages| {
@@ -202,44 +212,28 @@ fn is_status_line_request(body: &Value) -> bool {
   })
 }
 
-fn message_text(message: &Value) -> String {
-  let content = &message["content"];
-  content
-    .as_str()
-    .map(str::to_string)
-    .or_else(|| {
-      content
-        .as_array()
-        .and_then(|blocks| blocks.first())
-        .and_then(|block| block.get("text"))
-        .and_then(Value::as_str)
-        .map(str::to_string)
-    })
-    .unwrap_or_default()
-}
-
-fn is_summarizer_request(body: &Value) -> bool {
+fn request_contains(body: &Value, needle: &str) -> bool {
   body["messages"].as_array().is_some_and(|messages| {
-    messages
-      .iter()
-      .any(|message| message_text(message).contains("context summarization assistant"))
+    messages.iter().any(|message| {
+      let content = &message["content"];
+      content.as_str().is_some_and(|text| text.contains(needle))
+        || content.as_array().is_some_and(|blocks| {
+          blocks.iter().any(|block| {
+            block["text"]
+              .as_str()
+              .is_some_and(|text| text.contains(needle))
+          })
+        })
+    })
   })
 }
 
 fn is_review_request(body: &Value) -> bool {
-  body["messages"].as_array().is_some_and(|messages| {
-    messages
-      .iter()
-      .any(|message| message_text(message).contains("automatic /refine review gate"))
-  })
+  request_contains(body, "automatic /refine review gate")
 }
 
 fn is_refine_plan_request(body: &Value) -> bool {
-  body["messages"].as_array().is_some_and(|messages| {
-    messages
-      .iter()
-      .any(|message| message_text(message).contains("<user_refine_instructions>"))
-  })
+  request_contains(body, "<review>") && request_contains(body, "<local_memory>")
 }
 
 fn read_body(reader: &mut BufReader<TcpStream>) -> std::io::Result<Option<Value>> {
@@ -303,13 +297,25 @@ fn write_sse(stream: &mut TcpStream, reply: &str, usage: &Value) -> std::io::Res
   )
 }
 
+fn fattening_reply(turn: usize) -> String {
+  let mut reply = String::with_capacity(FATTEN_REPLY_CHARS + 1024);
+  let payload = " payload".repeat(120);
+  for row in 0.. {
+    writeln!(reply, "fatten-{turn}-{row}:{payload}").expect("write to String");
+    if reply.len() >= FATTEN_REPLY_CHARS {
+      break;
+    }
+  }
+  reply
+}
+
 #[allow(clippy::too_many_arguments)]
 fn serve(
   mut stream: TcpStream,
   requests: &Arc<Mutex<Vec<Value>>>,
   turn_requests: &Arc<Mutex<Vec<Instant>>>,
   turn_bodies: &Arc<Mutex<Vec<Value>>>,
-  review_request_at: &Arc<Mutex<Option<Instant>>>,
+  review_request_at: &std::sync::mpsc::Sender<Instant>,
   review_replied_at: &Arc<Mutex<Option<Instant>>>,
   summarizer_delay_ms: &Arc<AtomicU64>,
   review_delay_ms: &Arc<AtomicU64>,
@@ -323,7 +329,7 @@ fn serve(
   };
   requests.lock().expect("mock lock").push(body.clone());
   if is_review_request(&body) {
-    *review_request_at.lock().expect("review lock") = Some(Instant::now());
+    let _ = review_request_at.send(Instant::now());
     let delay = review_delay_ms.load(Ordering::SeqCst);
     std::thread::sleep(Duration::from_millis(delay));
     *review_replied_at.lock().expect("review lock") = Some(Instant::now());
@@ -335,7 +341,7 @@ fn serve(
     return write_sse(&mut stream, reply, &small_usage());
   }
   if is_refine_plan_request(&body) {
-    return write_sse(&mut stream, REFINE_EMPTY_PLAN, &small_usage());
+    return write_sse(&mut stream, REFINE_PLAN, &small_usage());
   }
   if is_summarizer_request(&body) {
     let delay = summarizer_delay_ms.load(Ordering::SeqCst);
@@ -347,10 +353,6 @@ fn serve(
   if is_status_line_request(&body) {
     return write_sse(&mut stream, "idle", &small_usage());
   }
-  let turn_delay = turn_delay_ms.load(Ordering::SeqCst);
-  if turn_delay > 0 {
-    std::thread::sleep(Duration::from_millis(turn_delay));
-  }
   let index = {
     let mut turns = turn_requests.lock().expect("turn lock");
     turns.push(Instant::now());
@@ -360,13 +362,14 @@ fn serve(
   let crossing_index = FATTENING_TURNS + 1;
   let (reply, usage) = match index {
     0 => ("seed reply".to_string(), small_usage()),
-    index if (1..=FATTENING_TURNS).contains(&index) => (
-      format!("fatten-{}-{}", index - 1, "a".repeat(FATTEN_REPLY_CHARS)),
-      small_usage(),
-    ),
+    index if (1..=FATTENING_TURNS).contains(&index) => (fattening_reply(index - 1), small_usage()),
     index if index == crossing_index => ("crossing reply".to_string(), crossing_usage()),
     _ => ("post-review reply".to_string(), small_usage()),
   };
+  let turn_delay = turn_delay_ms.load(Ordering::SeqCst);
+  if turn_delay > 0 {
+    std::thread::sleep(Duration::from_millis(turn_delay));
+  }
   write_sse(&mut stream, &reply, &usage)
 }
 
@@ -426,8 +429,11 @@ impl TimedClient {
   }
 
   fn read_line(&mut self) -> Value {
+    self.read_line_until(Instant::now() + Duration::from_secs(120))
+  }
+
+  fn read_line_until(&mut self, deadline: Instant) -> Value {
     let mut line = String::new();
-    let deadline = Instant::now() + Duration::from_secs(120);
     self
       .reader
       .get_mut()
@@ -452,7 +458,7 @@ impl TimedClient {
     let deadline = Instant::now() + Duration::from_secs(120);
     loop {
       assert!(Instant::now() < deadline, "no response for id {id}");
-      let line = self.read_line();
+      let line = self.read_line_until(deadline);
       if line.get("id").and_then(Value::as_str) == Some(id) {
         return line;
       }
@@ -505,37 +511,30 @@ fn read_trace(path: &Path) -> Vec<(String, u128)> {
     .collect()
 }
 
-fn session_chain(session_dir: &Path) -> (bool, Vec<(String, String)>) {
-  let session_file = session_dir
-    .read_dir()
-    .expect("session dir read")
-    .filter_map(std::result::Result::ok)
-    .map(|entry| entry.path())
-    .find(|path| path.extension().is_some_and(|ext| ext == "jsonl"))
-    .expect("session file");
-  let content = std::fs::read_to_string(&session_file).expect("session file read");
-  let mut has_compaction = false;
+fn has_durable_compaction(session_dir: &Path) -> bool {
+  let dirs = durable_store::session_dirs(session_dir);
+  assert_eq!(dirs.len(), 1, "one session storage: {dirs:?}");
+  let stored = durable_store::read_transcript(&dirs[0]);
+  let mut previous = None;
   let mut ids = std::collections::HashSet::new();
-  let mut chain = Vec::new();
-  for line in content.lines() {
-    let entry: Value = serde_json::from_str(line)
-      .unwrap_or_else(|error| panic!("unparsable session line ({error}): {line}"));
-    if entry["type"] == "compaction" {
-      has_compaction = true;
+  for entry in &stored.entries {
+    let id = entry["id"].as_u64().expect("entry id");
+    assert!(previous.is_none_or(|last| last < id), "entry order at {id}");
+    ids.insert(id);
+    if let Some(head) = entry["head"].as_u64() {
+      assert!(
+        ids.contains(&head),
+        "entry {id} references missing head {head}"
+      );
     }
-    if let Some(id) = entry["id"].as_str() {
-      ids.insert(id.to_string());
-      let parent = entry["parentId"].as_str().unwrap_or_default().to_string();
-      chain.push((id.to_string(), parent));
-    }
+    previous = Some(id);
   }
-  for (id, parent) in &chain {
-    assert!(
-      parent.is_empty() || ids.contains(parent),
-      "entry {id} references a missing parent {parent}"
-    );
+  let compactions = stored.of_kind("pi.compaction");
+  for entry in &compactions {
+    assert_eq!(entry["data"]["summary"]["summary"], CHECKPOINT_SUMMARY);
+    assert!(entry["head"].as_u64().is_some());
   }
-  (has_compaction, chain)
+  !compactions.is_empty()
 }
 
 fn write_fixture(agent_dir: &Path, session_dir: &Path, mock_url: &str) {
@@ -565,8 +564,12 @@ fn write_fixture(agent_dir: &Path, session_dir: &Path, mock_url: &str) {
   .expect("write models.json");
   std::fs::write(
     agent_dir.join("settings.json"),
-    json!({ "compaction": {"enabled": true, "reserveTokens": 500, "keepRecentTokens": 10} })
-      .to_string(),
+    json!({
+      "memory": {"chat": false},
+      "titles": {"generate": false},
+      "compaction": {"enabled": true, "reserveTokens": 500, "keepRecentTokens": 10}
+    })
+    .to_string(),
   )
   .expect("write settings.json");
 }
@@ -621,11 +624,11 @@ fn seed_mega_session(client: &mut TimedClient, session_id: &str, mock: &StallMoc
       &format!("fattening turn {turn}"),
     );
   }
-  let expected_turns = 1 + FATTENING_TURNS;
-  assert!(
-    mock.turn_request_count() >= expected_turns,
-    "the seeding turns never all ran: {}",
-    mock.turn_request_count()
+  prompt_and_wait(client, "cross", session_id, "crossing turn");
+  assert_eq!(
+    mock.turn_request_count(),
+    FATTENING_TURNS + 2,
+    "the seeding and threshold-crossing turns"
   );
 }
 
@@ -645,21 +648,16 @@ fn mocked_slow_review_never_holds_the_settled_compaction() {
   seed_mega_session(&mut client, &session_id, &mock);
 
   let settle_started = Instant::now();
-  prompt_and_wait(&mut client, "px", &session_id, "crossing turn");
+  prompt_and_wait(&mut client, "px", &session_id, "compacting turn");
   let settle_at = Instant::now();
   let settle_duration = settle_at.duration_since(settle_started);
 
   assert!(
     mock
-      .review_request_at
+      .review_replied_at
       .lock()
       .expect("review lock")
-      .is_none()
-      || mock
-        .review_replied_at
-        .lock()
-        .expect("review lock")
-        .is_none(),
+      .is_none(),
     "the settle waited out the mocked-slow review"
   );
   assert!(
@@ -667,6 +665,7 @@ fn mocked_slow_review_never_holds_the_settled_compaction() {
     "the settle took {settle_duration:?} — it must not wait for the review"
   );
 
+  let review_started = mock.wait_for_review(&trace_path);
   prompt_and_wait(
     &mut client,
     "pn",
@@ -715,27 +714,28 @@ fn mocked_slow_review_never_holds_the_settled_compaction() {
     "the settle resolved before the review's reply ({settle_at:?} < {review_replied_at:?})"
   );
 
-  let trace = read_trace(&trace_path);
-  let persist = trace
+  let delta = client
+    .events
     .iter()
-    .position(|(phase, _)| phase == "emit.compaction_persist")
-    .expect("the durable compaction persist traced");
-  let (_, persist_elapsed) = trace[persist];
-  let end_emitted = trace
+    .rfind(|(event, _)| event["type"] == "compaction_summary_delta")
+    .expect("the last summary delta before persistence");
+  let end = client
+    .events
     .iter()
-    .find(|(phase, _)| phase == "auto.end_emitted")
-    .expect("the completion event traced");
+    .find(|(event, _)| event["type"] == "compaction_end" && event["reason"] == "threshold")
+    .expect("the threshold completion broadcast");
+  assert_eq!(end.0["result"]["summary"], CHECKPOINT_SUMMARY);
+  let completion = end
+    .1
+    .checked_duration_since(delta.1)
+    .expect("delta before end");
   assert!(
-    end_emitted.1.saturating_sub(persist_elapsed) < u128::from(COMPLETION_BOUND_MS) * 1_000,
-    "the completion event took {}us after the durable persist (bound {}ms)",
-    end_emitted.1.saturating_sub(persist_elapsed),
-    COMPLETION_BOUND_MS
+    completion < Duration::from_millis(COMPLETION_BOUND_MS),
+    "the completion event took {completion:?} from the final delta (bound {COMPLETION_BOUND_MS}ms)"
   );
   assert!(
-    trace
-      .iter()
-      .any(|(phase, elapsed)| { phase == "autorefine.review_started" && *elapsed > end_emitted.1 }),
-    "no review round started after the completion event"
+    review_started > end.1,
+    "the review began before the completion event"
   );
 
   client.drain_events(500);
@@ -745,8 +745,10 @@ fn mocked_slow_review_never_holds_the_settled_compaction() {
     }),
     "a declined review surfaced rows"
   );
-  let (has_compaction, _) = session_chain(&session_dir);
-  assert!(has_compaction, "the compaction entry persisted");
+  assert!(
+    has_durable_compaction(&session_dir),
+    "the compaction entry persisted"
+  );
 }
 
 #[test]
@@ -769,7 +771,7 @@ fn interrupted_threshold_compaction_settles_consistent() {
 
   client.send_command(
     "px",
-    &json!({"type": "prompt_and_wait", "activeSessionId": session_id, "message": "crossing turn"}),
+    &json!({"type": "prompt_and_wait", "activeSessionId": session_id, "message": "compacting turn"}),
   );
 
   let deadline = Instant::now() + Duration::from_secs(30);
@@ -785,7 +787,7 @@ fn interrupted_threshold_compaction_settles_consistent() {
       Instant::now() < deadline,
       "the threshold compaction_start never broadcast"
     );
-    let line = client.read_line();
+    let line = client.read_line_until(deadline);
     if line.get("type").and_then(Value::as_str) == Some("session_event") {
       client.events.push((line["event"].clone(), Instant::now()));
     }
@@ -841,9 +843,12 @@ fn interrupted_threshold_compaction_settles_consistent() {
     "the cancelled outcome row never broadcast"
   );
 
-  let (has_compaction, _) = session_chain(&session_dir);
-  assert!(!has_compaction, "an aborted compaction committed an entry");
+  assert!(
+    !has_durable_compaction(&session_dir),
+    "an aborted compaction committed an entry"
+  );
 
+  mock.summarizer_delay_ms.store(0, Ordering::SeqCst);
   prompt_and_wait(
     &mut client,
     "pn",
@@ -886,9 +891,9 @@ fn approving_review_while_a_turn_streams_defers_its_refinement() {
 
   mock.review_delay_ms.store(3_000, Ordering::SeqCst);
   mock.approve_review.store(true, Ordering::SeqCst);
+  prompt_and_wait(&mut client, "px", &session_id, "compacting turn");
+  mock.wait_for_review(&trace_path);
   mock.turn_delay_ms.store(7_000, Ordering::SeqCst);
-
-  prompt_and_wait(&mut client, "px", &session_id, "crossing turn");
 
   client.send_command(
     "pn",
@@ -909,14 +914,15 @@ fn approving_review_while_a_turn_streams_defers_its_refinement() {
   {
     std::thread::sleep(Duration::from_millis(100));
   }
-  assert!(
-    mock
-      .review_replied_at
-      .lock()
-      .expect("review lock")
-      .is_some(),
-    "the approval never landed"
-  );
+  let approved_at = mock
+    .review_replied_at
+    .lock()
+    .expect("review lock")
+    .expect("the approval never landed");
+  let turns = mock.turn_requests.lock().expect("turn lock");
+  assert_eq!(turns.len(), FATTENING_TURNS + 4);
+  assert!(turns.last().expect("next turn") < &approved_at);
+  drop(turns);
 
   client.drain_events(300);
   assert!(
@@ -959,7 +965,7 @@ fn approving_review_while_a_turn_streams_defers_its_refinement() {
     "the refinement ran before the streaming turn settled ({outcome_at:?} < {turn_settled_at:?})"
   );
 
-  let requests = mock.requests.lock().expect("mock lock").clone();
+  let requests = mock.requests.lock().expect("mock lock");
   let review_count = requests
     .iter()
     .filter(|body| is_review_request(body))
@@ -977,6 +983,8 @@ fn approving_review_while_a_turn_streams_defers_its_refinement() {
     "the retained review never ran its refinement plan call"
   );
 
-  let (has_compaction, _) = session_chain(&session_dir);
-  assert!(has_compaction, "the compaction entry persisted");
+  assert!(
+    has_durable_compaction(&session_dir),
+    "the compaction entry persisted"
+  );
 }

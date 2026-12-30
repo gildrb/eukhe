@@ -92,7 +92,8 @@ Use the space up to the limit, and give it by value:
 1. The user's words matter most: orders, decisions, corrections, questions and
    reasons. Keep them close to verbatim, however short.
 
-2. Then anything with lasting effect, and what failed and why.
+2. Then project constraints, changes that took effect, commands with observed
+   results, and what failed and why. Preserve observations as history, not rules.
 
 3. Then findings, open questions and Eukhe's replies.
 

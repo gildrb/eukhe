@@ -29,6 +29,11 @@ fn side_questions_start_abort_and_events_scripted() {
                 { "type": "thinking", "thinking": "still thinking ".repeat(30) },
             ] },
             "the side answer",
+            { "content": [
+                { "type": "text", "text": "old reply" },
+                { "type": "thinking", "thinking": "still thinking ".repeat(30) },
+            ] },
+            { "content": [{ "type": "thinking", "thinking": "private" }] },
         ],
     })
     .to_string(),
@@ -191,4 +196,57 @@ fn side_questions_start_abort_and_events_scripted() {
   assert_eq!(completed["answer"], serde_json::json!("the side answer"));
   assert_eq!(streamed.as_ref(), Some(&completed["answer"]));
   assert!(completed.get("errorMessage").is_none());
+
+  client.send_command(
+    "sq3",
+    &serde_json::json!({
+        "type": "start_side_question",
+        "activeSessionId": session_id,
+        "sideQuestionId": "q1",
+        "question": "old question",
+    }),
+  );
+  let (started, mut lines) = client.read_response_and_lines("sq3");
+  assert_eq!(started["success"], true, "{started}");
+  loop {
+    let line = client.next_line_of_type(&mut lines, "side_question_event");
+    assert_eq!(line["event"]["status"], "running");
+    if line["event"]["answer"] == "old reply" {
+      break;
+    }
+  }
+  client.send_command(
+    "new",
+    &serde_json::json!({ "type": "new_session", "activeSessionId": session_id }),
+  );
+  let (replaced, mut lines) = client.read_response_and_lines("new");
+  assert_eq!(replaced["success"], true, "{replaced}");
+  let retired = client.next_line_of_type(&mut lines, "side_question_event");
+  assert_eq!(retired["event"]["status"], "cancelled");
+  assert_eq!(retired["event"]["answer"], "old reply");
+
+  client.send_command(
+    "sq4",
+    &serde_json::json!({
+        "type": "start_side_question",
+        "activeSessionId": session_id,
+        "sideQuestionId": "q1",
+        "question": "new question",
+    }),
+  );
+  let (started, mut lines) = client.read_response_and_lines("sq4");
+  assert_eq!(started["success"], true, "{started}");
+  for status in ["running", "error"] {
+    let line = client.next_line_of_type(&mut lines, "side_question_event");
+    let event = &line["event"];
+    assert_eq!(event["question"], "new question");
+    assert_eq!(event["status"], status);
+    assert_eq!(event["answer"], "");
+    if status == "error" {
+      assert_eq!(
+        event["errorMessage"],
+        "The side question ended without an answer"
+      );
+    }
+  }
 }

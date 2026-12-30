@@ -2,7 +2,7 @@ use std::future::Future;
 use std::sync::Arc;
 
 use eukhe_bend::rules::headless::{RunEnd, Unanswered as HeadlessUnanswered};
-use eukhe_chord::context::{Context, BACKGROUND_CONTEXT};
+use eukhe_chord::context::{with_cancel, CancelContext, Context, BACKGROUND_CONTEXT};
 use eukhe_chord::json::from_json;
 use eukhe_durable::harness::types::{InputSubmissionDraft, WhenBusy, WriteSubmissionDraft};
 use eukhe_durable::harness::{
@@ -10,10 +10,12 @@ use eukhe_durable::harness::{
   LIVE_DOC,
 };
 use eukhe_durable::session::{SessionError, SessionResult};
-use eukhe_durable::types::{ConversationId, SubmissionId, SubmissionState, SubmissionStatus};
+use eukhe_durable::types::{
+  ConversationId, EntryId, SubmissionId, SubmissionState, SubmissionStatus,
+};
 use eukhe_types::budget::RunKind;
 use eukhe_types::input_origin::InputOrigin;
-use eukhe_types::pi_ai::{ImageContent, TextContent, UserContent, UserContentBlock};
+use eukhe_types::pi_ai::{ImageContent, Message, TextContent, UserContent, UserContentBlock};
 use futures::future::BoxFuture;
 use futures::{FutureExt, TryFutureExt};
 
@@ -181,6 +183,14 @@ pub struct Unanswered(String);
 
 pub struct PromptReceipt(SubmissionHandle);
 
+struct CancelPrompt(CancelContext);
+
+impl Drop for CancelPrompt {
+  fn drop(&mut self) {
+    self.0.cancel(None);
+  }
+}
+
 fn prompt_failure(state: &SubmissionState) -> Option<&str> {
   state
     .detail()
@@ -283,22 +293,94 @@ impl EukheSession {
       .map_ok(drop)
   }
 
+  async fn sdk_submission(
+    &self,
+    conversation: &Conversation,
+    text: &str,
+    cx: &Context,
+  ) -> SessionResult<EntryId> {
+    let id = self.conversation_id(conversation)?;
+    if text.trim().is_empty() {
+      return Err(SessionError::type_error("A prompt needs text"));
+    }
+    let (cx, cancel) = with_cancel(cx);
+    let _cancel = CancelPrompt(cancel);
+    let submission = self
+      .deps()
+      .closing
+      .admit(|| {
+        let input = InputSubmissionDraft {
+          when_busy: Some(WhenBusy::Reject),
+          ..InputSubmissionDraft::new(text)
+        };
+        futures::future::ready(self.admit_prompt(conversation, input, Run::Sdk, None, None, &cx))
+      })
+      .await
+      .ok_or_else(|| SessionError::error("Session is closed"))?;
+    let harness = self.harness().clone();
+    tokio::spawn(async move {
+      let handle = submission.await?;
+      let settled = match handle.wait(&cx).await {
+        Err(error @ SessionError::Aborted(_)) => {
+          PromptTicket {
+            harness,
+            conversation: id,
+            submission: handle.id(),
+          }
+          .withdraw(&BACKGROUND_CONTEXT)
+          .await?;
+          return Err(error);
+        }
+        result => result?,
+      };
+      let state = &settled.record().state;
+      state.answer().ok_or_else(|| {
+        let reason = prompt_failure(state).unwrap_or("Prompt did not complete");
+        SessionError::other(Unanswered(reason.to_owned()))
+      })
+    })
+    .await
+    .map_err(SessionError::other)?
+  }
+
   /// # Errors
   /// Returns an error if admission, completion, or waiting for idle fails.
-  pub fn prompt_until_idle<'a>(
+  pub async fn prompt_until_idle(
     &self,
-    conversation: &'a Conversation,
+    conversation: &Conversation,
     text: &str,
-    cx: &'a Context,
-  ) -> impl Future<Output = SessionResult<()>> + Send + 'a {
-    let input = InputSubmissionDraft::new(text);
-    self
-      .admit_prompt(conversation, input, Run::Sdk, None, None, cx)
-      .and_then(move |handle| async move {
-        let completion = PromptReceipt(handle).completion(cx).await?;
-        conversation.wait_for_idle(cx).await?;
-        completion.map_err(SessionError::other)
-      })
+    cx: &Context,
+  ) -> SessionResult<()> {
+    self.sdk_submission(conversation, text, cx).await?;
+    conversation.wait_for_idle(cx).await
+  }
+
+  /// # Errors
+  pub async fn prompt_answer(
+    &self,
+    conversation: &Conversation,
+    text: &str,
+    cx: &Context,
+  ) -> SessionResult<String> {
+    let answer = self.sdk_submission(conversation, text, cx).await?;
+    let entry = self
+      .harness()
+      .storage()
+      .entry_in(conversation.id(), answer, cx)
+      .await?
+      .ok_or_else(|| SessionError::error("The prompt's answer is missing"))?;
+    let Some([Message::Assistant(message)]) = entry.entry.model.as_deref() else {
+      return Err(SessionError::error(
+        "The prompt's answer is not an assistant message",
+      ));
+    };
+    let text = eukhe_ai::utils::text::content_text(&message.content, "");
+    if text.trim().is_empty() {
+      return Err(SessionError::error(
+        "The prompt ended without a visible answer",
+      ));
+    }
+    Ok(text.into_owned())
   }
 
   /// # Errors

@@ -112,12 +112,13 @@ impl Fixture {
     std::fs::create_dir_all(&agent_dir).unwrap();
     let ledger = Ledger::of(&agent_dir.join("budgets"), "session");
     let gate = match clock {
-      Clock::Real => BudgetGate::open(&agent_dir, "session", None),
+      Clock::Real => BudgetGate::open(&agent_dir, "session", None).unwrap(),
       Clock::Fixed | Clock::Moving => Arc::new(BudgetGate {
         ledger: ledger.with_clock(match clock {
           Clock::Fixed | Clock::Real => fixed_clock,
           Clock::Moving => moving_clock,
         }),
+        authority: super::Authority::Side,
         reports: watch::Sender::new(None),
         keep: Mutex::default(),
         told: Mutex::default(),
@@ -1342,7 +1343,7 @@ async fn a_shared_child_cannot_take_its_parents_final_answer_reserve() {
     .settle(reservation.id, BudgetAmounts::default())
     .unwrap();
   let agent_dir = fixture.agent_dir();
-  let child = BudgetGate::open(&agent_dir, "child", Some("session"));
+  let child = BudgetGate::open(&agent_dir, "child", Some("session")).unwrap();
   let models = create_models(CreateModelsOptions::default());
   models.set_provider(fixture.faux.provider.clone());
   wrap_models_with_budget(&models, &child);

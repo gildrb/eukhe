@@ -727,6 +727,15 @@ impl Worker {
             }
             continue;
           }
+          if matches!(command, LoopCommand::Attach | LoopCommand::Detach) {
+            if let Some(object) = payload.as_object_mut() {
+              object.remove("connectionToken");
+              object.insert(
+                "supervisorConnectionToken".to_owned(),
+                json!(connection_token),
+              );
+            }
+          }
           let watch = command == LoopCommand::Watch;
           let worker = Arc::clone(&self);
           let sink = Arc::downgrade(&sink);
@@ -754,6 +763,7 @@ impl Worker {
         ConnectionRole::SessionClient { ref session } => {
           if matches!(command, LoopCommand::Attach | LoopCommand::Detach) {
             if let Some(object) = payload.as_object_mut() {
+              object.remove("supervisorConnectionToken");
               object.insert("connectionToken".to_string(), json!(connection_token));
             }
           }
@@ -1005,7 +1015,7 @@ impl Worker {
 }
 
 impl Worker {
-  pub(crate) async fn run_limit_error(&self) -> Option<String> {
+  async fn run_limit_error(&self) -> Option<String> {
     let hosted = self.ready_session().ok()?;
     let main = hosted.main().ok()?.id();
     let storage = Arc::clone(hosted.harness().storage());
@@ -1053,25 +1063,29 @@ impl Worker {
 
   pub(crate) async fn answer(&self, command_type: &str, payload: &Value) -> WorkerAnswer {
     if let "attach" = command_type {
-      self.attach_answer(payload, self.run_limit_error().await)
+      self.attach_answer(payload).await
     } else {
       WorkerAnswer::Typed(self.dispatch(command_type, payload).await)
     }
   }
 
-  pub(crate) fn handle_attach(
-    &self,
-    payload: &Value,
-    run_limit_error: Option<String>,
-  ) -> DaemonResponse {
-    match self.attach_answer(payload, run_limit_error) {
+  pub(crate) async fn handle_attach(&self, payload: &Value) -> DaemonResponse {
+    match self.attach_answer(payload).await {
       WorkerAnswer::Typed(response) => response,
       WorkerAnswer::Attached { line, .. } => serde_json::from_slice(&line)
         .unwrap_or_else(|error| response_failure(None, "attach", &error.to_string(), None)),
     }
   }
 
-  fn attach_answer(&self, payload: &Value, run_limit_error: Option<String>) -> WorkerAnswer {
+  async fn attach_answer(&self, payload: &Value) -> WorkerAnswer {
+    let pinned =
+      payload.get("expectedSessionId").is_some() || payload.get("expectedSessionFile").is_some();
+    let _gate = if pinned {
+      Some(self.replacement_gate.lock().await)
+    } else {
+      None
+    };
+    let run_limit_error = self.run_limit_error().await;
     if let Err(error) = self.ready_session() {
       return WorkerAnswer::Typed(crate::protocol::result_response(None, "attach", Err(error)));
     }
@@ -1096,7 +1110,18 @@ impl Worker {
 
     let settings = self.connection_settings();
     let mut core = self.core.lock().unwrap();
-    let retained = if let Some(token) = payload.get("connectionToken").and_then(Value::as_str) {
+    if pinned && !core.matches_expected_session(payload) {
+      return WorkerAnswer::Typed(response_failure(
+        None,
+        "attach",
+        "The worker no longer hosts the requested session",
+        None,
+      ));
+    }
+    let token = payload
+      .get("connectionToken")
+      .or_else(|| payload.get("supervisorConnectionToken").filter(|_| pinned));
+    let retained = if let Some(token) = token.and_then(Value::as_str) {
       self.register_session_attach(token, &client_id)
     } else {
       true
@@ -1104,6 +1129,9 @@ impl Worker {
     if retained {
       core.left_at_ms = None;
       let watch = client_kind == DaemonClientKind::Watch;
+      if pinned && !core.pinned_client_ids.contains(&client_id) {
+        core.pinned_client_ids.push(client_id.clone());
+      }
       let editor = !watch
         && client_capabilities
           .iter()
@@ -1227,8 +1255,10 @@ impl Worker {
     let had_attached = !core.attached_client_ids.is_empty();
     for id in ids {
       if !self.held_elsewhere(id) {
+        self.side_questions.abort_for_client(id);
         core.attached_client_ids.retain(|entry| entry != id);
         core.editor_client_ids.retain(|entry| entry != id);
+        core.pinned_client_ids.retain(|entry| entry != id);
       }
     }
     if had_attached && core.attached_client_ids.is_empty() {
@@ -1265,11 +1295,21 @@ impl Worker {
 
   pub(crate) async fn handle_detach(&self, payload: &Value) -> DaemonResponse {
     let client_id = payload_client_id(payload);
-    self.side_questions.abort_for_client(&client_id);
     let token = payload.get("connectionToken").and_then(Value::as_str);
     self.detach_input_owner(token.unwrap_or(&client_id)).await;
     if let Some(token) = token {
       self.release_session_attachments(token, false);
+    }
+    // A supervisor socket carries many clients. An explicit detach releases
+    // just this one; socket loss releases all remaining attachments together.
+    if let Some(token) = payload
+      .get("supervisorConnectionToken")
+      .and_then(Value::as_str)
+    {
+      let mut attachments = self.session_attachments.lock().unwrap();
+      if let Some(ids) = attachments.get_mut(token) {
+        ids.retain(|id| id != &client_id);
+      }
     }
     let mut core = self.core.lock().unwrap();
     self.release_attached_clients(&mut core, std::slice::from_ref(&client_id));

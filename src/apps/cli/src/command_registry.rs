@@ -695,14 +695,14 @@ The compactor then summarizes them like any other messages.",
     CommandSpec::new(
         &["gateway"],
         "gateway [--daemon-socket <PATH>]",
-        "Chat with the current session from Signal",
+        "Chat with eukhe from Signal",
     )
     .description(
-        "Runs signal-cli and relays Signal messages into the newest session (the one the CLI \
-uses), then sends the replies back. Set gateway.signal.account in the global settings first. \
-With gateway.rootHeartbeat set (a heartbeat schedule, such as `every 30 minutes`), messages go \
-to the persistent session named root instead (made when missing), and each start creates or \
-replaces its heartbeat. Runs until Ctrl+C.",
+        "Runs signal-cli. Each Signal conversation keeps its own session across restarts. \
+Send /new to start over, /latest to select the newest session, or /sessions and /use N to \
+choose one. Set gateway.signal.account in the global settings first. With gateway.rootHeartbeat \
+set (for example `every 30 minutes`), each start creates or replaces the heartbeat of the \
+persistent session named root. Runs until Ctrl+C.",
     )
     .options(&["--daemon-socket <PATH>  Use a specific daemon socket"]),
     CommandSpec::new(
@@ -712,7 +712,7 @@ replaces its heartbeat. Runs until Ctrl+C.",
     )
     .description(
         "Serves a mobile-friendly web dashboard on 127.0.0.1 and opens it in the browser. It \
-chats with the newest session (the one the CLI and the gateway use, or one you pick), controls it \
+chats with the newest session or one you pick, controls it \
 (model, thinking, queue, compaction, saved sessions), shows the irreversible effects \
 that ran, and shows the chat memory as a \
 tree of dated lines you can open down to each message. It listens on loopback only. The URL it \
@@ -818,8 +818,9 @@ first of pw-play, paplay, or aplay; the voice defaults to tts.localVoice.",
     .description(
         "Eukhe as an ACP agent (protocolVersion 1): an editor or app starts `eukhe acp` and \
 speaks JSON-RPC over its pipes; the sessions run in the daemon, which starts when none runs. \
-The same as `--mode acp`. Eukhe's own requests and notifications ride the `_eukhe/` prefix; \
-the reference is src/protocol/sdk/README.md.",
+New sessions use the workspace the client requests. A saved session only opens in its own \
+workspace. The same as `--mode acp`. eukhe's own requests and notifications ride the `_eukhe/` \
+prefix; the reference is src/protocol/sdk/README.md.",
     )
     .examples(&["acp", "acp --no-session"]),
     CommandSpec::new(

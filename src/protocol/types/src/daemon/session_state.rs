@@ -56,6 +56,8 @@ pub struct SessionSummary {
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub left: Option<Vec<String>>,
   #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub left_error: Option<String>,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
   pub admission: Option<super::agent_roster::ModelAdmission>,
   pub attached_clients: u32,
   pub message_count: u32,

@@ -72,6 +72,7 @@ impl Worker {
             if let Some(error) = last_error {
               return Err(error);
             }
+            let _side_questions = self.side_questions.suspend();
             if let Some(hosted) = self.session.take_if(&expected) {
               if let Err(error) = hosted.close(&BACKGROUND_CONTEXT).await {
                 eprintln!("eukhe-daemon worker: closing the failed session: {error}");

@@ -17,7 +17,7 @@ pub(crate) enum AgentsUpdate {
 
 #[derive(Debug)]
 pub(crate) struct AgentMessageOutcome {
-  pub(crate) active_session_id: String,
+  pub(crate) origin: crate::agents::subagents::SessionIdentity,
   pub(crate) target: String,
   pub(crate) draft: String,
   pub(crate) result: Result<Option<String>, DeliveryError>,
@@ -136,13 +136,12 @@ impl SessionUi {
     self.dirty = true;
     let client = self.client.clone();
     let notes = self.agents_updates.clone();
-    let active_session_id = self.active_session_id.clone();
     let delivery = AgentDelivery {
       summary,
       text: message.to_string(),
       behavior: streaming,
       resume_config,
-      reply_to: Some(active_session_id.clone()),
+      reply_to: Some(identity.clone()),
     };
     let draft = text.to_string();
     tokio::spawn(async move {
@@ -153,7 +152,7 @@ impl SessionUi {
         Err(error) => Err(error),
       };
       let _ = notes.send(AgentsUpdate::Message(AgentMessageOutcome {
-        active_session_id,
+        origin: identity,
         target: name,
         draft,
         result,
@@ -170,7 +169,7 @@ impl SessionUi {
   }
 
   fn apply_agent_message_outcome(&mut self, outcome: AgentMessageOutcome, view: &mut AgentView) {
-    if outcome.active_session_id != self.active_session_id {
+    if outcome.origin != self.family_identity() {
       return;
     }
     match outcome.result {

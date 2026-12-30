@@ -50,9 +50,18 @@ pub(crate) struct Verifier {
 pub(crate) fn generation_hooks(verifier: &Verifier) -> HookRegistration {
   let yielded = verifier.clone();
   let effects = verifier.clone();
+  let preparing = verifier.clone();
   hook(
     &*GENERATION_TASK,
     GenerationHooks {
+      before_prepare: Some(Arc::new(move |api, cx| {
+        let (verifier, api, cx) = (preparing.clone(), api.clone(), cx.clone());
+        async move {
+          verifier.retire_defaults(&api, &cx).await?;
+          Ok(None)
+        }
+        .boxed()
+      })),
       on_yield: Some(Arc::new(move |_, api, cx| {
         let verifier = yielded.clone();
         let api = api.clone();
@@ -115,13 +124,23 @@ impl Verifier {
       return Ok(None);
     };
     let conversation = conversation_of(&self.harness.require()?, conversation_id, cx).await?;
+    let held = self.held(api, cx).await?;
+    if doc.automatic.is_some() {
+      if held {
+        return Ok(None);
+      }
+      doc = self.choose_defaults(&conversation, doc, cx).await?;
+      if doc.checks.is_empty() {
+        return Ok(None);
+      }
+    }
     let now = doc_state(&conversation, &doc, cx).await?;
     doc.recover(now);
     if let Some(record) = recorded_for(&doc, task_id) {
       return Ok(record.r#continue.clone());
     }
     let facts = AnswerFacts {
-      held: self.held(api, cx).await?,
+      held,
       checked: !doc.checks.is_empty(),
       claimed: doc.claimed,
       ended: doc.last_end.as_ref().is_some_and(|end| end.at == now),
@@ -194,6 +213,7 @@ impl Verifier {
                                         checks: doc.checks,
                                         at: now,
                                         baseline: doc.baseline,
+                                        before: doc.automatic.map(|auto| auto.before),
                                     },
                                 });
                             }
@@ -253,7 +273,8 @@ impl Verifier {
                                 } else {
                                     Vec::new()
                                 };
-                                if passing && outcomes.len() < MAX_ATTACKS && clear(&strengths) {
+                                if passing && outcomes.len() < MAX_ATTACKS && clear(&strengths)
+                                    && (doc.automatic.is_none() || doc.checks.iter().any(|check| matches!(check.spec, CheckSpec::Command { .. }))) {
                                     let probe = attack_probe_of(
                                         &doc,
                                         &cwd,

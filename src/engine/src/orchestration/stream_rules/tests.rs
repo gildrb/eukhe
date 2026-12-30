@@ -11,6 +11,15 @@ fn correction(body: &str) -> Rule {
   .unwrap()
 }
 
+fn trusted_settings(cwd: &Path, agent: &Path) -> EukheSettings {
+  fs::write(
+    agent.join("settings.json"),
+    serde_json::json!({"trustedProjects": [cwd]}).to_string(),
+  )
+  .unwrap();
+  EukheSettings::new(cwd, agent)
+}
+
 #[test]
 fn repeat_gap_round_trips_as_a_turn_count() {
   let rule = |gap| {
@@ -26,7 +35,7 @@ fn repeat_gap_round_trips_as_a_turn_count() {
 }
 
 #[test]
-fn a_project_override_shadows_the_global_rule_until_removed() {
+fn only_a_trusted_project_override_shadows_the_global_rule() {
   let root = tempfile::tempdir().unwrap();
   let agent = root.path().join("agent");
   let cwd = root.path().join("project");
@@ -34,12 +43,25 @@ fn a_project_override_shadows_the_global_rule_until_removed() {
   let dir = cwd.join(".eukhe/rules");
   let local = save(&dir, &correction("Report timings.")).unwrap();
   fs::write(dir.join("broken.md"), "not a rule").unwrap();
+  let nested = cwd.join("src/nested");
+  fs::create_dir_all(&nested).unwrap();
+  let settings = EukheSettings::new(&nested, &agent);
   let bodies = || {
-    load(&cwd, &agent)
+    load(&settings)
       .into_iter()
       .map(|rule| rule.body)
       .collect::<Vec<_>>()
   };
+  assert_eq!(bodies(), ["Report measurements."]);
+  let warnings = settings.take_unshown_errors();
+  assert!(warnings.iter().any(|error| {
+    error.message.contains("project rules") && error.message.contains(&dir.display().to_string())
+  }));
+  fs::write(
+    agent.join("settings.json"),
+    serde_json::json!({"trustedProjects": [&cwd]}).to_string(),
+  )
+  .unwrap();
   assert_eq!(bodies(), ["Report timings."]);
   fs::remove_file(local).unwrap();
   assert_eq!(bodies(), ["Report measurements."]);
@@ -76,7 +98,7 @@ fn project_coherence_targets_decisions_not_inspection_or_copy() {
 
   let agent = tempfile::tempdir().expect("agent");
   let checkout = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-  let rules = load(&checkout, agent.path());
+  let rules = load(&trusted_settings(&checkout, agent.path()));
   let skills = load_skills(&LoadSkillsOptions {
     cwd: checkout,
     agent_dir: agent.path().to_path_buf(),
@@ -135,7 +157,7 @@ fn project_completion_rejects_zero_agent_process_state_as_task_evidence() {
 
   let agent = tempfile::tempdir().expect("agent");
   let checkout = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-  let rule = load(&checkout, agent.path())
+  let rule = load(&trusted_settings(&checkout, agent.path()))
     .into_iter()
     .find(|rule| rule.name == "eukhe-completion")
     .expect("project completion rule");

@@ -177,9 +177,26 @@ pub fn new_session_id() -> String {
 
 /// # Errors
 pub async fn open_session(config: SessionConfig, cx: &Context) -> Result<EukheSession, OpenError> {
+  if let Some(reason) = cx.abort_signal().and_then(|signal| signal.reason()) {
+    return Err(SessionError::Aborted(reason).into());
+  }
+  if !eukhe_types::session::is_valid_session_id(&config.session_id) {
+    return Err(SessionError::type_error("The session ID must be a single file name").into());
+  }
+  let cwd = tokio::fs::canonicalize(&config.cwd)
+    .await
+    .map_err(SessionError::other)?;
+  if cwd.to_str().is_none()
+    || !tokio::fs::metadata(&cwd)
+      .await
+      .map_err(SessionError::other)?
+      .is_dir()
+  {
+    return Err(SessionError::type_error("The working directory must be a UTF-8 directory").into());
+  }
   let mut options = session::SessionConfig::new(
-    config.agent_dir,
-    config.cwd,
+    std::path::absolute(config.agent_dir).map_err(SessionError::other)?,
+    cwd,
     config.session_id,
     config.storage,
   );
@@ -206,6 +223,16 @@ pub async fn prompt(
     .prompt_until_idle(&conversation.0, text, cx)
     .await?;
   Ok(())
+}
+
+/// # Errors
+pub async fn prompt_answer(
+  session: &EukheSession,
+  conversation: &Conversation,
+  text: &str,
+  cx: &Context,
+) -> SessionResult<String> {
+  session.0.prompt_answer(&conversation.0, text, cx).await
 }
 
 /// # Errors
@@ -346,5 +373,11 @@ impl Events {
 
   pub async fn stop(&self) {
     self.stream.stop().await;
+  }
+}
+
+impl Drop for Events {
+  fn drop(&mut self) {
+    drop(self.stream.stop());
   }
 }

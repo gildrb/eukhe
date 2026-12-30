@@ -586,6 +586,69 @@ async fn host_requests_reach_their_handlers_with_the_running_tool_call() {
   session.close(cx()).await.expect("close");
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn kernel_harness_writes_local_skills_to_the_session_refinement_store() {
+  use crate::orchestration::refinement::{load_harness_state, HarnessScope, RefinementKind};
+
+  let _kernel = kernel_test_lock().await;
+  let fixture = Fixture::new();
+  let code = r#"import rlm
+skill = rlm.harness.create_skill("Release", "Build", id="release", reference={"type":"python","import":"release","callable":"build"}, arguments={})
+print(skill.scope)"#;
+  fixture
+    .faux
+    .set_responses(vec![python("c1", code), text("done")]);
+  let session = fixture.open().await;
+  let id = submit(&session, "go").await;
+  assert_eq!(settle(&session, id).await, SubmissionStatus::Done);
+  assert_eq!(
+    result_text(&results(&entries(&session).await)[0]),
+    "local\n"
+  );
+  let state = load_harness_state(&fixture.storage().join("harness"), HarnessScope::Local);
+  assert_eq!(
+    state.entries[&RefinementKind::Skill]["release"].content,
+    "Build"
+  );
+  session.close(cx()).await.unwrap();
+}
+
+#[tokio::test]
+async fn agent_refine_rejects_global_but_user_refine_can_publish() {
+  let fixture = Fixture::new();
+  let session = fixture.open().await;
+  let handler = session.deps().host_requests.get("refine.run").unwrap();
+  let denied = handler(HostCall {
+    data: json!({"global": true, "instructions": "change defaults"}),
+    cell_source_code: None,
+    call: None,
+    signal: None,
+  })
+  .await
+  .unwrap_err();
+  assert!(denied.to_string().contains("/refine --global"));
+  let global = fixture.dir.path().join("agent").join("harness");
+  assert!(!global.join("harness_state.json").exists());
+  fixture.faux.set_responses(vec![text(
+    r#"{"edits":[{"action":"create","kind":"subagent","id":"release","title":"Release","content":"Review release notes."}]}"#,
+  )]);
+  let result = super::refine_now(
+    session.deps(),
+    session.root(),
+    super::RefineRequest {
+      global: true,
+      ..super::RefineRequest::default()
+    },
+    cx(),
+  )
+  .await
+  .unwrap();
+  assert!(result.applied_edits[0].applied);
+  let history = crate::orchestration::refinement::load_global_refinement_history(&global);
+  assert_eq!(history, [result]);
+  session.close(cx()).await.unwrap();
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn boundary_requests_schedule_and_the_requested_refinement_runs_after_the_tool_round() {
   let _kernel = kernel_test_lock().await;

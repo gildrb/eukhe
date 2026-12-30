@@ -51,12 +51,13 @@ struct Tab {
 
 enum Binding {
   Unbound,
+  Selecting(Option<String>),
   Opening {
     active_session_id: String,
     held: Vec<HeldEvent>,
   },
   Bound {
-    active_session_id: String,
+    session: Arc<CreatedSession>,
     stream: EventStream,
   },
 }
@@ -70,12 +71,11 @@ impl Binding {
   fn active_session_id(&self) -> Option<&str> {
     match self {
       Binding::Unbound => None,
+      Binding::Selecting(previous) => previous.as_deref(),
       Binding::Opening {
         active_session_id, ..
-      }
-      | Binding::Bound {
-        active_session_id, ..
       } => Some(active_session_id),
+      Binding::Bound { session, .. } => Some(&session.active_session_id),
     }
   }
 
@@ -83,14 +83,12 @@ impl Binding {
     self.active_session_id() == Some(active_session_id)
   }
 
-  fn opening(&self, active_session_id: &str) -> bool {
-    matches!(
-        self,
-        Binding::Opening {
-            active_session_id: opening,
-            ..
-        } if opening == active_session_id
-    )
+  fn pending(&self) -> bool {
+    matches!(self, Binding::Selecting(_) | Binding::Opening { .. })
+  }
+
+  fn current(&self, selected: &Arc<CreatedSession>) -> bool {
+    matches!(self, Binding::Bound { session, .. } if Arc::ptr_eq(session, selected))
   }
 }
 
@@ -103,7 +101,7 @@ enum Answer {
   Data(Value),
   Opened {
     data: Value,
-    active_session_id: String,
+    session: CreatedSession,
     stream: EventStream,
   },
 }
@@ -201,8 +199,7 @@ impl Bridge {
                           break;
                       }
                   }
-                  let tab = Arc::clone(&tab);
-                  requests.spawn(async move { tab.answer(text.as_str()).await });
+                  tab.dispatch(text.as_str(), &mut requests);
               }
               Some(Ok(Message::Close(_))) | None => break,
               Some(Ok(Message::Binary(_) | Message::Ping(_) | Message::Pong(_) | Message::Frame(_))) => {}
@@ -269,7 +266,7 @@ impl Tab {
     });
   }
 
-  async fn answer(&self, text: &str) {
+  fn dispatch(self: &Arc<Self>, text: &str, requests: &mut JoinSet<()>) {
     let frame = match serde_json::from_str::<Value>(text) {
       Ok(value) => {
         let id = value.get("id").and_then(Value::as_u64).unwrap_or(0);
@@ -285,42 +282,103 @@ impl Tab {
         return;
       }
     };
-    match self.handle(request).await {
-      Ok(Answer::Data(data)) => self.send(&ServerFrame::Reply { id, data }),
-      Ok(Answer::Opened {
-        data,
-        active_session_id,
-        stream,
-      }) => {
+    let selected = match &request {
+      Request::Open { .. } | Request::New { .. } => {
         let mut binding = self.binding();
-        self.send(&ServerFrame::Reply { id, data });
-        match &mut *binding {
-          Binding::Opening {
-            active_session_id: opening,
-            held,
-          } if *opening == active_session_id => {
-            for HeldEvent { event, sequence } in std::mem::take(held) {
-              self.send_event(&event, sequence, &stream);
-            }
-            *binding = Binding::Bound {
-              active_session_id,
-              stream,
-            };
-          }
-          Binding::Unbound | Binding::Opening { .. } | Binding::Bound { .. } => {}
+        if binding.pending() {
+          self.send(&ServerFrame::Failure {
+            id,
+            error: "a session is already opening".to_owned(),
+          });
+          return;
         }
+        *binding = Binding::Selecting(binding.active_session_id().map(str::to_owned));
+        None
       }
-      Err(error) => self.send(&ServerFrame::Failure {
-        id,
-        error: format!("{error:#}"),
-      }),
+      Request::Sessions | Request::Delete { .. } | Request::Rename { .. } => None,
+      Request::Prompt { .. }
+      | Request::Abort
+      | Request::Memory { .. }
+      | Request::Run { .. }
+      | Request::Export { .. } => match &*self.binding() {
+        Binding::Bound { session, .. } => Some(Arc::clone(session)),
+        Binding::Unbound | Binding::Selecting(_) | Binding::Opening { .. } => None,
+      },
+    };
+    let tab = Arc::clone(self);
+    requests.spawn(async move {
+      let opening = matches!(request, Request::Open { .. } | Request::New { .. });
+      let result = tab
+        .handle(request, selected.as_ref())
+        .await
+        .and_then(|answer| tab.publish(id, answer, selected.as_ref()));
+      if let Err(error) = result {
+        if opening {
+          let worker = tab.binding().active_session_id().map(str::to_owned);
+          if let Some(worker) = worker {
+            if let Err(error) = tab.detach(&worker).await {
+              tracing::warn!(%error, "detach after a failed open failed");
+            }
+          }
+          *tab.binding() = Binding::Unbound;
+        }
+        tab.send(&ServerFrame::Failure {
+          id,
+          error: format!("{error:#}"),
+        });
+      }
+    });
+  }
+
+  fn publish(
+    &self,
+    id: u64,
+    answer: Answer,
+    selected: Option<&Arc<CreatedSession>>,
+  ) -> anyhow::Result<()> {
+    let mut binding = self.binding();
+    match answer {
+      Answer::Data(data) => {
+        anyhow::ensure!(
+          selected.is_none_or(|session| binding.current(session)),
+          "the open session changed during the request"
+        );
+        self.send(&ServerFrame::Reply { id, data });
+      }
+      Answer::Opened {
+        data,
+        session,
+        stream,
+      } => {
+        let Binding::Opening { held, .. } = &mut *binding else {
+          anyhow::bail!("the session moved while attaching");
+        };
+        self.send(&ServerFrame::Reply { id, data });
+        for HeldEvent { event, sequence } in std::mem::take(held) {
+          self.send_event(&event, sequence, &stream);
+        }
+        *binding = Binding::Bound {
+          session: Arc::new(session),
+          stream,
+        };
+      }
     }
+    Ok(())
   }
 
   // One arm per op of the protocol.
   #[allow(clippy::too_many_lines)]
   #[tracing::instrument(skip_all)]
-  async fn handle(&self, request: Request) -> anyhow::Result<Answer> {
+  async fn handle(
+    &self,
+    request: Request,
+    selected: Option<&Arc<CreatedSession>>,
+  ) -> anyhow::Result<Answer> {
+    let bound = || {
+      selected
+        .filter(|session| self.binding().current(session))
+        .context("no session is open")
+    };
     match request {
       Request::Sessions => Ok(Answer::Data(serde_json::to_value(
         self.root_sessions().await?,
@@ -344,6 +402,10 @@ impl Tab {
             resume,
           },
           (None, None) => {
+            anyhow::ensure!(
+              resume.is_none(),
+              "resuming a session requires a sessionId or a path"
+            );
             if let Some(saved) = sessions.into_iter().next() {
               Target::Saved { saved, resume }
             } else {
@@ -359,17 +421,7 @@ impl Tab {
         self.open(target).await
       }
       Request::New { cwd } => {
-        let cwd = match cwd {
-          Some(cwd) => {
-            let folder = PathBuf::from(&cwd);
-            anyhow::ensure!(
-              folder.is_absolute() && folder.is_dir(),
-              "no folder at {cwd}"
-            );
-            folder
-          }
-          None => self.config.new_session_cwd.clone(),
-        };
+        let cwd = cwd.map_or_else(|| self.config.new_session_cwd.clone(), PathBuf::from);
         self.open(Target::New { cwd }).await
       }
       Request::Prompt {
@@ -378,7 +430,9 @@ impl Tab {
         admission_id,
         images,
       } => {
-        let active_session_id = self.bound()?;
+        let session = bound()?;
+        let mut identity = expected_session(session);
+        identity.insert("requirePinnedSession".to_owned(), Value::Bool(true));
         let images = (!images.is_empty()).then(|| {
           images
             .into_iter()
@@ -391,7 +445,7 @@ impl Tab {
           .client
           .request(DaemonCommand::Prompt {
             id: None,
-            active_session_id,
+            active_session_id: session.active_session_id.clone(),
             message: text,
             input: PromptInput {
               content: None,
@@ -411,7 +465,7 @@ impl Tab {
               rlm_notice_nonce: None,
               reply_to: None,
             },
-            rest: Map::default(),
+            rest: identity,
           })
           .await
           .context("send the message; it may not have arrived")?;
@@ -427,7 +481,7 @@ impl Tab {
         }
       }
       Request::Abort => {
-        let active_session_id = self.bound()?;
+        let active_session_id = bound()?.active_session_id.clone();
         self
           .client
           .request_ok(DaemonCommand::Abort {
@@ -440,7 +494,7 @@ impl Tab {
         Ok(Answer::Data(Value::Null))
       }
       Request::Memory { node } => {
-        let active_session_id = self.bound()?;
+        let active_session_id = bound()?.active_session_id.clone();
         self
           .client
           .request_ok(DaemonCommand::GetMemoryTree {
@@ -454,7 +508,7 @@ impl Tab {
           .map(Answer::Data)
       }
       Request::Run { mut command } => {
-        let active_session_id = self.bound()?;
+        let active_session_id = &bound()?.active_session_id;
         command.remove("id");
         command.insert("activeSessionId".to_string(), json!(active_session_id));
         let read = |fields: &Map<String, Value>| {
@@ -486,7 +540,7 @@ impl Tab {
         }
       }
       Request::Export { format } => {
-        let active_session_id = self.bound()?;
+        let active_session_id = bound()?.active_session_id.clone();
         let folder =
           std::env::temp_dir().join(format!("eukhe-dashboard-export-{}", uuid::Uuid::new_v4()));
         tokio::fs::DirBuilder::new()
@@ -556,6 +610,7 @@ impl Tab {
         {
           let let_go = {
             let mut binding = self.binding();
+            anyhow::ensure!(!binding.pending(), "a session is opening");
             let bound_here = binding.binds(&active_session_id);
             anyhow::ensure!(
               attached_clients.saturating_sub(u32::from(bound_here)) == 0,
@@ -670,15 +725,6 @@ impl Tab {
     Ok(None)
   }
 
-  fn bound(&self) -> anyhow::Result<String> {
-    match &*self.binding() {
-      Binding::Bound {
-        active_session_id, ..
-      } => Ok(active_session_id.clone()),
-      Binding::Unbound | Binding::Opening { .. } => anyhow::bail!("no session is open"),
-    }
-  }
-
   #[tracing::instrument(skip_all)]
   async fn root_sessions(&self) -> anyhow::Result<Vec<SavedSession>> {
     list_root_sessions(
@@ -698,72 +744,102 @@ impl Tab {
       "sessionDir".to_string(),
       json!(self.config.session_dir.display().to_string()),
     );
-    let (session_path, resume) = match target {
+    let (saved, cwd, resume) = match target {
       Target::Saved { saved, resume } => {
-        if !saved.cwd.is_empty() && !Path::new(&saved.cwd).exists() {
-          tracing::warn!(missing = %saved.cwd, "the session folder is missing; using the new-session folder");
-          create_config.insert(
-            "cwd".to_string(),
-            json!(self.config.new_session_cwd.display().to_string()),
-          );
-        }
-        (Some(saved.path), resume)
+        anyhow::ensure!(
+          !saved.id.is_empty() && !saved.path.is_empty(),
+          "the saved session has no durable identity"
+        );
+        (
+          Some((saved.id, saved.path)),
+          PathBuf::from(saved.cwd),
+          resume,
+        )
       }
-      Target::New { cwd } => {
-        create_config.insert("cwd".to_string(), json!(cwd.display().to_string()));
-        (None, None)
-      }
+      Target::New { cwd } => (None, cwd, None),
     };
-    let CreatedSession {
-      active_session_id,
-      session_id,
-      session_file: path,
-    } = create_resident(&self.client, session_path, Value::Object(create_config)).await?;
+    anyhow::ensure!(
+      cwd.is_absolute()
+        && tokio::fs::metadata(&cwd)
+          .await
+          .is_ok_and(|meta| meta.is_dir()),
+      "no folder at {}",
+      cwd.display()
+    );
+    let folder = cwd.to_str().context("the session folder is not UTF-8")?;
+    create_config.insert("cwd".to_owned(), Value::from(folder));
+    let session = create_resident(
+      &self.client,
+      saved.as_ref().map(|(_, path)| path.clone()),
+      Value::Object(create_config),
+    )
+    .await?;
+    if let Some((id, path)) = saved {
+      anyhow::ensure!(
+        session.session_id == id
+          && same_path(Path::new(&path), Path::new(&session.session_file)).await,
+        "the selected saved session changed while opening"
+      );
+    }
+    let active_session_id = &session.active_session_id;
     let previous = {
       let mut binding = self.binding();
-      let previous = binding.active_session_id().map(str::to_string);
+      let Binding::Selecting(previous) = &mut *binding else {
+        anyhow::bail!("the session selection changed while opening");
+      };
+      let previous = previous.take();
       *binding = Binding::Opening {
         active_session_id: active_session_id.clone(),
         held: Vec::new(),
       };
       previous
     };
-    if let Some(previous) = previous.filter(|previous| *previous != active_session_id) {
+    if let Some(previous) = previous.filter(|previous| previous != active_session_id) {
       if let Err(error) = self.detach(&previous).await {
         tracing::warn!(error = %format!("{error:#}"), "detach from the previous session failed");
       }
     }
     let resumed = resume.is_some();
-    let attached = self
+    let mut attached = self
       .client
       .request_ok(DaemonCommand::Attach {
         id: None,
         active_session_id: active_session_id.clone(),
         client_id: None,
         client_kind: None,
-        capabilities: Some(ATTACH_CAPABILITIES.map(str::to_string).to_vec()),
+        capabilities: Some(ATTACH_CAPABILITIES.into_iter().map(str::to_owned).collect()),
         resume_cursor: resume,
         recovery_config: None,
         env: None,
         launch_env: None,
-        rest: Map::default(),
+        rest: expected_session(&session),
       })
       .await
-      .context("attach to the session");
-    let mut attached = match attached {
-      Ok(attached) => attached,
-      Err(error) => {
-        let mut binding = self.binding();
-        if binding.opening(&active_session_id) {
-          *binding = Binding::Unbound;
-        }
-        return Err(error);
-      }
-    };
+      .context("attach to the session")?;
+    let actual = attached["activeSessionId"]
+      .as_str()
+      .filter(|id| !id.is_empty())
+      .context("missing attached worker id")?;
+    if actual != active_session_id.as_str() {
+      *self.binding() = Binding::Selecting(Some(actual.to_owned()));
+      anyhow::bail!("the session moved while attaching");
+    }
     let mut snapshot = attached
       .get_mut("snapshot")
       .map(Value::take)
       .context("the attach answer has no snapshot")?;
+    let state = &snapshot["state"];
+    let file = state["sessionFile"]
+      .as_str()
+      .context("missing session file")?;
+    let actual_cwd = state["cwd"].as_str().context("missing session folder")?;
+    anyhow::ensure!(
+      snapshot["activeSessionId"].as_str() == Some(active_session_id.as_str())
+        && state["sessionId"].as_str() == Some(session.session_id.as_str())
+        && same_path(Path::new(file), Path::new(&session.session_file)).await
+        && same_path(Path::new(actual_cwd), &cwd).await,
+      "the worker attached to a different session or folder"
+    );
     let take = |value: &mut Value, key: &str| {
       value
         .get_mut(key)
@@ -796,17 +872,17 @@ impl Tab {
     } else {
       take(&mut snapshot, "messages").unwrap_or_else(|| json!([]))
     };
-    tracing::info!(%path, %active_session_id, ?replay, "a tab attached");
+    tracing::info!(path = %session.session_file, %active_session_id, ?replay, "a tab attached");
     Ok(Answer::Opened {
       data: json!({
-          "session": { "id": session_id, "path": path },
+          "session": { "id": session.session_id, "path": session.session_file },
           "state": take(&mut snapshot, "state").unwrap_or(Value::Null),
           "summary": take(&mut snapshot, "summary").unwrap_or(Value::Null),
           "messages": messages,
           "cursor": cursor,
           "replay": replay,
       }),
-      active_session_id,
+      session,
       stream,
     })
   }
@@ -829,8 +905,12 @@ impl Tab {
   fn forward(&self, event: DaemonClientEvent) {
     let mut binding = self.binding();
     let resync = |binding: &mut Binding, active_session_id: &str, reason: String| {
-      if binding.binds(active_session_id) {
-        *binding = Binding::Unbound;
+      if binding.binds(active_session_id) && !matches!(binding, Binding::Selecting(_)) {
+        *binding = if binding.pending() {
+          Binding::Selecting(Some(active_session_id.to_owned()))
+        } else {
+          Binding::Unbound
+        };
         self.send(&ServerFrame::Resync { reason });
       }
     };
@@ -842,15 +922,17 @@ impl Tab {
       } => {
         let sequence = (meta_sequence != 0).then_some(meta_sequence);
         match &mut *binding {
-          Binding::Bound {
-            active_session_id: bound,
-            stream,
-          } if *bound == active_session_id => self.send_event(&event, sequence, stream),
+          Binding::Bound { session, stream } if session.active_session_id == active_session_id => {
+            self.send_event(&event, sequence, stream);
+          }
           Binding::Opening {
             active_session_id: opening,
             held,
           } if *opening == active_session_id => held.push(HeldEvent { event, sequence }),
-          Binding::Unbound | Binding::Opening { .. } | Binding::Bound { .. } => {}
+          Binding::Unbound
+          | Binding::Selecting(_)
+          | Binding::Opening { .. }
+          | Binding::Bound { .. } => {}
         }
       }
       DaemonClientEvent::SessionClosed {
@@ -927,11 +1009,36 @@ impl TextReply {
   }
 }
 
+fn expected_session(session: &CreatedSession) -> Map<String, Value> {
+  Map::from_iter([
+    ("expectedSessionId".to_owned(), json!(session.session_id)),
+    (
+      "expectedSessionFile".to_owned(),
+      json!(session.session_file),
+    ),
+  ])
+}
+
+async fn same_path(expected: &Path, actual: &Path) -> bool {
+  expected == actual
+    || match tokio::fs::canonicalize(expected).await {
+      Ok(expected) => tokio::fs::canonicalize(actual)
+        .await
+        .is_ok_and(|actual| actual == expected),
+      Err(_) => false,
+    }
+}
+
 fn root_session(sessions: Vec<SavedSession>, session_id: &str) -> anyhow::Result<SavedSession> {
-  sessions
-    .into_iter()
-    .find(|saved| saved.id == session_id)
-    .with_context(|| format!("no saved root session {session_id}"))
+  let mut matching = sessions.into_iter().filter(|saved| saved.id == session_id);
+  let saved = matching
+    .next()
+    .with_context(|| format!("no saved root session {session_id}"))?;
+  anyhow::ensure!(
+    matching.next().is_none(),
+    "more than one saved root session has id {session_id}; open by path"
+  );
+  Ok(saved)
 }
 
 fn catalog_ok(reply: &Value, missing: &str) -> anyhow::Result<()> {
@@ -1043,7 +1150,11 @@ mod tests {
       client,
       outgoing,
       binding: Mutex::new(Binding::Bound {
-        active_session_id: "s1".to_string(),
+        session: Arc::new(CreatedSession {
+          active_session_id: "s1".to_string(),
+          session_id: "newest".to_owned(),
+          session_file: "/s/newest.jsonl".to_owned(),
+        }),
         stream: EventStream {
           generation: Some("g1".to_string()),
           snapshot_sequence: 3,

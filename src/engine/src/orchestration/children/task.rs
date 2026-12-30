@@ -796,20 +796,27 @@ fn watched_next(
     Call::Settles(why) => (why, false),
   };
   let report = match (seen, why) {
-        (Seen::Answered { answer_preview, acceptance, work }, None | Some(Report::Completed)) => {
+        (Seen::Answered { answer_preview, acceptance, work }, None | Some(Report::Completed | Report::Failed)) => {
             let pending_stopped = match &work {
                 HandBack::Finished => None,
                 HandBack::Stopped(stopped) => Some(stopped.clone()),
             };
             row.answered(answer_preview.clone(), acceptance.clone(), pending_stopped);
-            match work {
-                HandBack::Finished => ChildReport::CompletedWithoutReply {
+            match (&row.handback, work) {
+                (Some(outcome @ HandbackOutcome::Failed { .. }), _) => ChildReport::Failed {
+                    session_name: row.session_name.clone(),
+                    failure: Some(ChildFailure::Handback),
+                    error: outcome.text(),
+                    handback: None,
+                    acceptance,
+                },
+                (_, HandBack::Finished) => ChildReport::CompletedWithoutReply {
                     session_name: row.session_name.clone(),
                     last_assistant_text_preview: answer_preview,
                     handback: row.handback.clone(),
                     acceptance,
                 },
-                HandBack::Stopped(stopped) => ChildReport::Stopped {
+                (_, HandBack::Stopped(stopped)) => ChildReport::Stopped {
                     session_name: row.session_name.clone(),
                     stopped,
                     last_assistant_text_preview: answer_preview,
@@ -1072,7 +1079,7 @@ async fn watch(
     if answered {
       let mut integrated =
         interruptible(&signal, hand_back(services.host.as_ref(), request.clone())).await?;
-      if let Some(HandbackOutcome::Done { handback }) = &mut integrated {
+      if let HandbackOutcome::Done { handback } = &mut integrated {
         let outcome = HandbackOutcome::Done {
           handback: handback.clone(),
         };
@@ -1089,8 +1096,11 @@ async fn watch(
         let checks = interruptible(&signal, check(services.host.as_ref(), request)).await?;
         handback.child_check = checks.child_check;
         handback.parent_check = checks.parent_check;
+        (Some(integrated), None)
+      } else {
+        let patch = interruptible(&signal, measure(services.host.as_ref(), request)).await?;
+        (Some(integrated), Some(patch))
       }
-      (integrated, None)
     } else {
       let patch = interruptible(&signal, measure(services.host.as_ref(), request)).await?;
       if matches!(seen, Seen::Failed { .. }) {
@@ -1111,6 +1121,11 @@ async fn watch(
   let tree_spawn = task.input.tree;
   let recorder = services.semantic_edges.clone();
   let finished = stopped.is_none();
+  let called = if matches!(handback, Some(HandbackOutcome::Failed { .. })) {
+    Some(call(Obs::Broke))
+  } else {
+    called
+  };
   let conversation_id = task.conversation_id;
   let tick_now = whole_ms(super::requests::now_ms());
   let late = Arc::new(Mutex::new(Vec::new()));
@@ -1143,7 +1158,7 @@ async fn watch(
           }));
         }
         if ending {
-          let end = if answered {
+          let end = if called.is_none() {
             let integrated = handback.as_ref().and_then(HandbackOutcome::integrated);
             End::Finished(integrated.map_or_else(Vec::new, |result| result.handback.patch.clone()))
           } else {
@@ -1200,23 +1215,22 @@ async fn watch(
 async fn hand_back(
   host: &dyn RlmSubagentHost,
   request: RlmChildHandbackRequest,
-) -> Option<HandbackOutcome> {
-  (host.hand_back(request).await).map_or_else(
-    |error| {
-      Some(HandbackOutcome::Failed {
-        error: format!("{error:#}"),
-      })
+) -> HandbackOutcome {
+  match host.hand_back(request).await {
+    Err(error) => HandbackOutcome::Failed {
+      error: format!("{error:#}"),
     },
-    |handback| {
-      handback.map(|handback| HandbackOutcome::Done {
-        handback: Box::new(RlmChildHandback {
-          handback,
-          child_check: CheckRun::Pending,
-          parent_check: CheckRun::Pending,
-        }),
-      })
+    Ok(None) => HandbackOutcome::Failed {
+      error: "the isolated writer's workspace is missing".to_owned(),
     },
-  )
+    Ok(Some(handback)) => HandbackOutcome::Done {
+      handback: Box::new(RlmChildHandback {
+        handback,
+        child_check: CheckRun::Pending,
+        parent_check: CheckRun::Pending,
+      }),
+    },
+  }
 }
 
 async fn commit_row(

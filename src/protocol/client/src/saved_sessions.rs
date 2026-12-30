@@ -185,6 +185,31 @@ pub async fn attach(
   active_session_id: &str,
   kind: DaemonClientKind,
 ) -> anyhow::Result<Value> {
+  request_attach(client, active_session_id, kind, Map::default()).await
+}
+
+/// # Errors
+/// Refuses a worker that no longer hosts the selected saved session.
+pub async fn attach_pinned(
+  client: &DaemonClient,
+  active_session_id: &str,
+  kind: DaemonClientKind,
+  session_id: &str,
+  session_file: &str,
+) -> anyhow::Result<Value> {
+  let identity = Map::from_iter([
+    ("expectedSessionId".to_owned(), Value::from(session_id)),
+    ("expectedSessionFile".to_owned(), Value::from(session_file)),
+  ]);
+  request_attach(client, active_session_id, kind, identity).await
+}
+
+async fn request_attach(
+  client: &DaemonClient,
+  active_session_id: &str,
+  kind: DaemonClientKind,
+  rest: Map<String, Value>,
+) -> anyhow::Result<Value> {
   client
     .request_ok(DaemonCommand::Attach {
       id: None,
@@ -201,7 +226,7 @@ pub async fn attach(
       recovery_config: None,
       env: None,
       launch_env: None,
-      rest: Map::default(),
+      rest,
     })
     .await
     .context("attach to the session")

@@ -26,12 +26,15 @@ fn loads_user_and_project_skills_with_collision() {
     "beta",
     "project beta",
   );
-  let result = load_skills(&LoadSkillsOptions {
-    cwd: project,
-    agent_dir,
+  let nested = project.join("src/nested");
+  fs::create_dir_all(&nested).unwrap();
+  let options = LoadSkillsOptions {
+    cwd: nested,
+    agent_dir: agent_dir.clone(),
     skill_paths: vec![],
     include_defaults: true,
-  });
+  };
+  let result = load_skills(&options);
   let names: Vec<&str> = result.skills.iter().map(|s| s.name.as_str()).collect();
   assert!(names.contains(&"alpha"));
   assert!(names.contains(&"beta"));
@@ -42,6 +45,15 @@ fn loads_user_and_project_skills_with_collision() {
     .diagnostics
     .iter()
     .any(|d| matches!(d, ResourceDiagnostic::Collision { .. })));
+  fs::write(
+    agent_dir.join("settings.json"),
+    serde_json::json!({"trustedProjects": [project]}).to_string(),
+  )
+  .unwrap();
+  let result = load_skills(&options);
+  let beta = result.skills.iter().find(|s| s.name == "beta").unwrap();
+  assert_eq!(beta.source_info.scope, SourceScope::Project);
+  assert_eq!(beta.description, "project beta");
 }
 
 #[test]

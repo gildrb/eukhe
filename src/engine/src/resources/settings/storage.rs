@@ -10,6 +10,33 @@ pub const CONFIG_DIR_NAME: &str = ".eukhe";
 
 pub const PROFILE_DIR: &str = "agents";
 
+#[must_use]
+pub(crate) fn project_root(cwd: &Path, agent_dir: &Path) -> PathBuf {
+  let Ok(root) = cwd.canonicalize() else {
+    return cwd.to_path_buf();
+  };
+  let home = eukhe_platform::home_dir();
+  for dir in root.ancestors() {
+    if dir != root
+      && (dir.parent().is_none()
+        || Some(dir) == home.as_deref()
+        || dir == agent_dir
+        || dir.join(CONFIG_DIR_NAME) == agent_dir)
+    {
+      break;
+    }
+    if [CONFIG_DIR_NAME, ".git", ".jj"].iter().any(|name| {
+      !matches!(dir.join(name).symlink_metadata(), Err(error) if error.kind() == std::io::ErrorKind::NotFound)
+    }) {
+      if dir == root {
+        break;
+      }
+      return dir.to_path_buf();
+    }
+  }
+  root
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum SettingsScope {
   Global,
@@ -84,7 +111,8 @@ const STALE_AFTER: std::time::Duration = std::time::Duration::from_secs(10);
 impl FileSettingsStorage {
   pub fn new(cwd: impl Into<PathBuf>, agent_dir: impl Into<PathBuf>) -> Self {
     let agent_dir: PathBuf = agent_dir.into();
-    let project_dir: PathBuf = cwd.into();
+    let cwd: PathBuf = cwd.into();
+    let project_dir = project_root(&cwd, &agent_dir);
     let project_config_dir = project_dir.join(CONFIG_DIR_NAME);
     FileSettingsStorage {
       global_path: agent_dir.join("settings.json"),

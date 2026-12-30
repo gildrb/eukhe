@@ -43,7 +43,7 @@ const LANGUAGES: &[(&str, &[&str])] = &[
   ("haskell", &["hs"]),
 ];
 
-fn language(path: &str) -> Option<&'static str> {
+pub(crate) fn language(path: &str) -> Option<&'static str> {
   let extension = Path::new(path)
     .extension()
     .and_then(|extension| extension.to_str())?;

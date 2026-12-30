@@ -7,6 +7,7 @@ mod tools;
 #[cfg(test)]
 mod tests;
 
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use eukhe_chord::context::Context;
@@ -31,7 +32,11 @@ pub async fn pinned_call(
   conversation: eukhe_durable::types::ConversationId,
   cx: &eukhe_chord::context::Context,
 ) -> SessionResult<Option<CallState>> {
-  read_doc(harness, &CALL_DOC, conversation, cx).await
+  Ok(
+    read_doc(harness, &CALL_DOC, conversation, cx)
+      .await?
+      .filter(|call| call.thread.is_some()),
+  )
 }
 
 pub const EXTENSION_NAME: &str = "eukhe.optchat";
@@ -48,6 +53,7 @@ pub fn extension(deps: &Arc<HostDeps>) -> Arc<Extension> {
     memory,
     deps.role.memory_role(),
     deps.session_id.clone(),
+    deps.storage_dir.clone(),
     Arc::clone(&deps.settings),
     deps.harness.clone(),
   );
@@ -70,6 +76,7 @@ pub(crate) struct OptChat {
   memory: Memory,
   role: MemoryRole,
   session_id: String,
+  storage_dir: Option<PathBuf>,
   settings: Arc<EukheSettings>,
   harness: HarnessCell,
   logger: Mutex<Option<LoggerLink>>,
@@ -80,6 +87,7 @@ impl OptChat {
     memory: Memory,
     role: MemoryRole,
     session_id: String,
+    storage_dir: Option<PathBuf>,
     settings: Arc<EukheSettings>,
     harness: HarnessCell,
   ) -> Arc<Self> {
@@ -87,10 +95,24 @@ impl OptChat {
       memory,
       role,
       session_id,
+      storage_dir,
       settings,
       harness,
       logger: Mutex::new(None),
     })
+  }
+
+  fn pin_thread(
+    &self,
+    conversation: eukhe_durable::types::ConversationId,
+  ) -> SessionResult<String> {
+    use sha2::Digest as _;
+    let memory = self
+      .memory
+      .selected(Some(conversation))
+      .map_err(|error| tools::memory_error(&error))?;
+    let digest = sha2::Sha256::digest(memory.dir().as_os_str().as_encoded_bytes());
+    Ok(format!("{digest:x}/{}/{conversation}", self.session_id))
   }
 
   pub(crate) fn extension(self: &Arc<Self>) -> Arc<Extension> {

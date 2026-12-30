@@ -26,8 +26,8 @@ use crate::acceptance::{read_work_left, AnswerReading, Judge};
 use crate::budget::BudgetGate;
 use crate::orchestration::autonomous::config::{now_millis, SessionBudget};
 use crate::orchestration::autonomous::{
-  budget_report, continuation_held, conversation_of, open_doc, read_doc, run_input, write_doc,
-  AUTONOMOUS_DOC,
+  budget_report, continuation_held, conversation_of, input_queued_at_commit, open_doc, read_doc,
+  run_input, write_doc, AUTONOMOUS_DOC,
 };
 use crate::orchestration::children::WorkLedger;
 use crate::orchestration::loop_mode::LOOP_MODE_DOC;
@@ -156,20 +156,16 @@ impl WorkLeftHost {
     let input = run_input(api, conversation_id, cx).await?;
     let conversation = conversation_of(&self.harness.require()?, conversation_id, cx).await?;
     let gathered = self.gather(api, &conversation, &state, input, cx).await?;
-    let (step, reading, items) = match expect_core(Entry::WorkLeft, work_left::step(gathered.facts))
-    {
-      Step::Ask => {
-        let (reading, items) = judge_answer(&*self.judge, conversation_id, answer, cx).await;
-        let facts = Facts {
-          reading,
-          ..gathered.facts
-        };
-        let step = expect_core(Entry::WorkLeft, work_left::step(facts));
-        (step, reading, items)
-      }
-      step @ (Step::Continue { .. } | Step::Yield) => (step, Reading::Unread, Vec::new()),
+    let step = expect_core(Entry::WorkLeft, work_left::step(gathered.facts));
+    let (reading, items) = match step {
+      Step::Ask => judge_answer(&*self.judge, conversation_id, answer, cx).await,
+      Step::Continue { .. } | Step::Yield => (Reading::Unread, Vec::new()),
     };
-    let newest_input = newest_input(&conversation, cx).await?;
+    let newest_input = if reading == Reading::Left || gathered.no_progress.is_some() {
+      newest_input(&conversation, cx).await?
+    } else {
+      None
+    };
     conversation
       .commit(
         move |tx| async move {
@@ -177,6 +173,16 @@ impl WorkLeftHost {
           if let Some(record) = state.work_left.take_if(|record| record.task_id == task_id) {
             return Ok(record.into_continuation());
           }
+          let step = if step == Step::Ask {
+            let facts = Facts {
+              queued: input_queued_at_commit(&tx, conversation_id).await?,
+              reading,
+              ..gathered.facts
+            };
+            expect_core(Entry::WorkLeft, work_left::step(facts))
+          } else {
+            step
+          };
           let outcome = match step {
             Step::Continue { left } => {
               state.run = Some(RunLoop {
@@ -238,11 +244,15 @@ impl WorkLeftHost {
       SessionBudget::Working
     );
     let work = read_work(&self.work, conversation, cx).await?;
-    let last = state.work_left.as_ref().map(|record| Last {
-      same_run: record.input == input,
-      stalls: record.stalls,
-      work: record.work,
-    });
+    let last = state
+      .work_left
+      .as_ref()
+      .filter(|record| acted && matches!(record.outcome, WorkLeftOutcome::Continue { .. }))
+      .map(|record| Last {
+        same_run: record.input == input,
+        stalls: record.stalls,
+        work: record.work,
+      });
     let check = stall_check(limits.stall_steps, compared(last), work);
     let (progress, no_progress) = match check {
       Stall::Go { stalls } => (Progress::Go { stalls }, None),
@@ -391,7 +401,7 @@ pub(crate) fn left_continuation(items: &[String]) -> String {
     )
   };
   format!(
-        "{left}\n\nDo only this work now. Decide what it needs without stopping to ask for permission or confirmation, then give the final answer and state each assumption in it. Start nothing beyond it, and nothing intrusive the user did not ask for: no GUI automation, no acting in other apps, no playing or recording sound. A step that needs the user (their login, credentials, a decision, a physical action) or one you declined for a stated reason stays undone and goes into the final answer."
+        "{left}\n\nNobody is watching to answer. Do only the listed work still requested by the user. Follow their latest directions, answer outstanding questions directly, and decide what the work needs without asking for permission or confirmation. State assumptions in the final answer. Start nothing beyond the task and nothing intrusive the user did not ask for: no GUI automation, no acting in other apps, no playing or recording sound. Report any step that needs the user (their login, credentials, a decision, a physical action) or that you declined for a stated reason; leave it undone."
     )
 }
 

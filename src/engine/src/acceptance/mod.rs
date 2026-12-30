@@ -1,4 +1,6 @@
 mod command;
+mod defaults;
+mod discovery;
 mod docs;
 mod evidence;
 mod host;
@@ -103,7 +105,10 @@ pub(crate) fn acceptance_extension(
   };
   define_extension(Extension {
     name: ACCEPTANCE_EXTENSION.to_owned(),
-    hooks: vec![verifier::generation_hooks(&verifier)],
+    hooks: vec![
+      verifier::generation_hooks(&verifier),
+      defaults::tool_hook(&verifier),
+    ],
     ..Extension::default()
   })
 }

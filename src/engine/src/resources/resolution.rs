@@ -100,7 +100,7 @@ pub(crate) fn merge_paths(primary: &[String], additional: &[String], cwd: &Path)
   merged
 }
 
-fn resolve_resource_path(input: &str, cwd: &Path) -> PathBuf {
+pub(super) fn resolve_resource_path(input: &str, cwd: &Path) -> PathBuf {
   let trimmed = input.trim();
   if let Some(rest) = trimmed.strip_prefix('~') {
     return crate::resources::packages::home_path(home_dir(), rest);
@@ -157,8 +157,8 @@ pub(crate) fn resolve_session_resources(
     merge_paths(&[], &options.additional_prompt_paths, &options.cwd)
   } else {
     merge_paths(
-      &enabled_prompts,
       &options.additional_prompt_paths,
+      &enabled_prompts,
       &options.cwd,
     )
   };

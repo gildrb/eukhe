@@ -2,6 +2,7 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use eukhe_core::session::submission::hosted::{HostedMessage, PromptDisposition};
 use eukhe_types::daemon::{
   DaemonCommand, DaemonCommandEnvelope, DaemonCommandFrameType, DaemonErrorInfo,
   DaemonProtocolInfo, DaemonResponse, DaemonSessionLifecycle, DAEMON_PROTOCOL_NAME,
@@ -36,6 +37,7 @@ const REQUEST_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
 
 enum LinkFrame {
   Event(Value),
+  Binding(Value),
   Response(DaemonResponse),
   HeartbeatsChanged,
   EditorPermission(Value),
@@ -123,6 +125,9 @@ impl DaemonLink {
           }
           "session_event" => {
             let _ = frame_tx.send(LinkFrame::Event(value));
+          }
+          "session_binding" => {
+            let _ = frame_tx.send(LinkFrame::Binding(value));
           }
           "heartbeats_changed" => {
             let _ = frame_tx.send(LinkFrame::HeartbeatsChanged);
@@ -228,6 +233,7 @@ pub struct DaemonAcpOptions {
   pub socket_path: PathBuf,
   pub product_version: String,
   pub cwd: PathBuf,
+  pub cwd_from_flag: bool,
   pub create_config: Value,
   pub storage: SessionStorage,
   pub first_session: Option<SavedSessionTarget>,
@@ -239,9 +245,17 @@ pub enum SessionStorage {
   Memory,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum PromptOutput {
+  AwaitingInput,
+  Current,
+  Superseded,
+}
+
 pub(crate) struct HostedSession {
   pub(crate) acp_session_id: String,
   pub(crate) daemon_active_session_id: String,
+  pending_worker: Option<String>,
   session_file: Option<String>,
   lifecycle: DaemonSessionLifecycle,
   cwd: PathBuf,
@@ -250,6 +264,8 @@ pub(crate) struct HostedSession {
   input_pause_key: Option<String>,
   input_pause_id: Option<String>,
   turn: TurnState,
+  prompt_done: Option<oneshot::Receiver<()>>,
+  output: PromptOutput,
   assistant_stop_reason: Option<eukhe_types::ai::StopReason>,
   turn_answer: Option<String>,
   mapping: WireMappingState,
@@ -266,6 +282,7 @@ impl HostedSession {
     HostedSession {
       acp_session_id: daemon.session_id,
       daemon_active_session_id: daemon.active_session_id,
+      pending_worker: None,
       session_file: daemon.session_file,
       lifecycle: daemon.lifecycle,
       cwd: daemon.cwd,
@@ -274,6 +291,8 @@ impl HostedSession {
       input_pause_key: None,
       input_pause_id: None,
       turn: TurnState::Idle,
+      prompt_done: None,
+      output: PromptOutput::AwaitingInput,
       assistant_stop_reason: None,
       turn_answer: None,
       mapping,
@@ -283,6 +302,77 @@ impl HostedSession {
 
   fn is(&self, acp_session_id: &str) -> bool {
     self.acp_session_id == acp_session_id
+  }
+
+  fn note_binding(&mut self, frame: &Value) {
+    let Some(file) = self.session_file.as_deref() else {
+      return;
+    };
+    if frame["previousActiveSessionId"].as_str() == Some(self.daemon_active_session_id.as_str())
+      && frame["sessionId"].as_str() == Some(self.acp_session_id.as_str())
+      && frame["sessionFile"].as_str().is_some_and(|target| {
+        target == file
+          || crate::lease::canonical_session_path(Path::new(target))
+            == crate::lease::canonical_session_path(Path::new(file))
+      })
+    {
+      self.pending_worker = frame["activeSessionId"]
+        .as_str()
+        .filter(|id| !id.is_empty() && *id != self.daemon_active_session_id)
+        .map(str::to_owned);
+    }
+  }
+
+  fn accepts_worker(&self, worker: &str) -> bool {
+    self.pending_worker.is_none() && self.daemon_active_session_id == worker
+  }
+
+  // A queued follow-up can observe the previous run finishing before the
+  // worker places this input. Job and child notices are not new user inputs.
+  fn accepts_event(&mut self, event: &Value, turn_id: u64) -> bool {
+    let kind = event["type"].as_str();
+    if !matches!(
+      kind,
+      Some(
+        "message_start"
+          | "message_update"
+          | "message_end"
+          | "tool_execution_start"
+          | "tool_execution_update"
+          | "tool_execution_end"
+      )
+    ) {
+      return true;
+    }
+    let TurnState::Running { admission_id } = &self.turn else {
+      return false;
+    };
+    if turn_id == 0 {
+      return false;
+    }
+    if kind == Some("message_end")
+      && event["message"]["role"] == "user"
+      && event["message"]["childReport"] != true
+    {
+      if self.output == PromptOutput::AwaitingInput
+        && event["message"]["admissionId"].as_str() == Some(admission_id.as_str())
+      {
+        self.output = PromptOutput::Current;
+      } else if self.output == PromptOutput::Current {
+        self.output = PromptOutput::Superseded;
+      }
+      return false;
+    }
+    if self.output != PromptOutput::Current {
+      return false;
+    }
+    if let Some(stop) = wire_events::assistant_stop(event) {
+      self.assistant_stop_reason = stop.stop_reason;
+      if let Some(answer) = stop.answer {
+        self.turn_answer = Some(answer);
+      }
+    }
+    true
   }
 
   fn daemon_session(&self) -> DaemonSession {
@@ -574,6 +664,15 @@ pub async fn run_daemon_attached_acp_mode(options: DaemonAcpOptions) -> anyhow::
       while let Some(frame) = frames.recv().await {
         match frame {
           LinkFrame::Event(frame) => on_session_event(&frame, &link, &state).await,
+          LinkFrame::Binding(frame) => {
+            let mut guard = state.lock().await;
+            if let Some(hosted) = guard.session.as_mut() {
+              hosted.note_binding(&frame);
+              if hosted.pending_worker.is_some() {
+                guard.turn_lost.notify_waiters();
+              }
+            }
+          }
           LinkFrame::Response(response) => {
             let id = response.id.clone().unwrap_or_default();
             if let Some(tx) = link.pending.lock().unwrap().remove(&id) {
@@ -609,8 +708,7 @@ pub async fn run_daemon_attached_acp_mode(options: DaemonAcpOptions) -> anyhow::
               .session
               .as_ref()
               .filter(|hosted| {
-                !hosted.editor_unsupported
-                  && hosted.daemon_active_session_id == frame.active_session_id
+                !hosted.editor_unsupported && hosted.accepts_worker(&frame.active_session_id)
               })
               .map(|hosted| permission::Asked {
                 acp_session_id: hosted.acp_session_id.clone(),
@@ -659,6 +757,12 @@ pub async fn run_daemon_attached_acp_mode(options: DaemonAcpOptions) -> anyhow::
         continue;
       }
     };
+    if let Incoming::Request { id, params, .. } = &incoming {
+      if let Err(error) = rebind_session(request_session_id(params), &link, &state).await {
+        let _ = tx.send(super::internal_error(id, &error.to_string()));
+        continue;
+      }
+    }
     match frame_order_prefix(incoming, &state).await {
       FrameOrder::Ignore => {}
       FrameOrder::Request { id, method, params } => {
@@ -679,12 +783,14 @@ pub async fn run_daemon_attached_acp_mode(options: DaemonAcpOptions) -> anyhow::
         id,
         params,
         admission_id,
+        done,
       } => {
         let link = Arc::clone(&link);
         let state = Arc::clone(&state);
         let options_tx = tx.clone();
         handlers.spawn(async move {
           handle_session_prompt(id, params, admission_id, &link, &state, options_tx).await;
+          let _ = done.send(());
         });
       }
       FrameOrder::Refused { id, refusal } => {
@@ -707,19 +813,18 @@ pub async fn run_daemon_attached_acp_mode(options: DaemonAcpOptions) -> anyhow::
         let link = Arc::clone(&link);
         let state = Arc::clone(&state);
         tokio::spawn(async move {
-          let mut order = order;
-          loop {
-            order = match order {
-              CancelOrder::None => return,
-              CancelOrder::Armed(stop) => {
-                run_cancel_stop(stop, &link, &state).await;
-                return;
-              }
-              CancelOrder::WaitForClose { session_id } => {
-                wait_for_session_close(&state).await;
-                cancel_order(&json!({ "sessionId": session_id }), &state).await
-              }
-            };
+          let order = match order {
+            CancelOrder::WaitForClose {
+              session_id,
+              producer,
+            } => {
+              wait_for_session_close(&state).await;
+              stop::retry_cancel(&session_id, &producer, &mut *state.lock().await)
+            }
+            other => other,
+          };
+          if let CancelOrder::Armed(stop) = order {
+            run_cancel_stop(stop, &link, &state).await;
           }
         });
       }
@@ -736,6 +841,44 @@ pub async fn run_daemon_attached_acp_mode(options: DaemonAcpOptions) -> anyhow::
   Ok(0)
 }
 
+// A binding notice redirects the subscription, not the worker's attachment.
+// Pin the durable identity again before accepting events from its successor.
+async fn rebind_session(
+  session_id: &str,
+  link: &DaemonLink,
+  state: &Mutex<DaemonAcpState>,
+) -> Result<(), DaemonCommandError> {
+  let replacement = {
+    let guard = state.lock().await;
+    let Some(hosted) = guard.hosted(session_id) else {
+      return Ok(());
+    };
+    let Some(worker) = &hosted.pending_worker else {
+      return Ok(());
+    };
+    if guard.session_close_done.is_some() || hosted.turn.is_busy() {
+      return Ok(());
+    }
+    DaemonSession {
+      active_session_id: worker.clone(),
+      ..hosted.daemon_session()
+    }
+  };
+  sessions::attach(link, &replacement).await?;
+  let mut guard = state.lock().await;
+  let Some(hosted) = guard
+    .hosted_mut(session_id)
+    .filter(|hosted| hosted.pending_worker.as_ref() == Some(&replacement.active_session_id))
+  else {
+    return Err(DaemonCommandError::UnknownSession {
+      session_id: session_id.to_string(),
+    });
+  };
+  hosted.daemon_active_session_id = replacement.active_session_id;
+  hosted.pending_worker = None;
+  Ok(())
+}
+
 async fn on_session_event(
   frame: &Value,
   link: &Arc<DaemonLink>,
@@ -745,18 +888,16 @@ async fn on_session_event(
   let (config, producer, daemon_session_id) = {
     let mut guard = state.lock().await;
     let Some(current) = guard.session.as_mut().filter(|hosted| {
-      frame.get("activeSessionId").and_then(Value::as_str)
-        == Some(hosted.daemon_active_session_id.as_str())
+      frame["activeSessionId"]
+        .as_str()
+        .is_some_and(|worker| hosted.accepts_worker(worker))
     }) else {
       return;
     };
-    if let Some(stop) = wire_events::assistant_stop(event) {
-      current.assistant_stop_reason = stop.stop_reason;
-      if let Some(answer) = stop.answer {
-        current.turn_answer = Some(answer);
-      }
-    }
     let turn_id = current.producer.active_prompt_turn().await;
+    if !current.accepts_event(event, turn_id) {
+      return;
+    }
     for update in wire_events::wire_updates(event, &mut current.mapping) {
       let _ = current
         .producer
@@ -804,6 +945,7 @@ enum FrameOrder {
     id: Value,
     params: Value,
     admission_id: String,
+    done: oneshot::Sender<()>,
   },
   Refused {
     id: Value,
@@ -820,7 +962,10 @@ enum FrameOrder {
 enum CancelOrder {
   None,
   Armed(CancelStop),
-  WaitForClose { session_id: String },
+  WaitForClose {
+    session_id: String,
+    producer: Arc<UpdateProducer>,
+  },
 }
 
 struct CancelStop {
@@ -841,10 +986,11 @@ async fn frame_order_prefix(incoming: Incoming, state: &Arc<Mutex<DaemonAcpState
   match incoming {
     Incoming::Request { id, method, params } if method == "session/prompt" => {
       match admit_prompt(&params, state).await {
-        Ok(admission_id) => FrameOrder::AdmitPrompt {
+        Ok((admission_id, done)) => FrameOrder::AdmitPrompt {
           id,
           params,
           admission_id,
+          done,
         },
         Err(refusal) => FrameOrder::Refused { id, refusal },
       }
@@ -883,7 +1029,7 @@ async fn frame_order_prefix(incoming: Incoming, state: &Arc<Mutex<DaemonAcpState
 async fn admit_prompt(
   params: &Value,
   state: &Arc<Mutex<DaemonAcpState>>,
-) -> Result<String, AcpRefusal> {
+) -> Result<(String, oneshot::Sender<()>), AcpRefusal> {
   let session_id = request_session_id(params);
   let mut guard = state.lock().await;
   let session_closing = guard.session_close_done.is_some();
@@ -913,13 +1059,16 @@ async fn admit_prompt(
     }
     TurnState::Idle => {}
   }
-  let admission_id = format!("prompt-admission:{}", uuid::Uuid::new_v4());
+  let admission_id = crate::prompt_admission::new_acp_admission();
+  hosted.output = PromptOutput::AwaitingInput;
   hosted.assistant_stop_reason = None;
   hosted.turn_answer = None;
   hosted.turn = TurnState::Running {
     admission_id: admission_id.clone(),
   };
-  Ok(admission_id)
+  let (done, prompt_done) = oneshot::channel();
+  hosted.prompt_done = Some(prompt_done);
+  Ok((admission_id, done))
 }
 
 async fn handle_request(
@@ -973,11 +1122,27 @@ async fn handle_extension(
     }
   };
   let session_id = request_session_id(params);
-  let daemon_session_id = state
+  let config = state
     .lock()
     .await
     .hosted(session_id)
-    .map(|hosted| hosted.daemon_active_session_id.clone());
+    .map(|hosted| Arc::clone(&hosted.config));
+  let Some(config) = config else {
+    let _ = tx.send(jsonrpc::session_not_found(&id, session_id));
+    return;
+  };
+  let _queue = config.queue.lock().await;
+  let daemon_session_id = {
+    let guard = state.lock().await;
+    guard
+      .hosted(session_id)
+      .filter(|hosted| {
+        guard.session_close_done.is_none()
+          && hosted.pending_worker.is_none()
+          && Arc::ptr_eq(&config, &hosted.config)
+      })
+      .map(|hosted| hosted.daemon_active_session_id.clone())
+  };
   let Some(daemon_session_id) = daemon_session_id else {
     let _ = tx.send(jsonrpc::session_not_found(&id, session_id));
     return;
@@ -1056,8 +1221,8 @@ async fn handle_session_prompt(
     (Err(error), _) => jsonrpc::invalid_params(&id, &error.to_string()),
     (Ok(_), None) => stop_response(&id, types::AcpStopReason::Cancelled),
     (Ok(admitted), Some((producer, daemon_session_id))) => {
-      let turn_id = producer.begin_prompt().await;
       let before = run_report::effects_before(link, &daemon_session_id).await;
+      let turn_id = producer.begin_prompt().await;
       let turn = PromptTurn {
         producer,
         daemon_session_id,
@@ -1119,7 +1284,7 @@ fn turn_cancelled(state: &DaemonAcpState, admission_id: &str) -> bool {
   !state
     .session
     .as_ref()
-    .is_some_and(|hosted| hosted.turn.is_live(admission_id))
+    .is_some_and(|hosted| hosted.pending_worker.is_none() && hosted.turn.is_live(admission_id))
 }
 
 fn stop_response(id: &Value, stop_reason: types::AcpStopReason) -> Value {
@@ -1174,6 +1339,13 @@ async fn prompt_turn_reply(
   if turn_cancelled(&*state.lock().await, admission_id) {
     return Err(TurnFailure::Cancelled);
   }
+  let expects_input = !admitted.images.is_empty()
+    || HostedMessage::new(&admitted.text, &[]).is_some_and(|message| {
+      matches!(
+        PromptDisposition::classify(&message, false, None),
+        PromptDisposition::Input(_)
+      )
+    });
   let prompt = DaemonCommand::PromptAndWait {
     id: None,
     active_session_id: hosted_daemon_session_id.clone(),
@@ -1199,7 +1371,7 @@ async fn prompt_turn_reply(
       rlm_notice_nonce: None,
       reply_to: None,
     },
-    rest: Map::default(),
+    rest: Map::from_iter([("requirePinnedSession".to_owned(), Value::Bool(true))]),
   };
   let response = link
     .request_until_close(prompt)
@@ -1238,6 +1410,18 @@ async fn prompt_turn_reply(
     } else {
       super::internal_error(id, &format!("eukhe turn failed: {failure}"))
     });
+  }
+  if expects_input
+    && state
+      .lock()
+      .await
+      .session
+      .as_ref()
+      .is_none_or(|hosted| hosted.output == PromptOutput::AwaitingInput)
+  {
+    return Err(TurnFailure::RunFailed(
+      "The daemon did not identify this prompt's input".to_owned(),
+    ));
   }
   let autonomous_status =
     fetch_autonomous_status(link, &hosted_daemon_session_id, CompletionWait::Run)

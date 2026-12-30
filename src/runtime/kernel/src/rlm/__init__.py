@@ -682,10 +682,7 @@ class _HarnessProxy:
         if _HarnessProxy._unpersisted is None:
           _HarnessProxy._unpersisted = HarnessState(
             in_memory=True,
-            local_write_error=(
-              f"{exc} This session has no persistent local harness store; "
-              "pass global_=True to persist across sessions."
-            ),
+            local_write_error=str(exc),
           )
         return _HarnessProxy._unpersisted
       return self._degraded()

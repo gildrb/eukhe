@@ -202,6 +202,12 @@ impl Setup {
     Self::with_memory(role, dir, memory)
   }
 
+  fn scoped() -> Setup {
+    let dir = tempfile::tempdir().unwrap();
+    let memory = Memory::for_session(dir.path(), Arc::new(NoModel));
+    Self::with_memory(MemoryRole::Root, dir, memory)
+  }
+
   fn with_memory(role: MemoryRole, dir: tempfile::TempDir, memory: Memory) -> Setup {
     let faux = faux_provider(RegisterFauxProviderOptions::default());
     let models = create_models(CreateModelsOptions::default());
@@ -211,6 +217,7 @@ impl Setup {
       memory.clone(),
       role,
       "session".to_string(),
+      Some(dir.path().to_owned()),
       Arc::new(crate::session::EukheSettings::new(dir.path(), dir.path())),
       cell.clone(),
     );
@@ -628,6 +635,177 @@ async fn zoom_and_date_keep_their_schemas_and_read_the_chat() {
 }
 
 #[tokio::test]
+async fn a_saved_unscoped_pin_cannot_seed_a_request_after_upgrade() {
+  let setup = Setup::scoped();
+  let session = setup.open(setup.jsonl().await, Logging::Off).await;
+  let root = session.root.id();
+  session
+    .root
+    .commit(
+      move |tx| async move {
+        let draft = tx.doc(&super::CALL_DOC, root).await?;
+        write(
+          &draft,
+          &CallState {
+            run_key: Some("idle".to_owned()),
+            pieces: vec!["<chat>\n0+1|user: unrelated task\n</chat>".to_owned()],
+            through: 1,
+            ..CallState::default()
+          },
+          &["thread"],
+        )
+      },
+      cx(),
+    )
+    .await
+    .unwrap();
+  session.close(&setup).await;
+
+  let requests = Requests::default();
+  setup
+    .faux
+    .set_responses(vec![requests.step(answer("current reply"))]);
+  let session = setup.open(setup.jsonl().await, Logging::On).await;
+  session.run(&setup.chat, "current task").await;
+  assert_eq!(requests.described(), [["system", "user:current task"]]);
+  session.close(&setup).await;
+}
+
+#[tokio::test]
+async fn a_fresh_storage_with_the_same_id_does_not_inherit_the_previous_thread() {
+  let setup = Setup::scoped();
+  let requests = Requests::default();
+  setup.faux.set_responses(vec![
+    requests.step(answer("old reply")),
+    requests.step(answer("new reply")),
+    requests.step(answer("resumed")),
+  ]);
+  let old = setup.open(setup.jsonl().await, Logging::On).await;
+  old.run(&setup.chat, "old task").await;
+  old.close(&setup).await;
+  let fresh = setup
+    .open(Arc::new(MemoryStorage::new()), Logging::On)
+    .await;
+  fresh.run(&setup.chat, "new task").await;
+  assert_eq!(requests.described()[1], ["system", "user:new task"]);
+  assert_eq!(
+    setup.memory.zoom(0, 1).await.unwrap().text,
+    "0+0|user: new task"
+  );
+  fresh.close(&setup).await;
+
+  let old = setup.open(setup.jsonl().await, Logging::On).await;
+  old.run(&setup.chat, "continue").await;
+  assert_eq!(
+    requests.described()[2],
+    [
+      "system",
+      "user:old task",
+      "assistant:old reply",
+      "user:continue"
+    ]
+  );
+  assert_eq!(
+    setup.memory.zoom(0, 1).await.unwrap().text,
+    "0+0|user: old task"
+  );
+  old.close(&setup).await;
+}
+
+#[tokio::test]
+async fn a_copied_session_keeps_its_prefix_but_not_its_namesakes_later_work() {
+  let setup = Setup::scoped();
+  let requests = Requests::default();
+  setup.faux.set_responses(vec![
+    requests.step(answer("shared reply")),
+    requests.step(answer("source reply")),
+  ]);
+  let source = setup.open(setup.jsonl().await, Logging::On).await;
+  source.run(&setup.chat, "shared task").await;
+  source.close(&setup).await;
+  let copy = Setup::with_memory(
+    MemoryRole::Root,
+    tempfile::tempdir().unwrap(),
+    Memory::for_session(setup.dir.path(), Arc::new(NoModel)),
+  );
+  eukhe_durable::storage::jsonl::copy_jsonl_storage(
+    &setup.dir.path().join("session"),
+    &copy.dir.path().join("session"),
+  )
+  .await
+  .unwrap();
+  let source = setup.open(setup.jsonl().await, Logging::On).await;
+  source.run(&setup.chat, "source only").await;
+  source.close(&setup).await;
+
+  copy
+    .faux
+    .set_responses(vec![requests.step(answer("copy reply"))]);
+  let fork = copy.open(copy.jsonl().await, Logging::On).await;
+  fork.run(&copy.chat, "copy only").await;
+  assert_eq!(
+    requests.described()[2],
+    [
+      "system",
+      "user:shared task",
+      "assistant:shared reply",
+      "user:copy only"
+    ]
+  );
+  assert_eq!(
+    copy.memory.zoom(2, 1).await.unwrap().text,
+    "2+0|user: copy only"
+  );
+  assert_eq!(
+    setup.memory.zoom(2, 1).await.unwrap().text,
+    "2+0|user: source only"
+  );
+  fork.close(&copy).await;
+}
+
+#[tokio::test]
+async fn a_branch_logs_only_the_selected_prefix_and_its_own_turns() {
+  let setup = Setup::scoped();
+  let requests = Requests::default();
+  setup.faux.set_responses(vec![
+    requests.step(answer("shared reply")),
+    requests.step(answer("discarded reply")),
+    requests.step(answer("branch reply")),
+  ]);
+  let mut session = setup
+    .open(Arc::new(MemoryStorage::new()), Logging::On)
+    .await;
+  session.run(&setup.chat, "shared task").await;
+  let fork = session.cursor().await.through.unwrap();
+  session.run(&setup.chat, "discarded task").await;
+  session.root = crate::storage::fork_main_conversation(
+    &session.harness,
+    &session.root,
+    crate::storage::ForkPoint::Entry(fork),
+    None,
+    cx(),
+  )
+  .await
+  .unwrap();
+  session.run(&setup.chat, "new task").await;
+  assert_eq!(
+    requests.described()[2],
+    [
+      "system",
+      "user:shared task",
+      "assistant:shared reply",
+      "user:new task"
+    ]
+  );
+  assert_eq!(setup.memory.status().await.unwrap().messages, 4);
+  assert_eq!(
+    setup.memory.zoom(2, 1).await.unwrap().text,
+    "2+0|user: new task"
+  );
+  session.close(&setup).await;
+}
+
+#[tokio::test]
 async fn the_pinned_view_survives_a_reopen_mid_run() {
   let setup = Setup::new(MemoryRole::Root).await;
   setup.memory.append(Kind::User, "earlier").await.unwrap();
@@ -965,6 +1143,7 @@ fn system(text: &str, timestamp: u64) -> Message {
 #[test]
 fn a_subagent_request_joins_the_leading_user_texts_behind_the_view() {
   let call = CallState {
+    thread: None,
     run_key: None,
     head: None,
     pieces: vec!["<chat>\n0+1|a\n".to_string(), "1+1|b\n</chat>".to_string()],
@@ -1045,6 +1224,7 @@ fn a_root_request_keeps_its_thread_verbatim_behind_the_older_history() {
   .map(Arc::new)
   .collect();
   let call = |pieces: Vec<String>| CallState {
+    thread: None,
     run_key: Some("input:2".to_string()),
     head: None,
     pieces,
@@ -1631,6 +1811,7 @@ async fn unchanged_pinned_roots_probe_only_the_head_and_keep_exact_request_bytes
   let storage = Arc::new(CountingStorage::default());
   let session = setup.open(storage.clone(), Logging::Off).await;
   let root = session.root.id();
+  let thread = setup.chat.pin_thread(root).unwrap();
   session
     .root
     .commit(
@@ -1649,6 +1830,7 @@ async fn unchanged_pinned_roots_probe_only_the_head_and_keep_exact_request_bytes
         write(
           &draft,
           &CallState {
+            thread: Some(thread),
             run_key: Some("idle".to_string()),
             head: None,
             pieces: vec!["<chat>\n0+1|user: history\n</chat>".to_string()],

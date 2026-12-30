@@ -42,8 +42,7 @@ const NO_SUCH_CHILD: &str = "No direct RLM child matches";
 const NOTE_CHARS: usize = 160;
 
 const AGENT_PREAMBLE: &str = "You are one agent of a dynamic workflow. Do the task below completely. Your final message is returned verbatim to the orchestrating script, so end with the full result, not a summary of your process.\n\n";
-const READ_ONLY: &str =
-  "You are read-only: read, run read-only commands, and report; write no file.\n\n";
+const READ_ONLY: &str = "You are read-only: read, search and report. You have no shell or network and cannot run builds or tests. Report any checks you could not run as unverified, never as passed.\n\n";
 
 pub(super) fn globals(services: &Arc<WorkflowServices>) -> Vec<CodemodeGlobal> {
   vec![
@@ -514,9 +513,9 @@ async fn batch(
     api
       .commit(
         move |tx| async move {
-          let runs = tx_runs(&tx, conversation_id).await?;
+          let mut runs = tx_runs(&tx, conversation_id).await?;
           let batches = tx_batches(&tx, conversation_id).await?;
-          let Some(run) = runs.runs.get(&run_id) else {
+          let Some(run) = runs.runs.swap_remove(&run_id) else {
             return Err(::core::convert::Into::into(no_record(&run_id)));
           };
           // A rerun of a call a restart cut off: its wave stands.
@@ -533,15 +532,33 @@ async fn batch(
               })
               .map(|leaf| leaf.ordinal)
               .collect();
-            return Ok(Ok((running, waiting(run, &ordinals))));
+            return Ok(Ok((running, waiting(&run, &ordinals))));
           }
-          let cache = run
+          let mut cache = run
             .resume_from
             .as_ref()
-            .and_then(|from| runs.runs.get(from));
+            .and_then(|from| runs.runs.swap_remove(from));
+          if let Some(previous) = &mut cache {
+            let children =
+              crate::orchestration::children::tx_children(&tx, conversation_id).await?;
+            let failed: std::collections::HashSet<_> = children
+              .children
+              .values()
+              .filter(|child| child.run.failure() == Some(ChildFailure::Handback))
+              .map(|child| child.session_id.as_str())
+              .collect();
+            if !failed.is_empty() {
+              previous.agents.retain(|_, agent| {
+                !agent
+                  .child_session_id
+                  .as_deref()
+                  .is_some_and(|id| failed.contains(id))
+              });
+            }
+          }
           let site = GroupSite {
             key,
-            cache,
+            cache: cache.as_ref(),
             facts: &facts,
             batches: &batches,
             writing,
@@ -549,7 +566,7 @@ async fn batch(
               .unwrap_or(usize::MAX)
               .min(run.concurrency as usize),
           };
-          let (mut record, start) = start_group(run, &site, writers);
+          let (mut record, start) = start_group(&run, &site, writers);
           let reply = match start {
             GroupStart::Refused(reason) => Err(reason),
             GroupStart::Wave { batch, deferred } => {
@@ -757,7 +774,7 @@ async fn run_agent(
     Err(error) => {
       cancel_agent_children(services, api, cx, ordinal).await?;
       let note = note_of(&error.to_string());
-      problem = Some(format!("agent {ordinal} ({}) failed: {note}", row.label));
+      problem = Some(format!("agent {ordinal} ({}) failed: {error}", row.label));
       (WorkflowAgentStatus::Failed, note, Outcome::Failed, None)
     }
   };
@@ -1037,7 +1054,7 @@ fn end_of(name: &str, state: &Value) -> SessionResult<ChildEnd> {
     state.get("failure").cloned().unwrap_or(Value::Null),
   )
   .map_err(|error| SessionError::error(format!("rlm.answer failure: {error}")))?;
-  if status == "done" {
+  if status == "done" && failure.is_none() {
     let answer = state
       .get("answer")
       .and_then(Value::as_str)

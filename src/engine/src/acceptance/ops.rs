@@ -206,20 +206,11 @@ pub(crate) fn missing_requirement(spec: &CheckSpec) -> Option<MissingRequirement
   }
 }
 
-/// # Errors
-pub(crate) async fn assign(
-  harness: &Harness,
-  conversation_id: ConversationId,
-  who: Actor,
-  specs: Vec<CheckSpec>,
-  max_returns: Option<u64>,
-  cwd: &Path,
-  cx: &Context,
-) -> SessionResult<AcceptanceState> {
+pub(super) fn prepare(specs: Vec<CheckSpec>, cwd: &Path) -> SessionResult<Vec<AcceptanceCheck>> {
   if let Some(missing) = specs.iter().find_map(missing_requirement) {
     return Err(SessionError::error(missing.refusal));
   }
-  let checks: Vec<AcceptanceCheck> = specs
+  specs
     .into_iter()
     .map(|spec| {
       let protected = match &spec {
@@ -233,7 +224,44 @@ pub(crate) async fn assign(
         strength: None,
       })
     })
-    .collect::<SessionResult<_>>()?;
+    .collect()
+}
+
+pub(super) fn replace(
+  doc: &mut AcceptanceDoc,
+  who: Actor,
+  checks: Vec<AcceptanceCheck>,
+) -> SessionResult<()> {
+  let count = u64::try_from(checks.len()).unwrap_or(u64::MAX);
+  let (admitted, next) =
+    verify::act(who, Op::Assign { checks: count }, &doc.core()).map_err(core_error)?;
+  if !admitted {
+    let reason = if matches!(who, Actor::Owner) {
+      "the acceptance checks were refused: a task carries at most 64 checks"
+    } else {
+      "only the task's owner sets its acceptance checks: this change was refused"
+    };
+    return Err(SessionError::error(reason));
+  }
+  doc.checks = checks;
+  doc.attacks.clear();
+  doc.adopt(&next, None)?;
+  doc.last_end = None;
+  doc.yield_record = None;
+  Ok(())
+}
+
+/// # Errors
+pub(crate) async fn assign(
+  harness: &Harness,
+  conversation_id: ConversationId,
+  who: Actor,
+  specs: Vec<CheckSpec>,
+  max_returns: Option<u64>,
+  cwd: &Path,
+  cx: &Context,
+) -> SessionResult<AcceptanceState> {
+  let checks = prepare(specs, cwd)?;
   let conversation = conversation_of(harness, conversation_id, cx).await?;
   let workspace = cwd.to_path_buf();
   let baseline = super::strength::baseline(cwd).await;
@@ -241,23 +269,9 @@ pub(crate) async fn assign(
     .commit(
       move |tx| async move {
         let (draft, mut doc) = open_doc(&tx, &ACCEPTANCE_DOC, conversation_id).await?;
-        let count = u64::try_from(checks.len()).unwrap_or(u64::MAX);
-        let (admitted, next) =
-          verify::act(who, Op::Assign { checks: count }, &doc.core()).map_err(core_error)?;
-        if !admitted {
-          let reason = if matches!(who, Actor::Owner) {
-            "the acceptance checks were refused: a task carries at most 64 checks"
-          } else {
-            "only the task's owner sets its acceptance checks: this change was refused"
-          };
-          return Err(SessionError::error(reason));
-        }
-        doc.checks = checks;
-        doc.attacks.clear();
-        doc.adopt(&next, None)?;
+        replace(&mut doc, who, checks)?;
+        doc.automatic = None;
         doc.max_returns = max_returns.unwrap_or(doc.max_returns);
-        doc.last_end = None;
-        doc.yield_record = None;
         doc.workspace = Some(workspace);
         doc.baseline = baseline;
         write_doc(&draft, &doc)?;
@@ -310,7 +324,7 @@ pub async fn seed_acceptance(
   let same_cap = seed
     .max_returns
     .is_none_or(|max_returns| max_returns == current.max_returns);
-  if same_checks && same_cap {
+  if same_checks && same_cap && current.automatic.is_none() && current.revision != 0 {
     return Ok(false);
   }
   set_acceptance(harness, conversation_id, specs, seed.max_returns, cwd, cx).await?;
@@ -381,6 +395,7 @@ pub(crate) async fn autonomous_checks(
 ) -> SessionResult<()> {
   let current: Vec<CheckSpec> = stored(harness, conversation_id, cx)
     .await?
+    .filter(|doc| doc.automatic.is_none())
     .unwrap_or_default()
     .checks
     .into_iter()

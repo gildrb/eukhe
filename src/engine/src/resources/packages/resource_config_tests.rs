@@ -91,7 +91,9 @@ fn toggling_a_project_resource_writes_the_project_scope() {
     .join("skills")
     .join("p-skill")
     .join("SKILL.md");
-  let written = toggle_resource(&mut settings, &cwd, &agent_dir, &item, true).unwrap();
+  let nested = cwd.join("src/nested");
+  std::fs::create_dir_all(&nested).unwrap();
+  let written = toggle_resource(&mut settings, &nested, &agent_dir, &item, true).unwrap();
   assert_eq!(written, "+skills/p-skill/SKILL.md");
   assert_eq!(
     settings.project_document().skills,

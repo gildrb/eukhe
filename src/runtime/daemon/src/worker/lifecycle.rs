@@ -38,6 +38,8 @@ pub(super) async fn replace_forwarder(
 enum IdleWaitError {
   #[error("Session is still initializing")]
   Initializing,
+  #[error("The session was replaced while waiting for it to finish")]
+  Replaced,
   #[error(transparent)]
   Session(#[from] SessionError),
   #[error(transparent)]
@@ -104,7 +106,10 @@ impl Worker {
     Ok(())
   }
 
-  async fn wait_until_idle(&self, payload: &Value) -> Result<(), IdleWaitError> {
+  async fn wait_until_idle(
+    &self,
+    payload: &Value,
+  ) -> Result<std::sync::Arc<super::HostedSession>, IdleWaitError> {
     let cx = &BACKGROUND_CONTEXT;
     let flag = |name: &str| payload.get(name).and_then(Value::as_bool).unwrap_or(false);
     let rlm_quiescence = flag("waitForRlmQuiescence");
@@ -113,16 +118,7 @@ impl Worker {
       return Err(::core::convert::Into::into(IdleWaitError::Initializing));
     };
     let main = hosted.main()?;
-    // The hosted session's notice seam: wired with its config, so a
-    // hosted session always has one.
-    let Some(notices) = self
-      .job_notices
-      .lock()
-      .unwrap_or_else(std::sync::PoisonError::into_inner)
-      .clone()
-    else {
-      return Err(::core::convert::Into::into(IdleWaitError::Initializing));
-    };
+    let notices = &hosted.binding.wakes;
     loop {
       main.wait_for_idle(cx).await?;
       if !rlm_quiescence {
@@ -171,7 +167,7 @@ impl Worker {
       }
     }
     hosted.events_delivered().await;
-    Ok(())
+    hosted.binding.current().ok_or(IdleWaitError::Replaced)
   }
 
   pub(crate) async fn handle_wait_for_idle(&self, payload: &Value) -> CommandResult {
@@ -180,8 +176,8 @@ impl Worker {
   }
 
   pub(crate) async fn handle_wait_for_headless_completion(&self, payload: &Value) -> CommandResult {
-    let hosted = self.ready_session()?;
-    self.wait_until_idle(payload).await?;
+    self.ready()?;
+    let hosted = self.wait_until_idle(payload).await?;
     let main = hosted.main()?;
     let cx = &BACKGROUND_CONTEXT;
     let state =

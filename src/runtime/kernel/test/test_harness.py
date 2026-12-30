@@ -51,6 +51,17 @@ PYTHON_REFERENCE = {
   "call_pattern": "await run(...)",
 }
 
+
+def _seed_global(directory: Path) -> Path:
+  directory.mkdir(parents=True, exist_ok=True)
+  path = directory / "harness_state.json"
+  entry = {"title": "Global note", "content": "User work", "scope": "global"}
+  path.write_text(
+    json.dumps({"entries": {"memory": {"routed": entry}}}), encoding="utf-8"
+  )
+  return path
+
+
 FACTORY_DAG = {
   "run": {"failure_policy": "continue", "max_parallel": 2},
   "nodes": [
@@ -1084,64 +1095,24 @@ class HarnessStateTest(unittest.TestCase):
         else:
           os.environ["RLM_GLOBAL_HARNESS_STATE_DIR"] = previous_global
 
-  def test_in_memory_state_global_flag_uses_global_env_store(self) -> None:
-    previous_global = os.environ.get("RLM_GLOBAL_HARNESS_STATE_DIR")
-    with tempfile.TemporaryDirectory() as temp_dir:
-      global_dir = Path(temp_dir) / "global"
-      os.environ["RLM_GLOBAL_HARNESS_STATE_DIR"] = str(global_dir)
-      try:
-        state = HarnessState(in_memory=True)
-        global_entry = state.create_memory(
-          "Global note", "persisted", id="global_note", global_=True
-        )
-      finally:
-        if previous_global is None:
-          os.environ.pop("RLM_GLOBAL_HARNESS_STATE_DIR", None)
-        else:
-          os.environ["RLM_GLOBAL_HARNESS_STATE_DIR"] = previous_global
-
-      self.assertIsNone(state.file_path)
-      self.assertEqual(global_entry.scope, "global")
-      self.assertEqual(global_entry.content, "persisted")
-      self.assertIsNone(state.get("memory", "global_note"))
-      self.assertEqual(
-        HarnessState(global_dir / "harness_state.json", scope="global")
-        .get("memory", "global_note")
-        .content,
-        "persisted",
-      )
-
-  def test_in_memory_state_global_flag_uses_default_global_store(self) -> None:
-    previous_agent_dir = os.environ.get("EUKHE_CODING_AGENT_DIR")
-    previous_global = os.environ.get("RLM_GLOBAL_HARNESS_STATE_DIR")
-    with tempfile.TemporaryDirectory() as temp_dir:
-      agent_dir = Path(temp_dir) / "agent"
-      os.environ["EUKHE_CODING_AGENT_DIR"] = str(agent_dir)
+  def test_in_memory_state_can_read_but_not_write_global_stores(self) -> None:
+    with tempfile.TemporaryDirectory() as temp_dir, patch.dict(os.environ):
+      agent = Path(temp_dir) / "agent"
+      os.environ["EUKHE_CODING_AGENT_DIR"] = str(agent)
       os.environ.pop("RLM_GLOBAL_HARNESS_STATE_DIR", None)
-      try:
-        state = HarnessState(in_memory=True)
-        global_entry = state.create_memory(
-          "Default global", "persisted", id="default_global", global_=True
+      state = HarnessState(in_memory=True)
+      for directory in (agent / "harness", Path(temp_dir) / "configured"):
+        if directory.parent != agent:
+          os.environ["RLM_GLOBAL_HARNESS_STATE_DIR"] = str(directory)
+        path = _seed_global(directory)
+        before = path.read_bytes()
+        self.assertEqual(
+          state.get("memory", "routed", global_=True).content, "User work"
         )
-      finally:
-        if previous_agent_dir is None:
-          os.environ.pop("EUKHE_CODING_AGENT_DIR", None)
-        else:
-          os.environ["EUKHE_CODING_AGENT_DIR"] = previous_agent_dir
-        if previous_global is None:
-          os.environ.pop("RLM_GLOBAL_HARNESS_STATE_DIR", None)
-        else:
-          os.environ["RLM_GLOBAL_HARNESS_STATE_DIR"] = previous_global
-
-      self.assertIsNone(state.file_path)
-      self.assertEqual(global_entry.scope, "global")
-      self.assertIsNone(state.get("memory", "default_global"))
-      self.assertEqual(
-        HarnessState(agent_dir / "harness" / "harness_state.json", scope="global")
-        .get("memory", "default_global")
-        .content,
-        "persisted",
-      )
+        with self.assertRaisesRegex(RuntimeError, "/refine --global"):
+          state.create_memory("Global note", "change", global_=True)
+        self.assertEqual(path.read_bytes(), before)
+        self.assertEqual(state.list(), [])
 
   def test_reloads_external_writes_before_mutating(self) -> None:
     with tempfile.TemporaryDirectory() as temp_dir:
@@ -1219,9 +1190,10 @@ class HarnessStateTest(unittest.TestCase):
       os.environ["RLM_GLOBAL_HARNESS_STATE_DIR"] = str(env_global_dir)
       try:
         state = get_harness_state(explicit_dir)
-        global_entry = state.create_memory(
-          "Scoped global", "custom dir", id="scoped_global", global_=True
-        )
+        _seed_global(explicit_dir)
+        global_entry = state.get("memory", "routed", global_=True)
+        with self.assertRaisesRegex(RuntimeError, "read-only"):
+          state.create_memory("Scoped global", "custom dir", global_=True)
       finally:
         if previous_global is None:
           os.environ.pop("RLM_GLOBAL_HARNESS_STATE_DIR", None)
@@ -1229,11 +1201,7 @@ class HarnessStateTest(unittest.TestCase):
           os.environ["RLM_GLOBAL_HARNESS_STATE_DIR"] = previous_global
 
       self.assertEqual(global_entry.scope, "global")
-      self.assertIsNotNone(
-        HarnessState(explicit_dir / "harness_state.json", scope="global").get(
-          "memory", "scoped_global"
-        )
-      )
+      self.assertEqual(global_entry.content, "User work")
       self.assertFalse((env_global_dir / "harness_state.json").exists())
 
   def test_env_default_state_keeps_env_global_target_after_explicit_dir_cache_hit(
@@ -1249,12 +1217,8 @@ class HarnessStateTest(unittest.TestCase):
       try:
         cached_from_env = get_harness_state()
         cached_from_explicit = get_harness_state(local_dir)
-        global_entry = cached_from_env.create_memory(
-          "Env global",
-          "still targets the env global dir",
-          id="env_global_after_hit",
-          global_=True,
-        )
+        _seed_global(env_global_dir)
+        global_entry = cached_from_env.get("memory", "routed", global_=True)
       finally:
         if previous_local is None:
           os.environ.pop("RLM_HARNESS_STATE_DIR", None)
@@ -1267,16 +1231,8 @@ class HarnessStateTest(unittest.TestCase):
 
       self.assertIs(cached_from_env, cached_from_explicit)
       self.assertEqual(global_entry.scope, "global")
-      self.assertIsNotNone(
-        HarnessState(env_global_dir / "harness_state.json", scope="global").get(
-          "memory", "env_global_after_hit"
-        )
-      )
-      self.assertIsNone(
-        HarnessState(local_dir / "harness_state.json").get(
-          "memory", "env_global_after_hit"
-        )
-      )
+      self.assertEqual(global_entry.content, "User work")
+      self.assertIsNone(cached_from_env.get("memory", "routed"))
 
   def test_local_state_requires_local_path(self) -> None:
     previous_local = os.environ.get("RLM_HARNESS_STATE_DIR")
@@ -1333,62 +1289,55 @@ class HarnessStateTest(unittest.TestCase):
       self.assertEqual(state.scope, "global")
       self.assertEqual(state.file_path, global_dir.resolve() / "harness_state.json")
 
-  def test_default_state_is_local_and_global_flag_targets_global_store(self) -> None:
-    previous_local = os.environ.get("RLM_HARNESS_STATE_DIR")
-    previous_global = os.environ.get("RLM_GLOBAL_HARNESS_STATE_DIR")
-    with tempfile.TemporaryDirectory() as temp_dir:
+  def test_global_aliases_do_not_enable_local_writes(self) -> None:
+    with tempfile.TemporaryDirectory() as temp_dir, patch.dict(os.environ):
+      agent = Path(temp_dir) / "agent"
+      os.environ["EUKHE_CODING_AGENT_DIR"] = str(agent)
+      os.environ["RLM_GLOBAL_HARNESS_STATE_DIR"] = str(Path(temp_dir) / "override")
+      path = _seed_global(agent / "harness")
+      before = path.read_bytes()
+      alias = Path(temp_dir) / "session"
+      alias.symlink_to(path.parent, target_is_directory=True)
+      with self.assertRaisesRegex(RuntimeError, "read-only"):
+        get_harness_state(alias).delete_memory("routed")
+      self.assertEqual(path.read_bytes(), before)
+
+  def test_agent_writes_stay_local_and_preserve_global_user_work(self) -> None:
+    with tempfile.TemporaryDirectory() as temp_dir, patch.dict(os.environ):
       local_dir = Path(temp_dir) / "local"
       global_dir = Path(temp_dir) / "global"
       os.environ["RLM_HARNESS_STATE_DIR"] = str(local_dir)
       os.environ["RLM_GLOBAL_HARNESS_STATE_DIR"] = str(global_dir)
-      try:
-        state = get_harness_state()
-        global_state = get_harness_state(global_=True)
-        local_entry = state.create_memory(
-          "Local note", "Only this session.", id="local_note"
-        )
-        global_entry = state.create_memory(
-          "Global note", "All sessions.", id="global_note", global_=True
-        )
-        kwargs_entry = state.create_memory(
-          "Kwargs global note",
-          "All sessions via kwargs.",
-          id="kwargs_global_note",
-          **{"global": True},
-        )
-      finally:
-        if previous_local is None:
-          os.environ.pop("RLM_HARNESS_STATE_DIR", None)
-        else:
-          os.environ["RLM_HARNESS_STATE_DIR"] = previous_local
-        if previous_global is None:
-          os.environ.pop("RLM_GLOBAL_HARNESS_STATE_DIR", None)
-        else:
-          os.environ["RLM_GLOBAL_HARNESS_STATE_DIR"] = previous_global
-
-      self.assertEqual(state.file_path, local_dir.resolve() / "harness_state.json")
-      self.assertEqual(
-        global_state.file_path, global_dir.resolve() / "harness_state.json"
-      )
-      self.assertEqual(local_entry.scope, "local")
-      self.assertEqual(global_entry.scope, "global")
-      self.assertEqual(kwargs_entry.scope, "global")
-      self.assertIsNotNone(
-        HarnessState(local_dir / "harness_state.json").get("memory", "local_note")
-      )
-      self.assertIsNone(
-        HarnessState(local_dir / "harness_state.json").get("memory", "global_note")
-      )
-      self.assertIsNotNone(
-        HarnessState(global_dir / "harness_state.json", scope="global").get(
-          "memory", "global_note"
-        )
-      )
-      self.assertIsNotNone(
-        HarnessState(global_dir / "harness_state.json", scope="global").get(
-          "memory", "kwargs_global_note"
-        )
-      )
+      path = _seed_global(global_dir)
+      before = path.read_bytes()
+      state = get_harness_state()
+      global_state = get_harness_state(global_=True)
+      state.create_memory("Local", "Only this session.", id="routed")
+      for mutate in (
+        lambda: state.create_memory("New", "content", global_=True),
+        lambda: state.create_memory("New", "content", **{"global": True}),
+        lambda: state.upsert("skill", "New", "content", global_=True),
+        lambda: state.update_memory("global:routed", "Changed", "v2"),
+        lambda: state.delete_memory("global:routed", **{"global": False}),
+        lambda: state.record_refinement("trigger", "change", global_=True),
+        lambda: global_state.record_refinement("trigger", "change"),
+        lambda: global_state.delete_memory("routed"),
+        lambda: global_state.save(),
+        lambda: get_harness_state(global_dir).delete_memory("routed"),
+        lambda: HarnessState(path).update_memory("routed", "Changed", "v2"),
+      ):
+        with (
+          self.subTest(mutate=mutate),
+          self.assertRaisesRegex(RuntimeError, "/refine --global"),
+        ):
+          mutate()
+      self.assertEqual(path.read_bytes(), before)
+      self.assertEqual(state.get("memory", "routed").content, "Only this session.")
+      self.assertEqual(state.get("memory", "global:routed").content, "User work")
+      self.assertEqual(state.list(global_=True)[0].scope, "global")
+      self.assertEqual(state.search("work", global_=True)[0].id, "routed")
+      self.assertEqual(state.snapshot(global_=True)["refinements"], [])
+      self.assertIn("User work", state.overview(global_=True))
 
   def test_global_kwarg_must_be_boolean(self) -> None:
     with tempfile.TemporaryDirectory() as temp_dir:
@@ -1410,12 +1359,8 @@ class HarnessStateTest(unittest.TestCase):
       try:
         state = get_harness_state()
         global_state = get_harness_state(global_=True)
-        local_entry = state.create_memory(
-          "Local note", "Only this session.", id="local_note"
-        )
-        global_entry = state.create_memory(
-          "Global note", "All sessions.", id="global_note", global_=True
-        )
+        with self.assertRaisesRegex(RuntimeError, "read-only"):
+          state.create_memory("Local note", "Only this session.", id="local_note")
       finally:
         if previous_local is None:
           os.environ.pop("RLM_HARNESS_STATE_DIR", None)
@@ -1430,11 +1375,7 @@ class HarnessStateTest(unittest.TestCase):
       self.assertEqual(state.file_path, global_state.file_path)
       self.assertEqual(state.scope, "local")
       self.assertEqual(global_state.scope, "global")
-      self.assertEqual(local_entry.scope, "local")
-      self.assertEqual(global_entry.scope, "global")
-      reloaded = HarnessState(Path(temp_dir) / "harness_state.json")
-      self.assertEqual(reloaded.get("memory", "local_note").scope, "local")
-      self.assertEqual(reloaded.get("memory", "global_note").scope, "global")
+      self.assertFalse((Path(temp_dir) / "harness_state.json").exists())
 
   def test_scope_prefixed_ids_route_to_the_displayed_scope(self) -> None:
     previous_local = os.environ.get("RLM_HARNESS_STATE_DIR")
@@ -1446,11 +1387,10 @@ class HarnessStateTest(unittest.TestCase):
       os.environ["RLM_GLOBAL_HARNESS_STATE_DIR"] = str(global_dir)
       try:
         state = get_harness_state()
-        state.create_memory("Global note", "v1", id="routed", global_=True)
-
-        updated = state.update_memory("global:routed", "Global note", "v2")
-        self.assertEqual(updated.scope, "global")
-        self.assertEqual(state.get("memory", "global:routed").content, "v2")
+        _seed_global(global_dir)
+        with self.assertRaisesRegex(RuntimeError, "read-only"):
+          state.update_memory("global:routed", "Global note", "v2")
+        self.assertEqual(state.get("memory", "global:routed").content, "User work")
         self.assertIsNone(state.get("memory", "routed"))
 
         state.create_memory("Local note", "local", id="local_note")
@@ -1471,7 +1411,7 @@ class HarnessStateTest(unittest.TestCase):
         HarnessState(global_dir / "harness_state.json", scope="global")
         .get("memory", "routed")
         .content,
-        "v2",
+        "User work",
       )
 
   def test_create_with_prefixed_id_does_not_mint_literal_id(self) -> None:
@@ -1484,7 +1424,8 @@ class HarnessStateTest(unittest.TestCase):
       os.environ["RLM_GLOBAL_HARNESS_STATE_DIR"] = str(global_dir)
       try:
         state = get_harness_state()
-        entry = state.create_memory("Validation", "content", id="global:validation")
+        with self.assertRaisesRegex(RuntimeError, "read-only"):
+          state.create_memory("Validation", "content", id="global:validation")
       finally:
         if previous_local is None:
           os.environ.pop("RLM_HARNESS_STATE_DIR", None)
@@ -1495,11 +1436,7 @@ class HarnessStateTest(unittest.TestCase):
         else:
           os.environ["RLM_GLOBAL_HARNESS_STATE_DIR"] = previous_global
 
-      self.assertEqual(entry.id, "validation")
-      self.assertEqual(entry.scope, "global")
-      global_store = HarnessState(global_dir / "harness_state.json", scope="global")
-      self.assertIsNotNone(global_store.get("memory", "validation"))
-      self.assertIsNone(global_store.get("memory", "global:validation"))
+      self.assertFalse((global_dir / "harness_state.json").exists())
       self.assertFalse((local_dir / "harness_state.json").exists())
 
   def test_module_harness_binds_lazily_to_env_set_after_import(self) -> None:
@@ -1509,7 +1446,7 @@ class HarnessStateTest(unittest.TestCase):
       try:
         os.environ.pop("RLM_HARNESS_STATE_DIR", None)
         os.environ.pop("RLM_SESSION_DIR", None)
-        with self.assertRaisesRegex(RuntimeError, "global_=True"):
+        with self.assertRaisesRegex(RuntimeError, "Local harness state requires"):
           package_harness.create_memory("Volatile", "pre-env", id="pre_env")
 
         os.environ["RLM_HARNESS_STATE_DIR"] = temp_dir
@@ -1547,9 +1484,7 @@ class HarnessStateTest(unittest.TestCase):
         lambda: package_harness.upsert("memory", "Lost", "content", id="lost"),
         lambda: package_harness.record_refinement("trigger", ["change"]),
       ):
-        with self.assertRaisesRegex(
-          RuntimeError, "Local harness state requires.*global_=True"
-        ):
+        with self.assertRaisesRegex(RuntimeError, "Local harness state requires"):
           mutate()
 
       self.assertIsNone(package_harness.get("memory", "lost"))
@@ -1566,7 +1501,7 @@ class HarnessStateTest(unittest.TestCase):
       else:
         os.environ["RLM_SESSION_DIR"] = previous_session
 
-  def test_module_harness_without_env_still_routes_global_writes(self) -> None:
+  def test_module_harness_without_env_keeps_global_reads_only(self) -> None:
     previous_local = os.environ.get("RLM_HARNESS_STATE_DIR")
     previous_session = os.environ.get("RLM_SESSION_DIR")
     previous_global = os.environ.get("RLM_GLOBAL_HARNESS_STATE_DIR")
@@ -1576,9 +1511,10 @@ class HarnessStateTest(unittest.TestCase):
         os.environ.pop("RLM_HARNESS_STATE_DIR", None)
         os.environ.pop("RLM_SESSION_DIR", None)
         os.environ["RLM_GLOBAL_HARNESS_STATE_DIR"] = str(global_dir)
-        entry = package_harness.create_memory(
-          "Lesson", "keep me", id="no_session_lesson", global_=True
-        )
+        _seed_global(global_dir)
+        entry = package_harness.get("memory", "routed", global_=True)
+        with self.assertRaisesRegex(RuntimeError, "/refine --global"):
+          package_harness.create_memory("Lesson", "keep me", global_=True)
       finally:
         if previous_local is None:
           os.environ.pop("RLM_HARNESS_STATE_DIR", None)
@@ -1594,12 +1530,7 @@ class HarnessStateTest(unittest.TestCase):
           os.environ["RLM_GLOBAL_HARNESS_STATE_DIR"] = previous_global
 
       self.assertEqual(entry.scope, "global")
-      self.assertEqual(
-        HarnessState(global_dir / "harness_state.json", scope="global")
-        .get("memory", "no_session_lesson")
-        .content,
-        "keep me",
-      )
+      self.assertEqual(entry.content, "User work")
 
   def test_import_rlm_without_env_does_not_raise(self) -> None:
     env = dict(os.environ)
@@ -1657,9 +1588,8 @@ class HarnessStateTest(unittest.TestCase):
       os.environ["RLM_GLOBAL_HARNESS_STATE_DIR"] = str(env_global_dir)
       try:
         state = get_harness_state(local_dir)
-        global_entry = state.create_memory(
-          "Aliased", "still global", id="alias_global", global_=True
-        )
+        _seed_global(env_global_dir)
+        global_entry = state.get("memory", "routed", global_=True)
       finally:
         if previous_local is None:
           os.environ.pop("RLM_HARNESS_STATE_DIR", None)
@@ -1671,14 +1601,8 @@ class HarnessStateTest(unittest.TestCase):
           os.environ["RLM_GLOBAL_HARNESS_STATE_DIR"] = previous_global
 
       self.assertEqual(global_entry.scope, "global")
-      self.assertIsNotNone(
-        HarnessState(env_global_dir / "harness_state.json", scope="global").get(
-          "memory", "alias_global"
-        )
-      )
-      self.assertIsNone(
-        HarnessState(local_dir / "harness_state.json").get("memory", "alias_global")
-      )
+      self.assertEqual(global_entry.content, "User work")
+      self.assertIsNone(state.get("memory", "routed"))
 
   def test_callable_rlm_exposes_harness_state_helpers(self) -> None:
     self.assertIs(callable_rlm.harness, package_harness)

@@ -1239,6 +1239,11 @@ fn a_project_lock_adds_a_package_the_kernel_then_installs() {
   let _guard = serial_lock();
   let (stage, kernel) = &*FETCHED;
   let box_ = sandbox();
+  std::fs::write(
+    box_.agent_dir.join("settings.json"),
+    serde_json::json!({"trustedProjects": [&box_.cwd]}).to_string(),
+  )
+  .expect("trust the project packages");
   let output = box_
     .command(stage.path())
     .args(["kernel", "lock", "iniconfig"])

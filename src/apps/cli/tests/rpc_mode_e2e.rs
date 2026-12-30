@@ -867,6 +867,71 @@ fn rpc_fresh_sessions_lease_their_files() {
 }
 
 #[test]
+fn rpc_reselecting_the_same_file_keeps_its_live_session_and_next_reply() -> anyhow::Result<()> {
+  let mut client = RpcChild::spawn(
+    &["--mode", "rpc"],
+    &turn_script(&json!(["first", "second"])),
+  );
+  let start = client.request(&json!({"type": "prompt", "message": "start"}));
+  assert_eq!(start["success"], true);
+  client.wait_event("agent_end", TIMEOUT);
+  let state = client.request(&json!({"type":"get_state"}));
+  let file = &state["data"]["sessionFile"];
+  let alias = client.agent_dir().join("alias");
+  std::os::unix::fs::symlink(file.as_str().expect("saved session"), &alias)?;
+  let switch = client.request(&json!({"type":"switch_session", "sessionPath": alias}));
+  assert_eq!(switch["success"], true, "{switch}");
+  let missing = client.agent_dir().join("does-not-exist");
+  let bad = client.request(&json!({"type":"switch_session", "sessionPath": missing}));
+  assert_eq!(bad["success"], false, "{bad}");
+  assert!(!missing.exists());
+  let next = client.request(&json!({"type":"prompt", "message":"next"}));
+  assert_eq!(next["success"], true, "{next}");
+  client.wait_event("agent_end", TIMEOUT);
+  let text = client.request(&json!({"type":"get_last_assistant_text"}));
+  assert_eq!(text["data"]["text"], "second");
+  assert_eq!(
+    client.request(&json!({"type":"get_state"}))["data"]["sessionFile"],
+    *file
+  );
+  Ok(())
+}
+
+#[test]
+fn rpc_cancel_retry_stops_the_backoff_without_stopping_the_next_question() {
+  let script = turn_script(&json!([
+    {"stopReason": "error", "errorMessage": "429 rate limit exceeded"},
+    "next answer"
+  ]));
+  let mut client = RpcChild::spawn_configured(&["--mode", "rpc"], &script, None, |_, home| {
+    let agent = home.join("agent");
+    std::fs::create_dir_all(&agent).expect("agent directory");
+    std::fs::write(
+      agent.join("settings.json"),
+      json!({
+        "retry": { "enabled": true, "maxRetries": 3, "baseDelayMs": 60_000 }
+      })
+      .to_string(),
+    )
+    .expect("retry policy");
+  });
+  let start = client.request(&json!({"type": "prompt", "message": "first"}));
+  assert_eq!(start["success"], true);
+  client.wait_event("auto_retry_start", TIMEOUT);
+  let id = client.command(&json!({"type":"abort_retry"}));
+  let (reply, seen) = client.wait_response(&id, TIMEOUT);
+  assert_eq!(reply["success"], true, "{reply}");
+  if !seen.iter().any(|frame| frame["type"] == "agent_end") {
+    client.wait_event("agent_end", Duration::from_secs(5));
+  }
+  let next = client.request(&json!({"type":"prompt", "message":"next question"}));
+  assert_eq!(next["success"], true, "{next}");
+  client.wait_event("agent_end", TIMEOUT);
+  let text = client.request(&json!({"type":"get_last_assistant_text"}));
+  assert_eq!(text["data"]["text"], "next answer");
+}
+
+#[test]
 fn rpc_fork_leases_the_materialized_file() {
   let mut source = RpcChild::spawn(&["--mode", "rpc"], &turn_script(&json!(["one"])));
   let response = source.request(&json!({ "type": "prompt", "message": "hi" }));
@@ -929,8 +994,8 @@ fn rpc_failed_replacement_restarts_the_queue_pump() {
     ),
   )
   .expect("write the crafted session");
-  std::fs::write(client.agent_dir().join("bad-storage-session"), "")
-    .expect("block the session's storage directory");
+  let blocked = client.agent_dir().join("bad-storage-session");
+  std::fs::write(&blocked, "untouched").expect("block the session's storage directory");
   let bad = client.command(&json!({
       "type": "switch_session",
       "sessionPath": bad_file.to_string_lossy()
@@ -943,8 +1008,12 @@ fn rpc_failed_replacement_restarts_the_queue_pump() {
   );
   let error = failed["error"].as_str().unwrap_or_default();
   assert!(
-    error.contains("directory creation failed"),
+    error.contains(blocked.to_str().expect("storage path")),
     "the failure is the blocked storage, not an unrelated refusal: {failed}"
+  );
+  assert_eq!(
+    std::fs::read(&blocked).expect("blocking file"),
+    b"untouched"
   );
   let steer_answer_landed = |frame: &Value| {
     if frame.get("type").and_then(Value::as_str) != Some("agent_end") {

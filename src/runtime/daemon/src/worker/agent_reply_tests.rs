@@ -1,72 +1,78 @@
 use super::*;
 
-fn owed(id: &str) -> Value {
-  json!({ "role": "custom", "customType": AGENT_REPLY_OWED_CUSTOM_TYPE, "display": false,
-                "content": "", "details": { "id": id, "replyTo": "root" } })
+fn question() -> Value {
+  json!({
+    "message": "what number?",
+    "replyTo": "root",
+    "replyToSessionId": "original",
+    "replyToSessionFile": "/sessions/original",
+  })
 }
 
-fn user(text: &str) -> Value {
-  json!({ "role": "user", "content": text })
+#[tokio::test]
+async fn a_cleared_held_question_cannot_claim_an_unrelated_answer() -> anyhow::Result<()> {
+  let (_dir, worker) =
+    crate::durable_test_support::created_worker("alpha", json!(["private"])).await;
+  let mut lease = json!({ "clientId": "client", "leaseKey": "pause" });
+  let paused = worker.dispatch("acquire_session_input_pause", &lease).await;
+  assert!(paused.success, "{paused:?}");
+  lease["pauseId"] = paused.data.ok_or_else(|| anyhow::anyhow!("no pause"))?["pauseId"].clone();
+  let held = worker.dispatch("prompt", &question()).await;
+  assert!(held.success, "{held:?}");
+  let cleared = worker.dispatch("clear_queue", &json!({})).await;
+  assert!(cleared.success, "{cleared:?}");
+  let released = worker.dispatch("release_session_input_pause", &lease).await;
+  assert!(released.success, "{released:?}");
+  let response = worker
+    .dispatch("prompt_and_wait", &json!({ "message": "what number?" }))
+    .await;
+  assert!(response.success, "{response:?}");
+  let entries = crate::durable_test_support::worker_entries(&worker).await;
+  let (owed, marker) = entries
+    .iter()
+    .find_map(|row| OwedReply::from_entry(row).map(|owed| (owed, row)))
+    .ok_or_else(|| anyhow::anyhow!("missing owed reply"))?;
+  let hosted = worker.ready_session()?;
+  assert_eq!(owed.answered_turn(hosted.harness(), marker).await?, None);
+  let last = worker.dispatch("get_last_assistant_text", &json!({})).await;
+  assert_eq!(last.data, Some(json!({ "text": "private" })));
+  Ok(())
 }
 
-fn assistant(text: &str, stop: &str) -> Value {
-  json!({ "role": "assistant", "stopReason": stop,
-                "content": [{ "type": "text", "text": text }] })
-}
-
-/// The latest owed reply's answer is the last stopped assistant text of
-/// the run its input started: tool-use turns are not answers, and the
-/// next input closes the window.
-#[test]
-fn the_answer_is_the_last_stop_text_before_the_next_input() {
-  let reply = |id: &str| OwedReply {
-    id: id.to_string(),
-    reply_to: "root".to_string(),
-  };
-  let cases = [
-    vec![],
-    vec![owed("r1"), user("what number?")],
-    vec![
-      owed("r1"),
-      user("what number?"),
-      assistant("checking", "toolUse"),
-      assistant("I reported 42.", "stop"),
-      user("unrelated"),
-      assistant("later answer", "stop"),
-    ],
-    vec![
-      owed("r1"),
-      user("old"),
-      assistant("old answer", "stop"),
-      owed("r2"),
-      user("new"),
-      assistant("  ", "stop"),
-    ],
-  ];
-  assert_eq!(
-    cases
-      .iter()
-      .map(|messages| latest_owed_reply(messages))
-      .collect::<Vec<_>>(),
-    vec![
-      None,
-      Some((reply("r1"), None)),
-      Some((reply("r1"), Some("I reported 42.".to_string()))),
-      Some((reply("r2"), None)),
-    ]
-  );
+#[tokio::test]
+async fn a_late_reply_cannot_follow_a_worker_to_another_session() -> anyhow::Result<()> {
+  let (_dir, worker) = crate::durable_test_support::created_worker("root", json!(["unused"])).await;
+  let hosted = worker.ready_session()?;
+  let mut reply = json!({
+    "activeSessionId": "root", "from": "alpha", "text": "private", "replyId": "late",
+    "expectedSessionId": hosted.session_id(), "expectedSessionFile": hosted.storage_dir(),
+  });
+  drop(hosted);
+  let switched = worker.dispatch("new_session", &json!({})).await;
+  assert!(switched.success, "{switched:?}");
+  let rejected = worker.dispatch("agent_reply", &reply).await;
+  assert!(!rejected.success, "{rejected:?}");
+  reply["expectedSessionId"] = json!(worker.ready_session()?.session_id());
+  reply["expectedSessionFile"] = json!("/elsewhere");
+  let rejected = worker.dispatch("agent_reply", &reply).await;
+  assert!(!rejected.success, "{rejected:?}");
+  let rows = crate::durable_test_support::worker_rows(&worker, CUSTOM_ENTRY.kind()).await;
+  assert!(rows
+    .iter()
+    .all(|row| row["customType"] != AGENT_REPLY_CUSTOM_TYPE));
+  Ok(())
 }
 
 #[tokio::test]
 async fn a_scheduled_reply_keeps_the_answering_session() -> anyhow::Result<()> {
   use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 
-  let (dir, worker) = crate::durable_test_support::created_worker("alpha", json!(["42"])).await;
+  let (dir, worker) =
+    crate::durable_test_support::created_worker("alpha", json!(["42", "private"])).await;
+  let response = worker.dispatch("prompt_and_wait", &question()).await;
+  assert!(response.success, "{response:?}");
   let response = worker
-    .dispatch(
-      "prompt_and_wait",
-      &json!({ "message": "what number?", "replyTo": "root" }),
-    )
+    .dispatch("prompt_and_wait", &json!({ "message": "unrelated" }))
     .await;
   assert!(response.success, "{response:?}");
   let mut worker = Arc::into_inner(worker).ok_or_else(|| anyhow::anyhow!("shared worker"))?;
@@ -84,6 +90,8 @@ async fn a_scheduled_reply_keeps_the_answering_session() -> anyhow::Result<()> {
   let request: Value = serde_json::from_str(&line)?;
   let command = &request["command"];
   assert_eq!(command["activeSessionId"], "root");
+  assert_eq!(command["expectedSessionId"], "original");
+  assert_eq!(command["expectedSessionFile"], "/sessions/original");
   assert_eq!(command["from"], "alpha");
   assert_eq!(command["text"], "42");
   let response = crate::protocol::response_line(&crate::protocol::response_success(

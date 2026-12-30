@@ -17,7 +17,9 @@ use eukhe_durable::harness::{watch_events, AgentEventStream, Conversation, Harne
 use eukhe_durable::session::{SessionError, SessionResult};
 use eukhe_durable::storage::jsonl::{CommitHistory, JsonlStorage, JsonlStorageOptions};
 use eukhe_durable::storage::MemoryStorage;
-use eukhe_durable::types::{ConversationId, Storage, ROOT_CONVERSATION_ID};
+use eukhe_durable::types::{
+  ConversationId, DocumentReader, DocumentReaderExt, Storage, ROOT_CONVERSATION_ID,
+};
 use eukhe_types::budget::{BudgetReport, RunLimits};
 
 use crate::budget::{self, BudgetGate, BudgetScope};
@@ -46,7 +48,10 @@ use crate::session::observe::semantic_edges::{
 use crate::session::registry::create_eukhe_registry;
 use crate::session::settings::{default_thinking_level, EukheSettings};
 use crate::session::state_tree::LiveStateTree;
-use crate::storage::main_conversation::{main_conversation, set_main_conversation};
+use crate::storage::main_conversation::{
+  main_conversation, main_conversation_id, set_main_conversation,
+};
+use crate::storage::recovery::{check_project, recover};
 use crate::storage::{ImportError, RecoveredSession, SessionLocation};
 use eukhe_types::model_roles::ModelRole;
 
@@ -67,18 +72,20 @@ pub enum OpenError {
   #[error("failed to load session resources: {0:#}")]
   Resources(anyhow::Error),
   #[error(transparent)]
+  Budget(#[from] budget::BudgetError),
+  #[error(transparent)]
   Models(#[from] ModelsError),
   #[error(transparent)]
   Harness(#[from] SessionError),
 }
 
 pub struct EukheSession {
+  owner: SessionOwner,
   harness: Harness,
   opened_from: Option<RecoveredSession>,
   root: Conversation,
   main: Mutex<Conversation>,
   registry: Registry,
-  deps: Arc<HostDeps>,
   stops: Mutex<Vec<ServiceStop>>,
   state_tree: Arc<LiveStateTree>,
   cvar_gate: tokio::sync::Mutex<()>,
@@ -163,7 +170,7 @@ impl EukheSession {
 
   #[must_use]
   pub fn deps(&self) -> &Arc<HostDeps> {
-    &self.deps
+    &self.owner.deps
   }
 
   #[must_use]
@@ -173,7 +180,7 @@ impl EukheSession {
 
   #[must_use]
   pub fn budget(&self) -> Arc<BudgetGate> {
-    Arc::clone(&self.deps.budget)
+    Arc::clone(&self.deps().budget)
   }
 
   /// # Errors
@@ -199,29 +206,36 @@ impl EukheSession {
   pub fn checks(
     &self,
   ) -> tokio::sync::broadcast::Receiver<eukhe_types::daemon::agent_tree::CheckProgress> {
-    self.deps.checks.subscribe()
+    self.deps().checks.subscribe()
   }
 
   #[must_use]
   pub fn turn_snapshots(&self) -> Option<Arc<crate::storage::undo::TurnSnapshots>> {
-    self.deps.turn_snapshots.clone()
+    self.deps().turn_snapshots.clone()
   }
 
   /// # Errors
   pub async fn close(&self, cx: &Context) -> SessionResult<()> {
-    self.deps.begin_close().await;
+    self.deps().begin_close().await;
     let stops = std::mem::take(&mut *self.stops.lock().unwrap_or_else(PoisonError::into_inner));
     for stop in stops.into_iter().rev() {
       stop().await;
     }
-    self.deps.harness.clear();
-    self.harness.close(cx).await
+    self.deps().harness.clear();
+    self.harness.close(cx).await?;
+    self.deps().budget.close();
+    Ok(())
   }
 }
 
-impl Drop for EukheSession {
+struct SessionOwner {
+  deps: Arc<HostDeps>,
+}
+
+impl Drop for SessionOwner {
   fn drop(&mut self) {
     self.deps.harness.clear();
+    self.deps.budget.close();
   }
 }
 
@@ -298,7 +312,7 @@ pub async fn open_session(config: SessionConfig, cx: &Context) -> Result<EukheSe
       .await
       .map_err(|error| {
         OpenError::Resources(anyhow::anyhow!("opening the budget ledger failed: {error}"))
-      })?
+      })??
     };
     Ok::<_, OpenError>((models, accounts, semantic_edges, loaded, gate))
   };
@@ -322,6 +336,9 @@ pub async fn open_session(config: SessionConfig, cx: &Context) -> Result<EukheSe
       kernel_unavailable,
     },
   ));
+  let owner = SessionOwner {
+    deps: Arc::clone(&deps),
+  };
   crate::orchestration::jobs::install(&deps);
   budget::install(&deps, config.run_kind);
   let admission = config.admission.clone().unwrap_or_else(|| {
@@ -402,7 +419,7 @@ pub async fn open_session(config: SessionConfig, cx: &Context) -> Result<EukheSe
     root: root.clone(),
     main: Mutex::new(main),
     registry,
-    deps: Arc::clone(&deps),
+    owner,
     stops: Mutex::new(Vec::new()),
     state_tree,
     cvar_gate: tokio::sync::Mutex::new(()),
@@ -496,7 +513,24 @@ struct OpenedStorage {
   opened_from: Option<RecoveredSession>,
 }
 
+async fn check_saved_project(
+  reader: &dyn DocumentReader,
+  project: &std::path::Path,
+  cx: &Context,
+) -> SessionResult<()> {
+  let main = main_conversation_id(reader, cx).await?;
+  if let Some(value) = reader.snapshot(&AGENT_DOC, main, cx).await? {
+    let state: AgentState = from_json(&JsonValue::Object(value)).map_err(SessionError::other)?;
+    if let Some(stored) = state.cwd {
+      check_project(&stored, project).await?;
+    }
+  }
+  Ok(())
+}
+
 async fn open_storage(config: &SessionConfig, cx: &Context) -> Result<OpenedStorage, OpenError> {
+  let project =
+    (config.run_kind == eukhe_types::budget::RunKind::Sdk).then_some(config.cwd.as_path());
   let (dir, fsync, opened_from) = match &config.storage {
     SessionStorage::Memory => {
       return Ok(OpenedStorage {
@@ -508,8 +542,7 @@ async fn open_storage(config: &SessionConfig, cx: &Context) -> Result<OpenedStor
     }
     SessionStorage::Jsonl { dir, fsync } => {
       let dir = config.cwd.join(dir);
-      let source =
-        crate::storage::recovery::recover(&dir, None, Some(&config.session_id), cx).await?;
+      let source = recover(&dir, None, Some(&config.session_id), project, cx).await?;
       (dir, *fsync, source)
     }
     SessionStorage::Saved { location, fsync } => {
@@ -521,7 +554,7 @@ async fn open_storage(config: &SessionConfig, cx: &Context) -> Result<OpenedStor
         SessionLocation::Durable(_) => SessionLocation::Durable(path),
         SessionLocation::Legacy(_) => SessionLocation::Legacy(path),
       };
-      let Some(source) = location.recover(cx).await? else {
+      let Some(source) = location.recover_for_project(project, cx).await? else {
         return Err(OpenError::Storage {
           dir: location.storage_dir(),
           source: StorageError::failed(std::io::Error::new(
@@ -548,13 +581,24 @@ async fn open_storage(config: &SessionConfig, cx: &Context) -> Result<OpenedStor
       "session storage path is not UTF-8",
     )))
   })?;
-  let storage = JsonlStorage::open(
+  let storage = JsonlStorage::open_native(
     directory,
     fs,
     cx,
     JsonlStorageOptions {
       fsync,
       history: CommitHistory::Keep,
+    },
+    if let Some(project) = project {
+      Some(Box::new(move |reader| {
+        Box::pin(async move {
+          check_saved_project(&*reader, project, cx)
+            .await
+            .map_err(StorageError::failed)
+        })
+      }))
+    } else {
+      None
     },
   )
   .await
@@ -605,7 +649,6 @@ fn load_session_resources(
       message: diagnostic.to_string(),
     })
     .collect();
-  let trust = manager.project_trust().clone();
   let cwd = config.cwd.clone();
   let agent_dir = config.agent_dir.clone();
   let prompt = config.prompt.clone();
@@ -621,10 +664,12 @@ fn load_session_resources(
         generic_mcp_servers.push(server);
       }
     }
+    let settings = SettingsManager::create(&cwd, &agent_dir);
+    let trust = settings.project_trust().clone();
     let mut resources = load_resources(ResourceLoaderOptions {
       cwd: cwd.clone(),
       agent_dir: agent_dir.clone(),
-      settings: Some(SettingsManager::create(&cwd, &agent_dir)),
+      settings: Some(settings),
       extra_builtin_skill_overrides,
       additional_skill_paths: prompt.additional_skill_paths.clone(),
       additional_prompt_paths: prompt.additional_prompt_paths.clone(),
@@ -637,7 +682,13 @@ fn load_session_resources(
     })
     .map_err(OpenError::Resources)?;
     let kernel_skills = kernel_python_skills(&resources.skills, trust.level);
-    if let Some(message) = trust.warning(&kernel_skills.withheld) {
+    let withheld_packages =
+      crate::execution::kernel::bootstrap::lock::withheld_project_packages(&trust);
+    for message in trust
+      .warning(&kernel_skills.withheld)
+      .into_iter()
+      .chain(withheld_packages)
+    {
       resources
         .skill_diagnostics
         .push(crate::resources::skills::ResourceDiagnostic::Warning {

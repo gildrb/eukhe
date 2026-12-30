@@ -254,10 +254,16 @@ impl Boundary {
   }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum HumanInput {
+  Standard,
+  Custom,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BoundaryResult {
   pub users: Vec<SubmissionId>,
-  pub human: bool,
+  pub human: Option<HumanInput>,
   pub reset: bool,
 }
 
@@ -355,7 +361,7 @@ pub async fn apply_boundary(
     tx.place_submission(id, entry.id)?;
   }
   let mut placed = Vec::with_capacity(users.len());
-  let mut human = false;
+  let mut human = None;
   for &index in &users {
     let item = &items[index];
     let id = submission_id_of(item)?;
@@ -368,7 +374,7 @@ pub async fn apply_boundary(
         user_origin()
       },
     };
-    human |= input.human();
+    human = human.or_else(|| input.human());
     let entry = append_input(tx, conversation_id, input, now).await?;
     tx.place_submission(id, entry)?;
     placed.push(id);
@@ -392,8 +398,15 @@ pub(crate) struct PlacedInput {
 }
 
 impl PlacedInput {
-  pub(crate) fn human(&self) -> bool {
-    self.entry.is_none() && self.origin == InputOrigin::User
+  pub(crate) fn human(&self) -> Option<HumanInput> {
+    if self.origin != InputOrigin::User {
+      return None;
+    }
+    Some(if self.entry.is_some() {
+      HumanInput::Custom
+    } else {
+      HumanInput::Standard
+    })
   }
 }
 

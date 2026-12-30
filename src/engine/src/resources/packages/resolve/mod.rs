@@ -10,6 +10,7 @@ pub(crate) mod tests;
 use std::path::PathBuf;
 
 use super::{SourceScope, UserOrProject};
+use crate::resources::settings::TrustLevel;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum ResourceType {
@@ -101,7 +102,10 @@ impl std::fmt::Display for MissingPackage {
   }
 }
 
-pub(crate) fn resource_precedence_rank(metadata: &PathMetadata) -> u8 {
+pub(crate) fn resource_precedence_rank(metadata: &PathMetadata, trust: TrustLevel) -> u8 {
+  if metadata.scope == SourceScope::Project && trust == TrustLevel::Untrusted {
+    return 6;
+  }
   match metadata.source {
     MetadataSource::Builtin => 5,
     _ if metadata.origin == ResourceOrigin::Package => 4,
@@ -117,15 +121,13 @@ pub(super) type ResourceLists = [Option<Vec<String>>; RESOURCE_TYPES.len()];
 #[derive(Default)]
 pub(crate) struct ResourceMap {
   entries: Vec<ResolvedResource>,
-  index: std::collections::HashSet<PathBuf>,
 }
 
 impl ResourceMap {
   pub(crate) fn add(&mut self, path: PathBuf, metadata: &PathMetadata, enabled: bool) {
-    if path.as_os_str().is_empty() || self.index.contains(&path) {
+    if path.as_os_str().is_empty() {
       return;
     }
-    self.index.insert(path.clone());
     self.entries.push(ResolvedResource {
       path,
       metadata: metadata.clone(),
@@ -153,10 +155,13 @@ impl ResourceAccumulator {
   }
 }
 
-pub(crate) fn to_resolved_paths(accumulator: ResourceAccumulator) -> ResolvedPaths {
+pub(crate) fn to_resolved_paths(
+  accumulator: ResourceAccumulator,
+  trust: TrustLevel,
+) -> ResolvedPaths {
   let map_to_resolved = |map: ResourceMap| -> Vec<ResolvedResource> {
     let mut resolved = map.entries;
-    resolved.sort_by_key(|resource| resource_precedence_rank(&resource.metadata));
+    resolved.sort_by_key(|resource| resource_precedence_rank(&resource.metadata, trust));
     let mut seen = std::collections::HashSet::new();
     resolved.retain(|resource| {
       let canonical = crate::resources::skills::loader::canonicalize_path(&resource.path);

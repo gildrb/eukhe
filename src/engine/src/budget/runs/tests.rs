@@ -26,7 +26,7 @@ fn gate_at(
   auth: AuthClass,
   profile: Value,
 ) -> Arc<BudgetGate> {
-  let gate = BudgetGate::open(dir, "session", None);
+  let gate = BudgetGate::open(dir, "session", None).unwrap();
   gate.fill_runs(
     RunKind::Interactive,
     Arc::new(move |_| RunFacts {
@@ -337,6 +337,153 @@ fn limits_set_while_idle_survive_a_reopen() {
       None,
     )
   );
+}
+
+#[test]
+fn only_a_new_owner_recovers_abandoned_holds() -> anyhow::Result<()> {
+  let dir = TempDir::new()?;
+  let open = || BudgetGate::open(dir.path(), "session", None);
+  let owner = open()?;
+  let cost = |cost_micros| BudgetAmounts {
+    cost_micros,
+    ..BudgetAmounts::default()
+  };
+  owner.set(BudgetLimits {
+    cost_micros: Some(1_000_000),
+    ..BudgetLimits::default()
+  })?;
+  let hold = |key, amount| {
+    owner.ledger().reserve_keyed(
+      owner.agent(),
+      eukhe_budget::Use::Final,
+      "model:turn",
+      Some(key),
+      BudgetAmounts::default(),
+      BudgetAmounts::default(),
+      &[cost(amount)],
+      0,
+    )
+  };
+  let eukhe_budget::Reserved::Granted { reservation, .. } = hold("live", 300)? else {
+    anyhow::bail!("the first request should fit");
+  };
+  assert!(matches!(
+    hold("lost", 200)?,
+    eukhe_budget::Reserved::Granted { .. }
+  ));
+  let side = BudgetGate::side(dir.path(), "session");
+  let child = BudgetGate::open(dir.path(), "child", Some("session"))?;
+  assert!(matches!(open(), Err(eukhe_budget::LedgerError::Active(_))));
+  assert_eq!(side.report().map(|report| report.held), Some(cost(500)));
+  let paid = owner.ledger().settle(reservation.id, cost(40))?;
+  assert_eq!((paid.held, paid.spent), (cost(200), cost(40)));
+  assert_eq!(child.report().map(|report| report.spent), Some(cost(40)));
+  drop(owner);
+  let reopened = open()?;
+  assert_eq!(reopened.lost_request_cost("lost"), Some(200));
+  assert_eq!(reopened.lost_request_cost("live"), None);
+  assert_eq!(
+    reopened.report().map(|report| report.spent),
+    Some(cost(240))
+  );
+  drop(reopened);
+  let again = open()?;
+  assert_eq!(again.lost_request_cost("lost"), None);
+  assert_eq!(again.report().map(|report| report.spent), Some(cost(240)));
+  assert!(again.audit()?.exact());
+  Ok(())
+}
+
+#[tokio::test]
+async fn recovery_waits_for_side_spend_not_for_idle_side_readers() -> anyhow::Result<()> {
+  let dir = TempDir::new()?;
+  let open = || BudgetGate::open(dir.path(), "session", None);
+  let root = open()?;
+  root.set(BudgetLimits {
+    tokens: Some(50_000),
+    ..BudgetLimits::default()
+  })?;
+  let side = BudgetGate::side(dir.path(), "session");
+  let crate::budget::Admission::Granted { held, .. } = side
+    .reserve(
+      eukhe_budget::Use::Side,
+      "model:summary".to_owned(),
+      Some("summary".to_owned()),
+      BudgetAmounts::default(),
+      vec![BudgetAmounts {
+        tokens: 2_000,
+        ..BudgetAmounts::default()
+      }],
+      0,
+    )
+    .await?
+  else {
+    anyhow::bail!("the shared summary should fit");
+  };
+  assert_eq!(root.report().map(|report| report.held.tokens), Some(2_000));
+  root.close();
+  assert!(matches!(open(), Err(eukhe_budget::LedgerError::Active(_))));
+  held
+    .settle(BudgetAmounts {
+      tokens: 100,
+      ..BudgetAmounts::default()
+    })
+    .await;
+  let reopened = open()?;
+  assert_eq!(
+    reopened.report().map(|report| report.spent.tokens),
+    Some(100)
+  );
+  assert_eq!(side.report(), reopened.report());
+  Ok(())
+}
+
+#[tokio::test]
+async fn active_settlement_keeps_ownership_but_an_abandoned_deferred_request_does_not(
+) -> anyhow::Result<()> {
+  let dir = TempDir::new()?;
+  let open = || BudgetGate::open(dir.path(), "session", None);
+  let root = open()?;
+  root.set(BudgetLimits {
+    cost_micros: Some(1_000_000),
+    ..BudgetLimits::default()
+  })?;
+  let reserve = |key: &str| {
+    root.reserve(
+      eukhe_budget::Use::Work,
+      "model:turn".to_owned(),
+      Some(key.to_owned()),
+      BudgetAmounts::default(),
+      vec![BudgetAmounts {
+        cost_micros: 500,
+        ..BudgetAmounts::default()
+      }],
+      0,
+    )
+  };
+  let crate::budget::Admission::Granted { held, .. } = reserve("pending").await? else {
+    anyhow::bail!("the deferred request should fit");
+  };
+  root.park_deferred("job".to_owned(), held);
+  let crate::budget::Admission::Granted { held, .. } = reserve("active").await? else {
+    anyhow::bail!("the active request should fit");
+  };
+  root.close();
+  assert!(matches!(open(), Err(eukhe_budget::LedgerError::Active(_))));
+  held
+    .settle(BudgetAmounts {
+      cost_micros: 40,
+      ..BudgetAmounts::default()
+    })
+    .await;
+  let reopened = open()?;
+  assert_eq!(reopened.lost_request_cost("pending"), Some(500));
+  assert_eq!(reopened.lost_request_cost("active"), None);
+  assert_eq!(
+    reopened.report().map(|report| report.spent.cost_micros),
+    Some(540)
+  );
+  Ok(())
 }
 
 fn one_request() -> BudgetAmounts {

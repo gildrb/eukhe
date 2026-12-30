@@ -98,6 +98,7 @@ pub(crate) fn start(
             }
             .boxed()
         });
+        let auto_memory = uses_harness_memory(&runtime.deps);
         let _ = runtime.deps.compaction_barrier.set(barrier);
         let listener_events = events;
         let listener_runtime = Arc::clone(&runtime);
@@ -116,7 +117,12 @@ pub(crate) fn start(
                             }
                         },
                         CommitChange::Entry(entry) if entry.kind == ASSISTANT_ENTRY.kind() => {
-                            listener_runtime.autorefine.note_settled_turn();
+                            if auto_memory && entry.model.as_deref().and_then(<[Message]>::first)
+                                .and_then(Message::as_assistant)
+                                .is_some_and(|message| !matches!(message.stop_reason, StopReason::Error | StopReason::Aborted))
+                            {
+                                listener_runtime.autorefine.note_settled_turn();
+                            }
                             if overflow_ends_run(entry, publication) {
                                 let _ = listener_events.send(Observed::OverflowEnded {
                                     conversation_id: entry.conversation_id,
@@ -287,7 +293,7 @@ async fn handle(runtime: &Arc<CompactionRuntime>, event: Settled) -> anyhow::Res
   match event.outcome {
     SettledOutcome::Summarized(reason) => {
       notice_surviving_kernel(deps, &conversation, cx).await;
-      if reason != CompactionReason::Manual && deps.host == SessionHost::Resident {
+      if reason != CompactionReason::Manual && uses_harness_memory(deps) {
         runtime.autorefine.arm();
         let arming = Arc::clone(runtime);
         tokio::spawn(async move {
@@ -392,6 +398,10 @@ fn row_draft(row: CustomMessage) -> anyhow::Result<EntryDraft> {
     row.details,
     row.timestamp,
   )?)
+}
+
+fn uses_harness_memory(deps: &HostDeps) -> bool {
+  deps.host == SessionHost::Resident && deps.memory.is_none() && deps.role.is_root()
 }
 
 #[cfg(test)]

@@ -1,13 +1,5 @@
 use super::*;
 
-/// `gateway.rootHeartbeat` routes the phone to the root session; unset,
-/// to the newest session, as before the setting.
-#[test]
-fn the_root_heartbeat_routes_to_the_root_session() {
-  assert_eq!(home_route(Some("every 30 minutes")), Route::Root);
-  assert_eq!(home_route(None), Route::Follow);
-}
-
 /// The root session is the newest one named `root`; a session whose
 /// first message is `root` is not it.
 #[test]

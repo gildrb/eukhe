@@ -12,7 +12,7 @@ pub async fn open_native_jsonl_storage(
   cx: &Context,
   options: JsonlStorageOptions,
 ) -> Result<JsonlStorage, StorageError> {
-  JsonlStorage::open(directory, Arc::new(native_env()?), cx, options).await
+  JsonlStorage::open_native(directory, Arc::new(native_env()?), cx, options, None).await
 }
 
 pub(super) fn native_env() -> Result<NativeExecutionEnv, StorageError> {

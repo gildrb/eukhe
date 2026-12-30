@@ -1,4 +1,3 @@
-use crate::types::{message_role, MessageRole};
 use std::collections::HashSet;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, PoisonError};
@@ -6,75 +5,119 @@ use std::time::Duration;
 
 use eukhe_chord::context::BACKGROUND_CONTEXT;
 use eukhe_core::orchestration::agent_messaging::{
-  create_agent_reply_prompt, AGENT_MESSAGE_CUSTOM_TYPE, AGENT_REPLY_CUSTOM_TYPE,
-  AGENT_REPLY_OWED_CUSTOM_TYPE,
+  create_agent_reply_prompt, AGENT_REPLY_CUSTOM_TYPE, AGENT_REPLY_OWED_CUSTOM_TYPE,
 };
-use eukhe_core::storage::{custom_entry_draft, CustomEntryData, CUSTOM_ENTRY};
-use eukhe_durable::harness::types::WriteSubmissionDraft;
-use eukhe_durable::types::EntryRecord;
+use eukhe_core::storage::{custom_entry_draft, is_input_entry, CUSTOM_ENTRY};
+use eukhe_durable::harness::types::{InputSubmissionDraft, WriteSubmissionDraft};
+use eukhe_durable::harness::Harness;
+use eukhe_durable::session::SessionResult;
+use eukhe_durable::types::{
+  EntryId, EntryRecord, InputSubmission, SubmissionState, WriteSubmission,
+};
 use eukhe_types::pi_ai::UserContent;
 use serde_json::{json, Value};
 
-use super::durable_host::wire_messages::{entry_data, entry_wire_message};
+use super::durable_host::suspended::resubmit_request;
+use super::durable_host::wire_messages::entry_wire_message;
+use super::input::PromptError;
 use super::{lock_core, CommandResult, SessionCore, Worker};
 
 const DELIVERY_TIMEOUT: Duration = Duration::from_secs(10);
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct OwedReply {
-  pub(crate) id: String,
-  pub(crate) reply_to: String,
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct OwedReply {
+  id: String,
+  reply_to: String,
+  reply_to_session_id: String,
+  reply_to_session_file: Option<String>,
+  request_id: String,
 }
 
-fn is_owed_row(entry: &EntryRecord) -> bool {
-  entry.kind == CUSTOM_ENTRY.kind()
-    && entry_data::<CustomEntryData>(entry)
-      .is_some_and(|data| data.custom_type == AGENT_REPLY_OWED_CUSTOM_TYPE)
-}
-
-pub(crate) fn latest_owed_reply(messages: &[Value]) -> Option<(OwedReply, Option<String>)> {
-  let (index, owed) = messages
-    .iter()
-    .enumerate()
-    .rev()
-    .find_map(|(index, message)| {
-      if message.get("customType").and_then(Value::as_str) != Some(AGENT_REPLY_OWED_CUSTOM_TYPE) {
-        return None;
-      }
-      let details = message.get("details")?;
-      let text = |key: &str| details.get(key).and_then(Value::as_str).map(str::to_string);
-      Some((
-        index,
-        OwedReply {
-          id: text("id")?,
-          reply_to: text("replyTo")?,
-        },
-      ))
-    })?;
-  let is_input = |message: &Value| {
-    message_role(message) == Some(MessageRole::User)
-      || message.get("customType").and_then(Value::as_str) == Some(AGENT_MESSAGE_CUSTOM_TYPE)
-  };
-  let mut inputs = 0;
-  let mut answer = None;
-  for message in &messages[index + 1..] {
-    if is_input(message) {
-      inputs += 1;
-      if inputs > 1 {
-        break;
-      }
-      continue;
+impl OwedReply {
+  fn from_entry(entry: &EntryRecord) -> Option<Self> {
+    if entry.kind != CUSTOM_ENTRY.kind() {
+      return None;
     }
-    if message_role(message) == Some(MessageRole::Assistant)
-      && message.get("stopReason").and_then(Value::as_str) == Some("stop")
-    {
-      let text = crate::types::message_text(message);
-      if !text.trim().is_empty() {
-        answer = Some(text);
-      }
+    let data = entry.data.as_ref()?;
+    if data.get("customType")?.as_str()? != AGENT_REPLY_OWED_CUSTOM_TYPE {
+      return None;
     }
+    eukhe_chord::json::from_json(data.get("details")?).ok()
   }
-  Some((owed, answer))
+
+  async fn answered_turn(
+    &self,
+    harness: &Harness,
+    marker: &EntryRecord,
+  ) -> SessionResult<Option<(EntryId, EntryId)>> {
+    let storage = Arc::clone(harness.storage());
+    let conversation = marker.conversation_id;
+    let entry = marker.id;
+    let notice = format!("agent-reply-owed:{}", self.id);
+    let mut request = self.request_id.clone();
+    harness
+      .read_on_line(async move {
+        let cx = &BACKGROUND_CONTEXT;
+        let Some(record) = storage
+          .submission_by_request(conversation, &notice, cx)
+          .await?
+        else {
+          return Ok(None);
+        };
+        if record.state != SubmissionState::Write(WriteSubmission::Done { entry }) {
+          return Ok(None);
+        }
+        let mut previous = record.id;
+        while let Some(input) = storage
+          .submission_by_request(conversation, &request, cx)
+          .await?
+        {
+          if input.id <= previous {
+            break;
+          }
+          match input.state {
+            SubmissionState::Input(InputSubmission::Done { entry, answer }) => {
+              return Ok(Some((entry, answer)));
+            }
+            SubmissionState::Input(InputSubmission::Unanswered {
+              entry: None,
+              reason,
+              ..
+            }) if reason == "aborted" => {
+              previous = input.id;
+              request = resubmit_request(input.id);
+            }
+            SubmissionState::Input(_) | SubmissionState::Write(_) => break,
+          }
+        }
+        Ok(None)
+      })
+      .await
+  }
+}
+
+fn turn_answer(
+  core: &Mutex<SessionCore>,
+  epoch: u64,
+  (input, answer): (EntryId, EntryId),
+) -> Option<String> {
+  let row = {
+    let core = lock_core(core);
+    let view = core.view.as_ref().filter(|view| view.epoch == epoch)?;
+    let mut entries = view.translator.mirror().entries.iter().rev();
+    let row = entries.find(|row| row.id == answer)?;
+    if entries.find(|row| is_input_entry(row))?.id != input {
+      return None;
+    }
+    Arc::clone(row)
+  };
+  let message = entry_wire_message(&row)?;
+  if message["role"] != "assistant" || message["stopReason"] != "stop" {
+    return None;
+  }
+  let text = crate::types::message_text(&message);
+  (!text.trim().is_empty()).then_some(text)
 }
 
 pub(crate) struct AgentReplies {
@@ -90,34 +133,60 @@ impl AgentReplies {
     }
   }
 
-  pub(super) fn deliver_latest(self: &Arc<Self>, core: &Mutex<SessionCore>) {
+  pub(super) fn deliver_latest(self: &Arc<Self>, core: &Arc<Mutex<SessionCore>>) {
     if self.supervisor_socket.as_os_str().is_empty() {
       return;
     }
-    let (owed, answer, from) = {
+    let (owed, marker, harness, epoch, from) = {
       let core = lock_core(core);
-      let Some(view) = core.view.as_ref() else {
+      let (Some(view), Some(durable)) = (&core.view, &core.durable) else {
         return;
       };
       let entries = &view.translator.mirror().entries;
-      let Some(start) = entries.iter().map(Arc::as_ref).rposition(is_owed_row) else {
-        return;
-      };
-      let messages: Vec<Value> = entries[start..]
+      let Some((owed, marker)) = entries
         .iter()
-        .map(Arc::as_ref)
-        .filter_map(entry_wire_message)
-        .collect();
-      let Some((owed, Some(answer))) = latest_owed_reply(&messages) else {
+        .rev()
+        .find_map(|row| OwedReply::from_entry(row).map(|owed| (owed, row)))
+      else {
         return;
       };
+      if self
+        .claimed
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .contains(&owed.id)
+      {
+        return;
+      }
       let from = core
         .session_name
         .clone()
         .filter(|name| !name.is_empty())
         .unwrap_or_else(|| core.active_session_id.clone());
-      (owed, answer, from)
+      (
+        owed,
+        Arc::clone(marker),
+        durable.harness.clone(),
+        view.epoch,
+        from,
+      )
     };
+    let replies = Arc::clone(self);
+    let core = Arc::clone(core);
+    tokio::spawn(async move {
+      match owed.answered_turn(&harness, &marker).await {
+        Ok(Some(turn)) => {
+          if let Some(answer) = turn_answer(&core, epoch, turn) {
+            replies.deliver(owed, answer, from).await;
+          }
+        }
+        Ok(None) => {}
+        Err(error) => eprintln!("eukhe-daemon worker: reading the owed reply failed: {error:#}"),
+      }
+    });
+  }
+
+  async fn deliver(&self, owed: OwedReply, answer: String, from: String) {
     if !self
       .claimed
       .lock()
@@ -126,16 +195,13 @@ impl AgentReplies {
     {
       return;
     }
-    let replies = Arc::clone(self);
-    tokio::spawn(async move { replies.deliver(owed, answer, from).await });
-  }
-
-  async fn deliver(&self, owed: OwedReply, answer: String, from: String) {
     let sent = crate::supervisor_link::SupervisorLink::new(self.supervisor_socket.clone())
       .request_success(
         json!({
             "type": "agent_reply",
             "activeSessionId": owed.reply_to,
+            "expectedSessionId": owed.reply_to_session_id,
+            "expectedSessionFile": owed.reply_to_session_file,
             "from": from,
             "text": answer,
             "replyId": owed.id,
@@ -160,20 +226,40 @@ impl AgentReplies {
 impl Worker {
   /// # Errors
   pub(super) fn owed_reply(
-    reply_to: &str,
-  ) -> Result<WriteSubmissionDraft, eukhe_chord::json::JsonError> {
+    payload: &Value,
+    input: &mut InputSubmissionDraft,
+  ) -> Result<Option<WriteSubmissionDraft>, PromptError> {
+    let Some(reply_to) = payload["replyTo"].as_str().filter(|id| !id.is_empty()) else {
+      return Ok(None);
+    };
+    let Some(session_id) = payload["replyToSessionId"]
+      .as_str()
+      .filter(|id| !id.is_empty())
+    else {
+      return Err(PromptError::Message(
+        "Cannot identify the session awaiting the agent reply".to_owned(),
+      ));
+    };
     let id = format!("reply_{}", uuid::Uuid::new_v4());
+    let request = input.request_id.get_or_insert_with(|| id.clone());
     let entry = custom_entry_draft(
       AGENT_REPLY_OWED_CUSTOM_TYPE,
       UserContent::Text(String::new()),
       false,
-      Some(json!({ "id": id, "replyTo": reply_to })),
+      Some(json!({
+        "id": id,
+        "replyTo": reply_to,
+        "replyToSessionId": session_id,
+        "replyToSessionFile": payload["replyToSessionFile"],
+        "requestId": request,
+      })),
       crate::util::now_ms(),
-    )?;
-    Ok(WriteSubmissionDraft {
+    )
+    .map_err(|error| PromptError::Message(error.to_string()))?;
+    Ok(Some(WriteSubmissionDraft {
       request_id: Some(format!("agent-reply-owed:{id}")),
       entry,
-    })
+    }))
   }
 
   pub(crate) fn deliver_owed_reply(&self) {
@@ -181,12 +267,16 @@ impl Worker {
   }
 
   pub(crate) async fn handle_agent_reply(&self, payload: &Value) -> CommandResult {
+    let _gate = self.replacement_gate.lock().await;
     let hosted = self.ready_session()?;
     let field = |key: &str| payload.get(key).and_then(Value::as_str);
     let (Some(from), Some(text), Some(reply_id)) = (field("from"), field("text"), field("replyId"))
     else {
       anyhow::bail!("agent_reply needs from, text, and replyId");
     };
+    if !lock_core(&self.core).matches_expected_session(payload) {
+      anyhow::bail!("The worker no longer hosts the session awaiting this agent reply");
+    }
     let entry = custom_entry_draft(
       AGENT_REPLY_CUSTOM_TYPE,
       UserContent::Text(create_agent_reply_prompt(from, text)),

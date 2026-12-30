@@ -8,8 +8,8 @@ use super::{typed_reply, Done, Gateway};
 use crate::signal::Peer;
 
 impl<L: DaemonLauncher> Gateway<L> {
-  pub(super) async fn effects(&mut self) -> anyhow::Result<String> {
-    let (client, binding) = self.routed_binding().await?;
+  pub(super) async fn effects(&mut self, peer: &Peer) -> anyhow::Result<String> {
+    let (client, binding) = self.routed_binding(peer).await?;
     let ran: RanEffectsReply = typed_reply(
       client,
       DaemonCommand::GetRanEffects {
@@ -40,8 +40,8 @@ impl<L: DaemonLauncher> Gateway<L> {
     )
   }
 
-  pub(super) async fn undo(&mut self) -> anyhow::Result<String> {
-    let (client, binding) = self.routed_binding().await?;
+  pub(super) async fn undo(&mut self, peer: &Peer) -> anyhow::Result<String> {
+    let (client, binding) = self.routed_binding(peer).await?;
     let reply: UndoReply = typed_reply(
       client,
       DaemonCommand::UndoTurn {
@@ -57,7 +57,7 @@ impl<L: DaemonLauncher> Gateway<L> {
   }
 
   pub(super) async fn diff(&mut self, peer: &Peer, scope: DiffScope) -> anyhow::Result<Done> {
-    let (client, binding) = self.routed_binding().await?;
+    let (client, binding) = self.routed_binding(peer).await?;
     let reply: TurnDiffReply = typed_reply(
       client,
       DaemonCommand::GetTurnDiff {
@@ -71,7 +71,7 @@ impl<L: DaemonLauncher> Gateway<L> {
     )
     .await?;
     let block = format!("```\n{}\n```", diff_text(&reply).trim_end());
-    self.send_markdown(peer, &block).await?;
+    self.signal.send_markdown(peer, &block).await?;
     Ok(Done::Quiet)
   }
 }

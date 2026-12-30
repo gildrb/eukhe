@@ -1242,6 +1242,7 @@ async fn a_check_whose_protected_file_changed_fails() {
     (result.verdict, result.summary.as_str()),
     (CheckVerdict::Refuted, "protected file changed: test_x.py")
   );
+  assert_eq!(setup.runner.commands(), Vec::<String>::new());
   harness.close(cx()).await.expect("close");
 }
 

@@ -1,6 +1,7 @@
 use std::fs::{File, OpenOptions};
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use eukhe_types::budget::{BudgetAmounts, BudgetPhase, BudgetReport};
 use serde::Deserialize;
@@ -141,6 +142,7 @@ fn parse(path: &Path, line: &[u8]) -> Result<LastRecord, LedgerError> {
 pub(super) struct Locked {
   path: PathBuf,
   file: File,
+  _lease: Option<Arc<File>>,
   pub(super) current: State,
   seq: Option<u64>,
   end: u64,
@@ -156,7 +158,11 @@ impl Locked {
     }
   }
 
-  pub(super) fn open(path: &Path, mode: OpenMode) -> Result<Option<Locked>, LedgerError> {
+  pub(super) fn open(
+    path: &Path,
+    mode: OpenMode,
+    lease: Option<Arc<File>>,
+  ) -> Result<Option<Locked>, LedgerError> {
     let io = |source| LedgerError::Io {
       path: path.to_path_buf(),
       source,
@@ -187,6 +193,7 @@ impl Locked {
     Ok(Some(Locked {
       path: path.to_path_buf(),
       file,
+      _lease: lease,
       current,
       seq,
       end: tail.end,

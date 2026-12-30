@@ -85,11 +85,16 @@ async fn shape(
     return Ok(messages);
   };
   let captured = handle.capture_context(cx).await?;
+  if chat.memory.is_session() && chat.memory.selected(Some(conversation)).is_err() {
+    chat.flush(cx).await?;
+  }
+  let thread = chat.pin_thread(conversation)?;
   let pinned = pinned_call(&harness, conversation, cx)
     .await?
     .filter(|call| {
-      call.pieces.iter().map(String::len).sum::<usize>() as u64
-        <= eukhe_types::daemon::MEMORY_VIEW_CEILING
+      call.thread.as_ref() == Some(&thread)
+        && call.pieces.iter().map(String::len).sum::<usize>() as u64
+          <= eukhe_types::daemon::MEMORY_VIEW_CEILING
     });
   let Some(key) = root else {
     let view = captured.view(cx).await?;
@@ -231,6 +236,8 @@ async fn pin(
   };
   let rendered = chat
     .memory
+    .selected(Some(conversation))
+    .map_err(|error| memory_error(&error))?
     .settled_history(within, verbatim)
     .await
     .map_err(|error| memory_error(&error))?;
@@ -240,6 +247,7 @@ async fn pin(
     rendered.pieces()
   };
   let call = CallState {
+    thread: Some(chat.pin_thread(conversation)?),
     run_key,
     head,
     pieces,
@@ -261,7 +269,7 @@ async fn commit_call(
     .commit(
       move |tx| async move {
         let draft = tx.doc(&CALL_DOC, conversation).await?;
-        write(&draft, &pinned, &["runKey", "head"])
+        write(&draft, &pinned, &["runKey", "head", "thread"])
       },
       cx,
     )

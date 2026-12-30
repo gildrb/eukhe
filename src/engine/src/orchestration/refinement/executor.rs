@@ -3,11 +3,11 @@ use std::collections::BTreeMap;
 use super::planner::{
   apply_refinement_proposal, parse_proposal, refinement_request, rollback_proposal, ApplyOptions,
   RefinementProposal, AUTO_REFINE_REVIEW_SYSTEM_PROMPT, REFINEMENT_MAX_OUTPUT_TOKENS,
-  REFINEMENT_SYSTEM_PROMPT,
+  REFINEMENT_SYSTEM_PROMPT, SESSION_MEMORY_SYSTEM_PROMPT,
 };
 use super::{
   action_name, infer_refinement_result_scope, kind_name, scope_name, HarnessMemory, HarnessScope,
-  HarnessState, RefinementKind, RefinementResult, KINDS,
+  HarnessState, RefinementAction, RefinementKind, RefinementResult, KINDS,
 };
 use eukhe_types::ai::AssistantMessage;
 use eukhe_types::session::AgentMessage;
@@ -21,7 +21,7 @@ pub struct RefineOptions {
 }
 
 impl RefineOptions {
-  fn requested_scope(&self) -> HarnessScope {
+  pub(crate) fn requested_scope(&self) -> HarnessScope {
     if self.global {
       HarnessScope::Global
     } else {
@@ -45,11 +45,12 @@ pub fn generate_refinement_id() -> String {
 
 #[must_use]
 pub fn overview_for_prompt(state: &HarnessState, memory: HarnessMemory) -> String {
+  overview(state, KINDS.into_iter().filter(|kind| memory.holds(*kind)))
+}
+
+fn overview(state: &HarnessState, kinds: impl IntoIterator<Item = RefinementKind>) -> String {
   let mut lines: Vec<String> = Vec::new();
-  for key in KINDS {
-    if !memory.holds(key) {
-      continue;
-    }
+  for key in kinds {
     let kind = kind_name(key);
     let entries = state.entries.get(&key);
     let count = entries.map_or(0, BTreeMap::len);
@@ -200,17 +201,89 @@ pub async fn plan_refinement(
              <conversation>\n{conversation}\n</conversation>\n\n{policy}"
     )
   };
-  let (request_max_tokens, user_prompt) = refinement_request(
+  request_plan(
+    id,
     model,
-    super::planner::REFINEMENT_SYSTEM_PROMPT,
+    REFINEMENT_SYSTEM_PROMPT,
     &conversation_text,
     &build_prompt,
+    refine_call,
+  )
+  .await
+}
+
+pub(crate) async fn plan_session_memory(
+  messages: &[AgentMessage],
+  state: &HarnessState,
+  model: &eukhe_types::ai::Model,
+  review: &AutoRefineReview,
+  refine_call: RefinerFn,
+) -> anyhow::Result<RefinementPlan> {
+  let memory = overview(state, [RefinementKind::Memory]);
+  let evidence = review.instructions.as_deref().unwrap_or_default();
+  let build_prompt = |conversation: &str| {
+    format!(
+      "<local_memory>\n{memory}\n</local_memory>\n\n\
+       <conversation>\n{conversation}\n</conversation>\n\n\
+       <review>\n{}\n{evidence}\n</review>",
+      review.rationale
+    )
+  };
+  let mut plan = request_plan(
+    generate_refinement_id(),
+    model,
+    SESSION_MEMORY_SYSTEM_PROMPT,
+    &conversation_text(messages, 80_000),
+    &build_prompt,
+    refine_call,
+  )
+  .await?;
+  plan.proposal.edits.retain_mut(|edit| {
+    if edit.kind != Some(RefinementKind::Memory)
+      || !matches!(
+        edit.action,
+        Some(RefinementAction::Create | RefinementAction::Update)
+      )
+    {
+      return false;
+    }
+    if let Some(id) = &mut edit.id {
+      if id.starts_with("local:") {
+        id.drain(.."local:".len());
+      }
+      if id.starts_with("global:") {
+        return false;
+      }
+    }
+    edit.reference = None;
+    edit.arguments = None;
+    edit.metadata = None;
+    edit.path = None;
+    true
+  });
+  "Session project facts".clone_into(&mut plan.proposal.summary);
+  Ok(plan)
+}
+
+async fn request_plan(
+  id: String,
+  model: &eukhe_types::ai::Model,
+  system: &'static str,
+  conversation_text: &str,
+  build_prompt: &(dyn Fn(&str) -> String + Sync),
+  refine_call: RefinerFn,
+) -> anyhow::Result<RefinementPlan> {
+  let (request_max_tokens, user_prompt) = refinement_request(
+    model,
+    system,
+    conversation_text,
+    build_prompt,
     REFINEMENT_MAX_OUTPUT_TOKENS,
   )?;
   let mut request_model = model.clone();
   request_model.max_tokens = request_max_tokens.min(REFINEMENT_MAX_OUTPUT_TOKENS);
 
-  let reply = refine_call(request_model, REFINEMENT_SYSTEM_PROMPT, user_prompt).await?;
+  let reply = refine_call(request_model, system, user_prompt).await?;
   let text = assistant_text(&reply);
   Ok(RefinementPlan {
     proposal: parse_proposal(&text)?,
@@ -262,7 +335,7 @@ pub struct AutoRefineReview {
 
 pub struct AutoRefineReviewContext {
   pub reason: String,
-  pub turns_since_last_review: u32,
+  pub turns_since_last_review: u64,
 }
 
 fn parse_auto_refine_review(text: &str) -> anyhow::Result<AutoRefineReview> {
@@ -292,7 +365,6 @@ pub type ReviewFn = Box<
 /// # Errors
 pub async fn review_auto_refine(
   state: &HarnessState,
-  history: &[RefinementResult],
   context: &AutoRefineReviewContext,
   review_call: ReviewFn,
 ) -> anyhow::Result<AutoRefineReview> {
@@ -304,14 +376,9 @@ pub async fn review_auto_refine(
             context.reason, context.turns_since_last_review
         ),
         format!(
-            "<current_harness_state>\n{}\n</current_harness_state>",
-            overview_for_prompt(state, HarnessMemory::Harness)
+            "<local_memory>\n{}\n</local_memory>",
+            overview(state, [RefinementKind::Memory])
         ),
-        format!(
-            "<refinement_history>\n{}\n</refinement_history>",
-            history_for_prompt(history)
-        ),
-        "Return shouldRefine=true when the trajectory contains evidence useful to this session's future turns. Prefer local harness edits for current task progress, temporary blockers, and current-run coordination. Ask for global refinement only for durable cross-session lessons or explicitly project-qualified lessons likely to be reused in future sessions.".to_string(),
     ]
     .join("\n\n");
   parse_auto_refine_review(&review_call(prompt).await?)

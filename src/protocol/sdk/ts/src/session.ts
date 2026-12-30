@@ -1,7 +1,8 @@
 import type { McpServer, SessionConfigOption, StopReason } from "@agentclientprotocol/sdk";
+import { z } from "zod";
 
 import type { AgentProcess, Inbound } from "./agent.ts";
-import { TurnInProgress, UnknownModel, Unsupported } from "./errors.ts";
+import { AgentFailed, TurnInProgress, UnknownModel, Unsupported } from "./errors.ts";
 import { eventsOfUpdate, type EukheEvent } from "./events.ts";
 import * as ext from "./extensions.ts";
 
@@ -10,58 +11,103 @@ export type SessionOptions = {
   mcpServers?: McpServer[];
 };
 
-type TurnItem =
-  | { $: "Event"; event: EukheEvent }
-  | { $: "Ended"; stopReason: StopReason }
-  | { $: "Failed"; error: unknown }
-  | { $: "Broken"; error: unknown };
+type TurnResult = { $: "Ended"; stopReason: StopReason } | { $: "Failed"; error: unknown };
+type TurnItem = TurnResult | { $: "Event"; event: EukheEvent } | { $: "Interrupted" };
+type Stream = AsyncGenerator<EukheEvent, void, undefined>;
+
+type ActiveTurn = { mailbox: Mailbox; done: Promise<void> } & (
+  | { $: "Running" }
+  | { $: "Cancelling"; sent: Promise<void> }
+);
 
 export class Session {
   readonly id: string;
   readonly #agent: AgentProcess;
-  readonly #turn: { mailbox: Mailbox | null };
+  #turn: ActiveTurn | null = null;
+  #nextTurnId = 1;
 
   private constructor(id: string, agent: AgentProcess) {
     this.id = id;
     this.#agent = agent;
-    const turn: { mailbox: Mailbox | null } = { mailbox: null };
-    this.#turn = turn;
+    const correlated = agent.extensions.$ === "Eukhe" && agent.extensions.features.has("session_info");
     agent.listen((inbound) => {
-      for (const item of itemsOfInbound(inbound, id)) turn.mailbox?.push(item);
+      this.#turn?.mailbox.receive(inbound, id, this.#nextTurnId, correlated);
     });
   }
 
-  static async open(agent: AgentProcess, cwd: string, options: SessionOptions): Promise<Session> {
-    const created = await agent.request("session/new", { cwd, mcpServers: options.mcpServers ?? [] });
+  static async open(
+    agent: AgentProcess,
+    cwd: string,
+    options: SessionOptions,
+    saved?: { sessionId: string },
+  ): Promise<Session> {
+    const params = { cwd, mcpServers: options.mcpServers ?? [] };
+    const created = saved === undefined
+      ? await agent.request("session/new", params)
+      : { ...await agent.request("session/resume", { ...params, sessionId: saved.sessionId }), sessionId: saved.sessionId };
     const session = new Session(created.sessionId, agent);
     if (options.model !== undefined) await session.#chooseModel(options.model, created.configOptions ?? []);
     return session;
   }
 
-  async *prompt(text: string): AsyncGenerator<EukheEvent, void, undefined> {
-    if (this.#turn.mailbox !== null) throw new TurnInProgress();
+  prompt(text: string): Stream {
     const mailbox = new Mailbox();
-    this.#turn.mailbox = mailbox;
-    this.#agent.request("session/prompt", { sessionId: this.id, prompt: [{ type: "text", text }] }).then(
-      (response) => mailbox.push({ $: "Ended", stopReason: response.stopReason }),
-      (error: unknown) => mailbox.push({ $: "Failed", error }),
-    );
+    const stream = this.#events(text, mailbox);
+    const prompt = {
+      next: () => stream.next(),
+      return(value: void | PromiseLike<void>) {
+        mailbox.push({ $: "Interrupted" });
+        return stream.return(value);
+      },
+      throw(error: unknown) {
+        mailbox.push({ $: "Interrupted" });
+        return stream.throw(error);
+      },
+      [Symbol.asyncIterator]() {
+        return this;
+      },
+      async [Symbol.asyncDispose]() {
+        await this.return(undefined);
+      },
+    };
+    return prompt;
+  }
+
+  async *#events(text: string, mailbox: Mailbox): Stream {
+    if (this.#turn !== null) throw new TurnInProgress();
+    this.#turn = { $: "Running", mailbox, done: this.#request(text, mailbox) };
+    let visible = false;
     try {
       for (;;) {
         const item = await mailbox.take();
         switch (item.$) {
           case "Event":
+            if (item.event.$ === "Text" && item.event.text.trim() !== "") visible = true;
             yield item.event;
             break;
-          case "Ended":
-            this.#turn.mailbox = null;
-            yield { $: "TurnEnd", stopReason: item.stopReason };
+          case "Interrupted":
             return;
           case "Failed":
-            this.#turn.mailbox = null;
-            throw item.error;
-          case "Broken":
-            throw item.error;
+          case "Ended": {
+            const report = mailbox.report;
+            if (report !== null && !(report instanceof AgentFailed)) {
+              if (!visible && item.$ === "Ended" && report.stopReason === "end_turn"
+                && item.stopReason === "end_turn" && report.error === undefined && report.answer?.trim()) {
+                yield { $: "Text", text: report.answer };
+              }
+              yield { $: "RunReport", report };
+            }
+            if (item.$ === "Failed") throw item.error;
+            if (report instanceof AgentFailed) throw report;
+            if (report === null && this.#agent.serves("run_report")) {
+              throw new AgentFailed("_eukhe/run_report", -32602, "missing turn report", null);
+            }
+            if (report !== null && (report.stopReason !== item.stopReason || report.error !== undefined)) {
+              throw new AgentFailed("_eukhe/run_report", -32602, report.error ?? "inconsistent stop reason", report);
+            }
+            yield { $: "TurnEnd", stopReason: item.stopReason };
+            return;
+          }
           default: {
             const _: never = item;
             return _;
@@ -69,16 +115,36 @@ export class Session {
         }
       }
     } finally {
-      if (this.#turn.mailbox === mailbox) {
-        await this.#agent.cancel(this.id);
-        await settled(mailbox);
-        this.#turn.mailbox = null;
-      }
+      if (this.#turn?.mailbox === mailbox) await this.cancel();
     }
   }
 
+  async #request(text: string, mailbox: Mailbox): Promise<void> {
+    let result: TurnResult;
+    try {
+      const { stopReason } = await this.#agent.request("session/prompt", {
+        sessionId: this.id, prompt: [{ type: "text", text }],
+      });
+      result = { $: "Ended", stopReason };
+    } catch (error) {
+      result = { $: "Failed", error };
+    }
+    if (result.$ === "Ended" || mailbox.report !== null || mailbox.sequence !== undefined) this.#nextTurnId++;
+    this.#turn = null;
+    mailbox.push(result);
+  }
+
   async cancel(): Promise<void> {
-    await this.#agent.cancel(this.id);
+    const turn = this.#turn;
+    if (turn === null) return;
+    if (turn.$ === "Cancelling") {
+      await turn.sent;
+    } else if (turn.mailbox.report === null || turn.mailbox.report instanceof AgentFailed) {
+      const sent = this.#agent.cancel(this.id);
+      this.#turn = { $: "Cancelling", mailbox: turn.mailbox, done: turn.done, sent };
+      await sent;
+    }
+    await turn.done;
   }
 
   readonly budget = {
@@ -118,7 +184,7 @@ export class Session {
     schema: S,
   ): Promise<ext.Output<S>> {
     if (!this.#agent.serves(feature)) throw new Unsupported(feature);
-    return this.#agent.extension(method, { sessionId: this.id, ...params }, schema);
+    return this.#agent.extension(method, { ...params, sessionId: this.id }, schema);
   }
 
   async #chooseModel(model: string, configOptions: readonly SessionConfigOption[]): Promise<void> {
@@ -146,56 +212,68 @@ function parseJson(text: string): unknown {
   }
 }
 
-function itemsOfInbound(inbound: Inbound, sessionId: string): readonly TurnItem[] {
-  switch (inbound.$) {
-    case "Update":
-      return inbound.notification.sessionId === sessionId
-        ? eventsOfUpdate(inbound.notification.update).map((event) => ({ $: "Event", event }))
-        : [];
-    case "RunReport":
-      return inbound.sessionId === sessionId ? [{ $: "Event", event: { $: "RunReport", report: inbound.report } }] : [];
-    case "Malformed":
-      return [{ $: "Broken", error: inbound.failure }];
-    default: {
-      const _: never = inbound;
-      return _;
-    }
-  }
-}
+const Correlation = z.object({ promptTurnId: z.number(), eventSequence: z.number().optional() });
 
-async function settled(mailbox: Mailbox): Promise<void> {
-  for (;;) {
-    const item = await mailbox.take();
-    switch (item.$) {
-      case "Event":
-      case "Broken":
-        break;
-      case "Ended":
-      case "Failed":
+class Mailbox {
+  readonly #items: TurnItem[] = [];
+  #waiter: ((item: TurnItem) => void) | undefined;
+  sequence: number | undefined;
+  report: ext.RunReport | AgentFailed | null = null;
+
+  receive(inbound: Inbound, sessionId: string, turnId: number, correlated: boolean): void {
+    if (this.report !== null) return;
+    switch (inbound.$) {
+      case "Update": {
+        if (inbound.notification.sessionId !== sessionId) return;
+        const { update } = inbound.notification;
+        const meta = update._meta?.["com.eukhe"];
+        if (correlated || meta !== undefined) {
+          const parsed = Correlation.safeParse(meta);
+          if (!parsed.success || parsed.data.promptTurnId !== turnId) return;
+          const sequence = parsed.data.eventSequence;
+          if (sequence !== undefined) {
+            if (this.sequence !== undefined && sequence <= this.sequence) return;
+            this.sequence = sequence;
+          }
+        }
+        for (const event of eventsOfUpdate(update)) this.push({ $: "Event", event });
         return;
+      }
+      case "RunReport": {
+        const { params } = inbound;
+        if (typeof params !== "object" || params === null || !("sessionId" in params) || params.sessionId !== sessionId) return;
+        if ("promptTurnId" in params && typeof params.promptTurnId === "number" && params.promptTurnId !== turnId) return;
+        const parsed = ext.RunReportNotification.safeParse(params);
+        if (!parsed.success) {
+          this.report = new AgentFailed("_eukhe/run_report", -32602, z.prettifyError(parsed.error), params);
+          this.push({ $: "Failed", error: this.report });
+          return;
+        }
+        const { sessionId: _, ...report } = parsed.data;
+        this.report = report;
+        return;
+      }
       default: {
-        const _: never = item;
+        const _: never = inbound;
         return _;
       }
     }
   }
-}
-
-class Mailbox {
-  readonly #items: TurnItem[] = [];
-  readonly #waiters: ((item: TurnItem) => void)[] = [];
 
   push(item: TurnItem): void {
-    const waiter = this.#waiters.shift();
+    const waiter = this.#waiter;
     if (waiter === undefined) this.#items.push(item);
-    else waiter(item);
+    else {
+      this.#waiter = undefined;
+      waiter(item);
+    }
   }
 
   take(): Promise<TurnItem> {
-    const { promise, resolve } = Promise.withResolvers<TurnItem>();
     const item = this.#items.shift();
-    if (item === undefined) this.#waiters.push(resolve);
-    else resolve(item);
+    if (item !== undefined) return Promise.resolve(item);
+    const { promise, resolve } = Promise.withResolvers<TurnItem>();
+    this.#waiter = resolve;
     return promise;
   }
 }

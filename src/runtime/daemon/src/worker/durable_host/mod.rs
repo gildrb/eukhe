@@ -8,7 +8,7 @@ pub(crate) use bridge::{DurableView, EventBridge, ShownView};
 pub use translator::{CoalesceMode, ConversationMirror, EventTranslator};
 
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 
 use eukhe_ai::models::Models;
 use eukhe_ai::providers::faux_script::{
@@ -23,6 +23,7 @@ use eukhe_core::storage::SessionLocation;
 use eukhe_durable::harness::{Conversation, Harness};
 use eukhe_durable::session::{SessionError, SessionResult};
 
+use crate::job_notices::InFlight;
 use crate::lease::SessionLease;
 use crate::rlm_children::SupervisorChildSessions;
 
@@ -129,6 +130,7 @@ impl eukhe_core::session::memory::Summarizer for ScriptedSummarizer {
 }
 
 pub(crate) struct HostRequest {
+  pub(crate) binding: Arc<SessionBinding>,
   pub(crate) config: SessionConfig,
   pub(crate) scripted: Option<ScriptedModels>,
   pub(crate) rlm_children: Option<Arc<SupervisorChildSessions>>,
@@ -136,6 +138,7 @@ pub(crate) struct HostRequest {
 }
 
 pub(crate) struct HostedSession {
+  pub(crate) binding: Arc<SessionBinding>,
   session_id: String,
   storage_dir: Option<PathBuf>,
   harness: Harness,
@@ -165,6 +168,7 @@ impl HostedSession {
     cx: &Context,
   ) -> Result<Self, HostError> {
     let HostRequest {
+      binding,
       mut config,
       scripted,
       rlm_children,
@@ -210,6 +214,7 @@ impl HostedSession {
         }
       }));
     Ok(Self {
+      binding,
       session_id,
       storage_dir,
       harness: session.harness().clone(),
@@ -278,6 +283,7 @@ impl HostedSession {
     &self,
     conversation: &Conversation,
     sink: bridge::BridgeSink,
+    publish: impl FnOnce(&mut super::SessionCore),
   ) -> SessionResult<()> {
     let previous = lock(&self.bridge).take();
     if let Some(previous) = previous {
@@ -303,6 +309,7 @@ impl HostedSession {
       retry_policy,
       shape,
       sink,
+      publish,
     )
     .await?;
     *lock(&self.bridge) = Some(started);
@@ -329,7 +336,31 @@ pub(crate) struct SessionSlot {
   inner: Arc<Mutex<Option<Arc<HostedSession>>>>,
 }
 
+#[derive(Default)]
+pub(crate) struct SessionBinding {
+  slot: Weak<Mutex<Option<Arc<HostedSession>>>>,
+  pub(crate) wakes: Arc<InFlight>,
+}
+
+impl SessionBinding {
+  pub(crate) fn current(self: &Arc<Self>) -> Option<Arc<HostedSession>> {
+    let slot = self.slot.upgrade()?;
+    let current = lock(&slot);
+    current
+      .as_ref()
+      .filter(|hosted| Arc::ptr_eq(self, &hosted.binding))
+      .cloned()
+  }
+}
+
 impl SessionSlot {
+  pub(crate) fn binding(&self) -> Arc<SessionBinding> {
+    Arc::new(SessionBinding {
+      slot: Arc::downgrade(&self.inner),
+      wakes: Arc::default(),
+    })
+  }
+
   pub(crate) fn get(&self) -> Option<Arc<HostedSession>> {
     lock(&self.inner).clone()
   }

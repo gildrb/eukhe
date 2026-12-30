@@ -67,8 +67,10 @@ fn loads_templates_from_dirs() {
     "---\ndescription: A local one\n---\nBody here",
   )
   .unwrap();
+  let nested = project.join("src/nested");
+  std::fs::create_dir_all(&nested).unwrap();
   let loaded = load_prompt_templates(&LoadPromptTemplatesOptions {
-    cwd: project,
+    cwd: nested,
     agent_dir,
     prompt_paths: vec![],
     include_defaults: true,

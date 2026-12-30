@@ -10,7 +10,7 @@ use crate::orchestration::children::reconcile;
 
 fn setup_in(agent_dir: &std::path::Path) -> Setup {
   Setup {
-    budget: BudgetGate::open(agent_dir, PARENT_SESSION_ID, None),
+    budget: BudgetGate::open(agent_dir, PARENT_SESSION_ID, None).unwrap(),
     ..setup()
   }
 }
@@ -424,7 +424,7 @@ async fn a_parent_with_no_budget_spawns_without_a_ledger() {
 #[test]
 fn a_joined_child_is_a_member_below_its_parent() {
   let agent_dir = tempfile::tempdir().unwrap();
-  let parent = BudgetGate::open(agent_dir.path(), PARENT_SESSION_ID, None);
+  let parent = BudgetGate::open(agent_dir.path(), PARENT_SESSION_ID, None).unwrap();
   parent.set(cost_limit(1_000_000)).unwrap();
   parent.admit_child("child").unwrap();
   assert_eq!(

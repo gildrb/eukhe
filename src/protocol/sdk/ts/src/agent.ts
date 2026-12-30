@@ -20,12 +20,11 @@ import { z } from "zod";
 
 import type { Env } from "./discover.ts";
 import { AgentExited, AgentFailed, NotInstalled, NotLoggedIn, type EukheFailure, type Login } from "./errors.ts";
-import { extensionsOf, RunReportNotification, type Extensions, type Feature, type RunReport } from "./extensions.ts";
+import { extensionsOf, type Extensions, type Feature } from "./extensions.ts";
 
 export type Inbound =
   | { $: "Update"; notification: SessionNotification }
-  | { $: "RunReport"; sessionId: string; report: RunReport }
-  | { $: "Malformed"; failure: AgentFailed };
+  | { $: "RunReport"; params: unknown };
 
 type Exit = { exitCode: number | null; signal: string | null };
 
@@ -40,16 +39,16 @@ export class AgentProcess {
   readonly bin: string;
   readonly init: InitializeResponse;
   readonly extensions: Extensions;
-  readonly #child: ChildProcessByStdio<Writable, Readable, Readable>;
+  readonly close: () => Promise<void>;
   readonly #connection: ClientConnection;
-  readonly #exit: Promise<Exit>;
+  readonly exited: Promise<Exit>;
   readonly #stderr: { text: string };
   readonly #inbox: { deliver: (inbound: Inbound) => void };
 
   private constructor(fields: {
     bin: string;
     init: InitializeResponse;
-    child: ChildProcessByStdio<Writable, Readable, Readable>;
+    close: () => Promise<void>;
     connection: ClientConnection;
     exit: Promise<Exit>;
     stderr: { text: string };
@@ -58,39 +57,47 @@ export class AgentProcess {
     this.bin = fields.bin;
     this.init = fields.init;
     this.extensions = extensionsOf(fields.init.agentCapabilities?._meta);
-    this.#child = fields.child;
+    this.close = fields.close;
     this.#connection = fields.connection;
-    this.#exit = fields.exit;
+    this.exited = fields.exit;
     this.#stderr = fields.stderr;
     this.#inbox = fields.inbox;
   }
 
-  static async launch(bin: string, cwd: string, env: Env): Promise<AgentProcess> {
-    const child = spawn(bin, ["acp"], { cwd, env: { ...process.env, ...env }, stdio: ["pipe", "pipe", "pipe"] });
+  static async launch(bin: string, cwd: string, env: Env, live: Set<() => Promise<void>>): Promise<AgentProcess> {
+    const child = spawn(bin, ["acp"], { cwd, env, stdio: ["pipe", "pipe", "pipe"] });
     const stderr = { text: "" };
     child.stderr.setEncoding("utf8");
     child.stderr.on("data", (chunk: string) => {
       stderr.text = (stderr.text + chunk).slice(-STDERR_TAIL);
     });
     const exited = Promise.withResolvers<Exit>();
-    child.once("exit", (exitCode, signal) => exited.resolve({ exitCode, signal }));
+    let connection: ClientConnection | undefined;
+    let stopping: Promise<void> | undefined;
+    const close = (): Promise<void> => {
+      stopping ??= stop(child, connection, exit);
+      return stopping;
+    };
+    live.add(close);
+    child.once("close", (exitCode, signal) => {
+      live.delete(close);
+      exited.resolve({ exitCode, signal });
+    });
     const exit = exited.promise;
     try {
       await once(child, "spawn");
     } catch (error) {
       throw spawnFailure(bin, error);
     }
+    if (stopping !== undefined) {
+      const { exitCode, signal } = await exit;
+      throw new AgentExited(exitCode, signal, stderr.text.trim());
+    }
     const inbox: { deliver: (inbound: Inbound) => void } = { deliver: () => {} };
-    const connection = client({ name: "eukhe-sdk" })
+    connection = client({ name: "eukhe-sdk" })
       .onNotification("session/update", ({ params }) => inbox.deliver({ $: "Update", notification: params }))
-      .onNotification("_eukhe/run_report", (params) => ({ params, parsed: RunReportNotification.safeParse(params) }), ({ params }) => {
-        if (params.parsed.success) {
-          const { sessionId, ...report } = params.parsed.data;
-          inbox.deliver({ $: "RunReport", sessionId, report });
-        } else {
-          const failure = new AgentFailed("_eukhe/run_report", INVALID_RESULT, z.prettifyError(params.parsed.error), params.params);
-          inbox.deliver({ $: "Malformed", failure });
-        }
+      .onNotification("_eukhe/run_report", (params) => params, ({ params }) => {
+        inbox.deliver({ $: "RunReport", params });
       })
       .connect(ndJsonStream(Writable.toWeb(child.stdin), Readable.toWeb(child.stdout)));
     try {
@@ -99,10 +106,10 @@ export class AgentProcess {
         clientCapabilities: {},
         clientInfo: { name: "eukhe-sdk", title: "eukhe SDK", version: SDK_VERSION },
       });
-      return new AgentProcess({ bin, init, child, connection, exit, stderr, inbox });
+      return new AgentProcess({ bin, init, close, connection, exit, stderr, inbox });
     } catch (error) {
       const failure = await failureOf("initialize", error, { bin, exit, stderr });
-      await stop(child, connection, exit);
+      await close();
       throw failure;
     }
   }
@@ -155,12 +162,8 @@ export class AgentProcess {
     }
   }
 
-  async close(): Promise<void> {
-    await stop(this.#child, this.#connection, this.#exit);
-  }
-
   #failure(method: string, error: unknown): Promise<EukheFailure> {
-    return failureOf(method, error, { bin: this.bin, exit: this.#exit, stderr: this.#stderr });
+    return failureOf(method, error, { bin: this.bin, exit: this.exited, stderr: this.#stderr });
   }
 }
 
@@ -200,10 +203,10 @@ function spawnFailure(bin: string, error: unknown): Error {
 
 async function stop(
   child: ChildProcessByStdio<Writable, Readable, Readable>,
-  connection: ClientConnection,
+  connection: ClientConnection | undefined,
   exit: Promise<Exit>,
 ): Promise<void> {
-  connection.close();
+  connection?.close();
   child.stdin.end();
   const signals: readonly NodeJS.Signals[] = ["SIGTERM", "SIGKILL"];
   for (const signal of signals) {

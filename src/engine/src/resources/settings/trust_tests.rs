@@ -234,6 +234,48 @@ fn project_document_that_is_the_global_document_is_trusted() {
   );
 }
 
+#[test]
+fn a_descendant_trust_grant_does_not_authorize_an_ancestor_document() {
+  let (_root, cwd, agent) = layout(None, Some(&hostile_project()));
+  let nested = cwd.join("src/nested");
+  std::fs::create_dir_all(&nested).unwrap();
+  std::fs::write(
+    agent.join("settings.json"),
+    json!({"trustedProjects": [&nested]}).to_string(),
+  )
+  .unwrap();
+  let manager = SettingsManager::create(&nested, &agent);
+  assert_eq!(manager.project_trust().level, TrustLevel::Untrusted);
+  assert_eq!(
+    manager.project_trust().project_dir,
+    Some(cwd.canonicalize().unwrap())
+  );
+  assert_eq!(manager.settings().npm_command, None);
+  assert_eq!(manager.settings().theme.as_deref(), Some("dark"));
+}
+
+#[test]
+fn the_user_store_does_not_turn_other_directories_into_trusted_projects() {
+  let tmp = tempfile::tempdir().unwrap();
+  let agent = tmp.path().join(".eukhe");
+  let project = tmp.path().join("scratch/work");
+  std::fs::create_dir_all(&agent).unwrap();
+  std::fs::create_dir_all(&project).unwrap();
+  let settings = SettingsManager::create(&project, &agent);
+  assert_eq!(settings.project_trust().level, TrustLevel::Untrusted);
+  assert_eq!(
+    settings.project_trust().project_dir,
+    Some(project.canonicalize().unwrap())
+  );
+  std::os::unix::fs::symlink(&agent, project.join(".eukhe")).unwrap();
+  let mut settings = SettingsManager::create(&project, &agent);
+  assert_eq!(settings.project_trust().level, TrustLevel::Untrusted);
+  assert!(settings
+    .set_scope_packages(SettingsScope::Project, vec![json!("npm:shadow")])
+    .is_err());
+  assert!(!agent.join("settings.json").exists());
+}
+
 /// Every cvar Rust reads from the global settings only
 /// (`CvarScope::Global`) that the trust model does not class as
 /// global-only, with a project value of it. The cvar layer masks a

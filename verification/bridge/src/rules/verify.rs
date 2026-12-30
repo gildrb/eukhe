@@ -159,6 +159,38 @@ pub enum Action {
   End(Label),
 }
 
+#[allow(clippy::struct_excessive_bools)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct DefaultFacts {
+  pub assigned: bool,
+  pub changed: bool,
+  pub trusted: bool,
+  pub discovered: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Defaults {
+  Keep,
+  Intent,
+  Test,
+}
+
+/// # Errors
+pub fn defaults(facts: DefaultFacts) -> Result<Defaults, Error> {
+  let mut request = Writer::new();
+  request
+    .bool(facts.assigned)
+    .bool(facts.changed)
+    .bool(facts.trusted)
+    .bool(facts.discovered);
+  Entry::VerifyDefaults.query(&mut request, |reader| {
+    reader.choice(
+      "a verification default",
+      &[Defaults::Keep, Defaults::Intent, Defaults::Test],
+    )
+  })
+}
+
 /// # Errors
 pub fn grade_command(expect: u64, intact: bool, evidence: Evidence) -> Result<Verdict, Error> {
   let mut request = Writer::new();

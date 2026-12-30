@@ -135,6 +135,26 @@ fn project_scope_persists_against_project_settings_base() {
 }
 
 #[test]
+fn nested_install_uses_the_working_directory_but_persists_at_the_repository() {
+  let dir = tempfile::tempdir().unwrap();
+  let agent = dir.path().join("agent");
+  let root = dir.path().join("repo");
+  let cwd = root.join("nested");
+  let package = cwd.join("pkg");
+  std::fs::create_dir_all(&package).unwrap();
+  std::fs::write(root.join(".git"), "gitdir: ../worktree").unwrap();
+  let mut manager = PackageManager::new(&cwd, &agent, SettingsManager::create(&cwd, &agent));
+  manager
+    .install_and_persist("./pkg", UserOrProject::Project)
+    .unwrap();
+  let configured = manager.list_configured_packages();
+  assert_eq!(configured[0].source, "../nested/pkg");
+  assert_eq!(configured[0].installed_path.as_ref(), Some(&package));
+  assert!(root.join(".eukhe/settings.json").is_file());
+  assert!(!cwd.join(".eukhe").exists());
+}
+
+#[test]
 fn equivalent_local_path_forms_remove_by_identity() {
   let (dir, mut manager) = setup();
   make_pkg(&dir, "remove-pkg");

@@ -18,8 +18,9 @@ use tokio::sync::Notify;
 use eukhe_core::execution::kernel::shared::{host_handler, HostRequestHandlers};
 
 use crate::agent_message_ingest::withdraw_queued;
+use crate::worker::durable_host::SessionBinding;
 use crate::worker::{
-  lock_core, EventPump, InputRequest, RunAdmission, SessionCore, SessionSlot, Worker, WorkerInputs,
+  lock_core, EventPump, InputRequest, RunAdmission, SessionCore, Worker, WorkerInputs,
 };
 
 #[derive(Debug, Clone, Copy)]
@@ -37,7 +38,7 @@ struct PendingNotice {
 #[derive(Clone)]
 enum WakeTarget {
   Worker {
-    session: SessionSlot,
+    session: Arc<SessionBinding>,
     core: Arc<Mutex<SessionCore>>,
     events: Arc<EventPump>,
   },
@@ -45,9 +46,19 @@ enum WakeTarget {
 }
 
 #[derive(Default)]
-struct InFlight {
+pub(crate) struct InFlight {
   count: AtomicUsize,
   changed: Notify,
+}
+
+impl InFlight {
+  pub(crate) fn in_flight(&self) -> usize {
+    self.count.load(Ordering::SeqCst)
+  }
+
+  pub(crate) fn changed(&self) -> Notified<'_> {
+    self.changed.notified()
+  }
 }
 
 struct Admitting(Arc<InFlight>);
@@ -74,32 +85,28 @@ pub(crate) struct JobNotices {
 }
 
 impl JobNotices {
-  pub(crate) fn new(worker: &Worker) -> Self {
+  fn new(worker: &Worker, binding: &Arc<SessionBinding>) -> Self {
     Self::with_target(WakeTarget::Worker {
-      session: worker.session.clone(),
+      session: Arc::clone(binding),
       core: Arc::clone(&worker.core),
       events: Arc::clone(&worker.events),
     })
   }
 
   fn with_target(target: WakeTarget) -> Self {
+    let in_flight = match &target {
+      WakeTarget::Worker { session, .. } => Arc::clone(&session.wakes),
+      WakeTarget::Headless(_) => Arc::default(),
+    };
     Self {
       target,
       pending: Arc::default(),
-      in_flight: Arc::default(),
+      in_flight,
     }
   }
 
   fn pending(&self) -> std::sync::MutexGuard<'_, Vec<PendingNotice>> {
     self.pending.lock().unwrap_or_else(PoisonError::into_inner)
-  }
-
-  pub(crate) fn in_flight(&self) -> usize {
-    self.in_flight.count.load(Ordering::SeqCst)
-  }
-
-  pub(crate) fn changed(&self) -> Notified<'_> {
-    self.in_flight.changed.notified()
   }
 
   fn sink(&self) -> eukhe_core::session::JobSettledSink {
@@ -174,15 +181,16 @@ impl JobNotices {
             return Ok(());
           }
         }
-        let Some(hosted) = session.get() else {
+        let Some(hosted) = session.current() else {
           return Ok(());
         };
         let admission = RunAdmission::enter(core).await;
         let inputs = WorkerInputs::new(&hosted, core, events)?;
-        InputTurn::enter(&inputs)
-          .await
-          .submit(request.into_draft()?)
-          .await?;
+        let turn = InputTurn::enter(&inputs).await;
+        if session.current().is_none() {
+          return Ok(());
+        }
+        turn.submit(request.into_draft()?).await?;
         drop(admission);
       }
       WakeTarget::Headless(slot) => {
@@ -213,7 +221,7 @@ impl JobNotices {
         core,
         events,
       } => {
-        let Some(hosted) = session.get() else {
+        let Some(hosted) = session.current() else {
           return Ok(());
         };
         (
@@ -234,6 +242,9 @@ impl JobNotices {
     } else {
       None
     };
+    if matches!(&self.target, WakeTarget::Worker { session, .. } if session.current().is_none()) {
+      return Ok(());
+    }
     let candidates: Vec<String> = self
       .pending()
       .iter()
@@ -263,10 +274,7 @@ impl JobNotices {
 }
 
 impl Worker {
-  pub(crate) fn wire_session_host(
-    &self,
-    request: &mut crate::worker::durable_host::HostRequest,
-  ) -> JobNotices {
+  pub(crate) fn wire_session_host(&self, request: &mut crate::worker::durable_host::HostRequest) {
     let config = &mut request.config;
     let storage_dir = config.storage.directory();
     config.cron = Some(self.kernel_cron_wiring(
@@ -274,7 +282,7 @@ impl Worker {
       storage_dir.as_deref(),
       &config.cwd.to_string_lossy(),
     ));
-    let notices = JobNotices::new(self);
+    let notices = JobNotices::new(self, &request.binding);
     let handlers = config
       .extra_host_handlers
       .get_or_insert_with(HostRequestHandlers::default);
@@ -283,7 +291,6 @@ impl Worker {
       self.register_agent_messaging(handlers, children, &request.own_summary);
     }
     config.job_settled = Some(notices.sink());
-    notices
   }
 }
 
@@ -318,11 +325,11 @@ impl HeadlessWakes {
 
   #[must_use]
   pub fn in_flight(&self) -> usize {
-    self.notices.in_flight()
+    self.notices.in_flight.in_flight()
   }
 
   pub fn changed(&self) -> Notified<'_> {
-    self.notices.changed()
+    self.notices.in_flight.changed()
   }
 }
 

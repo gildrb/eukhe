@@ -73,6 +73,15 @@ pub async fn import_legacy_session(
   storage_dir: &Path,
   cx: &Context,
 ) -> Result<ImportReport, ImportError> {
+  import_for_project(legacy, storage_dir, None, cx).await
+}
+
+pub(super) async fn import_for_project(
+  legacy: &Path,
+  storage_dir: &Path,
+  project: Option<&Path>,
+  cx: &Context,
+) -> Result<ImportReport, ImportError> {
   let bytes = tokio::fs::read(legacy)
     .await
     .map_err(io("read legacy session", legacy))?;
@@ -82,6 +91,9 @@ pub async fn import_legacy_session(
     source: std::io::Error::new(std::io::ErrorKind::InvalidData, error),
   })?;
   let mut plan = plan_import(content)?;
+  if let Some(project) = project {
+    super::recovery::check_project(&plan.cwd, project).await?;
+  }
   if !super::recovery::can_import(legacy, storage_dir).map_err(io("inspect", storage_dir))? {
     return Err(ImportError::AlreadyExists {
       path: storage_dir.to_owned(),

@@ -97,6 +97,7 @@ struct Children {
   labels: BTreeMap<String, String>,
   spawns: Vec<String>,
   collects: Vec<String>,
+  handback_error: Option<String>,
 }
 
 struct Host {
@@ -156,6 +157,16 @@ impl Host {
             .get(name)
             .ok_or_else(|| anyhow::anyhow!("No direct RLM child matches {name}"))?;
           let settled = label == "finished" || *host.released.borrow();
+          if let Some(error) = &children.handback_error {
+            return Ok(json!({
+              "sessionId": format!("child-{name}"),
+              "settled": true,
+              "status": "error",
+              "answer": "finished in the checkout",
+              "error": error,
+              "failure": { "cause": "handback" },
+            }));
+          }
           Ok(json!({
             "sessionId": format!("child-{name}"),
             "settled": settled,
@@ -857,6 +868,86 @@ async fn upgrade(boundary: Boundary) {
   );
   assert_eq!(stored(&reopened).await, expected_store);
   reopened.harness.close(&BACKGROUND_CONTEXT).await.unwrap();
+}
+
+#[tokio::test]
+async fn resume_rejects_a_legacy_success_with_a_failed_handback_and_reports_the_new_error() {
+  let dir = tempfile::tempdir().unwrap();
+  let host = Host::new();
+  let reason = format!("handing back {}: permission denied", "deep/".repeat(40));
+  host.children.lock().unwrap().handback_error = Some(reason.clone());
+  let opened = open(&dir.path().join("session"), &host, Runner::Current).await;
+  let source = super::source(
+    &record("upgrade", Some("999".to_owned())),
+    true,
+    "",
+    r#"return await agent("edit", { label: "writer", scope: ["part.rs"] });"#,
+  );
+  let task = start(&opened, source).await;
+  let conversation_id = opened.root.id();
+  opened
+    .root
+    .commit(
+      move |tx| async move {
+        let mut old = super::run_doc::required_run(&tx, conversation_id, "999").await?;
+        let agent = old.agents.get_mut(&1).unwrap();
+        agent.key = resume_key(
+          "edit",
+          &json!({ "label": "writer", "scope": ["part.rs"] }),
+          0,
+        );
+        agent.batch = Some(1);
+        agent.result = Some(json!({ "result": "done", "conflicts": [] }));
+        tx_put_run(&tx, conversation_id, "999", &mut old).await?;
+        let child = serde_json::from_value(json!({
+          "taskId": 998,
+          "rlmChildId": "old-writer",
+          "sessionId": "earlier-session",
+          "sessionName": "earlier-child",
+          "label": "writer",
+          "startedAt": 0.0,
+          "status": "done",
+          "settled": true,
+          "handback": { "kind": "failed", "error": "failed to integrate" },
+        }))
+        .unwrap();
+        crate::orchestration::children::tx_put_row(&tx, conversation_id, &child).await
+      },
+      &BACKGROUND_CONTEXT,
+    )
+    .await
+    .unwrap();
+  opened
+    .faux
+    .append_responses(vec![FauxResponseStep::Message(Box::new(
+      faux_assistant_message("noted", FauxAssistantMessageOptions::default()),
+    ))]);
+  opened.harness.resume().unwrap();
+  tokio::time::timeout(
+    Duration::from_secs(10),
+    opened.harness.wait_for_task(task, &BACKGROUND_CONTEXT),
+  )
+  .await
+  .unwrap()
+  .unwrap();
+  opened
+    .harness
+    .wait_for_idle(&BACKGROUND_CONTEXT)
+    .await
+    .unwrap();
+  let runs = read_runs(&opened.harness, conversation_id, &BACKGROUND_CONTEXT)
+    .await
+    .unwrap();
+  let run = &runs.runs[&task.to_string()];
+  assert!(matches!(run.state, WorkflowRunState::Failed { .. }));
+  assert_eq!(run.agents[&1].status, WorkflowAgentStatus::Failed);
+  assert_eq!(run.reusable(), 0);
+  assert_eq!(host.children.lock().unwrap().spawns.len(), 1);
+  let delivered = reports(&opened).await;
+  assert_eq!(delivered.len(), 1);
+  assert!(delivered[0].contains("status:error]"), "{}", delivered[0]);
+  assert!(delivered[0].contains(&reason), "{}", delivered[0]);
+  opened.harness.close(&BACKGROUND_CONTEXT).await.unwrap();
 }
 
 #[tokio::test]

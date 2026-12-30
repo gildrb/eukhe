@@ -1,14 +1,14 @@
 ---
 name: refine
-description: "Improve future sessions after repeated failures or recurring delegation."
+description: "Save a requested reusable procedure or delegation role for this session."
 ---
 
 # Refine
 
-Use after the same failure twice, a reusable success, repeated delegation (subagent spec) or repeated procedure (skill). Not for one-off facts. Change the smallest entry; harness-memory sessions also support memories and prompt notes.
+Use for a requested session skill or subagent spec. Fix the cause of failures in the project. Keep facts in memory.
 
 1. `await refine.run("turn the release checklist into a skill")` schedules a second model to review transcript evidence and apply a focused update. The instruction is optional.
-2. `global_=True` writes to the global store (every session); the default is this session's store.
+2. Changes stay in this session. Only the user's `/refine --global` can apply a refinement across sessions.
 3. Keep working. At turn end refinement rebuilds the system prompt and resumes with a harness message listing edits.
 
 ## Rules

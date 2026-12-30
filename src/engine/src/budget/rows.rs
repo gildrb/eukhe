@@ -20,7 +20,7 @@ use super::gate::{
   deferred_key, failed_spend, terminal_event, GatedOptions, Request, Row, DEFAULT_DEADLINE_MS,
 };
 use super::notices;
-use super::{Admission, BudgetGate, Held};
+use super::{Admission, BudgetGate};
 use crate::execution::rlm::now_millis;
 
 const CLASSIFY_OUTPUT_CAP: u64 = 1024;
@@ -151,14 +151,14 @@ fn gate_fetch_deferred(gate: Arc<BudgetGate>, inner: FetchDeferredFn) -> FetchDe
           .and_then(AssistantMessageEvent::terminal_message);
         let snapshot = started.map(|partial| partial.snapshot());
         let Some(streamed) = snapshot.as_ref().or(error) else {
-          return held.full;
+          return held.full();
         };
         failed_spend(
           &model.cost,
           &model_tokenizer(&model),
           &error.unwrap_or(streamed).usage,
           streamed,
-          held.full,
+          held.full(),
         )
       });
       held.settle(spend).await;
@@ -178,7 +178,7 @@ fn gate_cancel_deferred(gate: Arc<BudgetGate>, inner: CancelDeferredFn) -> Cance
     async move {
       let result = cancelled.await;
       if let Some(held) = held {
-        let full = held.full;
+        let full = held.full();
         held.settle(full).await;
       }
       result
@@ -209,22 +209,17 @@ async fn run_other<T, F: Future<Output = T>>(
       REQUEST_MIN_MS,
     )
     .await;
-  let (reservation, report) = match reserved {
+  let (held, report) = match reserved {
     Ok(Admission::Pass) => return dispatch().await,
     Err(error) => return refused(notices::ledger_failed("the request was not sent", &error)),
     Ok(Admission::Refused { short, .. }) => return refused(notices::request_refused(short)),
-    Ok(Admission::Granted {
-      reservation,
-      report,
-      ..
-    }) => (reservation, report),
+    Ok(Admission::Granted { held, report, .. }) => (held, report),
   };
-  let held = Held::start(gate, &reservation, Use::Side);
   let call = dispatch();
   let result = if report.deadline_ms.is_some() {
-    let after = Duration::from_millis(reservation.amount.time_ms);
+    let after = Duration::from_millis(held.reservation.amount.time_ms);
     let Ok(result) = tokio::time::timeout(after, call).await else {
-      let full = held.full;
+      let full = held.full();
       held.settle(full).await;
       return refused(notices::REQUEST_STOPPED.to_owned());
     };
@@ -232,7 +227,7 @@ async fn run_other<T, F: Future<Output = T>>(
   } else {
     call.await
   };
-  let spend = usage(&result).map_or(held.full, actual_spend);
+  let spend = usage(&result).map_or_else(|| held.full(), actual_spend);
   held.settle(spend).await;
   result
 }

@@ -51,13 +51,31 @@ fn workspace(files: &[(&str, &str)]) -> tempfile::TempDir {
 }
 
 fn run(cwd: &Path, args: &[&str], script: &serde_json::Value) -> (String, String, i32) {
+  run_project(cwd, args, script, false)
+}
+
+fn run_project(
+  cwd: &Path,
+  args: &[&str],
+  script: &serde_json::Value,
+  trusted: bool,
+) -> (String, String, i32) {
   let home = tempfile::TempDir::new().expect("home");
+  let agent = home.path().join("agent");
+  if trusted {
+    std::fs::create_dir(&agent).expect("agent directory");
+    std::fs::write(
+      agent.join("settings.json"),
+      serde_json::json!({"trustedProjects": [cwd]}).to_string(),
+    )
+    .expect("trust this fixture");
+  }
   let output = eukhe_command()
     .args(args)
     .env("HOME", home.path())
     .env("EUKHE_FAUX_SCRIPT", script.to_string())
     .env("GIT_CONFIG_GLOBAL", "/dev/null")
-    .env_remove("EUKHE_CODING_AGENT_DIR")
+    .env("EUKHE_CODING_AGENT_DIR", agent)
     .env_remove("EUKHE_SESSION_DIR")
     .env_remove("EUKHE_CODING_AGENT_SESSION_DIR")
     .env_remove("RLM_DEPTH")
@@ -86,6 +104,72 @@ fn write(path: &str, content: &str) -> serde_json::Value {
           "arguments": { "code": code }
       }]
   })
+}
+
+#[test]
+fn ordinary_code_changes_review_intent_without_running_untrusted_tests() {
+  let dir = workspace(&[("lib.py", STUB), ("Makefile", "test:\n\ttouch launched\n")]);
+  let script = serde_json::json!({
+    "responses": [write("lib.py", FIX), {"text": "Implemented total."}, {"text": "PASS\nThe code computes the requested total."}],
+    "judge": ["PASS"]
+  });
+  let (_, err, code) = run(dir.path(), &["-p", "implement total in lib.py"], &script);
+  assert_eq!(code, 3, "{err}");
+  assert!(
+    err.contains("intent:") && err.contains("not certified"),
+    "{err}"
+  );
+  assert!(!dir.path().join("launched").exists());
+}
+
+#[test]
+fn trusted_project_uses_its_preexisting_test_without_accept_flags() {
+  let makefile = "test:\n\tpython3 -c 'from lib import total; assert total(3, 4, 2) == 14'\n";
+  let dir = workspace(&[("lib.py", STUB), ("Makefile", makefile)]);
+  let script = serde_json::json!({
+    "responses": [write("lib.py", FIX), {"text": "Implemented total."}, {"text": "PASS\nMultiplies and adds the fee."}],
+    "judge": ["PASS"]
+  });
+  let (_, err, code) = run_project(
+    dir.path(),
+    &["-p", "implement total in lib.py"],
+    &script,
+    true,
+  );
+  assert_eq!(code, 0, "{err}");
+  assert!(
+    err.contains("`make test`") && err.contains("caught 2 of 2 breaks"),
+    "{err}"
+  );
+  assert!(err.contains("intent:"), "{err}");
+}
+
+#[test]
+fn preexisting_dirt_and_an_explicit_clear_do_not_launch_defaults() {
+  let dir = workspace(&[("lib.py", STUB), ("Makefile", "test:\n\ttouch launched\n")]);
+  std::fs::write(dir.path().join("lib.py"), FIX).expect("preexisting change");
+  let script = serde_json::json!({
+    "responses": [write("lib.py", FIX), {"text": "It already supports fees."}],
+    "judge": ["PASS"]
+  });
+  let (_, err, code) = run_project(dir.path(), &["-p", "check total"], &script, true);
+  assert_eq!(code, 0, "{err}");
+  let script = serde_json::json!({
+    "responses": [write("lib.py", STUB), {"text": "Restored the stub."}],
+    "judge": ["PASS"]
+  });
+  let (_, err, code) = run_project(
+    dir.path(),
+    &["-p", "/accept clear", "restore the stub"],
+    &script,
+    true,
+  );
+  assert_eq!(code, 0, "{err}");
+  assert!(!dir.path().join("launched").exists());
+  assert_eq!(
+    std::fs::read_to_string(dir.path().join("lib.py")).unwrap(),
+    STUB
+  );
 }
 
 #[test]

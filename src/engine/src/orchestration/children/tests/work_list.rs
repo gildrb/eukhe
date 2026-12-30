@@ -7,6 +7,19 @@ async fn split_with_items(
   host: &FakeHost,
   items: &[&str],
 ) -> ChildRow {
+  lock(&host.state)
+    .handback
+    .get_or_insert_with(|| RlmChildHandback {
+      handback: ScopedHandback {
+        taken: Vec::new(),
+        outside: Vec::new(),
+        conflicts: Vec::new(),
+        kept: None,
+        patch: vec![None; 3],
+      },
+      child_check: CheckRun::None,
+      parent_check: CheckRun::None,
+    });
   let reply = request_turn(
     opened,
     setup,
@@ -128,7 +141,7 @@ async fn a_child_with_items_left_hands_back_stopped_with_them() {
   );
   assert_eq!(
         user_texts(&opened.root, "[child-").await,
-        ["[child-stopped: 2 of 3 items left child:left]\n\nResume your work using the result below.\n\nStopped: 2 of 3 items left:\n- M1 (left: too risky)\n- U4 (no account)\n\nLast assistant text: done"]
+        ["[child-stopped: 2 of 3 items left child:left]\n\nResume your work using the result below.\n\nStopped: 2 of 3 items left:\n- M1 (left: too risky)\n- U4 (no account)\n\nLast assistant text: done\n\nWorkspace hand-back: took the child's changes to none.\nIn the child's checkout: Check: none configured or detected.\nAfter integration: Check: none configured or detected."]
     );
   let summary = "stopped: 2 of 3 items left: M1 (left: too risky), U4 (no account)";
   let listed = handle(&opened, "rlm.list_subagents", json!({}))

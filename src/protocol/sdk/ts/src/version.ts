@@ -20,7 +20,7 @@ function versionOutput(bin: string, cwd: string, env: Env): Promise<string> {
   const child = execFile(
     bin,
     ["--version"],
-    { cwd, env: { ...process.env, ...env }, timeout: VERSION_TIMEOUT_MS, encoding: "utf8" },
+    { cwd, env, timeout: VERSION_TIMEOUT_MS, encoding: "utf8" },
     (error, stdout) => {
       if (error === null) resolve(stdout);
       else if (error.code === "ENOENT" || error.code === "EACCES") reject(new NotInstalled([bin]));

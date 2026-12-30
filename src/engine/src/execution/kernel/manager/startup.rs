@@ -214,12 +214,19 @@ impl Inner {
     }
     let progress = options.on_bootstrap_progress.clone();
     let skills = self.options.python_skills.clone();
-    let kernel = crate::execution::kernel::bootstrap::ensure_kernel_python(
+    let agent_dir = self
+      .options
+      .env
+      .get(eukhe_platform::dirs::ENV_AGENT_DIR)
+      .map(std::path::PathBuf::from)
+      .or_else(eukhe_platform::agent_dir);
+    let kernel = crate::execution::kernel::bootstrap::ensure_kernel_python_for_agent(
       crate::execution::kernel::bootstrap::EnsureKernelPythonOptions {
         python_skills: skills,
         on_progress: progress,
       },
       self.options.cwd.as_deref(),
+      agent_dir.as_deref(),
     )
     .await?;
     *lock(&self.resolved_python) = Some(kernel.clone());

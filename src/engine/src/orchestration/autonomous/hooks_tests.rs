@@ -208,10 +208,12 @@ fn a_stalled_autonomous_run_is_steered_then_ends_not_done() {
     }
   };
   assert_eq!(continuation(0), prompt);
-  assert_eq!(
-            continuation(2),
-            format!("{prompt}\n\n[autonomous: no progress] 2 autonomous continuations in a row made no tool call with a new result. Take one concrete step that changes something now. At 6 in a row the run ends, not done.")
-        );
+  let stalled = continuation(2);
+  assert!(stalled.starts_with(&format!(
+    "{prompt}\n\n[autonomous: no progress] 2 autonomous continuations in a row made no tool call with a new result."
+  )));
+  assert!(stalled.contains("If only an answer is needed, give it directly."));
+  assert!(stalled.contains("At 6 in a row the run ends, not done."));
   let steered = at(Stall::Steer { stalls: 3 });
   assert_eq!(
             (steered.verdicts, steered.continuation.map(|(text, _)| text)),

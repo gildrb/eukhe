@@ -60,7 +60,9 @@ impl Replies {
         .map(|record| record.state);
       if matches!(state, Some(SubmissionState::Input(InputSubmission::Placed { entry })) if entry == user)
       {
-        return Ok(Some(Self::Silent(0)));
+        let replies = Self::Silent(0);
+        run.set("replies", to_json(&replies)?)?;
+        return Ok(Some(replies));
       }
     }
     Ok(None)
@@ -111,7 +113,7 @@ impl BoundaryResult {
       .map(to_json)
       .collect::<Result<Vec<_>, _>>()?;
     run.child("inputs")?.push(users)?;
-    if self.human && Replies::read(&run)? != Some(Replies::Checkpoint) {
+    if self.human.is_some() && Replies::read(&run)? != Some(Replies::Checkpoint) {
       run.set("replies", to_json(&Replies::Steered)?)?;
     }
     Ok(())

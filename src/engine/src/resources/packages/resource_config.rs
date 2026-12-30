@@ -180,7 +180,8 @@ pub fn toggle_resource(
       settings.global_settings(),
     )
   };
-  let pattern = resource_pattern(cwd, agent_dir, item);
+  let project = settings.project_trust().root(cwd, agent_dir);
+  let pattern = resource_pattern(&project, agent_dir, item);
   let marker = if enabled { '+' } else { '-' };
   let written = format!("{marker}{pattern}");
   let key = item.resource_type.names().directory;

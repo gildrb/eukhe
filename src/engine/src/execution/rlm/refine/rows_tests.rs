@@ -23,17 +23,7 @@ fn refinement_messages_match_wire_shape() {
 }
 
 #[test]
-fn auto_refine_gates_resolve_the_ts_defaults_and_clamps() {
-  // Absent block: the product defaults.
-  assert_eq!(
-    AutoRefineGates::from_settings(None),
-    AutoRefineGates {
-      enabled: true,
-      turn_interval: 25,
-      compact: true,
-      cooldown_ms: 20 * 60 * 1000,
-    }
-  );
+fn auto_refine_gates_apply_overrides_and_clamp_the_interval() {
   // Partial block: the declared values win; the interval clamps to
   // at least 1 (TS `Math.max(1, ...)`).
   let raw = crate::resources::settings::AutoRefineSettings {

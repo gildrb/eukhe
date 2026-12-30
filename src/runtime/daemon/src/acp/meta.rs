@@ -4,12 +4,6 @@ use serde_json::{json, Value};
 pub const EUKHE_META_NAMESPACE: &str = "com.eukhe";
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct EukheCwdMeta {
-  pub requested: String,
-  pub actual: String,
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct EukheQuiescenceMeta {
   pub outstanding_subagents: u64,
@@ -49,8 +43,6 @@ pub struct EukheSessionMeta {
   pub outcome: Option<EukheOutcome>,
   #[serde(skip_serializing_if = "Option::is_none")]
   pub terminal_quiescence_expected: Option<bool>,
-  #[serde(skip_serializing_if = "Option::is_none")]
-  pub cwd: Option<EukheCwdMeta>,
   #[serde(skip_serializing_if = "Option::is_none")]
   pub quiescence: Option<EukheQuiescenceMeta>,
   #[serde(skip_serializing_if = "Option::is_none")]

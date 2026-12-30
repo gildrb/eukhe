@@ -51,22 +51,21 @@ pub fn chat_dir(agent_dir: &std::path::Path) -> std::path::PathBuf {
 
 #[must_use]
 pub fn session_chat_dir(agent_dir: &std::path::Path, session_id: &str) -> std::path::PathBuf {
-  let name: String = session_id
-    .chars()
-    .map(|c| {
-      if c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-') {
-        c
-      } else {
-        '_'
-      }
-    })
-    .collect();
-  let name = if name.is_empty() || name.chars().all(|c| c == '.') {
-    format!("_{name}")
-  } else {
-    name
-  };
-  chat_dir(agent_dir).join("sessions").join(name)
+  use sha2::Digest as _;
+  let sessions = chat_dir(agent_dir).join("sessions");
+  if session_id.len() <= 128
+    && session_id.bytes().any(|b| b != b'.')
+    && session_id
+      .bytes()
+      .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || matches!(b, b'.' | b'-'))
+  {
+    return sessions.join(session_id);
+  }
+  // The old lossy encoding could never emit '~', including for a literal underscore.
+  sessions.join(format!(
+    "~{:x}",
+    sha2::Sha256::digest(session_id.as_bytes())
+  ))
 }
 
 #[must_use]

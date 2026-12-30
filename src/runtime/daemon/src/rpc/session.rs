@@ -35,13 +35,8 @@ pub struct RpcEngineHandle {
 
 pub enum RpcEngineRequest {
   Startup,
-  New {
-    cwd: Option<PathBuf>,
-  },
-  Open {
-    session_path: PathBuf,
-    reuse_lease: bool,
-  },
+  New { cwd: Option<PathBuf> },
+  Open { session_path: PathBuf },
 }
 
 pub type RpcEngineFactory = Arc<
@@ -200,9 +195,19 @@ impl RpcSession {
       return Err(RpcSessionError::SignalExitInProgress);
     }
     let cx = rpc_context();
-    let mut request = request;
     {
-      let main = self.session().await.main();
+      let handle = self.handle().await;
+      if let (RpcEngineRequest::Open { session_path }, Some(lease)) =
+        (&request, &handle.session_lease)
+      {
+        let dir =
+          eukhe_core::storage::SessionLocation::from_path(session_path.clone()).storage_dir();
+        if lease.session_path == crate::lease::canonical_session_path(&dir) {
+          return Ok(());
+        }
+      }
+      let main = handle.session.main();
+      drop(handle);
       let settled = tokio::select! {
           settled = main.wait_for_idle(&cx) => settled,
           () = self.signal_shutdown.cancelled() => {
@@ -217,34 +222,9 @@ impl RpcSession {
             return Err(RpcSessionError::SignalExitInProgress);
         }
     };
-    let mut adopted_lease = None;
-    if let RpcEngineRequest::Open {
-      session_path,
-      reuse_lease,
-    } = &mut request
-    {
-      let dir = eukhe_core::storage::SessionLocation::from_path(session_path.clone()).storage_dir();
-      let canonical = crate::lease::canonical_session_path(&dir);
-      let same_path = handle
-        .session_lease
-        .as_ref()
-        .is_some_and(|lease| lease.session_path == canonical);
-      if same_path {
-        adopted_lease = handle.session_lease.take();
-        *reuse_lease = true;
-      }
-    }
-    let built = tokio::select! {
-        built = (self.factory)(request) => built.map_err(RpcSessionError::Engine),
-        () = self.signal_shutdown.cancelled() => Err(RpcSessionError::SignalExitInProgress),
-    };
-    let mut replacement = match built {
-      Ok(replacement) => replacement,
-      Err(error) => {
-        let slot = handle.session_lease.take();
-        handle.session_lease = slot.or_else(|| adopted_lease.take());
-        return Err(error);
-      }
+    let replacement = tokio::select! {
+        built = (self.factory)(request) => built?,
+        () = self.signal_shutdown.cancelled() => return Err(RpcSessionError::SignalExitInProgress),
     };
     let pump = match EventPump::attach(
       &replacement.session,
@@ -258,8 +238,6 @@ impl RpcSession {
       Ok(pump) => pump,
       Err(error) => {
         close_session(&replacement.session).await;
-        let slot = handle.session_lease.take();
-        handle.session_lease = slot.or_else(|| adopted_lease.take());
         return Err(error.into());
       }
     };
@@ -281,8 +259,6 @@ impl RpcSession {
       previous.stop().await;
     }
     close_session(&handle.session).await;
-    let replacement_lease = replacement.session_lease.take();
-    replacement.session_lease = adopted_lease.take().or(replacement_lease);
     *handle = replacement;
     Ok(())
   }

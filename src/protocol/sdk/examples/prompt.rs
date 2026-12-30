@@ -24,31 +24,18 @@ async fn main() -> anyhow::Result<()> {
   let session = open_session(config, cx).await?;
   let conversation = session.main();
   let mut notices = eukhe_sdk::watch_plan_notices(&session);
-  let mut events = eukhe_sdk::watch(&session, &conversation, cx).await?;
-  eukhe_sdk::prompt(&session, &conversation, text, cx).await?;
-  events.delivered().await;
-  events.stop().await;
-  while let Some(batch) = events.try_next() {
-    for event in batch.iter() {
-      let event = serde_json::to_value(event)?;
-      if event["entry"]["kind"] == "pi.assistant" {
-        for block in event["entry"]["model"][0]["content"]
-          .as_array()
-          .into_iter()
-          .flatten()
-        {
-          if let Some(text) = block["text"].as_str() {
-            println!("{text}");
-          }
-        }
-      }
-    }
+  let result = async {
+    let answer = eukhe_sdk::prompt_answer(&session, &conversation, text, cx).await?;
+    println!("{answer}");
+    eukhe_sdk::budget_report(&session).await
   }
+  .await;
+  let closed = session.close(cx).await;
+  let report = result?;
+  closed?;
   while let Ok(notice) = notices.try_recv() {
     println!("plan_usage {}", serde_json::to_string(&notice)?);
   }
-  let report = eukhe_sdk::budget_report(&session).await?;
   println!("budget {}", serde_json::to_string(&report)?);
-  session.close(cx).await?;
   Ok(())
 }

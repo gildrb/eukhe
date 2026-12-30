@@ -239,6 +239,34 @@ fn the_setting_names_the_transport() {
 }
 
 #[test]
+fn wrapped_harness_uses_only_the_sessions_mapped_directory() {
+  let wrapper = KernelWrapper {
+    argv_prefix: vec!["sandbox".into()],
+    command: WrapperCommand::Argv,
+    python: "python".into(),
+    path_map: map(),
+    env: vec!["RLM_HARNESS_STATE_DIR".into(), "RLM_SESSION_DIR".into()],
+  };
+  for (host, expected) in [
+    ("/srv/data/session/harness", "/work/data/session/harness"),
+    ("/outside/session/harness", ""),
+  ] {
+    let launch = wrapper
+      .launch(
+        Path::new("/home/u/project"),
+        &[("RLM_HARNESS_STATE_DIR".into(), host.into())],
+        |_| Some("/another/session".into()),
+        &[],
+      )
+      .unwrap();
+    let script = launch.argv.last().unwrap();
+    assert!(script.contains(&format!("RLM_HARNESS_STATE_DIR={expected} ")));
+    assert!(!script.contains("/another/session"));
+    assert!(!script.contains(host));
+  }
+}
+
+#[test]
 fn a_wrapped_launch_runs_the_kernel_in_the_mapped_cwd_with_the_allowed_env_only() {
   let wrapper = KernelWrapper {
     argv_prefix: vec!["docker".into(), "exec".into(), "-i".into(), "box".into()],

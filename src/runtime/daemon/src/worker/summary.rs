@@ -22,6 +22,7 @@ use eukhe_core::session::pending::{pending_work, PendingWorkError};
 use eukhe_durable::entries::{ASSISTANT_ENTRY, COMPACTION_ENTRY, USER_ENTRY};
 use eukhe_durable::harness::types::ModelRef;
 use eukhe_durable::harness::usage::UsageState;
+use eukhe_durable::session::SessionResult;
 use eukhe_types::daemon::agent_tree::TreeStatus;
 use eukhe_types::daemon::{
   CurrentTool, QueuedItem, QuotaPark, RetryWait, SessionEvent, WaitingJob, WaitingJobKind,
@@ -524,11 +525,8 @@ pub(crate) struct BackgroundActivity {
 
 /// # Errors
 pub(crate) async fn read_waiting_on(
-  session: &SessionSlot,
+  hosted: &super::HostedSession,
 ) -> std::result::Result<BackgroundActivity, PendingWorkError> {
-  let Some(hosted) = session.get() else {
-    return Ok(BackgroundActivity::default());
-  };
   let main = hosted.main()?;
   let pending = pending_work(
     hosted.deps(),
@@ -560,16 +558,9 @@ pub(crate) async fn read_waiting_on(
   })
 }
 
-pub(crate) async fn read_left(session: &SessionSlot) -> Option<Vec<String>> {
-  let hosted = session.get()?;
-  let read = match hosted.main() {
-    Ok(main) => run_left(hosted.harness(), &main, &BACKGROUND_CONTEXT).await,
-    Err(error) => Err(error),
-  };
-  read.unwrap_or_else(|error| {
-    tracing::warn!(%error, "the run's left work read failed");
-    None
-  })
+pub(super) async fn read_left(hosted: &super::HostedSession) -> SessionResult<Option<Vec<String>>> {
+  let main = hosted.main()?;
+  run_left(hosted.harness(), &main, &BACKGROUND_CONTEXT).await
 }
 
 fn waiting_job_kind(kind: JobKind) -> WaitingJobKind {
@@ -587,10 +578,13 @@ pub(crate) async fn push_roster_delta(context: &RosterPushContext) {
   if context.worker_token.is_empty() || context.roster_link.socket_path().as_os_str().is_empty() {
     return;
   }
-  let waiting_on = read_waiting_on(&context.session).await;
+  let Some(hosted) = context.session.get() else {
+    return;
+  };
+  let waiting_on = read_waiting_on(&hosted).await;
   let (snapshot, sequence_value) = {
     let mut core = lock_core(&context.core);
-    if !core.created || core.shutdown_requested {
+    if !core.created || core.shutdown_requested || hosted.binding.current().is_none() {
       return;
     }
     core.note_waiting_on(waiting_on);
@@ -944,6 +938,7 @@ fn summary_snapshot(
     waiting_on: core.waiting_on.clone(),
     pending_child_reports: core.pending_child_reports,
     left: None,
+    left_error: None,
     admission: core.model_admission,
     attached_clients: u32::try_from(core.attached_client_ids.len()).unwrap_or(u32::MAX),
     message_count: 0,

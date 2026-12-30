@@ -363,6 +363,14 @@ impl AdmittedPrompt {
   }
 }
 
+pub(super) fn requested_cwd(params: &Value) -> Result<Option<&str>, &'static str> {
+  match params.get("cwd") {
+    None => Ok(None),
+    Some(Value::String(cwd)) if std::path::Path::new(cwd).is_absolute() => Ok(Some(cwd)),
+    Some(_) => Err("cwd must be an absolute directory path"),
+  }
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct NewSessionParams {
   pub session_id: Option<String>,
@@ -371,19 +379,19 @@ pub struct NewSessionParams {
 }
 
 impl NewSessionParams {
-  pub fn parse(params: &Value) -> NewSessionParams {
-    NewSessionParams {
+  pub fn parse(params: &Value) -> Result<NewSessionParams, &'static str> {
+    Ok(NewSessionParams {
       session_id: params
         .get("sessionId")
         .and_then(Value::as_str)
         .map(String::from),
-      cwd: params.get("cwd").and_then(Value::as_str).map(String::from),
+      cwd: requested_cwd(params)?.map(String::from),
       mcp_servers: params
         .get("mcpServers")
         .and_then(Value::as_array)
         .cloned()
         .unwrap_or_default(),
-    }
+    })
   }
 }
 

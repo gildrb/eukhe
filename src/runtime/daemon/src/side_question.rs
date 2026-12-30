@@ -1,6 +1,5 @@
 use eukhe_ai::utils::text::MessageContent;
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -49,9 +48,9 @@ struct SideQuestionRequest {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum SideQuestionOutcome {
-  Complete { answer: String },
-  Aborted { answer: String },
-  Failed { answer: String, error: String },
+  Complete { answer: Arc<str> },
+  Aborted { answer: Arc<str> },
+  Failed { answer: Arc<str>, error: String },
 }
 
 const SIDE_QUESTION_STATUS_RUNNING: &str = "running";
@@ -87,7 +86,7 @@ impl SideQuestionOutcome {
     side_question_event_value(request, answer, status, error)
   }
 
-  fn answered(answer: String) -> Self {
+  fn answered(answer: Arc<str>) -> Self {
     if answer.is_empty() {
       Self::Failed {
         answer,
@@ -118,14 +117,39 @@ fn run_identity(payload: &Value) -> (&str, &str) {
 struct SideQuestionRun {
   client_id: String,
   abort: AbortController,
+  request: Arc<SideQuestionRequest>,
+  answer: Arc<str>,
+}
+
+#[derive(Default)]
+struct SideQuestionRegistry {
+  runs: HashMap<String, SideQuestionRun>,
+  suspensions: usize,
+  closing: bool,
+}
+
+fn lock_registry(
+  registry: &Mutex<SideQuestionRegistry>,
+) -> std::sync::MutexGuard<'_, SideQuestionRegistry> {
+  registry
+    .lock()
+    .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+#[must_use]
+pub(crate) struct SideQuestionSuspension<'a>(&'a Mutex<SideQuestionRegistry>);
+
+impl Drop for SideQuestionSuspension<'_> {
+  fn drop(&mut self) {
+    lock_registry(self.0).suspensions -= 1;
+  }
 }
 
 pub(crate) struct SideQuestionManager {
   session: SessionSlot,
   events: Arc<EventPump>,
   active_session_id: String,
-  runs: Arc<Mutex<HashMap<String, SideQuestionRun>>>,
-  closing: AtomicBool,
+  registry: Arc<Mutex<SideQuestionRegistry>>,
 }
 
 impl SideQuestionManager {
@@ -138,9 +162,19 @@ impl SideQuestionManager {
       session,
       events,
       active_session_id,
-      runs: Arc::new(Mutex::new(HashMap::new())),
-      closing: AtomicBool::new(false),
+      registry: Arc::default(),
     }
+  }
+
+  pub(crate) fn suspend(&self) -> SideQuestionSuspension<'_> {
+    let mut registry = lock_registry(&self.registry);
+    registry.suspensions += 1;
+    for (_, run) in registry.runs.drain() {
+      run.abort.abort(None);
+      let event = SideQuestionOutcome::Aborted { answer: run.answer }.event(&run.request);
+      emit_side_question_frame(&self.events, &self.active_session_id, event);
+    }
+    SideQuestionSuspension(&self.registry)
   }
 
   pub(crate) fn start(&self, payload: &Value) -> DaemonResponse {
@@ -154,12 +188,9 @@ impl SideQuestionManager {
       .get("question")
       .and_then(Value::as_str)
       .unwrap_or_default();
-    if question.is_empty() {
+    if question.trim().is_empty() {
       return fail("Question cannot be empty");
     }
-    let Some(hosted) = self.session.get() else {
-      return fail("Session is still initializing");
-    };
     let previous_turns: Vec<SideQuestionTurn> = payload
       .get("previousTurns")
       .and_then(Value::as_array)
@@ -171,44 +202,55 @@ impl SideQuestionManager {
       });
 
     let controller = AbortController::new();
-    {
-      let mut runs = self.runs.lock().unwrap();
-      if self.closing.load(Ordering::SeqCst) {
-        return fail(&format!(
-          "Active session {} is closing",
-          self.active_session_id
-        ));
-      }
-      if runs.contains_key(side_question_id) {
-        return fail(&format!("Side question already exists: {side_question_id}"));
-      }
-      if runs.values().any(|run| run.client_id == client_id) {
-        return fail("A side question is already running for this client and session");
-      }
-      runs.insert(
-        side_question_id.to_owned(),
-        SideQuestionRun {
-          client_id: client_id.to_owned(),
-          abort: controller.clone(),
-        },
-      );
+    let mut registry = lock_registry(&self.registry);
+    if registry.suspensions != 0 {
+      return fail("Session is still initializing");
     }
-    self.spawn_run(
-      hosted,
-      SideQuestionRequest {
-        side_question_id: side_question_id.to_owned(),
-        question: question.to_owned(),
-        previous_turns,
+    let Some(hosted) = self.session.get() else {
+      return fail("Session is still initializing");
+    };
+    if registry.closing {
+      return fail(&format!(
+        "Active session {} is closing",
+        self.active_session_id
+      ));
+    }
+    if registry.runs.contains_key(side_question_id) {
+      return fail(&format!("Side question already exists: {side_question_id}"));
+    }
+    if registry.runs.values().any(|run| run.client_id == client_id) {
+      return fail("A side question is already running for this client and session");
+    }
+    let request = Arc::new(SideQuestionRequest {
+      side_question_id: side_question_id.to_owned(),
+      question: question.to_owned(),
+      previous_turns,
+    });
+    let signal = controller.signal();
+    registry.runs.insert(
+      side_question_id.to_owned(),
+      SideQuestionRun {
+        client_id: client_id.to_owned(),
+        abort: controller,
+        request: Arc::clone(&request),
+        answer: Arc::default(),
       },
-      controller.signal(),
     );
+    emit_side_question_frame(
+      &self.events,
+      &self.active_session_id,
+      side_question_event_value(&request, "", SIDE_QUESTION_STATUS_RUNNING, None),
+    );
+    drop(registry);
+    self.spawn_run(hosted, request, signal);
     response_success(None, COMMAND, None)
   }
 
   pub(crate) fn abort(&self, payload: &Value) -> DaemonResponse {
     let (side_question_id, client_id) = run_identity(payload);
-    let runs = self.runs.lock().unwrap();
-    let owned = runs
+    let registry = lock_registry(&self.registry);
+    let owned = registry
+      .runs
       .get(side_question_id)
       .filter(|run| run.client_id == client_id);
     let aborted = if let Some(run) = owned {
@@ -225,8 +267,8 @@ impl SideQuestionManager {
   }
 
   pub(crate) fn abort_for_client(&self, client_id: &str) {
-    let runs = self.runs.lock().unwrap();
-    for run in runs.values() {
+    let registry = lock_registry(&self.registry);
+    for run in registry.runs.values() {
       if run.client_id == client_id {
         run.abort.abort(None);
       }
@@ -234,9 +276,9 @@ impl SideQuestionManager {
   }
 
   pub(crate) fn abort_all(&self) {
-    let runs = self.runs.lock().unwrap();
-    self.closing.store(true, Ordering::SeqCst);
-    for run in runs.values() {
+    let mut registry = lock_registry(&self.registry);
+    registry.closing = true;
+    for run in registry.runs.values() {
       run.abort.abort(None);
     }
   }
@@ -245,7 +287,7 @@ impl SideQuestionManager {
     self.abort_all();
     let deadline = tokio::time::Instant::now() + settle_timeout;
     loop {
-      let drained = self.runs.lock().unwrap().is_empty();
+      let drained = lock_registry(&self.registry).runs.is_empty();
       if drained || tokio::time::Instant::now() >= deadline {
         return;
       }
@@ -256,30 +298,53 @@ impl SideQuestionManager {
   fn spawn_run(
     &self,
     hosted: Arc<HostedSession>,
-    request: SideQuestionRequest,
+    request: Arc<SideQuestionRequest>,
     signal: AbortSignal,
   ) {
-    let runs = Arc::clone(&self.runs);
+    let registry = Arc::clone(&self.registry);
     let events = Arc::clone(&self.events);
     let active_session_id = self.active_session_id.clone();
     tokio::spawn(async move {
-      let emit_running = |answer: &str| {
+      let emit_running = |answer: &Arc<str>| {
+        let mut registry = lock_registry(&registry);
+        if signal.aborted() {
+          return;
+        }
+        let Some(run) = registry.runs.get_mut(&request.side_question_id) else {
+          return;
+        };
+        run.answer = Arc::clone(answer);
         emit_side_question_frame(
           &events,
           &active_session_id,
           side_question_event_value(&request, answer, SIDE_QUESTION_STATUS_RUNNING, None),
         );
       };
-      emit_running("");
-      let outcome = run_side_question(&hosted, &request, &signal, &emit_running)
-        .await
-        .unwrap_or_else(|error| SideQuestionOutcome::Failed {
-          answer: String::new(),
+      let result = tokio::select! {
+        biased;
+        _ = signal.cancelled() => None,
+        result = run_side_question(&hosted, &request, &signal, &emit_running) => Some(result),
+      };
+      let mut registry = lock_registry(&registry);
+      let Some(run) = registry
+        .runs
+        .get(&request.side_question_id)
+        .filter(|run| Arc::ptr_eq(&run.request, &request))
+      else {
+        return;
+      };
+      let outcome = match result.filter(|_| !signal.aborted()) {
+        None => SideQuestionOutcome::Aborted {
+          answer: Arc::clone(&run.answer),
+        },
+        Some(Ok(outcome)) => outcome,
+        Some(Err(error)) => SideQuestionOutcome::Failed {
+          answer: Arc::clone(&run.answer),
           error: error.to_string(),
-        });
+        },
+      };
       let event = outcome.event(&request);
-      let mut runs = runs.lock().unwrap();
-      runs.remove(&request.side_question_id);
+      registry.runs.remove(&request.side_question_id);
       emit_side_question_frame(&events, &active_session_id, event);
     });
   }
@@ -298,12 +363,12 @@ fn side_message(message: &Message) -> Message {
   })
 }
 
-fn update_answer(answer: &mut String, message: &AssistantMessage) -> bool {
+fn update_answer(answer: &mut Arc<str>, message: &AssistantMessage) -> bool {
   let text = message.content.content_text("");
-  if text == answer.as_str() || text.trim_start().is_empty() {
+  if text == answer.as_ref() || text.trim_start().is_empty() {
     return false;
   }
-  *answer = text.into_owned();
+  *answer = Arc::from(text.as_ref());
   true
 }
 
@@ -318,7 +383,7 @@ async fn run_side_question(
   hosted: &HostedSession,
   request: &SideQuestionRequest,
   signal: &AbortSignal,
-  on_update: &(dyn Fn(&str) + Send + Sync),
+  on_update: &(dyn Fn(&Arc<str>) + Send + Sync),
 ) -> anyhow::Result<SideQuestionOutcome> {
   let main = hosted.main()?;
   let (agent, view) = futures::try_join!(
@@ -393,9 +458,12 @@ async fn run_side_question(
         .deps()
         .models
         .stream_simple(&model, context, ModelsSimpleStreamOptions::from(options));
-    let mut answer = String::new();
+    let mut answer = Arc::<str>::default();
     let mut events = stream.events();
     while let Some(event) = events.next().await {
+      if signal.aborted() {
+        return Ok(SideQuestionOutcome::Aborted { answer });
+      }
       let (AssistantMessageEvent::TextDelta { partial, .. }
       | AssistantMessageEvent::TextEnd { partial, .. }) = &event
       else {
@@ -432,11 +500,7 @@ async fn run_side_question(
             });
           }
         };
-        let cancelled = signal.cancellation_token();
-        tokio::select! {
-            () = tokio::time::sleep(Duration::from_millis(delay as u64)) => {}
-            () = cancelled.cancelled() => return Ok(SideQuestionOutcome::Aborted { answer }),
-        }
+        tokio::time::sleep(Duration::from_millis(delay as u64)).await;
         retries += 1;
         continue;
       }
@@ -444,6 +508,7 @@ async fn run_side_question(
         answer,
         error: message
           .error_message
+          .filter(|error| !error.trim().is_empty())
           .unwrap_or_else(|| "Side question failed".to_string()),
       });
     }

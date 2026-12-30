@@ -76,8 +76,13 @@ impl EnsureKernelPythonOptions {
 pub struct KernelPackages {
   pub uv: PathBuf,
   pub lock: PathBuf,
-  pub project_lock: PathBuf,
-  pub project_packages: PathBuf,
+  pub project: Option<ProjectPackages>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProjectPackages {
+  pub lock: PathBuf,
+  pub target: PathBuf,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -100,28 +105,18 @@ impl KernelPython {
         joined.to_string_lossy().into_owned(),
       );
     }
-    let package_env = [
-      "EUKHE_KERNEL_UV",
-      "EUKHE_KERNEL_LOCK",
-      "EUKHE_KERNEL_PROJECT_LOCK",
-      "EUKHE_KERNEL_PROJECT_PACKAGES",
-    ];
-    match &self.packages {
-      Some(packages) => {
-        let values = [
-          &packages.uv,
-          &packages.lock,
-          &packages.project_lock,
-          &packages.project_packages,
-        ];
-        for (name, value) in package_env.into_iter().zip(values) {
-          env.insert(name.to_string(), value.to_string_lossy().into_owned());
-        }
-      }
-      None => {
-        for name in package_env {
-          env.remove(name);
-        }
+    let packages = self.packages.as_ref();
+    let project = packages.and_then(|packages| packages.project.as_ref());
+    for (name, value) in [
+      ("EUKHE_KERNEL_UV", packages.map(|p| &p.uv)),
+      ("EUKHE_KERNEL_LOCK", packages.map(|p| &p.lock)),
+      ("EUKHE_KERNEL_PROJECT_LOCK", project.map(|p| &p.lock)),
+      ("EUKHE_KERNEL_PROJECT_PACKAGES", project.map(|p| &p.target)),
+    ] {
+      if let Some(value) = value {
+        env.insert(name.to_string(), value.to_string_lossy().into_owned());
+      } else {
+        env.remove(name);
       }
     }
   }
@@ -198,14 +193,22 @@ fn pinned_kernel(
   lock: PathBuf,
   python_path: Vec<PathBuf>,
   cwd: Option<&Path>,
+  agent_dir: Option<&Path>,
 ) -> anyhow::Result<KernelPython> {
-  let project = if let Some(cwd) = cwd {
-    cwd.to_path_buf()
+  let current;
+  let cwd = if let Some(cwd) = cwd {
+    cwd
   } else {
-    std::env::current_dir()?
+    current = std::env::current_dir()?;
+    &current
   };
-  let project_lock = project_lock_path(&project);
-  let project_packages = toolchain::KernelDir::resolve()?.project_packages(&project_lock);
+  let project =
+    if let Some(lock) = agent_dir.and_then(|agent| lock::trusted_project_lock(cwd, agent)) {
+      let target = toolchain::KernelDir::resolve()?.project_packages(&lock);
+      Some(ProjectPackages { lock, target })
+    } else {
+      None
+    };
   Ok(KernelPython {
     python: toolchain.python,
     version: Some(pinned_python_version()),
@@ -213,8 +216,7 @@ fn pinned_kernel(
     packages: Some(KernelPackages {
       uv: toolchain.uv,
       lock,
-      project_lock,
-      project_packages,
+      project,
     }),
   })
 }
@@ -223,6 +225,14 @@ fn pinned_kernel(
 pub async fn ensure_kernel_python(
   options: EnsureKernelPythonOptions,
   cwd: Option<&Path>,
+) -> anyhow::Result<KernelPython> {
+  ensure_kernel_python_for_agent(options, cwd, eukhe_platform::agent_dir().as_deref()).await
+}
+
+pub(crate) async fn ensure_kernel_python_for_agent(
+  options: EnsureKernelPythonOptions,
+  cwd: Option<&Path>,
+  agent_dir: Option<&Path>,
 ) -> anyhow::Result<KernelPython> {
   let python_path = runtime_python_path(&options.python_skills)?;
   if let Some(python) = override_python() {
@@ -233,7 +243,7 @@ pub async fn ensure_kernel_python(
   let toolchain = toolchain::ensure(&lock, &|message| options.report(message), &unwatched)
     .await
     .map_err(|error| fetch_failure(&error))?;
-  pinned_kernel(toolchain, lock, python_path, cwd)
+  pinned_kernel(toolchain, lock, python_path, cwd, agent_dir)
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -255,6 +265,7 @@ pub fn kernel_state(cwd: Option<&Path>) -> anyhow::Result<KernelFetchState> {
       lock,
       python_path,
       cwd,
+      eukhe_platform::agent_dir().as_deref(),
     )?))
   } else {
     Ok(KernelFetchState::NotFetched)

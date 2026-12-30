@@ -4,6 +4,56 @@ const A: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
 const B: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
 
 #[test]
+fn nested_kernels_receive_only_the_trusted_project_lock() {
+  let tmp = tempfile::tempdir().unwrap();
+  let agent = tmp.path().join("agent");
+  let repo = tmp.path().join("repo");
+  let cwd = repo.join("src/nested");
+  std::fs::create_dir_all(&agent).unwrap();
+  std::fs::create_dir_all(&cwd).unwrap();
+  std::fs::create_dir(repo.join(".eukhe")).unwrap();
+  let lock = repo.join(".eukhe").join(LOCK_FILE);
+  std::fs::write(&lock, "example==1\n").unwrap();
+  assert_eq!(trusted_project_lock(&cwd, &agent), None);
+  std::fs::write(
+    agent.join("settings.json"),
+    serde_json::json!({"trustedProjects": [&repo]}).to_string(),
+  )
+  .unwrap();
+  assert_eq!(trusted_project_lock(&cwd, &agent), Some(lock));
+}
+
+#[test]
+fn withholding_project_packages_clears_inherited_paths_but_retains_runtime_packages() {
+  use super::super::{KernelPackages, KernelPython};
+
+  let python = KernelPython {
+    python: "python".into(),
+    version: None,
+    python_path: Vec::new(),
+    packages: Some(KernelPackages {
+      uv: "uv".into(),
+      lock: "runtime".into(),
+      project: None,
+    }),
+  };
+  let mut env = std::collections::HashMap::from([
+    (
+      "EUKHE_KERNEL_PROJECT_LOCK".to_string(),
+      "outside".to_string(),
+    ),
+    (
+      "EUKHE_KERNEL_PROJECT_PACKAGES".to_string(),
+      "outside".to_string(),
+    ),
+  ]);
+  python.apply_env(&mut env);
+  assert_eq!(env["EUKHE_KERNEL_LOCK"], "runtime");
+  assert!(!env.contains_key("EUKHE_KERNEL_PROJECT_LOCK"));
+  assert!(!env.contains_key("EUKHE_KERNEL_PROJECT_PACKAGES"));
+}
+
+#[test]
 fn a_lock_parses_to_its_pins() {
   let text = format!(
             "# header\nPy_YAML==6.0.3 \\\n    --hash=sha256:{A} \\\n    --hash=sha256:{B}\n    # via x\n\

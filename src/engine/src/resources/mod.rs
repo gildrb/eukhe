@@ -33,10 +33,13 @@ fn load_context_file_from_dir(dir: &Path) -> Option<ContextFile> {
 
 #[must_use]
 pub fn load_project_context_files(cwd: &Path, agent_dir: &Path) -> Vec<ContextFile> {
+  let project = settings::project_root(cwd, agent_dir);
+  let cwd = skills::loader::canonicalize_path(cwd);
   let mut context_files: Vec<_> = load_context_file_from_dir(agent_dir).into_iter().collect();
   let global_count = context_files.len();
   let ancestors: Vec<ContextFile> = cwd
     .ancestors()
+    .take_while(|dir| dir.starts_with(&project))
     .filter_map(load_context_file_from_dir)
     .filter(|file| {
       !context_files[..global_count]
@@ -114,11 +117,18 @@ pub use resolution::{resolve_theme_paths, theme_sources};
 
 /// # Errors
 pub fn load_resources(mut options: ResourceLoaderOptions) -> Result<LoadedResources> {
+  if options.cwd.is_relative() {
+    options.cwd = skills::loader::canonicalize_path(&options.cwd);
+  }
   let settings = options
     .settings
     .take()
     .unwrap_or_else(|| SettingsManager::create(&options.cwd, &options.agent_dir));
   let trust = settings.project_trust().level;
+  let project = settings
+    .project_trust()
+    .root(&options.cwd, &options.agent_dir)
+    .into_owned();
   let resolution = resolution::resolve_session_resources(&options, settings)?;
 
   let mut resources = LoadedResources::default();
@@ -159,7 +169,7 @@ pub fn load_resources(mut options: ResourceLoaderOptions) -> Result<LoadedResour
     }));
   for path in &options.additional_skill_paths {
     if is_local_path(path)
-      && !Path::new(path).exists()
+      && !resolution::resolve_resource_path(path, &options.cwd).exists()
       && !resources
         .skill_diagnostics
         .iter()
@@ -199,6 +209,7 @@ pub fn load_resources(mut options: ResourceLoaderOptions) -> Result<LoadedResour
 
   let system_prompts = load_system_prompts(&SystemPromptRequest {
     cwd: &options.cwd,
+    project: &project,
     agent_dir: &options.agent_dir,
     trust,
     system: options.system_prompt.as_ref(),
@@ -224,6 +235,7 @@ fn diagnostics_path(diagnostic: &ResourceDiagnostic) -> Option<&str> {
 
 pub(crate) struct SystemPromptRequest<'a> {
   pub(crate) cwd: &'a Path,
+  pub(crate) project: &'a Path,
   pub(crate) agent_dir: &'a Path,
   pub(crate) trust: TrustLevel,
   pub(crate) system: Option<&'a SystemPromptInput>,
@@ -270,7 +282,7 @@ pub(crate) fn load_system_prompts(request: &SystemPromptRequest<'_>) -> Result<S
     diagnostics.push(ResourceDiagnostic::Warning {
             message: format!(
                 "Project is not trusted: did not load project system prompt files {files}. To allow them, add {} to trustedProjects in {}.",
-                request.cwd.display(),
+                request.project.display(),
                 request.agent_dir.join("settings.json").display()
             ),
             path: None,
@@ -351,7 +363,7 @@ fn discover_prompt_file(
     })
   };
   let project = request
-    .cwd
+    .project
     .join(crate::resources::settings::CONFIG_DIR_NAME)
     .join(slot.file_name);
   if exists(&project) {

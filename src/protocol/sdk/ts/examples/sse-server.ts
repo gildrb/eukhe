@@ -19,15 +19,22 @@ const server = createServer(async (request, response) => {
   response.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache" });
   try {
     const session = await eukhe.session();
+    const disconnect = () => {
+      void session.cancel().catch((error: unknown) => console.error(error));
+    };
+    response.once("close", disconnect);
     try {
+      if (response.destroyed) return;
       for await (const event of session.prompt(text)) {
         if (response.destroyed) break;
         send(response, event);
       }
     } finally {
+      response.off("close", disconnect);
       await session.close();
     }
   } catch (error) {
+    if (response.destroyed) return;
     const message = error instanceof EukheError ? `${error.$}: ${error.message}` : String(error);
     response.write(`event: error\ndata: ${JSON.stringify(message)}\n\n`);
   }

@@ -142,11 +142,10 @@ async fn daemon_acp_options(
     Selection::Open {
       location,
       cwd_override,
-      ..
     } => {
       let opened_cwd =
-        crate::headless_session::stored_cwd(&location, &config.cwd, cwd_override.as_deref(), cx)
-          .await;
+        crate::headless_session::stored_cwd(&location, options, cwd_override.as_deref(), cx)
+          .await?;
       (
         SessionStorage::Saved,
         Some(SavedSessionTarget {
@@ -234,6 +233,7 @@ async fn daemon_acp_options(
     socket_path,
     product_version: crate::config::version().to_string(),
     cwd: config.cwd.clone(),
+    cwd_from_flag: options.session.cwd_from_flag,
     create_config,
     storage,
     first_session,
@@ -394,7 +394,7 @@ fn print_run_reports(reports: Vec<eukhe_types::effects::RunReport>, json_mode: b
 fn no_progress_end(before: &AutonomousDocState, after: &AutonomousDocState) -> Option<u64> {
   after
     .last_stop
-    .filter(|_| before != after)
+    .filter(|_| after.enabled && before != after)
     .and_then(|stop| {
       if let AutonomousStop::NoProgress { stalls } = stop {
         Some(stalls)

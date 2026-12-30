@@ -20,11 +20,31 @@ pub(super) async fn cancel_order(
   };
   let mut guard = state.lock().await;
   if guard.session_close_done.is_some() {
+    let Some(hosted) = guard.hosted(session_id) else {
+      return CancelOrder::None;
+    };
     return CancelOrder::WaitForClose {
       session_id: session_id.to_string(),
+      producer: Arc::clone(&hosted.producer),
     };
   }
   arm_cancel_locked(session_id, &mut guard)
+}
+
+pub(super) fn retry_cancel(
+  session_id: &str,
+  producer: &Arc<producer::UpdateProducer>,
+  guard: &mut DaemonAcpState,
+) -> CancelOrder {
+  if guard.session_close_done.is_none()
+    && guard.hosted(session_id).is_some_and(|hosted| {
+      Arc::ptr_eq(&hosted.producer, producer) && matches!(hosted.turn, TurnState::StopFailed { .. })
+    })
+  {
+    arm_cancel_locked(session_id, guard)
+  } else {
+    CancelOrder::None
+  }
 }
 
 pub(super) fn arm_cancel_locked(session_id: &str, guard: &mut DaemonAcpState) -> CancelOrder {
@@ -281,6 +301,16 @@ pub(super) async fn handle_session_close(
       admission_id.as_deref(),
     )
     .await?;
+    // The prompt owns the final report and response. Keep the session and its
+    // pause until both are sent, even when the next attachment reuses its id.
+    let prompt_done = state
+      .lock()
+      .await
+      .hosted_mut(&session_id)
+      .and_then(|hosted| hosted.prompt_done.take());
+    if let Some(done) = prompt_done {
+      let _ = done.await;
+    }
     let _ = config.queue.lock().await;
     producer.close().await;
     let released = state.lock().await.take_hosted(&session_id);
@@ -316,6 +346,15 @@ pub(super) async fn teardown(
   state: &Arc<Mutex<DaemonAcpState>>,
   connection: &Connection,
 ) {
+  let cancelling = state
+    .lock()
+    .await
+    .session
+    .as_ref()
+    .and_then(|hosted| hosted.turn.cancel_watch());
+  if let Some(mut done) = cancelling {
+    let _ = done.wait_for(|finished| *finished).await;
+  }
   let hosted = {
     let mut guard = state.lock().await;
     guard.turn_lost.notify_waiters();

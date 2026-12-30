@@ -15,19 +15,9 @@ use tokio::task::JoinHandle;
 use super::session::ConnectionOutputs;
 use crate::worker::durable_host::translator::{CoalesceMode, EventTranslator};
 
-struct Translation {
-  translator: EventTranslator,
-}
-
-impl Translation {
-  fn frames(&mut self, batch: &AgentEventBatch) -> Vec<SessionEvent> {
-    self.translator.translate_batch(batch)
-  }
-}
-
 pub(crate) struct EventPump {
   stream: AgentEventStream,
-  translation: Arc<Mutex<Translation>>,
+  translation: Arc<Mutex<Option<EventTranslator>>>,
   outputs: ConnectionOutputs,
   loops: JoinHandle<()>,
   budgets: JoinHandle<()>,
@@ -56,21 +46,24 @@ impl EventPump {
   ) -> SessionResult<Self> {
     let main = session.main();
     let conversation_id = main.id();
+    let mut loop_updates = watch_loop_updates(session.harness(), conversation_id, cx)?;
+    let mut changes = session.watch_acceptance_updates(&main, cx)?;
     let stream = watch_events(session.harness(), conversation_id, cx).await?;
-    let translation = Arc::new(Mutex::new(Translation {
-      translator: EventTranslator::new(stream.snapshot(), CoalesceMode::Immediate),
-    }));
+    let translation = Arc::new(Mutex::new(Some(EventTranslator::new(
+      stream.snapshot(),
+      CoalesceMode::Immediate,
+    ))));
     let listener_translation = Arc::clone(&translation);
     let listener_outputs = outputs.clone();
     stream.start(Arc::new(move |batch: AgentEventBatch, _cx: Context| {
-      let frames = listener_translation
+      let mut current = listener_translation
         .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .frames(&batch);
-      listener_outputs.write_events(frames);
+        .unwrap_or_else(PoisonError::into_inner);
+      if let Some(translator) = current.as_mut() {
+        listener_outputs.write_events(translator.translate_batch(&batch));
+      }
       future::ready(Ok(())).boxed()
     }))?;
-    let mut loop_updates = watch_loop_updates(session.harness(), conversation_id, cx)?;
     let loop_outputs = outputs.clone();
     let last_loop = Arc::clone(last_loop);
     let loops = tokio::spawn(async move {
@@ -85,7 +78,6 @@ impl EventPump {
       outputs.clone(),
       Arc::clone(last_budget),
     ));
-    let mut changes = session.watch_acceptance_updates(&main, cx)?;
     let acceptance_outputs = outputs.clone();
     let acceptance = tokio::spawn(async move {
       if changes.next().await.is_none() {
@@ -121,18 +113,24 @@ impl EventPump {
   }
 
   pub(crate) async fn stop(self) {
+    self.stream.delivered().await;
     let _end = self.stream.stop().await;
-    let held = self
+    if let Some(mut translator) = self
       .translation
       .lock()
       .unwrap_or_else(PoisonError::into_inner)
-      .translator
-      .flush();
-    self.outputs.write_events(held);
-    self.loops.abort();
-    self.budgets.abort();
-    self.acceptance.abort();
-    self.checks.abort();
+      .take()
+    {
+      self.outputs.write_events(translator.flush());
+    }
+    for task in [self.loops, self.budgets, self.acceptance, self.checks] {
+      task.abort();
+      if let Err(error) = task.await {
+        if !error.is_cancelled() {
+          tracing::error!(%error, "RPC event delivery failed");
+        }
+      }
+    }
   }
 }
 

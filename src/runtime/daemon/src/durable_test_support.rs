@@ -99,6 +99,7 @@ impl Fixture {
 
 pub(crate) async fn hosted(fixture: &Fixture) -> std::sync::Arc<crate::worker::HostedSession> {
   let request = crate::worker::durable_host::HostRequest {
+    binding: std::sync::Arc::default(),
     config: fixture.config(SESSION_ID),
     scripted: None,
     rlm_children: None,

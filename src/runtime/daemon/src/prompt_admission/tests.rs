@@ -3,6 +3,20 @@ use std::future::Future;
 use super::*;
 
 #[test]
+fn a_public_turn_id_does_not_share_or_disclose_the_worker_cancellation_token() {
+  let public = new_acp_admission();
+  let first = worker_admission(uuid::Uuid::from_u128(1), &public);
+  let second = worker_admission(uuid::Uuid::from_u128(2), &public);
+  assert_ne!(first, second);
+  assert_eq!(acp_admission(&first), Some(public.as_str()));
+  assert_eq!(acp_admission(&second), Some(public.as_str()));
+  assert_eq!(
+    acp_admission(&worker_admission(uuid::Uuid::from_u128(3), "private")),
+    None
+  );
+}
+
+#[test]
 fn late_cancellation_cannot_cancel_a_reused_public_id() {
   let previous = uuid::Uuid::from_u128(1);
   let current = uuid::Uuid::from_u128(2);

@@ -241,6 +241,12 @@ fn the_report_tells_what_the_run_last_found_left() {
           "left": ["step 2: migrate the callers", "the docs"],
       })),
       hears(json!({ "isStreaming": false })),
+      hears(json!({ "left": [] })),
+      hears(json!({ "leftError": "Harness is closed" })),
+      hears(json!({
+          "waitingOn": { "jobs": [{ "id": "j1", "label": "sleep 45" }] },
+          "leftError": "Harness is closed",
+      })),
       hears(json!({ "isStreaming": false, "left": [stalled] })),
       hears(json!({
           "isStreaming": false,
@@ -257,6 +263,11 @@ fn the_report_tells_what_the_run_last_found_left() {
         "Step 1 is done.\n\nLeft: step 2: migrate the callers; the docs".to_string()
       )],
       vec![Answer::Text("Step 1 is done.".to_string())],
+      vec![Answer::Text("Step 1 is done.".to_string())],
+      vec![Answer::Text(
+        "Step 1 is done.\n\nLeft: unknown (could not read remaining work)".to_string()
+      )],
+      Vec::new(),
       vec![Answer::Text(format!("Step 1 is done.\n\nLeft: {stalled}"))],
       vec![Answer::Text("Step 1 is done.".to_string())],
       Vec::new(),

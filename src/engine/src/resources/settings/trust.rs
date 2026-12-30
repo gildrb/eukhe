@@ -22,20 +22,43 @@ pub struct ProjectTrust {
 }
 
 impl ProjectTrust {
+  pub(crate) fn root<'a>(&'a self, cwd: &Path, agent_dir: &Path) -> std::borrow::Cow<'a, Path> {
+    self.project_dir.as_deref().map_or_else(
+      || std::borrow::Cow::Owned(super::project_root(cwd, agent_dir)),
+      std::borrow::Cow::Borrowed,
+    )
+  }
+
+  pub(crate) fn withheld(&self, resource: &str) -> String {
+    let project = self.project_dir.as_ref().map_or_else(
+      || "the project directory".to_string(),
+      |path| path.display().to_string(),
+    );
+    let global = self.global_settings_path.as_ref().map_or_else(
+      || "the global settings".to_string(),
+      |path| path.display().to_string(),
+    );
+    format!(
+      "Project is not trusted: {resource}. To allow them, add {project} to trustedProjects in {global}."
+    )
+  }
+
   #[must_use]
   pub fn warning(&self, withheld_python_skills: &[String]) -> Option<String> {
     if self.ignored_keys.is_empty() && withheld_python_skills.is_empty() {
       return None;
     }
-    let global = self.global_settings_path.as_ref().map_or_else(
-      || "the global settings".to_string(),
-      |path| path.display().to_string(),
-    );
     match self.level {
-      TrustLevel::Trusted => Some(format!(
-        "Project settings {} ignored: only {global} can set them.",
-        self.ignored_keys.join(", ")
-      )),
+      TrustLevel::Trusted => {
+        let global = self.global_settings_path.as_ref().map_or_else(
+          || "the global settings".to_string(),
+          |path| path.display().to_string(),
+        );
+        Some(format!(
+          "Project settings {} ignored: only {global} can set them.",
+          self.ignored_keys.join(", ")
+        ))
+      }
       TrustLevel::Untrusted => {
         let mut withheld = Vec::new();
         if !self.ignored_keys.is_empty() {
@@ -50,14 +73,7 @@ impl ProjectTrust {
             withheld_python_skills.join(", ")
           ));
         }
-        let project = self.project_dir.as_ref().map_or_else(
-          || "the project directory".to_string(),
-          |path| path.display().to_string(),
-        );
-        Some(format!(
-                    "Project is not trusted: {}. To allow them, add {project} to trustedProjects in {global}.",
-                    withheld.join("; ")
-                ))
+        Some(self.withheld(&withheld.join("; ")))
       }
     }
   }
@@ -83,14 +99,15 @@ pub(super) fn apply_project_trust(
     }
     trusted_roots.extend(path.canonicalize().ok());
   }
-  let global_dir = storage
-    .global_location()
-    .and_then(Path::parent)
-    .and_then(|dir| dir.canonicalize().ok());
-  let shares_global_document = storage
-    .project_dir()
-    .and_then(|dir| dir.join(CONFIG_DIR_NAME).canonicalize().ok())
-    .is_some_and(|config_dir| Some(config_dir) == global_dir);
+  let shares_global_document = storage.project_is_global()
+    && storage
+      .global_location()
+      .and_then(Path::parent)
+      .is_some_and(|global| {
+        storage
+          .project_dir()
+          .is_some_and(|dir| dir.join(CONFIG_DIR_NAME) == global)
+      });
   let canonical_dir = storage.project_dir().map(Path::canonicalize);
   let (level, project_dir) = match canonical_dir {
     Some(Ok(dir)) => {

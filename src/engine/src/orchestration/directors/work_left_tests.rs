@@ -37,7 +37,7 @@ fn cx() -> &'static Context {
 }
 
 struct ScriptedJudge {
-  replies: Mutex<VecDeque<JudgeReply>>,
+  replies: Mutex<VecDeque<BoxFuture<'static, JudgeReply>>>,
   asked: Mutex<Vec<String>>,
 }
 
@@ -59,13 +59,14 @@ impl Judge for ScriptedJudge {
       .lock()
       .unwrap_or_else(PoisonError::into_inner)
       .push(request.evidence);
-    let reply = self
+    self
       .replies
       .lock()
       .unwrap_or_else(PoisonError::into_inner)
       .pop_front()
-      .unwrap_or_else(|| JudgeReply::Unavailable("no scripted reply".to_owned()));
-    futures::future::ready(reply).boxed()
+      .unwrap_or_else(|| {
+        futures::future::ready(JudgeReply::Unavailable("no scripted reply".to_owned())).boxed()
+      })
   }
 }
 
@@ -117,7 +118,12 @@ fn work_left_setup(replies: Vec<JudgeReply>) -> WorkLeftSetup {
 
 fn work_left_setup_with_host(replies: Vec<JudgeReply>, host: SessionHost) -> WorkLeftSetup {
   let judge = Arc::new(ScriptedJudge {
-    replies: Mutex::new(replies.into()),
+    replies: Mutex::new(
+      replies
+        .into_iter()
+        .map(|reply| futures::future::ready(reply).boxed())
+        .collect(),
+    ),
     asked: Mutex::default(),
   });
   let host_judge: Arc<dyn Judge> = Arc::<ScriptedJudge>::clone(&judge);
@@ -519,6 +525,54 @@ async fn queued_user_input_holds_the_answer() {
 }
 
 #[tokio::test]
+async fn a_question_queued_during_judgment_does_not_spend_or_announce_a_continuation() {
+  let WorkLeftSetup { setup, judge, .. } = work_left_setup(Vec::new());
+  let (harness, root) = setup.open(Arc::new(MemoryStorage::new())).await;
+  let steering = root.clone();
+  let question = "Skip the migration. What changed?";
+  let reply = async move {
+    steering
+      .submit(
+        InputSubmissionDraft {
+          request_id: None,
+          content: UserContent::Text(question.to_owned()),
+          when_busy: Some(WhenBusy::Steer),
+          origin: InputOrigin::User,
+          entry: None,
+        },
+        cx(),
+      )
+      .await
+      .expect("steer admitted");
+    verdict("FAIL\n- migrate the callers")
+  };
+  judge
+    .replies
+    .lock()
+    .unwrap_or_else(PoisonError::into_inner)
+    .push_back(reply.boxed());
+  setup.faux.set_responses(vec![
+    write_call(),
+    answer("Saved the config. The callers still need migrating."),
+    answer("Only the config changed."),
+    answer("unused"),
+  ]);
+
+  let request = "save the config and migrate the callers";
+  submit(&root, request).await;
+  harness.wait_for_idle(cx()).await.expect("idle");
+  let entries = entries(&root).await;
+  assert_eq!(user_texts(&entries), [request, question]);
+  assert_eq!(notices(&entries), Vec::<String>::new());
+  assert_eq!(setup.faux.get_pending_response_count(), 1);
+  let state = director_state(&harness, root.id(), cx())
+    .await
+    .expect("read");
+  assert_eq!(state.run, None);
+  harness.close(cx()).await.expect("close");
+}
+
+#[tokio::test]
 async fn the_chain_ends_after_stall_steps_continuations_without_new_work() {
   let WorkLeftSetup { setup, judge, .. } = work_left_setup(vec![
     verdict("FAIL\n- step 2"),
@@ -671,6 +725,10 @@ async fn a_failed_continuation_keeps_the_work_the_run_found_left() {
 #[tokio::test]
 async fn an_unread_answer_after_a_user_steer_does_not_inherit_the_previous_task() {
   let WorkLeftSetup { setup, judge, .. } = work_left_setup(vec![verdict("FAIL\n- step 2")]);
+  *setup.limits.lock().unwrap_or_else(PoisonError::into_inner) = DirectorLimits {
+    stall_steps: 1,
+    ..DirectorLimits::default()
+  };
   let (harness, root) = setup.open(Arc::new(MemoryStorage::new())).await;
   let steering = root.clone();
   let steer_then_call = FauxResponseStep::Factory(Arc::new(move |_, _, _, _| {

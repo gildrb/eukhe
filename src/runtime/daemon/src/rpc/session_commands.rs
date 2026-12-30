@@ -80,7 +80,11 @@ async fn switch_session(
   state: &Arc<RpcState>,
   payload: &Value,
 ) -> Result<ResponseData, RpcCommandError> {
-  let Some(session_path) = payload.get("sessionPath").and_then(Value::as_str) else {
+  let Some(session_path) = payload
+    .get("sessionPath")
+    .and_then(Value::as_str)
+    .filter(|path| !path.trim().is_empty())
+  else {
     return Err(::core::convert::Into::into(RpcCommandError::missing(
       "switch_session",
       "a sessionPath",
@@ -90,7 +94,6 @@ async fn switch_session(
     .session
     .replace(RpcEngineRequest::Open {
       session_path: std::path::PathBuf::from(session_path),
-      reuse_lease: false,
     })
     .await?;
   Ok(ResponseData::session_changed())
@@ -192,7 +195,6 @@ async fn fork_at(state: &Arc<RpcState>, point: ForkPoint) -> Result<(), RpcComma
     .session
     .replace_locked(RpcEngineRequest::Open {
       session_path: forked_dir,
-      reuse_lease: false,
     })
     .await?;
   let fork = state.session.session().await.budget();

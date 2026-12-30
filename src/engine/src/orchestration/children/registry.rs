@@ -30,6 +30,13 @@ pub(crate) struct ChildrenState {
 }
 
 impl ChildrenState {
+  fn restored(mut self) -> Self {
+    for row in self.children.values_mut() {
+      row.apply_handback();
+    }
+    self
+  }
+
   pub(super) fn live(&self) -> impl Iterator<Item = &ChildRow> + Clone {
     self.children.values().filter(|row| !row.is_deleted())
   }
@@ -135,6 +142,10 @@ pub(crate) enum ChildRun {
     failure: ChildFailure,
     error: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    answer_preview: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    stopped: Option<Stopped>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     acceptance: Option<RlmChildVerdict>,
     #[serde(default)]
     settled: bool,
@@ -198,13 +209,10 @@ impl ChildRun {
 
   pub(crate) fn answer_preview(&self) -> Option<&str> {
     match self {
-      Self::Done { answer_preview, .. } | Self::Stopped { answer_preview, .. } => {
-        answer_preview.as_deref()
-      }
-      Self::Spawning { .. }
-      | Self::Running { .. }
-      | Self::Error { .. }
-      | Self::Cancelled { .. } => None,
+      Self::Done { answer_preview, .. }
+      | Self::Stopped { answer_preview, .. }
+      | Self::Error { answer_preview, .. } => answer_preview.as_deref(),
+      Self::Spawning { .. } | Self::Running { .. } | Self::Cancelled { .. } => None,
     }
   }
 
@@ -232,10 +240,8 @@ impl ChildRun {
   pub(crate) fn stopped(&self) -> Option<&Stopped> {
     match self {
       Self::Stopped { stopped, .. } => Some(stopped),
-      Self::Running { stopped, .. } => stopped.as_ref(),
-      Self::Spawning { .. } | Self::Done { .. } | Self::Error { .. } | Self::Cancelled { .. } => {
-        None
-      }
+      Self::Running { stopped, .. } | Self::Error { stopped, .. } => stopped.as_ref(),
+      Self::Spawning { .. } | Self::Done { .. } | Self::Cancelled { .. } => None,
     }
   }
 
@@ -278,6 +284,8 @@ impl ChildRun {
     Self::Error {
       failure,
       error,
+      answer_preview: None,
+      stopped: None,
       acceptance,
       settled,
       read: false,
@@ -390,12 +398,16 @@ impl ChildRun {
       Self::Error {
         failure,
         error,
+        answer_preview,
+        stopped,
         acceptance,
         read,
         settled: _,
       } => Self::Error {
         failure,
         error,
+        answer_preview,
+        stopped,
         acceptance,
         settled,
         read,
@@ -448,12 +460,16 @@ impl ChildRun {
       Self::Error {
         failure,
         error,
+        answer_preview,
+        stopped,
         acceptance,
         settled,
         read: _,
       } => Self::Error {
         failure,
         error,
+        answer_preview,
+        stopped,
         acceptance,
         settled,
         read: true,
@@ -595,9 +611,9 @@ impl HandbackOutcome {
   pub(crate) fn text(&self) -> String {
     match self {
       Self::Done { handback } => handback.text(),
-      Self::Failed { error } => format!(
-        "Workspace hand-back failed: {error}. The child's copy stays in place; nothing was lost."
-      ),
+      Self::Failed { error } => {
+        format!("Workspace hand-back failed: {error}. The child's checkout was not cleaned up.")
+      }
     }
   }
 
@@ -705,6 +721,46 @@ impl ChildRow {
     stopped: Option<Stopped>,
   ) {
     self.transition(|run| run.answered(answer_preview, acceptance, stopped));
+    self.apply_handback();
+  }
+
+  fn apply_handback(&mut self) {
+    let Some(HandbackOutcome::Failed { error }) = &self.handback else {
+      return;
+    };
+    if !matches!(self.run, ChildRun::Done { .. } | ChildRun::Stopped { .. }) {
+      return;
+    }
+    let error = error.clone();
+    self.transition(|run| {
+      let failed = |answer_preview, stopped, acceptance, settled, read| ChildRun::Error {
+        failure: ChildFailure::Handback,
+        error,
+        answer_preview,
+        stopped,
+        acceptance,
+        settled,
+        read,
+      };
+      match run {
+        ChildRun::Done {
+          answer_preview,
+          acceptance,
+          settled,
+          read,
+          ..
+        } => failed(answer_preview, None, acceptance, settled, read),
+        ChildRun::Stopped {
+          answer_preview,
+          stopped,
+          acceptance,
+          settled,
+          read,
+          ..
+        } => failed(answer_preview, Some(stopped), acceptance, settled, read),
+        other => other,
+      }
+    });
   }
 
   pub(super) fn note_stopped(&mut self, stopped: Option<Stopped>) {
@@ -830,7 +886,8 @@ pub(crate) async fn read_children(
   Ok(
     read_doc(reader, &CHILDREN_DOC, conversation_id, cx)
       .await?
-      .unwrap_or_default(),
+      .unwrap_or_default()
+      .restored(),
   )
 }
 
@@ -976,7 +1033,9 @@ pub(crate) async fn tx_row(
   let Some(item) = rows.get(row_id.to_string())? else {
     return Err(::core::convert::Into::into(missing_row(task_id)));
   };
-  Ok(from_json(&item.to_value()?)?)
+  let mut row: ChildRow = from_json(&item.to_value()?)?;
+  row.apply_handback();
+  Ok(row)
 }
 
 pub(crate) async fn tx_children(
@@ -984,7 +1043,7 @@ pub(crate) async fn tx_children(
   conversation_id: ConversationId,
 ) -> SessionResult<ChildrenState> {
   let value = tx.doc(&CHILDREN_DOC, conversation_id).await?.value()?;
-  Ok(from_json(&value)?)
+  Ok(from_json::<ChildrenState>(&value)?.restored())
 }
 
 pub(crate) async fn tx_put_row(

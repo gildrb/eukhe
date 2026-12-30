@@ -156,7 +156,7 @@ impl PackageManager {
     self.resolve_package_sources(&mut accumulator)?;
 
     let global_base_dir = self.agent_dir();
-    let project_base_dir = self.cwd().join(super::super::CONFIG_DIR_NAME);
+    let project_base_dir = self.base_dir_for_scope(UserOrProject::Project);
 
     for resource_type in RESOURCE_TYPES {
       for (scope, settings, base) in [
@@ -181,7 +181,10 @@ impl PackageManager {
       &project_base_dir,
     );
 
-    Ok(to_resolved_paths(accumulator))
+    Ok(to_resolved_paths(
+      accumulator,
+      self.settings().project_trust().level,
+    ))
   }
 
   fn resolve_package_sources(&self, accumulator: &mut ResourceAccumulator) -> Result<()> {

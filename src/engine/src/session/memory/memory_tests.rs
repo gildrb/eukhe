@@ -1,5 +1,32 @@
 use super::*;
 
+#[test]
+fn session_chat_ids_do_not_alias_escaped_names_or_share_a_long_prefix() {
+  let agent = std::path::Path::new("agent");
+  let prefix = "a".repeat(300);
+  let mut seen = std::collections::HashSet::new();
+  for id in [
+    "a/b",
+    "a_b",
+    "a:b",
+    "a-b",
+    "A-b",
+    "",
+    ".",
+    "..",
+    "_..",
+    "é",
+    "ö",
+    &format!("{prefix}1"),
+    &format!("{prefix}2"),
+  ] {
+    let dir = session_chat_dir(agent, id);
+    assert!(is_chat_lock(agent, &dir.join("lock")));
+    assert!(dir.file_name().unwrap().len() <= 255);
+    assert!(seen.insert(dir), "shared chat for {id}");
+  }
+}
+
 /// The clipped text is [`CAP`] characters in all, marker included: so
 /// a clipped tool result is never split again.
 #[test]

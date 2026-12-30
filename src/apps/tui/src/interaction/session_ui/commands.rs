@@ -203,8 +203,6 @@ impl SessionUi {
     // The tray's context usage rode the attach snapshot: the rebuild
     // copies it into the chrome without a stats round-trip.
     self.rebuild_view(view, &RebuildKind::Rebind);
-    view.editor.clear_history();
-    view.editor.set_text("");
     self.note(&format!("started session {id}"), view);
     if let Some(name) = request.name {
       self.set_session_name(&name, view).await;

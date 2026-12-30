@@ -2,11 +2,11 @@ use std::sync::Arc;
 
 use eukhe_chord::context::Context;
 use eukhe_durable::harness::{Conversation, Harness, InboxItem, InboxState, INBOX_DOC, LIVE_DOC};
-use eukhe_durable::session::{SessionError, SessionResult};
+use eukhe_durable::session::{SessionError, SessionResult, Tx};
 use eukhe_durable::types::{ConversationId, DocumentReader, SubmissionId};
 use eukhe_types::budget::BudgetReport;
 
-use super::docs::read_doc;
+use super::docs::{open_doc, read_doc};
 use crate::budget::BudgetGate;
 use crate::orchestration::children::has_unsettled_children;
 use crate::orchestration::workflow::unsettled_runs;
@@ -40,10 +40,22 @@ pub(crate) async fn user_input_queued(
   let inbox: InboxState = read_doc(reader, &INBOX_DOC, conversation_id, cx)
     .await?
     .unwrap_or_default();
-  Ok(inbox.items.iter().any(|item| match item {
+  Ok(has_input(&inbox))
+}
+
+pub(crate) async fn input_queued_at_commit(
+  tx: &Tx,
+  conversation_id: ConversationId,
+) -> SessionResult<bool> {
+  let (_, inbox) = open_doc(tx, &INBOX_DOC, conversation_id).await?;
+  Ok(has_input(&inbox))
+}
+
+fn has_input(inbox: &InboxState) -> bool {
+  inbox.items.iter().any(|item| match item {
     InboxItem::Steer { .. } | InboxItem::FollowUp { .. } => true,
     InboxItem::Write { .. } => false,
-  }))
+  })
 }
 
 pub(crate) async fn continuation_held(

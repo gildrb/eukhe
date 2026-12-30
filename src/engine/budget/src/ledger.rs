@@ -2,6 +2,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fs::File;
 use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Weak};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use eukhe_bend::rules::budget as core;
@@ -116,6 +117,10 @@ pub enum LedgerError {
   NoBudget(String),
   #[error("session {0} already has a budget")]
   AlreadyOpen(String),
+  #[error("session {0} already has an active budget owner")]
+  Active(String),
+  #[error("the budget owner for session {0} has closed")]
+  Closed(String),
   #[error("session {0} has its budget from a parent: add budget to the parent")]
   NotRoot(String),
   #[error("session {0} is no agent of this budget")]
@@ -207,6 +212,7 @@ pub struct Ledger {
   dir: PathBuf,
   session_id: String,
   clock: fn() -> u64,
+  lease: Option<Weak<File>>,
 }
 
 fn now_ms() -> u64 {
@@ -313,6 +319,7 @@ impl Ledger {
       dir: dir.to_path_buf(),
       session_id: session_id.to_owned(),
       clock: now_ms,
+      lease: None,
     }
   }
 
@@ -321,11 +328,33 @@ impl Ledger {
     Ledger { clock, ..self }
   }
 
-  fn sibling(&self, session_id: &str) -> Ledger {
+  #[must_use]
+  pub fn with_lease(self, lease: &Arc<File>) -> Ledger {
+    Ledger {
+      lease: Some(Arc::downgrade(lease)),
+      ..self
+    }
+  }
+
+  fn lease(&self) -> Result<Option<Arc<File>>, LedgerError> {
+    self
+      .lease
+      .as_ref()
+      .map(|lease| {
+        lease
+          .upgrade()
+          .ok_or_else(|| LedgerError::Closed(self.session_id.clone()))
+      })
+      .transpose()
+  }
+
+  #[must_use]
+  pub fn sibling(&self, session_id: &str) -> Ledger {
     Ledger {
       dir: self.dir.clone(),
       session_id: session_id.to_owned(),
       clock: self.clock,
+      lease: self.lease.clone(),
     }
   }
 
@@ -387,11 +416,12 @@ impl Ledger {
   }
 
   fn existing(&self) -> Result<Option<(Owner, Locked)>, LedgerError> {
+    let lease = self.lease()?;
     let Some(owner) = self.owner()? else {
       return Ok(None);
     };
     Ok(
-      Locked::open(&owner.path, OpenMode::Existing)?
+      Locked::open(&owner.path, OpenMode::Existing, lease)?
         .filter(|locked| locked.state().is_some())
         .map(|locked| (owner, locked)),
     )
@@ -404,7 +434,7 @@ impl Ledger {
   }
 
   fn create_account(&self) -> Result<Locked, LedgerError> {
-    Locked::open(&self.path(), OpenMode::Create)?
+    Locked::open(&self.path(), OpenMode::Create, self.lease()?)?
       .ok_or_else(|| LedgerError::NoBudget(self.session_id.clone()))
   }
 
@@ -445,6 +475,7 @@ impl Ledger {
 
   /// # Errors
   pub fn join(&self, parent_session_id: &str) -> Result<BudgetReport, LedgerError> {
+    let lease = self.lease()?;
     let Some(owner) = self.sibling(parent_session_id).owner()? else {
       return Err(::core::convert::Into::into(LedgerError::NoBudget(
         parent_session_id.to_owned(),
@@ -454,7 +485,7 @@ impl Ledger {
       return Err(LedgerError::AlreadyOpen(self.session_id.clone()));
     }
     let now = (self.clock)();
-    if let Some(own) = Locked::open(&self.path(), OpenMode::Existing)? {
+    if let Some(own) = Locked::open(&self.path(), OpenMode::Existing, lease.clone())? {
       let handed_back = own
         .state()
         .is_none_or(|state| matches!(standing(state), Standing::Returned));
@@ -469,8 +500,8 @@ impl Ledger {
         source,
       })?;
     }
-    let Some(locked) =
-      Locked::open(&owner.path, OpenMode::Existing)?.filter(|locked| locked.state().is_some())
+    let Some(locked) = Locked::open(&owner.path, OpenMode::Existing, lease)?
+      .filter(|locked| locked.state().is_some())
     else {
       return Err(::core::convert::Into::into(LedgerError::NoBudget(
         parent_session_id.to_owned(),
@@ -806,7 +837,7 @@ impl Ledger {
       free: limits_amounts(&lent.limits).with(BudgetDimension::Time, 0),
       ..Account::default()
     };
-    let locked = Locked::open(&self.path(), OpenMode::Existing)?;
+    let locked = Locked::open(&self.path(), OpenMode::Existing, self.lease()?)?;
     let Some(state) = locked.as_ref().and_then(Locked::state) else {
       return Ok(Some(untouched()));
     };

@@ -1,6 +1,6 @@
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 
 use eukhe_chord::context::Context;
 use eukhe_durable::entries::{TOOL_RESULT_ENTRY, USER_ENTRY};
@@ -18,7 +18,14 @@ const PAGE: usize = 64;
 const MAX_HASHED_FILE: u64 = 4 << 20;
 const MAX_FILES: usize = 20_000;
 const MAX_STATE: u64 = 99_999_999_999_999;
-const SKIPPED_DIRS: &[&str] = &[".git", "target", "node_modules", "__pycache__", ".venv"];
+const SKIPPED_DIRS: &[&str] = &[
+  ".git",
+  ".jj",
+  "target",
+  "node_modules",
+  "__pycache__",
+  ".venv",
+];
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 struct Marks {
@@ -128,9 +135,8 @@ pub(crate) async fn fingerprint(cwd: &Path) -> [u8; 32] {
 }
 
 pub(crate) fn git(dir: &Path, args: &[&str]) -> Option<Vec<u8>> {
-  let output = Command::new("git")
-    .args(args)
-    .current_dir(dir)
+  let output = crate::storage::workspace_snapshot::git::git_command(args, dir)
+    .into_std()
     .env("GIT_OPTIONAL_LOCKS", "0")
     .stdin(Stdio::null())
     .stderr(Stdio::null())
@@ -280,6 +286,106 @@ fn hash_meta(meta: &std::fs::Metadata, hasher: &mut Sha256) {
     .map_or(0, |since| since.as_nanos());
   hasher.update(meta.len().to_le_bytes());
   hasher.update(modified.to_le_bytes());
+}
+
+pub(super) type Sources = std::collections::BTreeMap<String, String>;
+
+fn source(path: &str) -> bool {
+  if let Some(language) = crate::orchestration::stream_rules::language(path) {
+    return !matches!(language, "json" | "yaml");
+  }
+  matches!(
+    Path::new(path).extension().and_then(|ext| ext.to_str()),
+    Some("bend" | "zig" | "sql" | "vue" | "svelte" | "ml" | "nu" | "nix")
+  )
+}
+
+pub(super) fn sources(cwd: &Path, baseline: Option<&str>) -> Sources {
+  let mut files = Sources::new();
+  let mut observe = |path: &Path, relative: &Path| {
+    let Some(name) = relative.to_str().filter(|name| source(name)) else {
+      return;
+    };
+    let mut digest = Sha256::new();
+    hash_file(path, &mut digest);
+    files.insert(name.to_owned(), format!("{:x}", digest.finalize()));
+  };
+  let tracked = git(
+    cwd,
+    &[
+      "diff",
+      "--relative",
+      "--no-ext-diff",
+      "--no-renames",
+      "--name-only",
+      "-z",
+      baseline.unwrap_or(EMPTY_TREE),
+      "--",
+    ],
+  );
+  if let Some(paths) = tracked {
+    let untracked =
+      git(cwd, &["ls-files", "--others", "--exclude-standard", "-z"]).unwrap_or_default();
+    for path in [paths, untracked]
+      .iter()
+      .flat_map(|out| out.split(|byte| *byte == 0))
+      .filter(|path| !path.is_empty())
+      .take(MAX_FILES)
+    {
+      let relative = join_git_path(Path::new(""), path);
+      observe(&cwd.join(&relative), &relative);
+    }
+  } else {
+    let mut count = 0;
+    visit_files(cwd, |path, relative| {
+      count += 1;
+      if count > MAX_FILES {
+        return std::ops::ControlFlow::Break(());
+      }
+      observe(path, relative);
+      std::ops::ControlFlow::Continue(())
+    });
+  }
+  files
+}
+
+pub(super) fn source_changes(
+  cwd: &Path,
+  before: &Sources,
+  baseline: Option<&str>,
+) -> Option<String> {
+  let after = sources(cwd, baseline);
+  if &after == before {
+    return None;
+  }
+  let mut changes = String::from("Files changed during this task, as they are now:");
+  let removed = before.keys().filter(|path| !after.contains_key(*path));
+  let edited = after
+    .keys()
+    .filter(|path| before.get(*path) != after.get(*path));
+  for path in removed.chain(edited) {
+    let Some(left) = super::evidence::MAX_FILES_CHARS.checked_sub(changes.len()) else {
+      changes.push_str("\n[more changes not shown]");
+      break;
+    };
+    let file = cwd.join(path);
+    let _ = write!(changes, "\n--- {path}\n");
+    match file.symlink_metadata() {
+      Ok(meta)
+        if meta.is_file()
+          && meta.len() <= MAX_HASHED_FILE
+          && file.canonicalize().is_ok_and(|real| real.starts_with(cwd)) =>
+      {
+        match std::fs::read_to_string(file) {
+          Ok(content) => changes.push_str(&super::evidence::cut(&content, left)),
+          Err(_) => changes.push_str("[unreadable]"),
+        }
+      }
+      Err(error) if error.kind() == std::io::ErrorKind::NotFound => changes.push_str("[removed]"),
+      _ => changes.push_str("[not shown]"),
+    }
+  }
+  Some(changes)
 }
 
 fn hash_dir(root: &Path, hasher: &mut Sha256) {

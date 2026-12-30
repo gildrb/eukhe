@@ -6,7 +6,8 @@ use eukhe_chord::context::Context;
 use eukhe_durable::errors::StorageError;
 use eukhe_durable::storage::jsonl;
 
-use super::{import_legacy_session, ImportError, SessionLocation};
+use super::import::import_for_project;
+use super::{ImportError, SessionLocation};
 use crate::session::OpenError;
 
 #[derive(Debug)]
@@ -123,14 +124,50 @@ impl SessionLocation {
 
   /// # Errors
   pub async fn recover(&self, cx: &Context) -> Result<Option<RecoveredSession>, OpenError> {
-    recover(&self.storage_dir(), self.explicit_legacy(), None, cx).await
+    self.recover_for_project(None, cx).await
   }
+
+  pub(crate) async fn recover_for_project(
+    &self,
+    project: Option<&Path>,
+    cx: &Context,
+  ) -> Result<Option<RecoveredSession>, OpenError> {
+    recover(
+      &self.storage_dir(),
+      self.explicit_legacy(),
+      None,
+      project,
+      cx,
+    )
+    .await
+  }
+}
+
+pub(crate) async fn check_project(
+  stored: &str,
+  project: &Path,
+) -> eukhe_durable::session::SessionResult<()> {
+  use eukhe_durable::session::SessionError;
+
+  if Path::new(stored) != project
+    && tokio::fs::canonicalize(stored)
+      .await
+      .map_err(SessionError::other)?
+      != project
+  {
+    return Err(SessionError::error(format!(
+      "The session belongs to {stored}, not {}",
+      project.display()
+    )));
+  }
+  Ok(())
 }
 
 pub(crate) async fn recover(
   dir: &Path,
   legacy: Option<&Path>,
   id: Option<&str>,
+  project: Option<&Path>,
   cx: &Context,
 ) -> Result<Option<RecoveredSession>, OpenError> {
   let storage_error = |error| OpenError::Storage {
@@ -151,7 +188,7 @@ pub(crate) async fn recover(
     }),
     Source::Durable => Ok(Some(RecoveredSession::Durable)),
     Source::Legacy(path) => {
-      let report = import_legacy_session(&path, dir, cx)
+      let report = import_for_project(&path, dir, project, cx)
         .await
         .map_err(|source| OpenError::Import {
           path: path.clone(),

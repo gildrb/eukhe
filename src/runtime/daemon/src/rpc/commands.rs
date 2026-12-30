@@ -81,13 +81,27 @@ pub async fn handle_command(state: &Arc<RpcState>, command: protocol::RpcCommand
     "audit_budget" => budget_commands::audit_budget(state).await,
     "undo_turn" => undo_commands::undo_turn(state).await,
     "get_turn_diff" => undo_commands::get_turn_diff(state, &payload).await,
-    "abort_retry" => Ok(ResponseData::Absent),
+    "abort_retry" => abort_retry(state).await,
     other => session_commands::handle(state, other, &payload).await,
   };
   (outcome).map_or_else(
     |error| protocol::error(id.as_ref(), name, &error.to_string()),
     |data| protocol::success(id.as_ref(), name, data),
   )
+}
+
+async fn abort_retry(state: &RpcState) -> Result<ResponseData, RpcCommandError> {
+  let handle = state.session.handle().await;
+  let harness = handle.session.harness();
+  let cx = rpc_context();
+  let live = conversation_state(harness, &LIVE_DOC, handle.session.main().id(), &cx).await?;
+  if let (Some(run), Some(_)) = (
+    live.run,
+    live.generation.and_then(|generation| generation.retry),
+  ) {
+    harness.abort_task(run.task_id, &cx).await?;
+  }
+  Ok(ResponseData::Absent)
 }
 
 async fn new_session(state: &Arc<RpcState>) -> Result<ResponseData, RpcCommandError> {

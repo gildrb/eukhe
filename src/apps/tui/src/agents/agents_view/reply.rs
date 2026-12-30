@@ -221,7 +221,7 @@ impl AgentsViewMode {
   }
 
   fn arm_reply(&mut self, target: ReplyTarget, headline: Option<String>, time: String) {
-    let mut editor = Editor::new();
+    let mut editor = Editor::prompt();
     editor.set_keybindings(self.keybindings.clone());
     editor.set_autocomplete_provider(reply_autocomplete_provider(
       &target.summary,
@@ -328,7 +328,17 @@ impl AgentsViewMode {
       self.submit_reply(reply, text, Some(StreamingBehavior::FollowUp));
       return;
     }
-    if matches("app.agents.back") || matches("app.input.clear") {
+    if matches("app.input.clear") {
+      if reply.editor.is_showing_autocomplete() || reply.editor.has_pending_autocomplete() {
+        reply.editor.cancel_autocomplete();
+      } else if !reply.editor.dismiss_prediction() {
+        self.disarm_reply();
+        return;
+      }
+      self.composer = Composer::Reply(reply);
+      return;
+    }
+    if empty && matches("app.agents.back") {
       self.disarm_reply();
       return;
     }
@@ -380,6 +390,7 @@ impl AgentsViewMode {
       }
     }
     reply.editor.set_text("");
+    reply.editor.add_to_history(text);
     let key = reply.target.key.clone();
     let current = self.current_reply_summary(&reply.target);
     let behavior =

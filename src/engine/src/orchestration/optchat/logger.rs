@@ -88,10 +88,73 @@ impl LoggerHandle {
   }
 }
 
+async fn bind_session(
+  chat: &OptChat,
+  harness: &Harness,
+  conversation: ConversationId,
+  cx: &Context,
+) -> SessionResult<()> {
+  use sha2::Digest as _;
+  let storage = chat
+    .storage_dir
+    .as_deref()
+    .map(std::fs::canonicalize)
+    .transpose()
+    .map_err(SessionError::other)?;
+  let identity = storage.as_deref().map_or_else(
+    || chat.session_id.as_bytes(),
+    |dir| dir.as_os_str().as_encoded_bytes(),
+  );
+  let owner = format!("{:x}/{conversation}/", sha2::Sha256::digest(identity));
+  let logged = read_doc(harness, &LOGGED_DOC, conversation, cx).await?;
+  // A fork can carry a cursor from its parent, but never its parent's chat projection.
+  let (thread, previous) = match logged {
+    Some(LoggedState {
+      thread: Some(thread),
+      lines,
+      ..
+    }) if thread.starts_with(&owner) => (thread, Some(lines)),
+    _ => (format!("{owner}{}", uuid::Uuid::now_v7()), None),
+  };
+  chat
+    .memory
+    .bind(conversation, &thread)
+    .await
+    .map_err(|error| memory_error(&error))?;
+  if let Some(lines) = previous {
+    let status = chat
+      .memory
+      .status()
+      .await
+      .map_err(|error| memory_error(&error))?;
+    if status.messages >= lines {
+      return Ok(());
+    }
+  }
+  commit_cursor(
+    harness,
+    conversation,
+    LoggedState {
+      thread: Some(thread),
+      ..LoggedState::default()
+    },
+    cx,
+  )
+  .await
+}
+
 pub(super) async fn start(chat: Arc<OptChat>, harness: Harness) -> SessionResult<LoggerHandle> {
   let cx = BACKGROUND_CONTEXT.clone();
   let mut followed = BTreeSet::new();
-  for conversation in root_conversations(&harness, &cx).await? {
+  let roots = if chat.memory.is_session() {
+    let main = crate::storage::main_conversation_id(&harness, &cx).await?;
+    bind_session(&chat, &harness, main, &cx).await?;
+    followed.insert(main);
+    Vec::new()
+  } else {
+    root_conversations(&harness, &cx).await?
+  };
+  for conversation in roots {
     if harness
       .snapshot(&LOGGED_DOC, conversation, &cx)
       .await?
@@ -101,7 +164,10 @@ pub(super) async fn start(chat: Arc<OptChat>, harness: Harness) -> SessionResult
       commit_cursor(
         &harness,
         conversation,
-        LoggedState { through, lines: 0 },
+        LoggedState {
+          through,
+          ..LoggedState::default()
+        },
         &cx,
       )
       .await?;
@@ -155,7 +221,9 @@ fn wakes(change: &CommitChange) -> bool {
   match change {
     CommitChange::Entry(_) | CommitChange::Conversation(_) => true,
     CommitChange::Document(DocumentCommitChange::Document { record, .. }) => {
-      record.kind == LIVE_DOC.definition().kind || record.kind == CALL_DOC.definition().kind
+      record.kind == LIVE_DOC.definition().kind
+        || record.kind == CALL_DOC.definition().kind
+        || record.kind == crate::storage::SESSION_DOC.definition().kind
     }
     CommitChange::Document(DocumentCommitChange::Copy { .. })
     | CommitChange::Task(_)
@@ -206,7 +274,9 @@ impl Logger {
           }
           Command::Retry => break,
           Command::Follow(conversation) => {
-            self.followed.insert(conversation);
+            if !self.chat.memory.is_session() {
+              self.followed.insert(conversation);
+            }
           }
           Command::Flush(reply) => {
             waiter = Some(reply);
@@ -251,6 +321,14 @@ impl Logger {
   }
 
   async fn pass(&mut self, mode: PassMode) -> SessionResult<()> {
+    if self.chat.memory.is_session() {
+      let main = crate::storage::main_conversation_id(&self.harness, &self.cx).await?;
+      if !self.followed.contains(&main) {
+        bind_session(&self.chat, &self.harness, main, &self.cx).await?;
+        self.followed.clear();
+        self.followed.insert(main);
+      }
+    }
     let followed: Vec<ConversationId> = self.followed.iter().copied().collect();
     loop {
       for &conversation in &followed {
@@ -295,7 +373,12 @@ impl Logger {
       Some(run) => {
         let key = run_key(&run);
         match pinned_call(&self.harness, conversation, &self.cx).await? {
-          Some(call) if call.run_key.as_deref() == Some(key.as_str()) => None,
+          Some(call)
+            if call.run_key.as_deref() == Some(key.as_str())
+              && call.thread.as_ref() == Some(&self.chat.pin_thread(conversation)?) =>
+          {
+            None
+          }
           Some(_) | None => run_start(&self.harness, &run, &self.cx).await?,
         }
       }
@@ -342,6 +425,7 @@ impl Logger {
           self.dirty = true;
         }
         logged = LoggedState {
+          thread: logged.thread,
           through: Some(through),
           lines: logged.lines + line_count as u64,
         };
@@ -464,7 +548,7 @@ async fn commit_cursor(
     .commit(
       move |tx| async move {
         let draft = tx.doc(&LOGGED_DOC, conversation).await?;
-        write(&draft, &state, &["through"])
+        write(&draft, &state, &["through", "thread"])
       },
       cx,
     )

@@ -60,7 +60,7 @@ impl Worker {
     };
     match command_type {
       "create" => data(self.handle_create(payload).await),
-      "attach" => self.handle_attach(payload, self.run_limit_error().await),
+      "attach" => self.handle_attach(payload).await,
       "detach" => self.handle_detach(payload).await,
       "prompt" | "prompt_and_wait" => match self.handle_prompt(command_type, payload).await {
         Ok(data) => response_success(None, command_type, data),
@@ -361,17 +361,26 @@ impl Worker {
   }
 
   async fn handle_get_state(&self) -> CommandResult {
-    self.ready()?;
-    let waiting_on = super::summary::read_waiting_on(&self.session).await;
-    let left = super::summary::read_left(&self.session).await;
+    let hosted = self.ready_session()?;
+    let waiting_on = super::summary::read_waiting_on(&hosted).await;
+    let left = super::summary::read_left(&hosted).await;
     let snapshot = {
       let mut core = lock_core(&self.core);
+      if hosted.binding.current().is_none() {
+        anyhow::bail!("The session was replaced while reading its state");
+      }
       core.note_waiting_on(waiting_on);
       self.summary_snapshot_locked(&core)
     };
     let mut summary = snapshot.finish();
-    summary.left = left;
-    Ok(Some(serde_json::to_value(&summary).unwrap_or(Value::Null)))
+    match left {
+      Ok(items) => summary.left = items,
+      Err(error) => {
+        tracing::warn!(%error, "the run's left work read failed");
+        summary.left_error = Some(error.to_string());
+      }
+    }
+    Ok(Some(serde_json::to_value(summary)?))
   }
 
   fn handle_get_session_header(&self) -> CommandResult {
@@ -530,6 +539,7 @@ impl Worker {
   }
 
   pub(crate) async fn close_hosted_session(&self) {
+    let _side_questions = self.suspend_side_questions();
     let Some(hosted) = self.session.take() else {
       return;
     };

@@ -226,9 +226,35 @@ impl Worker {
     command: &str,
     payload: &Value,
   ) -> Result<Option<Value>, PromptError> {
+    let expected =
+      payload.get("expectedSessionId").is_some() || payload.get("expectedSessionFile").is_some();
+    let pinned = payload["requirePinnedSession"] == true;
+    let gate = if expected || pinned {
+      let gate = self.replacement_gate.lock().await;
+      let core = lock_core(&self.core);
+      if expected && !core.matches_expected_session(payload) {
+        return Err(PromptError::Message(
+          "The worker no longer hosts the requested session".to_owned(),
+        ));
+      }
+      if pinned
+        && !core
+          .pinned_client_ids
+          .iter()
+          .any(|id| Some(id.as_str()) == payload["clientId"].as_str())
+      {
+        return Err(PromptError::Message(
+          crate::prompt_admission::ATTACHMENT_CHANGED.to_owned(),
+        ));
+      }
+      Some(gate)
+    } else {
+      None
+    };
     let hosted = self
       .ready_session()
       .map_err(|error| PromptError::Message(error.to_string()))?;
+    drop(gate);
     let message = payload
       .get("message")
       .and_then(Value::as_str)
@@ -317,16 +343,10 @@ impl Worker {
       request_id: admission_id.map(str::to_owned),
       origin: InputOrigin::User,
     };
-    let input = request
+    let mut input = request
       .into_draft()
       .map_err(|error| PromptError::Message(ErrorChain(&error).to_string()))?;
-    let preceding = payload
-      .get("replyTo")
-      .and_then(Value::as_str)
-      .filter(|id| !id.is_empty())
-      .map(Self::owed_reply)
-      .transpose()
-      .map_err(|error| PromptError::Message(error.to_string()))?;
+    let preceding = Self::owed_reply(payload, &mut input)?;
     let admission = RunAdmission::enter(&self.core).await;
     let starting = committed
       .map(CommittedAdmission::start)

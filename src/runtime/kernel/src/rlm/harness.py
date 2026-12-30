@@ -2,7 +2,7 @@
 
 The state model is intentionally small: it records prompt notes, memory,
 skills, subagent specs, and refinement events in the session-local harness
-store by default; pass ``global_=True`` for the cross-session global store.
+store; ``global_=True`` reads the cross-session store.
 Execution still belongs to Eukhe's TypeScript host and the existing
 ``rlm.spawn`` recursion bridge.
 
@@ -41,6 +41,9 @@ HarnessScope = Literal["local", "global"]
 
 _DEFAULT_FILE_NAME = "harness_state.json"
 _DEFAULT_HARNESS_DIR_NAME = "harness"
+_GLOBAL_READ_ONLY = (
+  "Global harness state is read-only here. Only the user can run /refine --global."
+)
 _KINDS: tuple[HarnessKind, ...] = ("prompt", "memory", "skill", "subagent", "factory")
 _state_cache: dict[tuple[Path, HarnessScope], "HarnessState"] = {}
 _LOCK_STALE_AFTER = 10.0
@@ -201,8 +204,7 @@ def _state_file(state_dir: str | Path | None = None, *, global_: bool = False) -
     root = Path(session_dir) / _DEFAULT_HARNESS_DIR_NAME
   if root is None and not global_:
     raise RuntimeError(
-      "Local harness state requires RLM_HARNESS_STATE_DIR or RLM_SESSION_DIR. "
-      "Use get_harness_state(global_=True) for global state."
+      "Local harness state requires RLM_HARNESS_STATE_DIR or RLM_SESSION_DIR."
     )
   if root:
     return Path(root).expanduser().resolve() / _DEFAULT_FILE_NAME
@@ -475,7 +477,9 @@ class HarnessState:
     self._held_lock: tuple[Path, str] | None = None
     self.load()
 
-  def _ensure_local_writable(self) -> None:
+  def _ensure_local_writable(self, global_: bool, extra: dict[str, Any]) -> None:
+    if _resolve_global_flag(global_, extra) or global_ or self.scope == "global":
+      raise RuntimeError(_GLOBAL_READ_ONLY)
     if self._local_write_error is not None:
       raise RuntimeError(self._local_write_error)
 
@@ -586,6 +590,16 @@ class HarnessState:
   def _locked(self) -> Iterator[None]:
     if self.file_path is not None:
       target = Path(os.path.realpath(self.file_path))
+      if (
+        self.scope == "global"
+        or target == _state_file(global_=True).resolve()
+        or (
+          _env_dir("RLM_GLOBAL_HARNESS_STATE_DIR")
+          and target
+          == (_agent_dir() / _DEFAULT_HARNESS_DIR_NAME / _DEFAULT_FILE_NAME).resolve()
+        )
+      ):
+        raise RuntimeError(_GLOBAL_READ_ONLY)
       target.parent.mkdir(parents=True, exist_ok=True)
       lock_path = target.with_name(f"{target.name}.lock")
       self._held_lock = (lock_path, self._acquire_lock_dir(lock_path))
@@ -693,6 +707,8 @@ class HarnessState:
     return target
 
   def save(self) -> "HarnessState":
+    if self.scope == "global":
+      raise RuntimeError(_GLOBAL_READ_ONLY)
     if self.file_path is None:
       return self
     if self._held_lock is None:
@@ -727,7 +743,9 @@ class HarnessState:
       if existing_mode is not None:
         os.chmod(temp_path, existing_mode)
       lock_path, owner = self._held_lock
-      if not self._owner_matches(lock_path, owner):
+      if lock_path != target_path.with_name(
+        f"{target_path.name}.lock"
+      ) or not self._owner_matches(lock_path, owner):
         raise RuntimeError(f"harness state lock lost: {lock_path}")
       os.replace(temp_path, target_path)
       if os.name == "posix":
@@ -758,19 +776,7 @@ class HarnessState:
   ) -> HarnessEntry:
     _require_held_kind(kind)
     id, global_ = _strip_scope_prefix(id, global_)
-    if target := self._global_target(global_, kwargs):
-      return target.upsert(
-        kind,
-        title,
-        content,
-        id=id,
-        path=path,
-        reference=reference,
-        arguments=arguments,
-        metadata=metadata,
-        source=source,
-      )
-    self._ensure_local_writable()
+    self._ensure_local_writable(global_, kwargs)
     with self._locked():
       return self._upsert(
         kind,
@@ -864,9 +870,7 @@ class HarnessState:
   ) -> bool:
     _require_held_kind(kind)
     id, global_ = _strip_scope_prefix(id, global_)
-    if target := self._global_target(global_, kwargs):
-      return target.delete(kind, id)
-    self._ensure_local_writable()
+    self._ensure_local_writable(global_, kwargs)
     with self._locked():
       records = self._kind_entries(kind)
       if id not in records:
@@ -907,19 +911,7 @@ class HarnessState:
   ) -> HarnessEntry:
     _require_held_kind(kind)
     id, global_ = _strip_scope_prefix(id, global_)
-    if target := self._global_target(global_, kwargs):
-      return target.create(
-        kind,
-        title,
-        content,
-        id=id,
-        path=path,
-        reference=reference,
-        arguments=arguments,
-        metadata=metadata,
-        source=source,
-      )
-    self._ensure_local_writable()
+    self._ensure_local_writable(global_, kwargs)
     with self._locked():
       records = self._kind_entries(kind)
       _require_name(kind, id, title)
@@ -955,19 +947,7 @@ class HarnessState:
   ) -> HarnessEntry:
     _require_held_kind(kind)
     id, global_ = _strip_scope_prefix(id, global_)
-    if target := self._global_target(global_, kwargs):
-      return target.update(
-        kind,
-        id,
-        title,
-        content,
-        path=path,
-        reference=reference,
-        arguments=arguments,
-        metadata=metadata,
-        source=source,
-      )
-    self._ensure_local_writable()
+    self._ensure_local_writable(global_, kwargs)
     with self._locked():
       records = self._kind_entries(kind)
       _require_text(kind, _describe_entry(id, title), "id", id)
@@ -1270,11 +1250,8 @@ class HarnessState:
     global_: bool = False,
     **kwargs: Any,
   ) -> RefinementEvent:
-    if target := self._global_target(global_, kwargs):
-      return target.record_refinement(
-        trigger, changes, evidence=evidence, outcome=outcome, id=id
-      )
-    self._ensure_local_writable()
+    id, global_ = _strip_scope_prefix(id, global_)
+    self._ensure_local_writable(global_, kwargs)
     with self._locked():
       _validate_refinement_event(trigger, changes, evidence=evidence, outcome=outcome)
       if id is not None and (not isinstance(id, str) or not id):

@@ -5,9 +5,9 @@ use std::path::{Path, PathBuf};
 use anyhow::{bail, Context};
 
 use super::toolchain;
+use crate::resources::settings::{project_root, SettingsManager, TrustLevel, CONFIG_DIR_NAME};
 
 pub(crate) const LOCK_FILE: &str = "requirements-kernel.txt";
-const PROJECT_DIR: &str = ".eukhe";
 const PROJECT_LOCK_HEADER: &str = "\
 # This project's kernel package lock, written by `eukhe kernel lock <package>`.
 # The Python kernel installs these exact versions, checked against these
@@ -16,7 +16,39 @@ const PROJECT_LOCK_HEADER: &str = "\
 
 #[must_use]
 pub fn project_lock_path(cwd: &Path) -> PathBuf {
-  cwd.join(PROJECT_DIR).join(LOCK_FILE)
+  let agent = eukhe_platform::agent_dir().unwrap_or_else(|| cwd.join(CONFIG_DIR_NAME));
+  let root = project_root(cwd, &agent);
+  root.join(CONFIG_DIR_NAME).join(LOCK_FILE)
+}
+
+pub(super) fn trusted_project_lock(cwd: &Path, agent_dir: &Path) -> Option<PathBuf> {
+  let manager = SettingsManager::create(cwd, agent_dir);
+  let trust = manager.project_trust();
+  (trust.level == TrustLevel::Trusted).then(|| {
+    trust
+      .root(cwd, agent_dir)
+      .join(CONFIG_DIR_NAME)
+      .join(LOCK_FILE)
+  })
+}
+
+pub(crate) fn withheld_project_packages(
+  trust: &crate::resources::settings::ProjectTrust,
+) -> Option<String> {
+  if trust.level == TrustLevel::Trusted {
+    return None;
+  }
+  let lock = trust
+    .project_dir
+    .as_ref()?
+    .join(CONFIG_DIR_NAME)
+    .join(LOCK_FILE);
+  lock.is_file().then(|| {
+    trust.withheld(&format!(
+      "did not load project kernel packages from {}",
+      lock.display()
+    ))
+  })
 }
 
 fn normalize(name: &str) -> String {
@@ -126,10 +158,27 @@ pub async fn lock_project_packages(
   if requirements.is_empty() {
     bail!("name at least one package to lock");
   }
+  let agent =
+    eukhe_platform::agent_dir().context("Cannot locate user settings for project packages")?;
+  let settings = SettingsManager::create(cwd, &agent);
+  let trust = settings.project_trust();
+  let project_lock = trust
+    .root(cwd, &agent)
+    .join(CONFIG_DIR_NAME)
+    .join(LOCK_FILE);
+  if trust.level == TrustLevel::Untrusted {
+    let warning = trust.withheld("project kernel packages will not be installed");
+    if project_lock.try_exists()?
+      || project_lock.is_symlink()
+      || project_lock.parent().is_some_and(Path::is_symlink)
+    {
+      bail!("Cannot use existing project constraints. {warning}");
+    }
+    report(&warning);
+  }
   let runtime_lock = super::runtime_lock_file()?;
   let unwatched: toolchain::Reached = std::sync::Arc::new(|| {});
   let toolchain = toolchain::ensure(&runtime_lock, report, &unwatched).await?;
-  let project_lock = project_lock_path(cwd);
   let kernel_dir = toolchain::KernelDir::resolve()?;
   let token = uuid::Uuid::new_v4();
   let input = kernel_dir.path().join(format!("lock-{token}.in"));
@@ -153,7 +202,7 @@ pub async fn lock_project_packages(
   .collect();
   args.push(toolchain.python.clone().into_os_string());
   args.extend(["-c".into(), runtime_lock.clone().into_os_string()]);
-  if project_lock.is_file() {
+  if trust.level == TrustLevel::Trusted && project_lock.is_file() {
     args.extend(["-c".into(), project_lock.clone().into_os_string()]);
   }
   args.extend([
@@ -171,16 +220,25 @@ pub async fn lock_project_packages(
   let resolved = resolved.context("reading uv's resolution")?;
   let runtime = std::fs::read_to_string(&runtime_lock)
     .with_context(|| format!("reading {}", runtime_lock.display()))?;
-  let project = eukhe_platform::fs::missing(std::fs::read_to_string(&project_lock))
-    .with_context(|| format!("reading {}", project_lock.display()))?
-    .unwrap_or_default();
+  let project = if trust.level == TrustLevel::Trusted {
+    eukhe_platform::fs::missing(std::fs::read_to_string(&project_lock))
+      .with_context(|| format!("reading {}", project_lock.display()))?
+      .unwrap_or_default()
+  } else {
+    String::new()
+  };
   let (text, added) = merge_project_lock(&runtime, &project, &resolved);
   if !added.is_empty() {
     if let Some(parent) = project_lock.parent() {
       std::fs::create_dir_all(parent).with_context(|| format!("creating {}", parent.display()))?;
     }
-    std::fs::write(&project_lock, text)
-      .with_context(|| format!("writing {}", project_lock.display()))?;
+    let write = if trust.level == TrustLevel::Trusted {
+      std::fs::write(&project_lock, text)
+    } else {
+      use std::io::Write;
+      std::fs::File::create_new(&project_lock).and_then(|mut file| file.write_all(text.as_bytes()))
+    };
+    write.with_context(|| format!("writing {}", project_lock.display()))?;
   }
   Ok(ProjectLockChange {
     lock: project_lock,

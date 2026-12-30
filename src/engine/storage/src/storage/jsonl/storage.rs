@@ -33,6 +33,11 @@ const REMOVE_FILE: RemoveOptions = RemoveOptions {
 };
 
 type Cause = Arc<dyn Error + Send + Sync + 'static>;
+type Check<'a> = Box<
+  dyn FnOnce(Box<dyn crate::types::DocumentReader>) -> BoxFuture<'a, Result<(), StorageError>>
+    + Send
+    + 'a,
+>;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct JsonlStorageOptions {
@@ -627,8 +632,18 @@ fn parse_sidecar_record(
 }
 
 #[derive(Default)]
+enum Writer {
+  #[default]
+  External,
+  Native {
+    _lock: std::fs::File,
+  },
+  Closed,
+}
+
+#[derive(Default)]
 struct State {
-  closed: bool,
+  writer: Writer,
   poison: Option<Arc<JsonlStoragePoisonedError>>,
   current_only_documents: HashSet<i64>,
   live_task_sidecars: HashSet<i64>,
@@ -684,6 +699,46 @@ impl JsonlStorage {
     cx: &Context,
     options: JsonlStorageOptions,
   ) -> Result<Self, StorageError> {
+    let absolute = Self::prepare_directory(directory, &*fs, cx).await?;
+    Self::open_prepared(absolute, fs, cx, options, Writer::External, None).await
+  }
+
+  /// # Errors
+  pub async fn open_native(
+    directory: &str,
+    fs: Arc<crate::env::NativeExecutionEnv>,
+    cx: &Context,
+    options: JsonlStorageOptions,
+    check: Option<Check<'_>>,
+  ) -> Result<Self, StorageError> {
+    let absolute = Self::prepare_directory(directory, &*fs, cx).await?;
+    let lock = tokio::fs::File::open(&absolute)
+      .await
+      .map_err(failed)?
+      .into_std()
+      .await;
+    lock.try_lock().map_err(|error| match error {
+      std::fs::TryLockError::WouldBlock => {
+        StorageError::request(format!("Session storage is already active: {absolute}"))
+      }
+      std::fs::TryLockError::Error(error) => failed(error),
+    })?;
+    Self::open_prepared(
+      absolute,
+      fs,
+      cx,
+      options,
+      Writer::Native { _lock: lock },
+      check,
+    )
+    .await
+  }
+
+  async fn prepare_directory(
+    directory: &str,
+    fs: &dyn FileSystem,
+    cx: &Context,
+  ) -> Result<String, StorageError> {
     let absolute = fs
       .absolute_path(directory, cx)
       .await
@@ -691,6 +746,17 @@ impl JsonlStorage {
     fs.create_dir(&absolute, CreateDirOptions { recursive: true }, cx)
       .await
       .map_err(|error| failed(error_from_file("directory creation", error)))?;
+    Ok(absolute)
+  }
+
+  async fn open_prepared(
+    absolute: String,
+    fs: Arc<dyn FileSystem>,
+    cx: &Context,
+    options: JsonlStorageOptions,
+    writer: Writer,
+    check: Option<Check<'_>>,
+  ) -> Result<Self, StorageError> {
     let (plan, opening) = Plan::open(options.fsync).map_err(failed)?;
     let main_path = fs
       .join_path(&[absolute.as_str(), MAIN_FILE], cx)
@@ -703,6 +769,7 @@ impl JsonlStorage {
       fsync: options.fsync,
       memory: MemoryStorage::new(),
       state: Mutex::new(State {
+        writer,
         history: match options.history {
           CommitHistory::Drop => None,
           CommitHistory::Keep => Some(Vec::new()),
@@ -721,7 +788,7 @@ impl JsonlStorage {
       &storage.directory,
       &storage.main_path,
       &storage.memory,
-      Some(&storage),
+      Some((&storage, check)),
       cx,
     )
     .await?;
@@ -1093,9 +1160,10 @@ impl JsonlStorage {
     directory: &str,
     main_path: &str,
     memory: &MemoryStorage,
-    writer: Option<&Self>,
+    admission: Option<(&Self, Option<Check<'_>>)>,
     cx: &Context,
   ) -> Result<(), StorageError> {
+    let (writer, check) = admission.unzip();
     let main = read_lines(fs, main_path, MAIN_FILE, writer, cx, parse_main_marker).await?;
     if !main
       .lines
@@ -1271,6 +1339,10 @@ impl JsonlStorage {
       }
       Self::replay(memory, writer, marker.seq, &batch)?;
     }
+    if let Some(check) = check.flatten().filter(|_| !main.lines.is_empty()) {
+      let reader = crate::session::Session::new(Arc::new(memory.clone()));
+      check(Box::new(reader)).await?;
+    }
 
     let mut reclamations: IndexMap<String, String> = IndexMap::new();
     let mut repairs = Vec::new();
@@ -1414,7 +1486,7 @@ impl JsonlStorage {
 
   fn assert_usable(&self) -> Result<(), StorageError> {
     let state = self.lock();
-    if state.closed {
+    if matches!(state.writer, Writer::Closed) {
       return Err(failed(ClosedError));
     }
     if let Some(poison) = &state.poison {
@@ -1680,12 +1752,13 @@ impl Storage for JsonlStorage {
 
   fn close<'a>(&'a self, cx: &'a Context) -> BoxFuture<'a, Result<(), StorageError>> {
     Box::pin(async move {
+      let _serialized = self.commit_lock.lock().await;
       {
         let mut state = self.lock();
-        if state.closed {
+        if matches!(state.writer, Writer::Closed) {
           return Ok(());
         }
-        state.closed = true;
+        state.writer = Writer::Closed;
       }
       self.memory.close(cx).await
     })

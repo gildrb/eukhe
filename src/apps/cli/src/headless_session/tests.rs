@@ -183,6 +183,27 @@ async fn a_session_whose_cwd_is_gone_continues_here() {
   );
 }
 
+#[tokio::test]
+async fn embedded_hosts_never_relocate_a_missing_project_implicitly() -> anyhow::Result<()> {
+  let dir = tempfile::TempDir::new()?;
+  let project = dir.path().join("project");
+  std::fs::create_dir(&project)?;
+  let id = saved_session(dir.path(), &project).await;
+  std::fs::rename(&project, dir.path().join("moved"))?;
+  let mut options = run_options(dir.path());
+  let path = sessions_dir(&options).join(id);
+  options.session.resume = crate::args::Resume::Selector(path.display().to_string());
+  for mode in [AppMode::Rpc, AppMode::Acp] {
+    options.app_mode = mode;
+    let result =
+      open_headless_session(&options, RpcEngineRequest::Startup, &BACKGROUND_CONTEXT).await;
+    assert!(
+      matches!(result, Err(HeadlessSessionError::MissingProject(missing)) if missing == project)
+    );
+  }
+  Ok(())
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn fresh_session_without_a_lease_fails_closed() {
   let dir = tempfile::TempDir::new().expect("temp dir");

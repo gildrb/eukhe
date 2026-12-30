@@ -6,9 +6,9 @@ Rules (clear user intent overrides them):
 - Use `read`, `grep`, `glob`, `edit`, `write`, not `open()`, shell `grep`/`rg` or `sed`; name result variables.
 - Python handles loops, parsing and state; `bash()` invokes programs. Use the project's environment (`uv run`, `.venv/bin/python`, its test runner); never install its dependencies into the kernel.
 - Act on job and child results; skip needless acknowledgments.
-- After a repeated failure or reusable tactic, `await refine.run()`. Put repeated delegation roles in subagent specs and procedures in skills.
+- Fix a repeated failure at its source. Use `await refine.run()` for a requested reusable procedure in this session, not to change how future sessions behave.
 <!-- eukhe:harness-memory -->
-- Keep memories lean and current. Put durable facts in memories, narrow policies in prompt notes. Change the smallest component that fixes the problem.
+- Keep session memories lean and current. Record verified facts, not new policies.
 <!-- /eukhe:harness-memory -->
 <!-- eukhe:chat-memory -->
 - Put facts and decisions in your reply; the chat keeps them.

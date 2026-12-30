@@ -39,6 +39,8 @@ async fn shell_runner_snapshot_tracks_workspace_changes() {
   run(&["config", "user.email", "t@example.com"]);
   run(&["config", "user.name", "t"]);
   std::fs::write(dir.path().join("tracked.txt"), "one\n").unwrap();
+  std::fs::write(dir.path().join("Cargo.lock"), "old\n").unwrap();
+  std::fs::write(dir.path().join(".gitignore"), "verification/scratch\n").unwrap();
   assert!(run(&["add", "."]).0);
   assert!(run(&["commit", "-q", "-m", "init"]).0);
   let runner = ShellGateRunner::new(dir.path());
@@ -62,4 +64,19 @@ async fn shell_runner_snapshot_tracks_workspace_changes() {
   );
   let digest = hash_untracked_path(&dir.path().join("untracked.txt"));
   assert!(digest.starts_with("file:"));
+  std::fs::write(dir.path().join("Cargo.lock"), "updated\n").unwrap();
+  let checks = dir.path().join("verification");
+  std::fs::create_dir(&checks).unwrap();
+  std::fs::write(checks.join("scratch"), "local").unwrap();
+  std::fs::write(checks.join("proof.bend"), "first").unwrap();
+  let all = runner.capture_snapshot().await.unwrap();
+  assert!(all.diff.contains("+updated"));
+  assert!(all.status.contains("?? verification/proof.bend"));
+  assert!(!all.status.contains("scratch"));
+  let nested = ShellGateRunner::new(&checks);
+  let first = nested.capture_snapshot().await.unwrap();
+  assert!(!first.status.contains("Cargo.lock"));
+  std::fs::write(checks.join("proof.bend"), "second").unwrap();
+  let second = nested.capture_snapshot().await.unwrap();
+  assert_ne!(first.untracked_hash, second.untracked_hash);
 }

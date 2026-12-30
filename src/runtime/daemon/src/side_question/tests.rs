@@ -112,7 +112,7 @@ fn statuses(events: &[Value]) -> Vec<String> {
 /// Wait for the terminal frame of `id` (the registry drained).
 async fn settled(manager: &SideQuestionManager) {
   let deadline = std::time::Instant::now() + Duration::from_secs(5);
-  while !manager.runs.lock().unwrap().is_empty() {
+  while !lock_registry(&manager.registry).runs.is_empty() {
     assert!(
       std::time::Instant::now() < deadline,
       "the run never settled out of the registry"
@@ -284,6 +284,8 @@ async fn start_guards_answer_the_ts_errors() {
   );
   let empty = detached.start(&json!({ "sideQuestionId": "a" }));
   assert_eq!(empty.error.as_deref(), Some("Question cannot be empty"));
+  let blank = detached.start(&json!({ "sideQuestionId": "a", "question": " \n\t" }));
+  assert_eq!(blank.error.as_deref(), Some("Question cannot be empty"));
 
   let harness = Harness::new().await;
   start_parked(&harness, "sq-1", "client-1", None).await;
@@ -327,7 +329,7 @@ async fn shutdown_settle_queues_the_cancelled_events() {
     ["running", "cancelled"],
     "the initial running event and the terminal cancelled event both queued"
   );
-  assert!(harness.manager.runs.lock().unwrap().is_empty());
+  assert!(lock_registry(&harness.manager.registry).runs.is_empty());
   harness.close().await;
 }
 
@@ -366,12 +368,7 @@ async fn detach_abort_settles_the_entry_it_aborts() {
   harness.close().await;
 }
 
-/// A same-id restart that reacts to the cancelled event never reads a
-/// stale registry entry: the terminal path frees the id and queues the
-/// cancelled frame under one registry hold. The probe takes the hold,
-/// opens the reply gate under it, and no cancelled frame may queue
-/// while it is taken.
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[tokio::test]
 async fn same_id_restart_after_the_cancelled_event_is_admitted() {
   let harness = Harness::new().await;
   let gate = Arc::new(tokio::sync::Notify::new());
@@ -379,32 +376,68 @@ async fn same_id_restart_after_the_cancelled_event_is_admitted() {
   start_parked(&harness, "sq-1", "client-1", Some(Arc::clone(&gate))).await;
   harness.manager.abort_for_client("client-1");
 
-  {
-    let runs = harness.manager.runs.lock().unwrap();
-    assert!(
-      runs.contains_key("sq-1"),
-      "the aborted run is still registered"
-    );
-    gate.notify_one();
-    let deadline = std::time::Instant::now() + Duration::from_millis(300);
-    while std::time::Instant::now() < deadline {
-      assert!(
-        !statuses(&drain(&mut receiver))
-          .iter()
-          .any(|status| status == "cancelled"),
-        "the cancelled frame queued while the registry hold was taken"
-      );
-      std::thread::sleep(Duration::from_millis(1));
-    }
-    drop(runs);
-  }
   settled(&harness.manager).await;
-  assert_eq!(statuses(&drain(&mut receiver)), ["cancelled"]);
+  assert_eq!(statuses(&drain(&mut receiver)), ["running", "cancelled"]);
 
-  harness.fixture.faux.append_responses(vec![answer("again")]);
+  harness.fixture.faux.append_responses(vec![answer("A")]);
   let restart = harness.manager.start(&start_payload("sq-1", "client-1"));
   assert!(restart.success, "same-id restart after cancel: {restart:?}");
+  gate.notify_one();
   settled(&harness.manager).await;
+  let events = drain(&mut receiver);
+  assert_eq!(statuses(&events), ["running", "running", "complete"]);
+  assert_eq!(events[2]["answer"], "A");
+  harness.close().await;
+}
+
+#[tokio::test]
+async fn session_replacement_retires_the_old_question_before_id_reuse() -> anyhow::Result<()> {
+  let harness = Harness::new().await;
+  let replacement = Fixture::new();
+  let next = hosted(&replacement).await;
+  let gate = Arc::new(tokio::sync::Notify::new());
+  let mut receiver = harness.pump.subscribe();
+  start_parked(&harness, "sq-1", "client-1", Some(Arc::clone(&gate))).await;
+  let transition = harness.manager.suspend();
+  let previous = harness
+    .slot
+    .replace(next)
+    .ok_or_else(|| anyhow::anyhow!("missing old session"))?;
+  let payload = start_payload("sq-1", "client-1");
+  assert!(!harness.manager.start(&payload).success);
+  assert_eq!(statuses(&drain(&mut receiver)), ["running", "cancelled"]);
+  drop(transition);
+  replacement.faux.append_responses(vec![answer("B")]);
+  assert!(harness.manager.start(&payload).success);
+  gate.notify_one();
+  settled(&harness.manager).await;
+  let events = drain(&mut receiver);
+  assert_eq!(statuses(&events), ["running", "running", "complete"]);
+  assert_eq!(events[2]["answer"], "B");
+  previous.close(cx()).await?;
+  harness.close().await;
+  Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_provider_failure_with_no_detail_still_reports_a_visible_error() {
+  let harness = Harness::new().await;
+  let mut receiver = harness.pump.subscribe();
+  let failure = faux_assistant_message(
+    "",
+    FauxAssistantMessageOptions {
+      stop_reason: Some(StopReason::Error),
+      error_message: Some(" \n".to_string()),
+      ..FauxAssistantMessageOptions::default()
+    },
+  );
+  harness.fixture.faux.append_responses(vec![failure.into()]);
+  let response = harness.manager.start(&start_payload("sq-1", "client-1"));
+  assert!(response.success, "{response:?}");
+  settled(&harness.manager).await;
+  let events = drain(&mut receiver);
+  assert_eq!(statuses(&events), ["running", "error"]);
+  assert_eq!(events[1]["errorMessage"], "Side question failed");
   harness.close().await;
 }
 

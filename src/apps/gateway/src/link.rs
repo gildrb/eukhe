@@ -7,7 +7,7 @@ use eukhe_client::daemon_build::{
 };
 use eukhe_client::daemon_client::{DaemonClient, DaemonClientEvent};
 use eukhe_client::saved_sessions::{
-  attach, create_resident, list_root_sessions, CreatedSession, SessionDir,
+  attach_pinned, create_resident, list_root_sessions, CreatedSession, SessionDir,
 };
 use eukhe_types::daemon::{DaemonClientKind, DaemonCommand};
 use serde_json::{Map, Value};
@@ -38,6 +38,9 @@ pub(crate) struct Binding {
 pub(crate) struct Opened {
   pub(crate) binding: Binding,
   pub(crate) streaming: bool,
+  pub(crate) waiting: bool,
+  pub(crate) sequence: u64,
+  pub(crate) last_signal_prompt: Option<String>,
 }
 
 pub(crate) fn stop_for_daemon_build(daemon: Build<'_>) -> bool {
@@ -67,7 +70,8 @@ type Connection = (DaemonClient, mpsc::UnboundedReceiver<DaemonClientEvent>);
 
 #[tracing::instrument(skip_all, fields(socket = %socket_path.display()))]
 async fn connect_daemon(socket_path: &Path) -> anyhow::Result<Connection> {
-  let (client, events) = DaemonClient::connect(socket_path)
+  let name = format!("gateway-{}", uuid::Uuid::new_v4());
+  let (client, events) = DaemonClient::connect_named(socket_path, &name)
     .await
     .context("connect to the eukhe daemon")?;
   if let Some(notice) = kept_daemon_notice(Build::THIS, client.daemon_build()) {
@@ -180,7 +184,7 @@ impl<L: DaemonLauncher> Link<L> {
   #[tracing::instrument(skip(self, create_config))]
   pub(crate) async fn open(
     &self,
-    session_path: Option<&str>,
+    target: Option<&SessionRef>,
     create_config: Value,
   ) -> anyhow::Result<Opened> {
     let CreatedSession {
@@ -189,19 +193,48 @@ impl<L: DaemonLauncher> Link<L> {
       session_file,
     } = create_resident(
       &self.client,
-      session_path.map(str::to_string),
+      target.map(|session| session.path.clone()),
       create_config.clone(),
     )
     .await?;
+    anyhow::ensure!(
+      target.is_none_or(|target| target.id == session_id),
+      "the selected session changed; send /sessions or /new"
+    );
     let session = SessionRef {
       id: session_id,
       path: session_file,
     };
-    let attached = attach(&self.client, &active_session_id, DaemonClientKind::Gateway).await?;
-    let streaming = attached
-      .pointer("/snapshot/state/isStreaming")
-      .and_then(Value::as_bool)
-      .context("the attach snapshot has no isStreaming state")?;
+    let attached = attach_pinned(
+      &self.client,
+      &active_session_id,
+      DaemonClientKind::Gateway,
+      &session.id,
+      &session.path,
+    )
+    .await?;
+    let snapshot = &attached["snapshot"];
+    if snapshot["state"]["sessionId"].as_str() != Some(session.id.as_str()) {
+      self.detach(&active_session_id).await?;
+      anyhow::bail!("the worker changed sessions while attaching");
+    }
+    let (Some(sequence), Some(streaming)) = (
+      snapshot["lastEventSequence"].as_u64(),
+      snapshot["state"]["isStreaming"].as_bool(),
+    ) else {
+      self.detach(&active_session_id).await?;
+      anyhow::bail!("the attach snapshot has no event sequence or streaming state");
+    };
+    let last_signal_prompt = snapshot["messages"]
+      .as_array()
+      .and_then(|messages| {
+        messages.iter().rev().find(|row| {
+          row["role"] == "user" || (row["role"] == "custom" && row["customType"] == "signal")
+        })
+      })
+      .filter(|row| row["role"] == "custom")
+      .and_then(|row| row["details"]["promptId"].as_str())
+      .map(str::to_owned);
     tracing::info!(session = %session.path, %active_session_id, "attached");
     Ok(Opened {
       binding: Binding {
@@ -210,6 +243,9 @@ impl<L: DaemonLauncher> Link<L> {
         create_config,
       },
       streaming,
+      waiting: !snapshot["summary"]["waitingOn"].is_null(),
+      sequence,
+      last_signal_prompt,
     })
   }
 

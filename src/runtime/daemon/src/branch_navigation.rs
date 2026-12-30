@@ -379,6 +379,7 @@ impl Worker {
       }
     }
 
+    let _side_questions = self.suspend_side_questions();
     let moved = move_main(hosted, &tree, main.id(), point, cx).await?;
     transfer_kernel(hosted.deps(), main.id(), moved.id()).await;
     let orphans = stop_orphan_jobs(hosted, point).await;
@@ -413,8 +414,8 @@ impl Worker {
   }
 
   pub(crate) async fn handle_fork(&self, payload: &Value) -> Result<Value, CommandFailure> {
+    let _replacement_gate = self.begin_session_replacement().await?;
     let hosted = self.ready_session()?;
-    let _replacement_gate = self.replacement_gate.lock().await;
     let cx = &BACKGROUND_CONTEXT;
     let (point, selected_text) = fork_point(&hosted, payload, cx)
       .await
@@ -424,6 +425,7 @@ impl Worker {
     let prepared = if let Some(storage_dir) = hosted.storage_dir() {
       Some(self.fork_into_session(storage_dir, point, cx).await?)
     } else {
+      let _side_questions = self.suspend_side_questions();
       let forked = fork_main(&hosted, point, cx).await?;
       release_settled_kernel(hosted.deps(), main.id()).await;
       self.show_conversation(&hosted, &forked).await?;

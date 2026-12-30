@@ -17,7 +17,7 @@ pub struct LoadSkillsResult {
   pub diagnostics: Vec<ResourceDiagnostic>,
 }
 
-pub const CONFIG_DIR_NAME: &str = ".eukhe";
+pub use crate::resources::settings::CONFIG_DIR_NAME;
 
 #[must_use]
 pub fn canonicalize_path(path: &Path) -> PathBuf {
@@ -61,7 +61,12 @@ pub fn load_skills(options: &LoadSkillsOptions) -> LoadSkillsResult {
     }
   };
 
-  let roots = resource_roots(&options.agent_dir, &options.cwd, "skills");
+  let roots = resource_roots(
+    &options.agent_dir,
+    &options.cwd,
+    "skills",
+    options.include_defaults,
+  );
   if options.include_defaults {
     for (source, dir) in &roots {
       let result = load_skills_from_dir(dir, source);

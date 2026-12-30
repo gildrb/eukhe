@@ -4584,6 +4584,10 @@ import ./proof/verify/verify_entry_malformed_exact.bend as PVerifyEntryMalformed
 import ./proof/verify/verify_entry_leftover_refused.bend as PVerifyEntryLeftoverRefused
 import ./proof/verify/verify_entry_unknown_tag_refused.bend as PVerifyEntryUnknownTagRefused
 import ./proof/verify/verify_entry_example.bend as PVerifyEntryExample
+import ./proof/verify_defaults/defaults_review.bend as PDefaultsReview
+import ./proof/verify_defaults/defaults_commands.bend as PDefaultsCommands
+import ./proof/verify_defaults/defaults_entry_answers.bend as PDefaultsEntryAnswers
+import ./proof/verify_defaults/defaults_entry_exact.bend as PDefaultsEntryExact
 import ./proof/strength/base/model.bend as LStrengthModel
 import ./proof/strength/base/entry.bend as LStrengthEntry
 import ./proof/strength/base/read.bend as LStrengthRead

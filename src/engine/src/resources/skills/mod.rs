@@ -43,11 +43,30 @@ pub enum SourceOrigin {
   TopLevel,
 }
 
-fn resource_roots(agent_dir: &Path, cwd: &Path, folder: &str) -> [(&'static str, PathBuf); 2] {
-  [
+fn resource_roots(
+  agent_dir: &Path,
+  cwd: &Path,
+  folder: &str,
+  include_defaults: bool,
+) -> [(&'static str, PathBuf); 2] {
+  use super::settings::{project_root, SettingsManager, TrustLevel};
+
+  let project = project_root(cwd, agent_dir).join(loader::CONFIG_DIR_NAME);
+  let mut roots = [
     ("user", agent_dir.join(folder)),
-    ("project", cwd.join(loader::CONFIG_DIR_NAME).join(folder)),
-  ]
+    ("project", project.join(folder)),
+  ];
+  if include_defaults
+    && project != agent_dir
+    && roots[1].1.is_dir()
+    && SettingsManager::create(cwd, agent_dir)
+      .project_trust()
+      .level
+      == TrustLevel::Trusted
+  {
+    roots.swap(0, 1);
+  }
+  roots
 }
 
 fn scope_for_source(source: &str) -> SourceScope {

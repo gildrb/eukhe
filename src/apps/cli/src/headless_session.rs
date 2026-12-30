@@ -38,6 +38,10 @@ pub(crate) enum HeadlessSessionError {
   Selector(#[source] SessionSelectorError),
   #[error("{0}")]
   AbsolutePath(#[source] std::io::Error),
+  #[error("No saved session at {}", .0.display())]
+  MissingSession(PathBuf),
+  #[error("The saved project directory {} is unavailable; select a new session or an explicit --cwd", .0.display())]
+  MissingProject(PathBuf),
   #[error("{0:#}")]
   Fork(#[source] ForkError),
   #[error("could not lease the fresh session {}: {source:#}", .dir.display())]
@@ -50,8 +54,6 @@ pub(crate) enum HeadlessSessionError {
   Open(#[source] OpenError),
   #[error("invalid EUKHE_FAUX_SCRIPT: {0}")]
   FauxScript(#[source] FauxScriptError),
-  #[error("cannot open the chat memory: {0:#}")]
-  ChatMemory(#[source] anyhow::Error),
   #[error("MCP manager construction failed: {0}")]
   McpManager(#[source] tokio::task::JoinError),
   #[error("cannot set the session's budget: {0}")]
@@ -153,7 +155,6 @@ pub(crate) enum Selection {
   },
   Open {
     location: SessionLocation,
-    reuse_lease: bool,
     cwd_override: Option<PathBuf>,
   },
   Fork {
@@ -197,13 +198,9 @@ pub(crate) async fn open_headless_session(
       },
       config.budget,
     ),
-    RpcEngineRequest::Open {
-      session_path,
-      reuse_lease,
-    } => (
+    RpcEngineRequest::Open { session_path } => (
       Selection::Open {
         location: absolute_location(SessionLocation::from_path(session_path))?,
-        reuse_lease,
         cwd_override: None,
       },
       None,
@@ -246,23 +243,19 @@ pub(crate) async fn open_headless_session(
     }
     Selection::Open {
       location,
-      reuse_lease,
       cwd_override,
     } => {
       let dir = location.storage_dir();
       let session_id = location.session_id();
       let SessionCwd { cwd, notice } =
-        stored_cwd(&location, &config.cwd, cwd_override.as_deref(), cx).await;
-      let lease = if reuse_lease {
-        None
-      } else {
-        Some(session_open_guard(options.daemon_socket.as_deref(), &dir, &config.agent_dir).await?)
-      };
+        stored_cwd(&location, options, cwd_override.as_deref(), cx).await?;
+      let lease =
+        session_open_guard(options.daemon_socket.as_deref(), &dir, &config.agent_dir).await?;
       let storage = SessionStorage::Saved {
         location,
         fsync: true,
       };
-      let mut opened = open(options, cwd, session_id, storage, lease, cx).await?;
+      let mut opened = open(options, cwd, session_id, storage, Some(lease), cx).await?;
       if cwd_override.is_some() || notice.is_some() {
         set_main_cwd(&opened.session, &opened.cwd, cx).await?;
       }
@@ -337,7 +330,6 @@ pub(crate) async fn select(
   let reopen = |location| {
     Ok(Selection::Open {
       location: absolute_location(location)?,
-      reuse_lease: false,
       cwd_override: options.session.cwd_from_flag.then(|| cwd.clone()),
     })
   };
@@ -376,31 +368,46 @@ fn absolute_location(location: SessionLocation) -> Result<SessionLocation, Headl
 
 pub(crate) async fn stored_cwd(
   location: &SessionLocation,
-  fallback_cwd: &Path,
+  options: &RunOptions,
   explicit_cwd_override: Option<&Path>,
   cx: &Context,
-) -> SessionCwd {
+) -> Result<SessionCwd, HeadlessSessionError> {
+  let embedded = matches!(options.app_mode, AppMode::Rpc | AppMode::Acp);
+  if embedded
+    && location
+      .saved()
+      .map_err(HeadlessSessionError::AbsolutePath)?
+      .is_none()
+  {
+    return Err(HeadlessSessionError::MissingSession(
+      location.path().to_path_buf(),
+    ));
+  }
+  let fallback_cwd = &options.config.cwd;
   let session_cwd = if let Some(cwd) = explicit_cwd_override {
     cwd.to_path_buf()
   } else {
     read_session_cwd(location, cx)
       .await
       .filter(|cwd| !cwd.is_empty())
-      .map_or_else(|| fallback_cwd.to_path_buf(), PathBuf::from)
+      .map_or_else(|| fallback_cwd.clone(), PathBuf::from)
   };
-  if session_cwd.exists() {
-    return SessionCwd {
+  if session_cwd.is_dir() {
+    return Ok(SessionCwd {
       cwd: session_cwd,
       notice: None,
-    };
+    });
   }
-  SessionCwd {
-    cwd: fallback_cwd.to_path_buf(),
+  if embedded || explicit_cwd_override.is_some() {
+    return Err(HeadlessSessionError::MissingProject(session_cwd));
+  }
+  Ok(SessionCwd {
+    cwd: fallback_cwd.clone(),
     notice: Some(ResumeNotice::Relocated {
       stored: session_cwd,
-      cwd: fallback_cwd.to_path_buf(),
+      cwd: fallback_cwd.clone(),
     }),
-  }
+  })
 }
 
 fn new_session_id() -> String {
@@ -534,16 +541,13 @@ async fn session_config(
       eukhe_core::resources::settings::SettingsManager::create(cwd, &config.agent_dir)
         .get_memory_chat();
     if chat_memory {
-      let memory = eukhe_core::session::memory::Memory::open(
-        eukhe_core::session::memory::session_chat_dir(&config.agent_dir, session_id),
+      session.memory = Some(eukhe_core::session::memory::Memory::for_session(
+        &config.agent_dir,
         Arc::new(
           eukhe_core::session::memory::SettingsSummarizer::in_process(config.agent_dir.clone())
             .for_session(session_id),
         ),
-      )
-      .await
-      .map_err(HeadlessSessionError::ChatMemory)?;
-      session.memory = Some(memory);
+      ));
     }
     let (cwd, agent_dir) = (cwd.to_path_buf(), config.agent_dir.clone());
     let manager =

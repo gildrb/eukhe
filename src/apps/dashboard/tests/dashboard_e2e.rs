@@ -86,7 +86,10 @@ fn session_event(sequence: u64, payload: &Value) -> Value {
 }
 
 fn state() -> Value {
-  json!({ "isStreaming": false, "cwd": "/", "sessionName": null })
+  json!({
+      "isStreaming": false, "cwd": "/", "sessionName": null,
+      "sessionId": "newest", "sessionFile": "/s/newest.jsonl",
+  })
 }
 
 fn summary() -> Value {
@@ -140,6 +143,13 @@ impl ScriptedDaemon {
       .recv_timeout(DEADLINE)
       .expect("a command reached the daemon")
   }
+
+  fn held(&self) -> Value {
+    self
+      .held_answers
+      .recv_timeout(DEADLINE)
+      .expect("the held daemon response")
+  }
 }
 
 fn serve_connection(
@@ -158,6 +168,7 @@ fn serve_connection(
         "clientId": "mock",
     }),
   );
+  let mut cwd = Value::Null;
   for line in BufReader::new(stream).lines() {
     let Ok(line) = line else { break };
     let Ok(envelope) = serde_json::from_str::<Value>(line.trim()) else {
@@ -173,10 +184,16 @@ fn serve_connection(
       write_json(writer, &session_event(3, &json!({ "type": "turn_start" })));
       write_json(writer, &session_event(4, &json!({ "type": "agent_start" })));
     }
-    let response = json!({
+    if command_type == "create" {
+      cwd = command["config"]["cwd"].clone();
+    }
+    let mut response = json!({
         "type": "response", "id": id, "command": command_type,
         "success": true, "data": daemon_answer(&command),
     });
+    if command_type == "attach" && !cwd.is_null() {
+      response["data"]["snapshot"]["state"]["cwd"] = cwd.clone();
+    }
     if held_types.contains(&command_type.as_str()) {
       if answers.send(response).is_err() {
         break;
@@ -669,6 +686,7 @@ async fn a_tab_chats_and_browses_the_memory_through_the_daemon() {
         "sessionPath": "/s/newest.jsonl",
         "config": {
             "script": "/x.json",
+            "cwd": "/",
             "sessionDir": dir.path().join("sessions").display().to_string(),
         },
         "lifecycle": "resident",
@@ -679,6 +697,8 @@ async fn a_tab_chats_and_browses_the_memory_through_the_daemon() {
     json!({
         "type": "attach",
         "activeSessionId": "s1",
+        "expectedSessionId": "newest",
+        "expectedSessionFile": "/s/newest.jsonl",
         "capabilities": ["attach_snapshot", "event_sequence", "slim_attach", "elide_snapshot_images"],
     })
   );
@@ -711,6 +731,9 @@ async fn a_tab_chats_and_browses_the_memory_through_the_daemon() {
     json!({
         "type": "prompt",
         "activeSessionId": "s1",
+        "expectedSessionId": "newest",
+        "expectedSessionFile": "/s/newest.jsonl",
+        "requirePinnedSession": true,
         "message": "say hello",
         "images": [{ "type": "image", "data": "AA==", "mimeType": "image/png" }],
         "streamingBehavior": "steer",
@@ -1140,6 +1163,8 @@ async fn a_tab_resumes_from_its_cursor() {
   let attach = std::iter::from_fn(|| daemon.seen.try_recv().ok())
     .find(|command| command["type"] == "attach")
     .expect("an attach");
+  assert_eq!(attach["expectedSessionId"], "newest");
+  assert_eq!(attach["expectedSessionFile"], "/s/newest.jsonl");
   assert_eq!(
     attach["resumeCursor"],
     json!({ "generation": "g1", "sequence": 3 })
@@ -1178,6 +1203,196 @@ async fn a_tab_resumes_from_its_cursor() {
     both,
     json!({ "type": "failure", "id": 3, "error": "open takes a sessionId or a path, not both" })
   );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn saved_sessions_need_their_own_folder_and_an_unambiguous_selection() {
+  let dir = tempfile::tempdir().expect("tempdir");
+  let daemon = ScriptedDaemon::start(&dir.path().join("daemon.sock"), &["list_saved_sessions"]);
+  let port = serve(config(dir.path(), Vec::new()), Running).await;
+  let mut socket = open_tab(port).await;
+  pair(&mut socket).await;
+  let open = json!({ "id": 1, "op": "open", "sessionId": "newest" });
+  for cwd in [
+    json!(dir.path().join("missing")),
+    json!(dir.path().join("dashboard-token")),
+    json!(""),
+    json!("."),
+  ] {
+    send(&mut socket, &open).await;
+    let mut list = daemon.held();
+    list["data"]["sessions"][0]["cwd"] = cwd;
+    daemon.write(&list);
+    let reply = next_frame(&mut socket).await;
+    assert_eq!(reply["type"], "failure", "{reply}");
+    assert_eq!(daemon.next_command()["type"], "list_saved_sessions");
+    assert!(daemon.seen.try_recv().is_err());
+  }
+  send(&mut socket, &open).await;
+  let mut list = daemon.held();
+  let mut other = list["data"]["sessions"][0].clone();
+  other["path"] = json!("/s/another.jsonl");
+  list["data"]["sessions"][1] = other.clone();
+  daemon.write(&list);
+  let ambiguous = next_frame(&mut socket).await;
+  assert_eq!(ambiguous["type"], "failure", "{ambiguous}");
+  assert_eq!(daemon.next_command()["type"], "list_saved_sessions");
+  assert!(daemon.seen.try_recv().is_err());
+
+  send(
+    &mut socket,
+    &json!({ "id": 2, "op": "open", "path": "/s/newest.jsonl" }),
+  )
+  .await;
+  let mut list = daemon.held();
+  list["data"]["sessions"][1] = other;
+  daemon.write(&list);
+  let opened = next_frame(&mut socket).await;
+  assert_eq!(opened["data"]["session"]["path"], "/s/newest.jsonl");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_worker_switch_cannot_substitute_another_transcript_or_receive_the_next_prompt() {
+  let dir = tempfile::tempdir().expect("tempdir");
+  let daemon = ScriptedDaemon::start(&dir.path().join("daemon.sock"), &["create", "attach"]);
+  let port = serve(config(dir.path(), Vec::new()), Running).await;
+  let mut socket = open_tab(port).await;
+  pair(&mut socket).await;
+  let open = json!({ "id": 1, "op": "open", "sessionId": "newest" });
+  for (field, wrong) in [
+    ("sessionId", json!("other")),
+    ("sessionFile", json!("/s/other.jsonl")),
+  ] {
+    send(&mut socket, &open).await;
+    let mut created = daemon.held();
+    created["data"][field] = wrong;
+    daemon.write(&created);
+    let failed = next_frame(&mut socket).await;
+    assert_eq!(failed["type"], "failure", "{failed}");
+    assert_eq!(daemon.next_command()["type"], "list_saved_sessions");
+    assert_eq!(daemon.next_command()["type"], "create");
+    assert!(daemon.seen.try_recv().is_err());
+  }
+  for (field, wrong) in [
+    ("sessionId", json!("other")),
+    ("sessionFile", json!("/s/other.jsonl")),
+    ("cwd", json!(dir.path())),
+  ] {
+    send(&mut socket, &open).await;
+    daemon.write(&daemon.held());
+    let mut attached = daemon.held();
+    attached["data"]["snapshot"]["state"][field] = wrong;
+    daemon.write(&session_event(4, &json!({ "type": "agent_start" })));
+    daemon.write(&attached);
+    let failed = next_frame(&mut socket).await;
+    assert_eq!(failed["type"], "failure", "{failed}");
+    assert!(failed.get("data").is_none());
+    assert_eq!(daemon.next_command()["type"], "list_saved_sessions");
+    assert_eq!(daemon.next_command()["type"], "create");
+    assert_eq!(daemon.next_command()["type"], "attach");
+    assert_eq!(daemon.next_command()["type"], "detach");
+    let prompt = request(
+      &mut socket,
+      json!({ "id": 2, "op": "prompt", "text": "private", "mode": "steer" }),
+    )
+    .await;
+    assert_eq!(prompt["type"], "failure", "{prompt}");
+    assert!(daemon.seen.try_recv().is_err());
+  }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_binding_handoff_invalidates_the_pending_snapshot_and_held_events() {
+  let dir = tempfile::tempdir().expect("tempdir");
+  let daemon = ScriptedDaemon::start(&dir.path().join("daemon.sock"), &["attach"]);
+  let port = serve(config(dir.path(), Vec::new()), Running).await;
+  let mut socket = open_tab(port).await;
+  pair(&mut socket).await;
+  let open = json!({ "id": 1, "op": "open", "sessionId": "newest" });
+  send(&mut socket, &open).await;
+  let held = daemon.held();
+  let other = request(&mut socket, json!({ "id": 2, "op": "new" })).await;
+  assert_eq!(other["type"], "failure", "{other}");
+  daemon.write(&session_event(4, &json!({ "type": "agent_start" })));
+  daemon.write(&json!({
+      "type": "session_binding", "previousActiveSessionId": "s1", "activeSessionId": "s2",
+  }));
+  let moved = next_frame(&mut socket).await;
+  assert_eq!(moved["type"], "resync", "{moved}");
+  daemon.write(&held);
+  let failed = next_frame(&mut socket).await;
+  assert_eq!(failed["type"], "failure", "{failed}");
+  assert_eq!(failed["id"], 1);
+  let prompt = request(
+    &mut socket,
+    json!({ "id": 3, "op": "prompt", "text": "private", "mode": "steer" }),
+  )
+  .await;
+  assert_eq!(prompt["type"], "failure", "{prompt}");
+  send(&mut socket, &open).await;
+  daemon.write(&daemon.held());
+  let reopened = next_frame(&mut socket).await;
+  assert_eq!(reopened["type"], "reply", "{reopened}");
+  assert_eq!(reopened["data"]["session"]["id"], "newest");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_redirected_attach_does_not_bind_the_tab_to_a_stale_worker_id() {
+  let dir = tempfile::tempdir().expect("tempdir");
+  let daemon = ScriptedDaemon::start(&dir.path().join("daemon.sock"), &["attach"]);
+  let port = serve(config(dir.path(), Vec::new()), Running).await;
+  let mut socket = open_tab(port).await;
+  pair(&mut socket).await;
+  send(&mut socket, &json!({ "id": 1, "op": "open" })).await;
+  let mut attached = daemon.held();
+  attached["data"]["activeSessionId"] = json!("s2");
+  attached["data"]["snapshot"]["activeSessionId"] = json!("s2");
+  daemon.write(&attached);
+  let failed = next_frame(&mut socket).await;
+  assert_eq!(failed["type"], "failure", "{failed}");
+  assert_eq!(daemon.next_command()["type"], "list_saved_sessions");
+  assert_eq!(daemon.next_command()["type"], "create");
+  assert_eq!(daemon.next_command()["type"], "attach");
+  assert_eq!(
+    daemon.next_command(),
+    json!({ "type": "detach", "activeSessionId": "s2" })
+  );
+  let refused = request(&mut socket, json!({ "id": 2, "op": "memory" })).await;
+  assert_eq!(refused["type"], "failure", "{refused}");
+  assert!(daemon.seen.try_recv().is_err());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_late_memory_reply_does_not_cross_a_reopen_on_the_same_slot() {
+  let dir = tempfile::tempdir().expect("tempdir");
+  let daemon = ScriptedDaemon::start(&dir.path().join("daemon.sock"), &["get_memory_tree"]);
+  let port = serve(config(dir.path(), Vec::new()), Running).await;
+  let mut socket = bound_tab(port, &daemon).await;
+  send(&mut socket, &json!({ "id": 2, "op": "memory" })).await;
+  let memory = daemon.held();
+  daemon.write(&json!({
+      "type": "session_binding", "previousActiveSessionId": "s1", "activeSessionId": "s2",
+  }));
+  assert_eq!(next_frame(&mut socket).await["type"], "resync");
+  let prompt = request(
+    &mut socket,
+    json!({ "id": 3, "op": "prompt", "text": "private", "mode": "steer" }),
+  )
+  .await;
+  assert_eq!(prompt["type"], "failure", "{prompt}");
+  assert_eq!(daemon.next_command()["type"], "get_memory_tree");
+  assert!(daemon.seen.try_recv().is_err());
+  let opened = request(
+    &mut socket,
+    json!({ "id": 4, "op": "open", "sessionId": "newest" }),
+  )
+  .await;
+  assert_eq!(opened["type"], "reply", "{opened}");
+  daemon.write(&memory);
+  let stale = next_frame(&mut socket).await;
+  assert_eq!(stale["type"], "failure", "{stale}");
+  assert_eq!(stale["id"], 2);
+  assert!(stale.get("data").is_none());
 }
 
 #[tokio::test]

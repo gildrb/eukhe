@@ -1,6 +1,43 @@
 use super::*;
 use eukhe_core::resources::SystemPromptInput;
 
+#[test]
+fn create_cannot_select_another_storage_through_the_session_id() {
+  let dir = tempfile::tempdir().unwrap();
+  let sessions = dir.path().join("sessions");
+  let mut payload = json!({"cwd": dir.path(), "sessionDir": sessions});
+  for id in [
+    ".",
+    "..",
+    "../other",
+    "/other",
+    "other/chat",
+    "other\\chat",
+    "a\0b",
+  ] {
+    payload["sessionId"] = json!(id);
+    assert!(matches!(
+      CreateParams::parse(&payload, dir.path()),
+      Err(CreatePayloadError::InvalidSessionId)
+    ));
+  }
+  payload["sessionId"] = json!("café-1");
+  let params = CreateParams::parse(&payload, dir.path()).unwrap();
+  assert_eq!(
+    params.storage().1.directory().as_deref(),
+    Some(sessions.join("café-1").as_path())
+  );
+
+  let explicit = dir.path().join("other/chat");
+  payload["sessionId"] = json!("ignored/name");
+  payload["sessionPath"] = json!(explicit);
+  let params = CreateParams::parse(&payload, dir.path()).unwrap();
+  assert_eq!(
+    params.storage().1.directory().as_deref(),
+    Some(explicit.as_path())
+  );
+}
+
 /// A string is prompt text and `{"file": ...}` is a file, in the
 /// order given; any other shape is an error, not a dropped input.
 #[test]

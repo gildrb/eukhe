@@ -8,13 +8,15 @@ use eukhe_ai::providers::faux_script::{
 use eukhe_sdk::budget::{
   BudgetAmounts, BudgetLimits, BudgetReport, BudgetSources, LimitSource, LimitValue, RunKind,
 };
-use eukhe_sdk::context::BACKGROUND_CONTEXT;
+use eukhe_sdk::context::{with_cancel, BACKGROUND_CONTEXT};
 use eukhe_sdk::{
   add_budget, audit_budget, available_models, budget_report, new_session_id, open_session, prompt,
-  set_budget, turn_diff, undo_turn, watch, watch_budget, AcceptanceLabel, AgentEvent, BudgetAudit,
-  BudgetScope, CheckSpec, DiffScope, ModelRequest, SessionConfig, SessionStorage,
+  prompt_answer, set_budget, turn_diff, undo_turn, watch, watch_budget, AcceptanceLabel,
+  AgentEvent, BudgetAudit, BudgetScope, CheckSpec, DiffScope, ModelRequest, SessionConfig,
+  SessionError, SessionStorage,
 };
 use futures::FutureExt;
+use tokio::time::timeout;
 
 #[tokio::test]
 async fn a_host_opens_a_session_prompts_it_and_reads_its_events() {
@@ -259,17 +261,241 @@ fn admission_fixture(
 }
 
 #[tokio::test]
-async fn identical_ids_do_not_transfer_authority_between_sessions() -> anyhow::Result<()> {
+async fn invalid_or_cancelled_opens_do_not_create_session_storage() -> anyhow::Result<()> {
+  let cx = &*BACKGROUND_CONTEXT;
+  let dir = tempfile::TempDir::new()?;
+  let storage = dir.path().join("session");
+  let (mut config, _) = admission_fixture(
+    &dir,
+    SessionStorage::Jsonl {
+      dir: storage.clone(),
+      fsync: false,
+    },
+  )?;
+  let (cancelled, cancel) = with_cancel(cx);
+  cancel.cancel(None);
+  assert!(matches!(
+    open_session(config.clone(), &cancelled).await,
+    Err(eukhe_sdk::OpenError::Harness(SessionError::Aborted(_)))
+  ));
+  let mut invalid = config.clone();
+  invalid.session_id = "../other".to_owned();
+  assert!(open_session(invalid, cx).await.is_err());
+  config.cwd = dir.path().join("missing");
+  assert!(open_session(config, cx).await.is_err());
+  assert!(!storage.try_exists()?);
+  Ok(())
+}
+
+#[tokio::test]
+async fn resuming_checks_the_project_before_running_saved_work() -> anyhow::Result<()> {
+  let cx = &*BACKGROUND_CONTEXT;
+  let dir = tempfile::TempDir::new()?;
+  let (mut config, provider) = admission_fixture(
+    &dir,
+    SessionStorage::Jsonl {
+      dir: dir.path().join("session"),
+      fsync: false,
+    },
+  )?;
+  let original = dir.path().join("project");
+  std::fs::create_dir(&original)?;
+  config.cwd.clone_from(&original);
+  let session = open_session(config.clone(), cx).await?;
+  assert_eq!(
+    prompt_answer(&session, &session.main(), "one", cx).await?,
+    "first"
+  );
+  session.close(cx).await?;
+  drop(session);
+  config.cwd = dir.path().join("other");
+  std::fs::create_dir(&config.cwd)?;
+  let log = dir.path().join("session/main.jsonl");
+  let mut torn = std::fs::read(&log)?;
+  torn.extend_from_slice(b"{");
+  std::fs::write(&log, &torn)?;
+  let refused = open_session(config.clone(), cx).await;
+  assert!(matches!(refused, Err(error) if error.to_string().contains("belongs to")));
+  assert_eq!(std::fs::read(&log)?, torn);
+  config.cwd = dir.path().join("alias");
+  std::os::unix::fs::symlink(original, &config.cwd)?;
+  let reopened = open_session(config, cx).await?;
+  let answer = prompt_answer(&reopened, &reopened.main(), "two", cx).await?;
+  reopened.close(cx).await?;
+  assert_eq!(answer, "second");
+  assert_eq!(provider.call_count(), 2);
+  Ok(())
+}
+
+#[tokio::test]
+async fn a_wrong_project_cannot_publish_a_legacy_import() -> anyhow::Result<()> {
+  let dir = tempfile::TempDir::new()?;
+  let storage = dir.path().join("session");
+  let (config, _) = admission_fixture(
+    &dir,
+    SessionStorage::Jsonl {
+      dir: storage.clone(),
+      fsync: false,
+    },
+  )?;
+  let original = dir.path().join("project");
+  std::fs::create_dir(&original)?;
+  let legacy = storage.with_added_extension("jsonl");
+  let header = serde_json::json!({
+    "type": "session", "version": 3, "id": config.session_id,
+    "timestamp": "2024-01-01T00:00:00.000Z", "cwd": original,
+  });
+  let source = format!("{header}\n");
+  std::fs::write(&legacy, &source)?;
+  let refused = open_session(config, &BACKGROUND_CONTEXT).await;
+  assert!(matches!(refused, Err(error) if error.to_string().contains("belongs to")));
+  assert!(!storage.try_exists()?);
+  assert_eq!(std::fs::read_to_string(&legacy)?, source);
+  Ok(())
+}
+
+#[tokio::test]
+async fn two_ids_cannot_write_the_same_transcript() -> anyhow::Result<()> {
+  let cx = &*BACKGROUND_CONTEXT;
+  let dir = tempfile::TempDir::new()?;
+  let (config, _) = admission_fixture(
+    &dir,
+    SessionStorage::Jsonl {
+      dir: dir.path().join("session"),
+      fsync: false,
+    },
+  )?;
+  let session = open_session(config.clone(), cx).await?;
+  let main = session.main();
+  let mut other = config.clone();
+  other.session_id = new_session_id();
+  let refused = open_session(other, cx).await;
+  assert!(matches!(refused, Err(error) if error.to_string().contains("already active")));
+  assert_eq!(prompt_answer(&session, &main, "one", cx).await?, "first");
+  session.close(cx).await?;
+  let reopened = open_session(config, cx).await?;
+  assert!(prompt_answer(&reopened, &main, "stale", cx).await.is_err());
+  let answer = prompt_answer(&reopened, &reopened.main(), "two", cx).await?;
+  reopened.close(cx).await?;
+  assert_eq!(answer, "second");
+  Ok(())
+}
+
+#[tokio::test]
+async fn watches_end_on_stop_context_cancel_and_close() -> anyhow::Result<()> {
   let cx = &*BACKGROUND_CONTEXT;
   let dir = tempfile::TempDir::new()?;
   let (config, _) = admission_fixture(&dir, SessionStorage::Memory)?;
+  let session = open_session(config, cx).await?;
+  let main = session.main();
+  let (watch_cx, cancel) = with_cancel(cx);
+  let mut cancelled = watch(&session, &main, &watch_cx).await?;
+  let mut stopped = watch(&session, &main, cx).await?;
+  let mut closed = watch(&session, &main, cx).await?;
+  cancel.cancel(None);
+  let limit = Duration::from_secs(5);
+  assert!(timeout(limit, cancelled.next()).await?.is_none());
+  prompt(&session, &main, "hello", cx).await?;
+  stopped.delivered().await;
+  stopped.stop().await;
+  closed.delivered().await;
+  session.close(cx).await?;
+  for stream in [&mut stopped, &mut closed] {
+    let mut ends = 0;
+    while let Some(batch) = timeout(limit, stream.next()).await? {
+      for event in batch.iter() {
+        if matches!(event, AgentEvent::RunEnd { .. }) {
+          ends += 1;
+        }
+      }
+    }
+    assert_eq!(ends, 1);
+  }
+  Ok(())
+}
+
+#[tokio::test]
+async fn a_delayed_caller_reads_its_own_settled_answer_not_the_latest() -> anyhow::Result<()> {
+  let cx = &*BACKGROUND_CONTEXT;
+  let dir = tempfile::TempDir::new()?;
+  let (config, provider) = admission_fixture(&dir, SessionStorage::Memory)?;
+  provider.set_responses(
+    parse_faux_script(
+      r#"{"responses":[{"content":[{"type":"thinking","thinking":"private"},{"type":"text","text":"first "},{"type":"text","text":"answer"}]},"second"]}"#,
+    )?
+    .responses,
+  );
+  let session = open_session(config, cx).await?;
+  let main = session.main();
+  let mut events = watch(&session, &main, cx).await?;
+  let mut first = std::pin::pin!(prompt_answer(&session, &main, "one", cx));
+  assert!(futures::poll!(&mut first).is_pending());
+  timeout(Duration::from_secs(10), async {
+    while let Some(batch) = events.next().await {
+      if batch
+        .iter()
+        .any(|event| matches!(event, AgentEvent::RunEnd { .. }))
+      {
+        return Ok(());
+      }
+    }
+    anyhow::bail!("the event stream ended before the first run")
+  })
+  .await??;
+  assert_eq!(prompt_answer(&session, &main, "two", cx).await?, "second");
+  let failed = prompt_answer(&session, &main, "three", cx).await;
+  assert!(matches!(failed, Err(error) if error.to_string().contains("No more faux responses")));
+  assert_eq!(first.await?, "first answer");
+  session.close(cx).await?;
+  Ok(())
+}
+
+#[tokio::test]
+async fn concurrent_roots_with_equal_ids_keep_answers_and_failures_local() -> anyhow::Result<()> {
+  let cx = &*BACKGROUND_CONTEXT;
+  let dir = tempfile::TempDir::new()?;
+  let (left, _) = admission_fixture(&dir, SessionStorage::Memory)?;
+  let (mut right, provider) = admission_fixture(&dir, SessionStorage::Memory)?;
+  right.session_id.clone_from(&left.session_id);
+  right.agent_dir = dir.path().join("other-agent");
+  provider.set_responses(parse_faux_script(r#"{"responses":["other"]}"#)?.responses);
+  let first = open_session(left, cx).await?;
+  let second = open_session(right, cx).await?;
+  let a = first.main();
+  let b = second.main();
+  assert_eq!(a.id(), b.id());
+  let (one, other) = tokio::join!(
+    prompt_answer(&first, &a, "left", cx),
+    prompt_answer(&second, &b, "right", cx)
+  );
+  assert_eq!(one?, "first");
+  assert_eq!(other?, "other");
+  let (two, failed) = tokio::join!(
+    prompt_answer(&first, &a, "next", cx),
+    prompt_answer(&second, &b, "next", cx)
+  );
+  assert_eq!(two?, "second");
+  assert!(matches!(failed, Err(error) if error.to_string().contains("No more faux responses")));
+  first.close(cx).await?;
+  second.close(cx).await?;
+  Ok(())
+}
+
+#[tokio::test]
+async fn identical_ids_do_not_transfer_authority_between_sessions() -> anyhow::Result<()> {
+  let cx = &*BACKGROUND_CONTEXT;
+  let dir = tempfile::TempDir::new()?;
+  let (mut config, _) = admission_fixture(&dir, SessionStorage::Memory)?;
   let first = open_session(config.clone(), cx).await?;
+  config.agent_dir = dir.path().join("other-agent");
   let second = open_session(config, cx).await?;
   let local = first.main();
   let foreign = second.root();
   assert_eq!(first.id(), second.id());
   assert_eq!(first.conversation_id(&local)?, foreign.id());
   assert!(first.conversation_id(&foreign).is_err());
+  let refused = prompt_answer(&first, &foreign, "wrong target", cx).await;
+  assert!(matches!(refused, Err(error) if error.to_string().contains("another session")));
   let before = second.acceptance_state(&foreign, cx).await?;
   let assigned = first
     .set_acceptance(&local, vec![eukhe_sdk::CheckSpec::intent()], Some(2), cx)
@@ -290,8 +516,9 @@ async fn identical_ids_do_not_transfer_authority_between_sessions() -> anyhow::R
 async fn acceptance_report_is_session_local_and_keeps_the_bend_exit() -> anyhow::Result<()> {
   let cx = &*BACKGROUND_CONTEXT;
   let dir = tempfile::TempDir::new()?;
-  let (config, _) = admission_fixture(&dir, SessionStorage::Memory)?;
+  let (mut config, _) = admission_fixture(&dir, SessionStorage::Memory)?;
   let first = open_session(config.clone(), cx).await?;
+  config.agent_dir = dir.path().join("other-agent");
   let second = open_session(config, cx).await?;
   let local = first.main();
   let foreign = second.root();
@@ -398,6 +625,13 @@ async fn refused_prefix_preserves_the_next_run_and_never_calls_the_provider() ->
   let queued = set_budget(&session, limits, BudgetScope::Run, cx).await?;
   let before = audit_budget(&session).await?;
   let main = session.main();
+  assert!(prompt_answer(&session, &main, " \n", cx).await.is_err());
+  let (cancelled, cancel) = with_cancel(cx);
+  cancel.cancel(None);
+  assert!(matches!(
+    prompt_answer(&session, &main, "cancelled", &cancelled).await,
+    Err(SessionError::Aborted(_))
+  ));
   let refusal = prompt(&session, &main, "/b cost=abc do not send", cx).await;
   assert!(matches!(refusal, Err(error) if error.to_string().contains("expected dollars")));
   assert_eq!(provider.call_count(), 0);
@@ -440,6 +674,76 @@ async fn reopening_does_not_repeat_a_settled_prompt_or_reuse_its_prefix() -> any
   Ok(())
 }
 
+fn blocked_response() -> (FauxResponseStep, tokio::sync::watch::Receiver<bool>) {
+  let (reached, receiver) = tokio::sync::watch::channel(false);
+  let step = FauxResponseStep::Factory(Arc::new(move |_, options, _, _| {
+    reached.send_replace(true);
+    let signal = options.and_then(|options| options.stream.request.signal.clone());
+    async move {
+      match signal {
+        Some(signal) => Err(signal.cancelled().await),
+        None => futures::future::pending().await,
+      }
+    }
+    .boxed()
+  }));
+  (step, receiver)
+}
+
+#[tokio::test]
+async fn a_busy_prompt_is_not_a_steer_and_cancellation_releases_only_its_run() -> anyhow::Result<()>
+{
+  let cx = &*BACKGROUND_CONTEXT;
+  let dir = tempfile::TempDir::new()?;
+  let (config, provider) = admission_fixture(&dir, SessionStorage::Memory)?;
+  let (blocked, mut reached) = blocked_response();
+  provider.set_responses(vec![blocked]);
+  let session = open_session(config, cx).await?;
+  let main = session.main();
+  let (run_cx, cancel) = with_cancel(cx);
+  let mut run = std::pin::pin!(prompt_answer(&session, &main, "first", &run_cx));
+  assert!(futures::poll!(&mut run).is_pending());
+  let limit = Duration::from_secs(10);
+  timeout(limit, reached.wait_for(|ready| *ready)).await??;
+  let before = audit_budget(&session).await?;
+  let refused = timeout(limit, prompt(&session, &main, "/b calls=1 steer", cx)).await?;
+  assert!(matches!(refused, Err(error) if error.to_string().contains("busy")));
+  assert_eq!(audit_budget(&session).await?, before);
+  assert!(futures::poll!(&mut run).is_pending());
+  cancel.cancel(None);
+  assert!(matches!(
+    timeout(limit, run).await?,
+    Err(SessionError::Aborted(_))
+  ));
+  timeout(limit, main.wait_for_idle(cx)).await??;
+  provider.set_responses(parse_faux_script(r#"{"responses":["fresh"]}"#)?.responses);
+  assert_eq!(prompt_answer(&session, &main, "next", cx).await?, "fresh");
+  assert_eq!(provider.call_count(), 2);
+  session.close(cx).await?;
+  Ok(())
+}
+
+#[tokio::test]
+async fn dropping_a_prompt_withdraws_its_active_submission() -> anyhow::Result<()> {
+  let cx = &*BACKGROUND_CONTEXT;
+  let dir = tempfile::TempDir::new()?;
+  let (config, provider) = admission_fixture(&dir, SessionStorage::Memory)?;
+  let (blocked, mut reached) = blocked_response();
+  provider.set_responses(vec![blocked]);
+  let session = open_session(config, cx).await?;
+  let main = session.main();
+  let limit = Duration::from_secs(10);
+  {
+    let mut run = std::pin::pin!(prompt(&session, &main, "first", cx));
+    assert!(futures::poll!(&mut run).is_pending());
+    timeout(limit, reached.wait_for(|ready| *ready)).await??;
+  }
+  timeout(limit, main.wait_for_idle(cx)).await??;
+  assert_eq!(provider.call_count(), 1);
+  session.close(cx).await?;
+  Ok(())
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn undo_turn_is_refused_while_a_run_is_going() {
   let cx = &*BACKGROUND_CONTEXT;
@@ -451,20 +755,8 @@ async fn undo_turn_is_refused_while_a_run_is_going() {
     parse_faux_script(&serde_json::json!({ "responses": ["unused"] }).to_string()).unwrap();
   let model_id = script.model.id.to_string();
   let (models, provider) = create_faux_script_models(script);
-  let (reached, mut reached_rx) = tokio::sync::watch::channel(false);
-  provider.set_responses(vec![FauxResponseStep::Factory(Arc::new(
-    move |_, options, _, _| {
-      reached.send_replace(true);
-      let signal = options.and_then(|options| options.stream.request.signal.clone());
-      async move {
-        match signal {
-          Some(signal) => Err(signal.cancelled().await),
-          None => futures::future::pending().await,
-        }
-      }
-      .boxed()
-    },
-  ))]);
+  let (blocked, mut reached_rx) = blocked_response();
+  provider.set_responses(vec![blocked]);
   let session_id = new_session_id();
   let mut config = SessionConfig::new(
     dir.path().join("agent"),

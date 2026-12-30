@@ -18,7 +18,7 @@ use super::docs::{
   open_doc, read_doc, write_doc, RunProgress, YieldOutcome, YieldRecord, AUTONOMOUS_DOC, LOOP_DOC,
 };
 use super::host::AutonomousHost;
-use super::ops::{budget_report, continuation_held, run_input};
+use super::ops::{budget_report, continuation_held, input_queued_at_commit, run_input};
 use super::run::{answer_of, decide, AutonomousDocState, AutonomousYield};
 use crate::acceptance::{checks_at, AnswerChecks};
 use crate::orchestration::autonomous::config::{
@@ -462,7 +462,7 @@ fn autonomous_verdict(
         }
         Stall::Go { stalls: 0 } => text,
         Stall::Go { stalls } => format!(
-            "{text}\n\n[autonomous: no progress] {stalls} autonomous continuations in a row made no tool call with a new result. Take one concrete step that changes something now. At {end} in a row the run ends, not done."
+            "{text}\n\n[autonomous: no progress] {stalls} autonomous continuations in a row made no tool call with a new result. Address the outstanding request now. If only an answer is needed, give it directly. At {end} in a row the run ends, not done."
         ),
         Stall::Steer { stalls } => format!(
             "{text}\n\n[autonomous: change approach] {stalls} autonomous continuations in a row made no tool call with a new result: the current approach is not working. Change it: try another method, use a read-only helper to investigate, or re-plan the remaining work, then keep going. At {end} continuations in a row with no progress the run ends, not done."
@@ -486,7 +486,7 @@ struct StepInput {
   session: SessionTerms,
 }
 
-#[derive(Debug)]
+#[derive(Debug, Default)]
 struct Step {
   continuation: Option<(String, InputOrigin)>,
   abort: Option<ForcedToolError>,
@@ -502,6 +502,9 @@ async fn commit_step(
   conversation
     .commit(
       move |tx| async move {
+        if input_queued_at_commit(&tx, conversation_id).await? {
+          return Ok(Step::default());
+        }
         let StepInput {
           task_id,
           input,

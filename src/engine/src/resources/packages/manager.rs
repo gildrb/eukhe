@@ -103,7 +103,7 @@ impl PackageManager {
       BundledSkillsDir::Directory(dir) => Some(dir),
     };
     Self {
-      cwd: options.cwd,
+      cwd: options.cwd.canonicalize().unwrap_or(options.cwd),
       agent_dir: options.agent_dir,
       settings: options.settings,
       progress: None,
@@ -124,6 +124,13 @@ impl PackageManager {
 
   pub(super) fn cwd(&self) -> &std::path::Path {
     &self.cwd
+  }
+
+  pub(super) fn project_root(&self) -> std::borrow::Cow<'_, Path> {
+    self
+      .settings
+      .project_trust()
+      .root(&self.cwd, &self.agent_dir)
   }
 
   pub(super) fn agent_dir(&self) -> &std::path::Path {
@@ -189,6 +196,9 @@ impl PackageManager {
   /// # Errors
   pub fn install(&mut self, source: &str, scope: UserOrProject) -> Result<()> {
     let parsed = parse_source(source)?;
+    if scope == UserOrProject::Project {
+      self.settings.check_project_write()?;
+    }
     self.with_progress(
       ProgressAction::Install,
       source,
@@ -203,7 +213,7 @@ impl PackageManager {
         ParsedSource::Git(git_source) => git::install_git(
           git_source,
           SourceScope::from(scope),
-          &self.cwd,
+          &self.project_root(),
           &self.agent_dir,
           self.settings.get_npm_command().as_deref(),
         ),
@@ -221,6 +231,9 @@ impl PackageManager {
   /// # Errors
   pub fn remove(&mut self, source: &str, scope: UserOrProject) -> Result<()> {
     let parsed = parse_source(source)?;
+    if scope == UserOrProject::Project {
+      self.settings.check_project_write()?;
+    }
     self.with_progress(
       ProgressAction::Remove,
       source,
@@ -230,7 +243,7 @@ impl PackageManager {
         ParsedSource::Git(git_source) => git::remove_git(
           git_source,
           SourceScope::from(scope),
-          &self.cwd,
+          &self.project_root(),
           &self.agent_dir,
         ),
         ParsedSource::Local(_) => Ok(()),
@@ -331,12 +344,12 @@ impl PackageManager {
         Ok(npm::npm_install_path(
           source,
           scope.into(),
-          &self.cwd,
+          &self.project_root(),
           &root,
         ))
       }
       ParsedSource::Git(source) => {
-        git::git_install_path(source, scope.into(), &self.cwd, &self.agent_dir)
+        git::git_install_path(source, scope.into(), &self.project_root(), &self.agent_dir)
       }
       ParsedSource::Local(local) => Ok(Self::resolve_path_from_base(
         &local.path,
@@ -377,7 +390,7 @@ impl PackageManager {
 
   pub(super) fn base_dir_for_scope(&self, scope: UserOrProject) -> PathBuf {
     if scope == UserOrProject::Project {
-      self.cwd.join(super::CONFIG_DIR_NAME)
+      self.project_root().join(super::CONFIG_DIR_NAME)
     } else {
       self.agent_dir.clone()
     }
@@ -401,7 +414,7 @@ impl PackageManager {
     if scope == UserOrProject::User {
       return self.run_npm_command(&["uninstall", "-g", &source.name]);
     }
-    let install_root = npm::project_npm_root(&self.cwd);
+    let install_root = npm::project_npm_root(&self.project_root());
     if !install_root.exists() {
       return Ok(());
     }
@@ -423,7 +436,7 @@ impl PackageManager {
       args.push("-g");
       args.extend(specs.iter().map(String::as_str));
     } else {
-      let install_root = npm::project_npm_root(&self.cwd);
+      let install_root = npm::project_npm_root(&self.project_root());
       npm::ensure_npm_project(&install_root)?;
       prefix = install_root.display().to_string();
       args.extend(specs.iter().map(String::as_str));

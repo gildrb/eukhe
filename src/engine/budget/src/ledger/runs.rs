@@ -186,7 +186,7 @@ impl Ledger {
   /// # Errors
   pub fn run(&self) -> Result<Option<RunRecord>, LedgerError> {
     Ok(
-      Locked::open(&self.path(), OpenMode::Existing)?
+      Locked::open(&self.path(), OpenMode::Existing, self.lease()?)?
         .and_then(|locked| locked.state().and_then(|state| state.run.clone())),
     )
   }
@@ -194,7 +194,7 @@ impl Ledger {
   /// # Errors
   pub fn next_run(&self) -> Result<NextRun, LedgerError> {
     Ok(
-      Locked::open(&self.path(), OpenMode::Existing)?
+      Locked::open(&self.path(), OpenMode::Existing, self.lease()?)?
         .and_then(|locked| locked.state().map(|state| state.next_run.clone()))
         .unwrap_or_default(),
     )
@@ -206,7 +206,7 @@ impl Ledger {
       return Ok(false);
     }
     Ok(
-      Locked::open(&self.path(), OpenMode::Existing)?
+      Locked::open(&self.path(), OpenMode::Existing, self.lease()?)?
         .and_then(|locked| {
           locked
             .state()

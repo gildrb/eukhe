@@ -120,12 +120,10 @@ pub struct Worker {
   pub(crate) park_notify: std::sync::Arc<tokio::sync::Notify>,
   pub(crate) replacement_gate: tokio::sync::Mutex<()>,
   pub(crate) rename_gate: tokio::sync::Mutex<()>,
-  chat_memory_open: tokio::sync::Mutex<()>,
   memory_updates: std::sync::Mutex<Option<tokio::task::JoinHandle<()>>>,
   state_tree_updates: std::sync::Mutex<Option<tokio::task::JoinHandle<()>>>,
   budget_updates: std::sync::Mutex<Option<tokio::task::JoinHandle<()>>>,
   scripted_models: std::sync::OnceLock<durable_host::ScriptedModels>,
-  pub(crate) job_notices: Mutex<Option<crate::job_notices::JobNotices>>,
   agent_replies: Arc<agent_reply::AgentReplies>,
   harness_failure: tokio::sync::watch::Sender<Option<harness_end::HarnessFailureHandoff>>,
   this: std::sync::OnceLock<std::sync::Weak<Worker>>,
@@ -266,12 +264,10 @@ impl Worker {
       park_notify,
       replacement_gate: tokio::sync::Mutex::new(()),
       rename_gate: tokio::sync::Mutex::new(()),
-      chat_memory_open: tokio::sync::Mutex::new(()),
       memory_updates: std::sync::Mutex::new(None),
       state_tree_updates: std::sync::Mutex::new(None),
       budget_updates: std::sync::Mutex::new(None),
       scripted_models: std::sync::OnceLock::new(),
-      job_notices: Mutex::new(None),
       agent_replies: Arc::new(agent_reply::AgentReplies::new(
         std::env::var_os(WORKER_SUPERVISOR_SOCKET_ENV).map_or_default(std::path::PathBuf::from),
       )),
@@ -349,13 +345,23 @@ impl Worker {
     }
   }
 
+  pub(crate) fn suspend_side_questions(&self) -> crate::side_question::SideQuestionSuspension<'_> {
+    self.side_questions.suspend()
+  }
+
   /// # Errors
   pub(crate) async fn show_conversation(
     &self,
     hosted: &HostedSession,
     conversation: &eukhe_durable::harness::Conversation,
   ) -> eukhe_durable::session::SessionResult<()> {
-    hosted.show(conversation, self.bridge_sink()).await
+    hosted
+      .show(
+        conversation,
+        self.bridge_sink(),
+        SessionCore::reset_activity,
+      )
+      .await
   }
 
   pub(crate) fn herdr_session_ref(

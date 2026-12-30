@@ -101,7 +101,7 @@ pub(crate) struct ShownView {
 }
 
 pub(crate) struct DurableView {
-  harness: Harness,
+  pub(in crate::worker) harness: Harness,
   state: AttachedReplicatedState,
 }
 
@@ -177,6 +177,7 @@ impl EventBridge {
     retry_policy: RetryPolicySource,
     shape: ShapeWatch,
     sink: BridgeSink,
+    publish: impl FnOnce(&mut SessionCore),
   ) -> SessionResult<Self> {
     let conversation_id = conversation.id();
     let (cx, cancel) = with_cancel(&BACKGROUND_CONTEXT);
@@ -195,6 +196,13 @@ impl EventBridge {
     };
     {
       let mut core = lock(&sink.core);
+      bridge.stream.start(listener(
+        harness.clone(),
+        epoch,
+        conversation_id,
+        sink.clone(),
+      ))?;
+      publish(&mut core);
       core.view = Some(ShownView {
         epoch,
         translator: EventTranslator::new(bridge.stream.snapshot(), CoalesceMode::Coalesced)
@@ -217,12 +225,6 @@ impl EventBridge {
     if run_started {
       (sink.on_run)(RunChange::Started);
     }
-    bridge.stream.start(listener(
-      harness.clone(),
-      epoch,
-      conversation_id,
-      sink.clone(),
-    ))?;
     bridge
       .tasks
       .push(tokio::spawn(flush_loop(epoch, sink.clone())));

@@ -46,6 +46,8 @@ pub(crate) struct AcceptanceDoc {
   pub baseline: Option<String>,
   #[serde(default, skip_serializing_if = "Vec::is_empty")]
   pub attacks: Vec<AttackMark>,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub(super) automatic: Option<super::defaults::Automatic>,
 }
 
 impl Default for AcceptanceDoc {
@@ -61,6 +63,7 @@ impl Default for AcceptanceDoc {
       workspace: None,
       baseline: None,
       attacks: Vec::new(),
+      automatic: None,
     }
   }
 }

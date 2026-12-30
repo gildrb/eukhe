@@ -53,6 +53,8 @@ pub(crate) fn memory_tools(memory: Option<Memory>) -> Vec<Arc<ToolRegistration>>
           let id = integer_argument(&params, "id")?;
           let count = integer_argument(&params, "n")?;
           chat_memory(memory)?
+            .selected(Some(api.conversation_id()))
+            .map_err(|error| memory_error(&error))?
             .zoom(id, count)
             .await
             .map_err(|error| memory_error(&error))?
@@ -72,11 +74,13 @@ pub(crate) fn memory_tools(memory: Option<Memory>) -> Vec<Arc<ToolRegistration>>
       1,
       [("id", Type::integer_with(Options::new().set("minimum", 0)))],
     ),
-    move |params, _api, _cx| {
+    move |params, api, _cx| {
       let memory = memory.clone();
       async move {
         let id = integer_argument(&params, "id")?;
         let text = chat_memory(memory)?
+          .selected(Some(api.conversation_id()))
+          .map_err(|error| memory_error(&error))?
           .date(id)
           .await
           .map_err(|error| memory_error(&error))?;

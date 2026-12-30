@@ -312,17 +312,29 @@ fn reopens_live(params: &CreateParams, live: &HostedSession) -> bool {
 }
 
 impl Worker {
+  pub(crate) async fn begin_session_replacement(
+    &self,
+  ) -> Result<tokio::sync::MutexGuard<'_, ()>, CommandFailure> {
+    let gate = self.replacement_gate.lock().await;
+    if !lock_core(&self.core).pinned_client_ids.is_empty() {
+      return Err(CommandFailure::plain(
+        "Cannot replace this session while a client is attached to its saved identity",
+      ));
+    }
+    Ok(gate)
+  }
+
   async fn run_session_replacement(
     &self,
     prepare: impl Future<Output = Result<PreparedReplacement, CommandFailure>>,
   ) -> Result<Value, CommandFailure> {
+    let _replacement_gate = self.begin_session_replacement().await?;
     self.ready_session()?;
     let mut prepared = prepare.await?;
     prepared
       .params
       .fill_stored_lineage(&eukhe_chord::context::BACKGROUND_CONTEXT)
       .await?;
-    let _replacement_gate = self.replacement_gate.lock().await;
     self.replace_session_locked(prepared).await?;
     Ok(json!({ "cancelled": false }))
   }

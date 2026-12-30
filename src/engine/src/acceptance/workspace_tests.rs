@@ -1,3 +1,5 @@
+use std::process::Command;
+
 use super::*;
 
 /// The fingerprint of a plain directory moves with a file's content

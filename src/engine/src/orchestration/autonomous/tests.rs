@@ -517,9 +517,15 @@ async fn a_stalled_autonomous_run_is_steered_once_then_ends_not_done() {
   let texts = user_texts(&entries);
   assert_eq!(texts.len(), 5, "{texts:?}");
   assert!(!texts[1].contains("[autonomous: "), "{}", texts[1]);
-  assert!(texts[2].ends_with(
-        "\n\n[autonomous: no progress] 1 autonomous continuations in a row made no tool call with a new result. Take one concrete step that changes something now. At 4 in a row the run ends, not done."
-    ), "{}", texts[2]);
+  assert!(
+    texts[2].contains(
+      "[autonomous: no progress] 1 autonomous continuations in a row made no tool call with a new result."
+    ),
+    "{}",
+    texts[2]
+  );
+  assert!(texts[2].contains("If only an answer is needed, give it directly."));
+  assert!(texts[2].contains("At 4 in a row the run ends, not done."));
   assert!(texts[3].ends_with(
         "\n\n[autonomous: change approach] 2 autonomous continuations in a row made no tool call with a new result: the current approach is not working. Change it: try another method, use a read-only helper to investigate, or re-plan the remaining work, then keep going. At 4 continuations in a row with no progress the run ends, not done."
     ), "{}", texts[3]);

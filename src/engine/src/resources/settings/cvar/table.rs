@@ -100,7 +100,7 @@ declarations! {
     MEMORY_THINKING: "memory.thinking" Global [] Choice(THINKING_LEVELS, "medium");
     MEMORY_SETTLE_TIMEOUT_MS: "memory.settleTimeoutMs" Local [persist] Nat(20_000);
     AUTO_REFINE_ENABLED: "autoRefine.enabled" Local [persist] Bool(true);
-    AUTO_REFINE_TURN_INTERVAL: "autoRefine.turnInterval" Local [persist] Nat(25);
+    AUTO_REFINE_TURN_INTERVAL: "autoRefine.turnInterval" Local [persist] Nat(1);
     AUTO_REFINE_COMPACT: "autoRefine.compact" Local [persist] Bool(true);
     AUTO_REFINE_COOLDOWN_MS: "autoRefine.cooldownMs" Local [persist] Nat(1_200_000);
     FACTORY_ENABLED: "factory.enabled" Global [replicate] Bool(false);

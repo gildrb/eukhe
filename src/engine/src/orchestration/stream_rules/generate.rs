@@ -11,10 +11,9 @@ use eukhe_types::pi_ai::{
 
 use super::candidate::sanitize_name;
 use super::outputs::Output;
-use super::{amend, ast, judge, outputs, save, Rule};
+use super::{amend, ast, judge, outputs, project_rules, save, Rule};
 use crate::orchestration::autonomous::config::now_millis;
 use crate::providers::tiny::model_selector;
-use crate::resources::settings::CONFIG_DIR_NAME;
 use crate::session::HostDeps;
 
 const MAX_ATTEMPTS: usize = 3;
@@ -50,6 +49,7 @@ struct Original<'a> {
 
 struct Request<'a> {
   dir: PathBuf,
+  withheld: Option<String>,
   save: Save,
   original: Option<Original<'a>>,
   complaint: &'a str,
@@ -62,7 +62,7 @@ fn word(text: &str) -> (&str, &str) {
 
 fn request<'a>(deps: &HostDeps, args: &'a str) -> Result<Request<'a>> {
   let mut rest = args.trim();
-  let mut dir = None;
+  let mut global = None;
   let mut save = Save::Matched;
   let mut amend_name = None;
   while rest.starts_with("--") {
@@ -70,8 +70,8 @@ fn request<'a>(deps: &HostDeps, args: &'a str) -> Result<Request<'a>> {
     rest = tail;
     match option {
       "--" => break,
-      "--project" if dir.is_none() => dir = Some(deps.cwd.join(CONFIG_DIR_NAME)),
-      "--global" if dir.is_none() => dir = Some(deps.agent_dir.clone()),
+      "--project" if global.is_none() => global = Some(false),
+      "--global" if global.is_none() => global = Some(true),
       "--save-unmatched" if save == Save::Matched => save = Save::AlsoUnmatched,
       "--amend" if amend_name.is_none() => {
         let (name, tail) = word(rest);
@@ -83,9 +83,18 @@ fn request<'a>(deps: &HostDeps, args: &'a str) -> Result<Request<'a>> {
     }
   }
   ensure!(!rest.is_empty(), USAGE);
-  let dir = dir
-    .unwrap_or_else(|| deps.cwd.join(CONFIG_DIR_NAME))
-    .join("rules");
+  let (dir, withheld) = if global.unwrap_or(false) {
+    (deps.agent_dir.join("rules"), None)
+  } else {
+    let (dir, withheld) = project_rules(&deps.settings);
+    if withheld.is_some() {
+      ensure!(
+        !dir.is_symlink() && !dir.parent().is_some_and(std::path::Path::is_symlink),
+        "Cannot save project rules through a symlink in an untrusted project."
+      );
+    }
+    (dir, withheld.map(|error| error.message))
+  };
   let original = if let Some(name) = amend_name {
     let path = dir.join(format!("{name}.md"));
     let metadata = path
@@ -110,6 +119,7 @@ fn request<'a>(deps: &HostDeps, args: &'a str) -> Result<Request<'a>> {
   };
   Ok(Request {
     dir,
+    withheld,
     save,
     original,
     complaint: rest,
@@ -166,7 +176,11 @@ impl Request<'_> {
       } else {
         save(&self.dir, rule)?
       };
-      format!("Saved rule to {}.", path.display())
+      let mut action = format!("Saved rule to {}.", path.display());
+      if let Some(warning) = &self.withheld {
+        write!(action, " {warning}")?;
+      }
+      action
     };
     Ok(format!(
       "{action} Attempt {attempt}/{MAX_ATTEMPTS}: {status}\n\n{}",

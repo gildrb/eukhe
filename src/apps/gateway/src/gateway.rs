@@ -1,8 +1,7 @@
 use std::borrow::Cow;
-use std::collections::{HashMap, VecDeque};
-use std::path::Path;
+use std::collections::HashMap;
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use anyhow::Context;
 use eukhe_client::daemon_client::{DaemonClient, DaemonClientEvent};
@@ -13,7 +12,6 @@ use eukhe_types::daemon::{
   WaitingOn,
 };
 use eukhe_types::effects::{run_report_text, RunReport};
-use eukhe_types::session::AgentMessage;
 use serde::Deserialize;
 use serde_json::{json, Map, Value};
 use tokio::signal::unix::{signal, SignalKind};
@@ -23,21 +21,21 @@ use crate::answer::{answer, Answer};
 use crate::commands::{Parsed, PhoneCommand};
 use crate::link::{reconnect_delay, stop_for_daemon_build, Binding, Link, Opened, Reconnect};
 use crate::report::{self, End, Work};
-use crate::sessions::{
-  home_route, root_session, Route, SavedSession, SessionRef, LISTED_SESSIONS, ROOT_SESSION_NAME,
-};
+use crate::sessions::{SavedSession, Selection, SessionRef, LISTED_SESSIONS};
 use crate::signal::{Inbound, Peer, SignalCli, Typing};
-use crate::style::{self, StyledText};
+use crate::style::StyledText;
 use crate::{GatewayConfig, GatewayExit, RestartSupport};
 use eukhe_client::saved_sessions::{strip_signal_reply_rules, DaemonLauncher, SIGNAL_REPLY_RULES};
 
+mod conversation;
 mod effects;
+mod routing;
+
+use conversation::Conversation;
 
 const TYPING_REFRESH: Duration = Duration::from_secs(10);
 
 const TYPING_WITHOUT_TURN: Duration = Duration::from_secs(30);
-
-const SENT_PROMPTS_KEPT: usize = 16;
 
 const SHUTDOWN_BUDGET: Duration = Duration::from_secs(5);
 
@@ -45,10 +43,7 @@ const ROOT_HEARTBEAT_PROMPT: &str = "Heartbeat: check on your children and the w
 
 const NO_SESSION: &str = "Session: none open. The next message opens one.";
 
-struct TypingShown {
-  peer: Peer,
-  since: Instant,
-}
+const UNKNOWN_LEFT: &str = "unknown (could not read remaining work)";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum ModelSwitch {
@@ -87,183 +82,6 @@ enum Done {
   Restart(Target),
 }
 
-enum Floor {
-  Cli,
-  CliRunning,
-  CliStopping { stop_peer: Peer },
-  SignalIdle { peer: Peer },
-  SignalIdleHeld { peer: Peer, answer: Answer },
-  SignalRunning { peer: Peer },
-  SignalRunningHeld { peer: Peer, answer: Answer },
-  SignalStopping { peer: Peer, stop_peer: Peer },
-}
-
-impl Floor {
-  fn peer(&self) -> Option<&Peer> {
-    match self {
-      Self::Cli | Self::CliRunning | Self::CliStopping { .. } => None,
-      Self::SignalIdle { peer }
-      | Self::SignalIdleHeld { peer, .. }
-      | Self::SignalRunning { peer }
-      | Self::SignalRunningHeld { peer, .. }
-      | Self::SignalStopping { peer, .. } => Some(peer),
-    }
-  }
-
-  fn is_running(&self) -> bool {
-    match self {
-      Self::Cli | Self::SignalIdle { .. } | Self::SignalIdleHeld { .. } => false,
-      Self::CliRunning
-      | Self::CliStopping { .. }
-      | Self::SignalRunning { .. }
-      | Self::SignalRunningHeld { .. }
-      | Self::SignalStopping { .. } => true,
-    }
-  }
-
-  fn held(&self) -> Option<&Answer> {
-    match self {
-      Self::SignalIdleHeld { answer, .. } | Self::SignalRunningHeld { answer, .. } => Some(answer),
-      Self::Cli
-      | Self::CliRunning
-      | Self::CliStopping { .. }
-      | Self::SignalIdle { .. }
-      | Self::SignalRunning { .. }
-      | Self::SignalStopping { .. } => None,
-    }
-  }
-
-  fn lease(self, peer: Peer) -> Self {
-    match self {
-      Self::Cli | Self::SignalIdle { .. } => Self::SignalIdle { peer },
-      Self::CliRunning | Self::SignalRunning { .. } => Self::SignalRunning { peer },
-      Self::CliStopping { stop_peer } | Self::SignalStopping { stop_peer, .. } => {
-        Self::SignalStopping { peer, stop_peer }
-      }
-      Self::SignalIdleHeld { answer, .. } => Self::SignalIdleHeld { peer, answer },
-      Self::SignalRunningHeld { answer, .. } => Self::SignalRunningHeld { peer, answer },
-    }
-  }
-
-  fn take_floor(self) -> (Self, Option<Peer>) {
-    match self {
-      Self::Cli => (Self::Cli, None),
-      Self::CliRunning => (Self::CliRunning, None),
-      Self::CliStopping { stop_peer } => (Self::CliStopping { stop_peer }, None),
-      Self::SignalIdle { peer } | Self::SignalIdleHeld { peer, .. } => (Self::Cli, Some(peer)),
-      Self::SignalRunning { peer } | Self::SignalRunningHeld { peer, .. } => {
-        (Self::CliRunning, Some(peer))
-      }
-      Self::SignalStopping { peer, stop_peer } => (Self::CliStopping { stop_peer }, Some(peer)),
-    }
-  }
-
-  fn note_stop(self, requester: Peer) -> Self {
-    match self {
-      Self::Cli => Self::Cli,
-      Self::CliRunning | Self::CliStopping { .. } => Self::CliStopping {
-        stop_peer: requester,
-      },
-      Self::SignalIdle { peer } => Self::SignalIdle { peer },
-      Self::SignalIdleHeld { peer, answer } => Self::SignalIdleHeld { peer, answer },
-      Self::SignalRunning { peer }
-      | Self::SignalRunningHeld { peer, .. }
-      | Self::SignalStopping { peer, .. } => Self::SignalStopping {
-        peer,
-        stop_peer: requester,
-      },
-    }
-  }
-
-  fn start_run(self) -> Self {
-    match self {
-      Self::Cli | Self::CliRunning => Self::CliRunning,
-      Self::CliStopping { stop_peer } => Self::CliStopping { stop_peer },
-      Self::SignalIdle { peer } | Self::SignalRunning { peer } => Self::SignalRunning { peer },
-      Self::SignalIdleHeld { peer, answer } | Self::SignalRunningHeld { peer, answer } => {
-        Self::SignalRunningHeld { peer, answer }
-      }
-      Self::SignalStopping { peer, stop_peer } => Self::SignalStopping { peer, stop_peer },
-    }
-  }
-
-  fn stop_run(self) -> Self {
-    match self {
-      Self::Cli | Self::CliRunning | Self::CliStopping { .. } => Self::Cli,
-      Self::SignalIdle { peer }
-      | Self::SignalRunning { peer }
-      | Self::SignalStopping { peer, .. } => Self::SignalIdle { peer },
-      Self::SignalIdleHeld { peer, answer } | Self::SignalRunningHeld { peer, answer } => {
-        Self::SignalIdleHeld { peer, answer }
-      }
-    }
-  }
-
-  fn abort_run(self) -> (Self, Option<Peer>) {
-    match self {
-      Self::Cli | Self::CliRunning | Self::CliStopping { .. } => (Self::Cli, None),
-      Self::SignalIdle { peer } => (Self::SignalIdle { peer }, None),
-      Self::SignalIdleHeld { peer, answer } => (Self::SignalIdleHeld { peer, answer }, None),
-      Self::SignalRunning { peer } | Self::SignalRunningHeld { peer, .. } => {
-        (Self::SignalIdle { peer: peer.clone() }, Some(peer))
-      }
-      Self::SignalStopping { peer, .. } => (Self::SignalIdle { peer: peer.clone() }, Some(peer)),
-    }
-  }
-
-  fn end_run(self) -> (Self, Option<Peer>) {
-    match self {
-      Self::Cli | Self::CliRunning => (Self::Cli, None),
-      Self::CliStopping { stop_peer } => (Self::Cli, Some(stop_peer)),
-      Self::SignalIdle { peer } | Self::SignalRunning { peer } => (Self::SignalIdle { peer }, None),
-      Self::SignalIdleHeld { peer, answer } | Self::SignalRunningHeld { peer, answer } => {
-        (Self::SignalIdleHeld { peer, answer }, None)
-      }
-      Self::SignalStopping { peer, stop_peer } => (Self::SignalIdle { peer }, Some(stop_peer)),
-    }
-  }
-
-  fn hold(self, held: Option<Answer>) -> Self {
-    match (self, held) {
-      (Self::Cli, _) => Self::Cli,
-      (Self::CliRunning, _) => Self::CliRunning,
-      (Self::CliStopping { stop_peer }, _) => Self::CliStopping { stop_peer },
-      (Self::SignalIdle { peer } | Self::SignalIdleHeld { peer, .. }, None) => {
-        Self::SignalIdle { peer }
-      }
-      (Self::SignalIdle { peer } | Self::SignalIdleHeld { peer, .. }, Some(answer)) => {
-        Self::SignalIdleHeld { peer, answer }
-      }
-      (Self::SignalRunning { peer } | Self::SignalRunningHeld { peer, .. }, None) => {
-        Self::SignalRunning { peer }
-      }
-      (Self::SignalRunning { peer } | Self::SignalRunningHeld { peer, .. }, Some(answer)) => {
-        Self::SignalRunningHeld { peer, answer }
-      }
-      (Self::SignalStopping { peer, stop_peer }, _) => Self::SignalStopping { peer, stop_peer },
-    }
-  }
-
-  fn answer_stop(self) -> Self {
-    match self {
-      Self::Cli => Self::Cli,
-      Self::CliRunning => Self::CliRunning,
-      Self::CliStopping { stop_peer } => Self::CliStopping { stop_peer },
-      Self::SignalIdle { peer } => Self::SignalIdle { peer },
-      Self::SignalIdleHeld { peer, answer } => Self::SignalIdleHeld { peer, answer },
-      Self::SignalRunning { peer } => Self::SignalRunning { peer },
-      Self::SignalRunningHeld { peer, answer } => Self::SignalRunningHeld { peer, answer },
-      Self::SignalStopping { peer, stop_peer } => {
-        if stop_peer == peer {
-          Self::SignalRunning { peer }
-        } else {
-          Self::SignalStopping { peer, stop_peer }
-        }
-      }
-    }
-  }
-}
-
 pub(crate) struct Gateway<L> {
   config: GatewayConfig,
   settings: Arc<dyn ClientSettings>,
@@ -272,11 +90,8 @@ pub(crate) struct Gateway<L> {
   link: Link<L>,
   shutdown: watch::Receiver<bool>,
   daemon: DaemonState,
-  route: Route,
-  binding: Option<Binding>,
-  floor: Floor,
-  typing: Option<TypingShown>,
-  sent_prompts: VecDeque<String>,
+  root: Option<SessionRef>,
+  chats: HashMap<Peer, Conversation>,
   listings: HashMap<Peer, Vec<SavedSession>>,
   stop_requested: bool,
   restart: RestartSupport,
@@ -309,7 +124,6 @@ impl<L: DaemonLauncher> Gateway<L> {
     let (signal, inbound) = SignalCli::spawn(&config.signal)
       .await
       .context("start signal-cli")?;
-    let route = Self::home_route(&config);
     let staged = restart.restarter().map(|restarter| restarter.staged());
     let mut gateway = Self {
       config,
@@ -319,47 +133,31 @@ impl<L: DaemonLauncher> Gateway<L> {
       link,
       shutdown,
       daemon: DaemonState::Up,
-      route,
-      binding: None,
-      floor: Floor::Cli,
-      typing: None,
-      sent_prompts: VecDeque::new(),
+      root: None,
+      chats: HashMap::new(),
       listings: HashMap::new(),
       stop_requested: false,
       restart,
       staged,
     };
     if let Some(schedule) = gateway.config.root_heartbeat.clone() {
-      let (client, binding) = gateway.routed_binding().await?;
-      client
-        .request_ok(root_heartbeat(&binding.active_session_id, &schedule))
-        .await
-        .with_context(|| {
-          format!("set the root session's heartbeat (gateway.rootHeartbeat {schedule:?})")
-        })?;
-      tracing::info!(%schedule, session = %binding.session.path, "the root session's heartbeat runs");
+      gateway.arm_root(&schedule).await?;
     }
     tracing::info!("the gateway runs");
     gateway.log_update_notice();
     Ok(gateway)
   }
 
-  fn home_route(config: &GatewayConfig) -> Route {
-    home_route(config.root_heartbeat.as_deref())
-  }
-
-  fn home_session(route: &Route) -> &'static str {
-    match route {
-      Route::Root => "the root session",
-      Route::Follow | Route::Pinned(_) => "the newest session",
+  fn latest_session(&self) -> &'static str {
+    if self.root.is_some() {
+      "the root session"
+    } else {
+      "the newest session"
     }
   }
 
   fn latest_hint(&self) -> String {
-    format!(
-      "Send /latest to use {}.",
-      Self::home_session(&Self::home_route(&self.config))
-    )
+    format!("Send /latest to use {}.", self.latest_session())
   }
 
   /// # Errors
@@ -386,12 +184,13 @@ impl<L: DaemonLauncher> Gateway<L> {
                         );
           let retry = Retry::after(reconnect_delay(None));
           self.daemon = DaemonState::Waiting(retry);
-          self.stop_typing().await;
-          let (floor, stopped_peer) = std::mem::replace(&mut self.floor, Floor::Cli).abort_run();
-          self.floor = floor;
-          if let Some(peer) = stopped_peer {
-            self
-              .fail(&peer, "the daemon stopped. The next message starts it.")
+          for (peer, chat) in &mut self.chats {
+            chat
+              .lost(
+                &self.signal,
+                peer,
+                "the daemon stopped. The next message starts it.",
+              )
               .await;
           }
           Some(retry)
@@ -434,7 +233,11 @@ impl<L: DaemonLauncher> Gateway<L> {
                   }
               }
           }
-          _ = typing_tick.tick() => self.refresh_typing().await,
+          _ = typing_tick.tick() => {
+              for (peer, chat) in &mut self.chats {
+                  chat.refresh_typing(&self.signal, peer).await;
+              }
+          }
           staged = staged_change(self.staged.as_mut()) => {
               if staged.is_err() {
                   // The seam dropped its sender: nothing more is staged.
@@ -456,10 +259,12 @@ impl<L: DaemonLauncher> Gateway<L> {
 
   #[tracing::instrument(skip_all)]
   async fn clean_up(&mut self) {
-    self.stop_typing().await;
-    if let Some(binding) = self.binding.take().filter(|_| !self.link.is_dead()) {
-      if let Err(error) = self.link.detach(&binding.active_session_id).await {
-        tracing::warn!(error = %format!("{error:#}"), "detach at shutdown failed");
+    for (peer, mut chat) in self.chats.drain() {
+      chat.stop_typing(&self.signal, &peer).await;
+      if !self.link.is_dead() {
+        if let Err(error) = self.link.detach(&chat.binding.active_session_id).await {
+          tracing::warn!(error = %format!("{error:#}"), "detach at shutdown failed");
+        }
       }
     }
   }
@@ -476,42 +281,7 @@ impl<L: DaemonLauncher> Gateway<L> {
   #[tracing::instrument(skip_all)]
   async fn connected(&mut self) {
     self.daemon = DaemonState::Up;
-    self.floor = std::mem::replace(&mut self.floor, Floor::Cli).stop_run();
-    if let Err(error) = self.reattach().await {
-      let error = format!("{error:#}");
-      tracing::warn!(%error, "re-attach after reconnect failed");
-      self
-        .lose_session(format!("lost the session: {error}"))
-        .await;
-    }
-  }
-
-  #[tracing::instrument(skip_all)]
-  async fn reattach(&mut self) -> anyhow::Result<()> {
-    if let Some(binding) = self.binding.take() {
-      let opened = self
-        .link
-        .open(Some(&binding.session.path), binding.create_config)
-        .await?;
-      self.floor = if opened.streaming {
-        std::mem::replace(&mut self.floor, Floor::Cli).start_run()
-      } else {
-        std::mem::replace(&mut self.floor, Floor::Cli).stop_run()
-      };
-      self.binding = Some(opened.binding);
-    }
-    Ok(())
-  }
-
-  async fn lose_session(&mut self, reason: String) {
-    self.binding = None;
-    self.floor = std::mem::replace(&mut self.floor, Floor::Cli).stop_run();
-    self.stop_typing().await;
-    let (floor, holder) = std::mem::replace(&mut self.floor, Floor::Cli).take_floor();
-    self.floor = floor;
-    if let Some(peer) = holder {
-      self.fail(&peer, reason).await;
-    }
+    self.reconnect_chats(None).await;
   }
 
   #[tracing::instrument(skip_all, fields(peer = ?inbound.peer, timestamp = inbound.timestamp))]
@@ -529,10 +299,11 @@ impl<L: DaemonLauncher> Gateway<L> {
     let peer = &inbound.peer;
     let outcome = self.dispatch(&inbound).await;
     match outcome {
-      Ok(Done::Reply(reply)) => self.reply(peer, reply).await,
+      Ok(Done::Reply(reply)) => self.signal.reply(peer, reply).await,
       Ok(Done::Quiet) => {}
       Ok(Done::Restart(target)) => {
         self
+          .signal
           .reply(peer, format!("Restarting on eukhe {}", target.version))
           .await;
         return Some(target);
@@ -540,7 +311,7 @@ impl<L: DaemonLauncher> Gateway<L> {
       Err(error) => {
         let error = format!("{error:#}");
         tracing::warn!(%error, "message failed");
-        self.fail(peer, error).await;
+        self.signal.fail(peer, error).await;
       }
     }
     None
@@ -556,7 +327,7 @@ impl<L: DaemonLauncher> Gateway<L> {
           return Ok(Done::Quiet);
         }
         Parsed::Prompt if inbound.text.split_whitespace().next() == Some("/rules") => {
-          let active_session_id = self.prompt_session().await?;
+          let active_session_id = self.prompt_session(&inbound.peer).await?;
           let command = prompt_command(
             active_session_id,
             inbound.text.trim().to_owned(),
@@ -585,7 +356,14 @@ impl<L: DaemonLauncher> Gateway<L> {
     let reply = match command {
       PhoneCommand::Help => Ok(crate::commands::help()),
       PhoneCommand::Sessions => {
-        let bound = self.binding.as_ref().map(|binding| binding.session.clone());
+        let bound = if let Some(chat) = self.chats.get(peer) {
+          Some(chat.binding.session.clone())
+        } else {
+          Selection::for_peer(&self.config, peer)
+            .load()
+            .await?
+            .or_else(|| self.root.clone())
+        };
         let now_ms = std::time::SystemTime::now()
           .duration_since(std::time::UNIX_EPOCH)
           .context("read the clock")?
@@ -619,8 +397,7 @@ impl<L: DaemonLauncher> Gateway<L> {
             listing.len()
           )
         })?;
-        self.open(Some(&saved.path), Some(&saved.cwd)).await?;
-        self.route = Route::Pinned(SessionRef::from(&saved));
+        self.select(peer, Some(&saved)).await?;
         let title = saved.title.as_deref().unwrap_or("(no title)");
         Ok(format!(
           "Using session {number}: {title}\n{}",
@@ -628,14 +405,11 @@ impl<L: DaemonLauncher> Gateway<L> {
         ))
       }
       PhoneCommand::Latest => {
-        let route = Self::home_route(&self.config);
-        let session = Self::home_session(&route);
-        self.route = route;
-        Ok(format!("Messages go to {session}."))
+        self.latest(peer).await?;
+        Ok(format!("Messages go to {}.", self.latest_session()))
       }
       PhoneCommand::New => {
-        let (_, binding) = self.open(None, None).await?;
-        self.route = Route::Pinned(binding.session.clone());
+        self.select(peer, None).await?;
         Ok(format!(
           "New session in {}.\n{}",
           self.config.new_session_cwd.display(),
@@ -643,7 +417,8 @@ impl<L: DaemonLauncher> Gateway<L> {
         ))
       }
       PhoneCommand::Stop => {
-        let Some(binding) = &self.binding else {
+        self.restore(peer).await?;
+        let Some(chat) = self.chats.get_mut(peer) else {
           return Ok(Done::Reply("No session is open.".to_string()));
         };
         self
@@ -651,22 +426,22 @@ impl<L: DaemonLauncher> Gateway<L> {
           .client
           .request_ok(DaemonCommand::Abort {
             id: None,
-            active_session_id: binding.active_session_id.clone(),
+            active_session_id: chat.binding.active_session_id.clone(),
             rest: Map::default(),
           })
           .await
           .context("stop the turn")?;
-        self.floor = std::mem::replace(&mut self.floor, Floor::Cli).note_stop(peer.clone());
+        chat.note_stop();
         Ok("Stop sent.".to_string())
       }
-      PhoneCommand::Status => self.status().await,
-      PhoneCommand::Memory => self.memory().await,
-      PhoneCommand::Model(number) => self.model(number, ModelSwitch::Session).await,
-      PhoneCommand::Reasoning(level) => self.reasoning(level).await,
-      PhoneCommand::ModelAll(number) => self.model(number, ModelSwitch::AllRoles).await,
+      PhoneCommand::Status => self.status(peer).await,
+      PhoneCommand::Memory => self.memory(peer).await,
+      PhoneCommand::Model(number) => self.model(peer, number, ModelSwitch::Session).await,
+      PhoneCommand::Reasoning(level) => self.reasoning(peer, level).await,
+      PhoneCommand::ModelAll(number) => self.model(peer, number, ModelSwitch::AllRoles).await,
       PhoneCommand::Restart => return Ok(self.restart().await),
-      PhoneCommand::Effects => self.effects().await,
-      PhoneCommand::Undo => self.undo().await,
+      PhoneCommand::Effects => self.effects(peer).await,
+      PhoneCommand::Undo => self.undo(peer).await,
       PhoneCommand::Diff(scope) => return self.diff(peer, scope).await,
     };
     reply.map(Done::Reply)
@@ -702,6 +477,7 @@ impl<L: DaemonLauncher> Gateway<L> {
   /// # Errors
   #[tracing::instrument(skip_all)]
   async fn refresh_listing(&mut self, peer: &Peer) -> anyhow::Result<&[SavedSession]> {
+    self.ensure_connection().await?;
     let mut sessions = self.root_sessions().await?;
     sessions.truncate(LISTED_SESSIONS);
     Ok(
@@ -722,14 +498,15 @@ impl<L: DaemonLauncher> Gateway<L> {
 
   /// # Errors
   #[tracing::instrument(skip_all)]
-  async fn status(&self) -> anyhow::Result<String> {
-    let mode = match &self.route {
-      Route::Follow => "follow (newest session)",
-      Route::Pinned(_) => "pinned",
-      Route::Root => "root (the root session)",
+  async fn status(&mut self, peer: &Peer) -> anyhow::Result<String> {
+    self.restore(peer).await?;
+    let Some((binding, state)) = self.bound_state(peer).await? else {
+      return Ok(NO_SESSION.to_owned());
     };
-    let Some((_, state)) = self.bound_state().await? else {
-      return Ok(format!("{NO_SESSION}\nMode: {mode}"));
+    let mode = if self.root.as_ref() == Some(&binding.session) {
+      "root (the root session)"
+    } else {
+      "pinned"
     };
     let text = |key: &str| {
       state
@@ -773,8 +550,8 @@ impl<L: DaemonLauncher> Gateway<L> {
 
   /// # Errors
   #[tracing::instrument(skip_all)]
-  async fn memory(&mut self) -> anyhow::Result<String> {
-    let (client, binding) = self.routed_binding().await?;
+  async fn memory(&mut self, peer: &Peer) -> anyhow::Result<String> {
+    let (client, binding) = self.routed_binding(peer).await?;
     let reply: MemoryReply = typed_reply(
       client,
       DaemonCommand::GetMemory {
@@ -807,32 +584,24 @@ impl<L: DaemonLauncher> Gateway<L> {
     Ok(lines.join("\n"))
   }
 
-  async fn bound_state(&self) -> anyhow::Result<Option<(&Binding, Value)>> {
-    let Some(binding) = &self.binding else {
+  async fn bound_state(&self, peer: &Peer) -> anyhow::Result<Option<(&Binding, Value)>> {
+    let Some(chat) = self.chats.get(peer) else {
       return Ok(None);
     };
-    let state = self.connection_state(&binding.active_session_id).await?;
-    Ok(Some((binding, state)))
-  }
-
-  /// # Errors
-  async fn connection_state(&self, active_session_id: &str) -> anyhow::Result<Value> {
-    self
-      .link
-      .client
-      .request_ok(DaemonCommand::GetState {
-        id: None,
-        active_session_id: active_session_id.to_string(),
-        rest: Map::default(),
-      })
-      .await
-      .context("read the session state")
+    let state = connection_state(&self.link.client, &chat.binding.active_session_id).await?;
+    Ok(Some((&chat.binding, state)))
   }
 
   /// # Errors
   #[tracing::instrument(skip_all)]
-  async fn model(&self, number: Option<String>, switch: ModelSwitch) -> anyhow::Result<String> {
-    let Some((binding, state)) = self.bound_state().await? else {
+  async fn model(
+    &mut self,
+    peer: &Peer,
+    number: Option<String>,
+    switch: ModelSwitch,
+  ) -> anyhow::Result<String> {
+    self.restore(peer).await?;
+    let Some((binding, state)) = self.bound_state(peer).await? else {
       return Ok(NO_SESSION.to_string());
     };
     let data = self
@@ -914,8 +683,9 @@ impl<L: DaemonLauncher> Gateway<L> {
 
   /// # Errors
   #[tracing::instrument(skip_all)]
-  async fn reasoning(&self, level: Option<String>) -> anyhow::Result<String> {
-    let Some((binding, state)) = self.bound_state().await? else {
+  async fn reasoning(&mut self, peer: &Peer, level: Option<String>) -> anyhow::Result<String> {
+    self.restore(peer).await?;
+    let Some((binding, state)) = self.bound_state(peer).await? else {
       return Ok(NO_SESSION.to_string());
     };
     let current = thinking_level(&state);
@@ -959,24 +729,23 @@ impl<L: DaemonLauncher> Gateway<L> {
       .map(|_| format!("Thinking set to {found}."))
   }
 
-  fn signal_message(inbound: &Inbound) -> Value {
+  fn signal_message(inbound: &Inbound, prompt_id: &str) -> Value {
     let shown: Cow<'_, str> = match inbound.images.len() {
       0 => Cow::Borrowed(&inbound.text),
       1 => Cow::Owned(format!("{}\n[1 image]", inbound.text)),
       count => Cow::Owned(format!("{}\n[{count} images]", inbound.text)),
     };
-    let peer_label = inbound.peer.address("note-to-self");
     json!({
         "role": "custom",
         "customType": "signal",
         "content": shown,
         "display": true,
-        "details": { "peer": peer_label },
+        "details": { "promptId": prompt_id },
     })
   }
 
-  async fn prompt_session(&mut self) -> anyhow::Result<String> {
-    let (_, binding) = self.routed_binding().await?;
+  async fn prompt_session(&mut self, peer: &Peer) -> anyhow::Result<String> {
+    let (_, binding) = self.routed_binding(peer).await?;
     let active_session_id = binding.active_session_id.clone();
     self.select_model(&active_session_id).await?;
     Ok(active_session_id)
@@ -984,8 +753,9 @@ impl<L: DaemonLauncher> Gateway<L> {
 
   #[tracing::instrument(skip_all)]
   async fn prompt(&mut self, inbound: &Inbound) -> anyhow::Result<Done> {
-    let active_session_id = self.prompt_session().await?;
-    let message = format!("{SIGNAL_REPLY_RULES}\n\n{}", inbound.text);
+    let peer = &inbound.peer;
+    let active_session_id = self.prompt_session(peer).await?;
+    let prompt_id = uuid::Uuid::new_v4().to_string();
     let command = |active_session_id| {
       let images = (!inbound.images.is_empty()).then(|| {
                 Value::Array(inbound.images.iter().map(|image| {
@@ -994,33 +764,27 @@ impl<L: DaemonLauncher> Gateway<L> {
             });
       prompt_command(
         active_session_id,
-        message.clone(),
+        format!("{SIGNAL_REPLY_RULES}\n\n{}", inbound.text),
         images,
-        Some(Self::signal_message(inbound)),
+        Some(Self::signal_message(inbound, &prompt_id)),
       )
     };
-    if self.sent_prompts.len() == SENT_PROMPTS_KEPT {
-      self.sent_prompts.pop_front();
-    }
-    self.sent_prompts.push_back(message.clone());
-    if let Some(refusal) = self.submit(command(active_session_id.clone())).await? {
+    if let Some(refusal) = self.submit(command(active_session_id)).await? {
       tracing::warn!(%refusal, "prompt refused; reopening the session");
-      self.binding = None;
-      if let Err(error) = self.link.detach(&active_session_id).await {
-        tracing::debug!(error = %format!("{error:#}"), "detach of the refused binding failed");
-      }
-      let (_, binding) = self
-        .routed_binding()
+      self
+        .reattach(peer)
         .await
         .with_context(|| format!("the daemon refused the message ({refusal})"))?;
-      let active_session_id = binding.active_session_id.clone();
-      self.select_model(&active_session_id).await?;
+      let active_session_id = self.prompt_session(peer).await?;
       if let Some(reason) = self.submit(command(active_session_id)).await? {
         anyhow::bail!("the daemon refused the message: {reason}");
       }
     }
-    self.floor = std::mem::replace(&mut self.floor, Floor::Cli).lease(inbound.peer.clone());
-    self.start_typing().await;
+    self
+      .chats
+      .get_mut(peer)
+      .context("the Signal session closed")?
+      .sent(prompt_id);
     Ok(Done::Quiet)
   }
 
@@ -1050,7 +814,7 @@ impl<L: DaemonLauncher> Gateway<L> {
     let Some(model) = crate::signal_model(self.settings.as_ref())? else {
       return Ok(());
     };
-    let state = self.connection_state(active_session_id).await?;
+    let state = connection_state(&self.link.client, active_session_id).await?;
     if model_parts(&state["model"]).ok() == Some((model.provider.as_str(), model.model_id.as_str()))
     {
       return Ok(());
@@ -1069,114 +833,30 @@ impl<L: DaemonLauncher> Gateway<L> {
   }
 
   #[tracing::instrument(skip_all)]
-  async fn routed_binding(&mut self) -> anyhow::Result<(&DaemonClient, &Binding)> {
-    if self.link.is_dead() {
-      if recovery_exit(self.recover().await).is_some() {
-        self.stop_requested = true;
-        anyhow::bail!("the daemon runs another eukhe build; stopping the gateway");
-      }
-      if self.link.is_dead() {
-        anyhow::bail!("the daemon is not reachable");
-      }
-    }
-    let (target, saved_cwd) = match &self.route {
-      Route::Pinned(session) => (Some(session.clone()), None),
-      Route::Follow => self
-        .root_sessions()
-        .await?
-        .into_iter()
-        .next()
-        .map(|SavedSession { id, path, cwd, .. }| (SessionRef { id, path }, cwd))
-        .unzip(),
-      Route::Root => {
-        let sessions = self.root_sessions().await?;
-        let Some(saved) = root_session(&sessions) else {
-          let (client, binding) = self.open(None, None).await?;
-          client
-            .request_ok(DaemonCommand::Rename {
-              id: None,
-              active_session_id: binding.active_session_id.clone(),
-              name: ROOT_SESSION_NAME.to_string(),
-              renamed_by: None,
-              rest: Map::default(),
-            })
-            .await
-            .context("name the root session")?;
-          tracing::info!(session = %binding.session.path, "made the root session");
-          return Ok((client, binding));
-        };
-        (Some(SessionRef::from(saved)), Some(saved.cwd.clone()))
-      }
-    };
-    if self.binding.as_ref().is_none_or(|binding| {
-      target
-        .as_ref()
-        .is_some_and(|target| target.id != binding.session.id)
-    }) {
-      return self
-        .open(
-          target.as_ref().map(|session| session.path.as_str()),
-          saved_cwd.as_deref(),
-        )
-        .await;
-    }
-    let binding = self.binding.as_ref().expect("an unbound route opens above");
-    Ok((&self.link.client, binding))
-  }
-
-  #[tracing::instrument(skip(self))]
-  async fn open(
-    &mut self,
-    session_path: Option<&str>,
-    saved_cwd: Option<&str>,
-  ) -> anyhow::Result<(&DaemonClient, &Binding)> {
-    let mut create_config = Value::Object(self.config.create_config.clone());
-    create_config["sessionDir"] = json!(self.config.session_dir.display().to_string());
-    let new_cwd = self.config.new_session_cwd.display().to_string();
-    match (session_path, saved_cwd) {
-      (None, _) => create_config["cwd"] = json!(new_cwd),
-      (Some(_), Some(cwd)) if !cwd.is_empty() && !Path::new(cwd).exists() => {
-        tracing::warn!(missing = cwd, cwd = %new_cwd, "the session folder is missing; using the new-session folder");
-        create_config["cwd"] = json!(new_cwd);
-      }
-      (Some(_), _) => {}
-    }
-    let Opened { binding, streaming } = self.link.open(session_path, create_config).await?;
-    if let Some(previous) = self
-      .binding
-      .as_ref()
-      .filter(|previous| previous.active_session_id != binding.active_session_id)
-    {
-      if let Err(error) = self.link.detach(&previous.active_session_id).await {
-        tracing::warn!(error = %format!("{error:#}"), "detach from the previous session failed");
-      }
-      let (floor, _) = std::mem::replace(&mut self.floor, Floor::Cli).take_floor();
-      self.floor = floor;
-      self.floor = std::mem::replace(&mut self.floor, Floor::Cli).stop_run();
-      self.stop_typing().await;
-    }
-    self.floor = if streaming {
-      std::mem::replace(&mut self.floor, Floor::Cli).start_run()
-    } else {
-      std::mem::replace(&mut self.floor, Floor::Cli).stop_run()
-    };
-    Ok((&self.link.client, self.binding.insert(binding)))
-  }
-
-  #[tracing::instrument(skip_all)]
   async fn handle_event(&mut self, event: DaemonClientEvent) {
-    let bound = self
-      .binding
-      .as_ref()
-      .map(|binding| &binding.active_session_id);
     match event {
       DaemonClientEvent::SessionEvent {
         active_session_id,
         event,
-        ..
+        meta_sequence,
       } => {
-        if bound == Some(&active_session_id) {
-          self.relay(&active_session_id, *event).await;
+        if let SessionEvent::RunReport { ran, unknown } = *event {
+          for (peer, chat) in &mut self.chats {
+            if chat.accepts(&active_session_id, meta_sequence) && chat.take_report() {
+              if let Some(text) = run_report_text(&RunReport { ran, unknown }) {
+                self.signal.reply(peer, text).await;
+              }
+              break;
+            }
+          }
+          return;
+        }
+        for (peer, chat) in &mut self.chats {
+          if chat.accepts(&active_session_id, meta_sequence) {
+            chat
+              .relay(&self.link.client, &self.signal, peer, &event)
+              .await;
+          }
         }
       }
       DaemonClientEvent::UndecodableSessionEvent {
@@ -1189,13 +869,17 @@ impl<L: DaemonLauncher> Gateway<L> {
         active_session_id,
         reason,
       } => {
-        if bound == Some(&active_session_id) {
-          tracing::info!(%reason, "the bound session closed");
-          self
-            .lose_session(format!(
-              "the session closed ({reason}). The next message opens a session."
-            ))
-            .await;
+        for peer in self.attached_peers(Some(&active_session_id)) {
+          if let Some(mut chat) = self.chats.remove(&peer) {
+            tracing::info!(%reason, "the bound session closed");
+            chat
+              .lost(
+                &self.signal,
+                &peer,
+                &format!("the session closed ({reason})"),
+              )
+              .await;
+          }
         }
       }
       DaemonClientEvent::DaemonClosing { reason } => {
@@ -1206,13 +890,10 @@ impl<L: DaemonLauncher> Gateway<L> {
         previous_active_session_id,
         active_session_id,
       } => {
-        if bound != Some(&previous_active_session_id) {
-          return;
-        }
-        tracing::info!(%active_session_id, "the bound session moved to a new worker");
-        if let Err(error) = self.reattach().await {
-          tracing::warn!(error = %format!("{error:#}"), "re-attach after a worker replacement failed");
-        }
+        tracing::info!(%active_session_id, "a session moved to a new worker");
+        self
+          .reconnect_chats(Some(&previous_active_session_id))
+          .await;
       }
       DaemonClientEvent::DirectLinkLost { .. }
       | DaemonClientEvent::SessionListItem { .. }
@@ -1221,156 +902,6 @@ impl<L: DaemonLauncher> Gateway<L> {
       | DaemonClientEvent::RosterUpdate { .. }
       | DaemonClientEvent::StateTreeUpdate { .. }
       | DaemonClientEvent::HeartbeatsChanged => {}
-    }
-  }
-
-  #[tracing::instrument(skip_all)]
-  async fn relay(&mut self, active_session_id: &str, event: SessionEvent) {
-    if let SessionEvent::AgentStart = event {
-      self.floor = std::mem::replace(&mut self.floor, Floor::Cli).start_run();
-      self.start_typing().await;
-      return;
-    }
-    if let SessionEvent::MessageStart {
-      message: AgentMessage::User(user),
-      ..
-    } = event
-    {
-      let text = user.content.tagged_text_joined("\n\n");
-      if let Some(index) = self.sent_prompts.iter().position(|sent| *sent == text) {
-        self.sent_prompts.remove(index);
-      } else {
-        let (floor, holder) = std::mem::replace(&mut self.floor, Floor::Cli).take_floor();
-        self.floor = floor;
-        if holder.is_some() {
-          tracing::info!("the CLI took the floor");
-          self.stop_typing().await;
-        }
-      }
-      return;
-    }
-    let ended = matches!(event, SessionEvent::AgentEnd { .. });
-    if ended {
-      let (floor, stopped) = std::mem::replace(&mut self.floor, Floor::Cli).end_run();
-      self.floor = floor;
-      self.stop_typing().await;
-      if let Some(peer) = stopped {
-        self.reply(&peer, "Stopped.".to_string()).await;
-        return;
-      }
-    }
-    let Some(peer) = self.floor.peer().cloned() else {
-      return;
-    };
-    if let SessionEvent::RunReport { ran, unknown } = event {
-      if let Some(text) = run_report_text(&RunReport { ran, unknown }) {
-        self.reply(&peer, text).await;
-      }
-      return;
-    }
-    let end = if ended {
-      self.run_end(active_session_id).await
-    } else {
-      End::No
-    };
-    let step = report::step(self.floor.held(), answer(&event).as_ref(), &end);
-    self.floor = std::mem::replace(&mut self.floor, Floor::Cli).hold(step.held);
-    match step.send {
-      None => {}
-      Some(Answer::Text(text)) => {
-        if let Err(error) = self.send_markdown(&peer, &text).await {
-          tracing::error!(error = %format!("{error:#}"), "reply send failed");
-        }
-      }
-      Some(Answer::Failed(reason)) => self.fail(&peer, reason).await,
-      Some(Answer::Stopped) => {
-        self.floor = std::mem::replace(&mut self.floor, Floor::Cli).answer_stop();
-        self.reply(&peer, "Stopped.".to_string()).await;
-      }
-    }
-  }
-
-  #[tracing::instrument(skip_all)]
-  async fn run_end(&self, active_session_id: &str) -> End {
-    (self
-      .connection_state(active_session_id)
-      .await
-      .and_then(|state| run_end(&state)))
-    .unwrap_or_else(|error| {
-      tracing::warn!(error = %format!("{error:#}"), "the run end's state read failed");
-      End::Run {
-        work: Work::Settled,
-        left: None,
-      }
-    })
-  }
-
-  async fn send_markdown(&self, peer: &Peer, text: &str) -> anyhow::Result<()> {
-    for chunk in style::render(text) {
-      self.signal.send(peer, &chunk).await?;
-    }
-    Ok(())
-  }
-
-  async fn fail(&self, peer: &Peer, error: impl std::fmt::Display) {
-    self.reply(peer, format!("Error: {error}")).await;
-  }
-
-  #[tracing::instrument(skip_all, fields(peer = ?peer))]
-  async fn reply(&self, peer: &Peer, text: String) {
-    let styled = StyledText {
-      text,
-      styles: Vec::new(),
-    };
-    if let Err(error) = self.signal.send(peer, &styled).await {
-      tracing::error!(error = %format!("{error:#}"), "reply send failed");
-    }
-  }
-
-  #[tracing::instrument(skip_all, fields(peer = ?self.floor.peer()))]
-  async fn start_typing(&mut self) {
-    let Some(peer) = self.floor.peer().cloned() else {
-      return;
-    };
-    if self.typing.as_ref().is_some_and(|shown| shown.peer == peer) {
-      return;
-    }
-    self.stop_typing().await;
-    self
-      .notify_typing(&peer, Typing::Started, "typing start failed")
-      .await;
-    self.typing = Some(TypingShown {
-      peer,
-      since: Instant::now(),
-    });
-  }
-
-  #[tracing::instrument(skip_all)]
-  async fn stop_typing(&mut self) {
-    if let Some(shown) = self.typing.take() {
-      self
-        .notify_typing(&shown.peer, Typing::Stopped, "typing stop failed")
-        .await;
-    }
-  }
-
-  #[tracing::instrument(skip_all)]
-  async fn refresh_typing(&mut self) {
-    let Some(shown) = &self.typing else {
-      return;
-    };
-    if !self.floor.is_running() && shown.since.elapsed() > TYPING_WITHOUT_TURN {
-      self.stop_typing().await;
-      return;
-    }
-    self
-      .notify_typing(&shown.peer, Typing::Started, "typing refresh failed")
-      .await;
-  }
-
-  async fn notify_typing(&self, peer: &Peer, typing: Typing, failure: &'static str) {
-    if let Err(error) = self.signal.typing(peer, typing).await {
-      tracing::warn!(error = %format!("{error:#}"), "{failure}");
     }
   }
 
@@ -1387,6 +918,17 @@ impl<L: DaemonLauncher> Gateway<L> {
         .unwrap_or_else(|| "no reason given".to_string())
     }))
   }
+}
+
+async fn connection_state(client: &DaemonClient, active_session_id: &str) -> anyhow::Result<Value> {
+  client
+    .request_ok(DaemonCommand::GetState {
+      id: None,
+      active_session_id: active_session_id.to_owned(),
+      rest: Map::default(),
+    })
+    .await
+    .context("read the session state")
 }
 
 fn prompt_command(
@@ -1414,7 +956,7 @@ fn prompt_command(
       rlm_notice_nonce: None,
       reply_to: None,
     },
-    rest: Map::default(),
+    rest: Map::from_iter([("requirePinnedSession".to_owned(), Value::Bool(true))]),
   }
 }
 
@@ -1504,15 +1046,19 @@ fn waiting_on(state: &Value) -> anyhow::Result<Option<WaitingOn>> {
 /// # Errors
 fn run_end(state: &Value) -> anyhow::Result<End> {
   let work = waiting_on(state)?.map_or(Work::Settled, |_| Work::Running);
-  let left = state
-    .get("left")
-    .map(Vec::<&str>::deserialize)
-    .transpose()
-    .context("the session state has a malformed left")?;
-  Ok(End::Run {
-    work,
-    left: left.map(|items| items.join("; ")),
-  })
+  let state = state.as_object().context("missing session state")?;
+  let left = if state.get("leftError").is_some_and(|error| !error.is_null()) {
+    Some(UNKNOWN_LEFT.to_owned())
+  } else {
+    state
+      .get("left")
+      .map(Vec::<&str>::deserialize)
+      .transpose()
+      .context("the session state has a malformed left")?
+      .filter(|items| !items.is_empty())
+      .map(|items| items.join("; "))
+  };
+  Ok(End::Run { work, left })
 }
 
 #[cfg(test)]

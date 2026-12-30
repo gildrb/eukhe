@@ -85,6 +85,98 @@ async fn a_finished_split_child_hands_back_its_scope() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_failed_handback_keeps_the_answer_and_fails_the_split_even_after_a_reply() {
+  use eukhe_bend::rules::agent_tree::{Dir, Status};
+
+  let setup = setup();
+  let host = FakeHost::new();
+  let opened = open(Arc::new(MemoryStorage::new()), &setup, Arc::clone(&host)).await;
+  let [left, right] = split_children(&opened, &setup, &["a"], &["b"]).await;
+  eventually(|| async { host.prompt_keys().len() == 2 }).await;
+  let reason = "cannot apply a/x.txt: permission denied";
+  for (row, error) in [(&left, Some(reason)), (&right, None)] {
+    assert!(mark_child_replied(
+      &opened.harness,
+      ROOT_CONVERSATION_ID,
+      vec![row.session_id.clone()],
+    )
+    .await
+    .unwrap());
+    {
+      let mut state = lock(&host.state);
+      state.handback_error = error.map(str::to_owned);
+      state.patch = error.map(|_| vec![None, Some(1), None]);
+      state
+        .answers
+        .insert(row.session_id.clone(), "changed my file".to_owned());
+    }
+    setup.faux.append_responses(vec![answer("noted")]);
+    host.settle(
+      &row.session_id,
+      RlmChildRunState::Answered {
+        answer_preview: Some("changed…".to_owned()),
+      },
+      None,
+    );
+    opened
+      .harness
+      .wait_for_task(TaskId::<Value>::from_number(row.task_id), cx())
+      .await
+      .unwrap();
+    opened.root.wait_for_idle(cx()).await.unwrap();
+    let state = handle(&opened, "rlm.answer", json!({ "target": row.rlm_child_id }))
+      .await
+      .unwrap();
+    assert_eq!(state["status"], "error");
+    assert_eq!(state["failure"], json!({ "cause": "handback" }));
+    assert_eq!(state["answer"], "changed my file");
+    assert!(state["scopedHandback"].is_null());
+    if let Some(reason) = error {
+      assert_eq!(state["error"], reason);
+      assert_eq!(state["patch"], json!([null, 1, null]));
+    } else {
+      assert_eq!(state["error"], "the isolated writer's workspace is missing");
+    }
+  }
+  let reports = user_texts(&opened.root, "[child-failed: handback").await;
+  assert_eq!(reports.len(), 2);
+  for (row, cause) in [(&left, reason), (&right, "workspace is missing")] {
+    let header = format!("[child-failed: handback child:{}]", row.session_name);
+    assert!(
+      reports
+        .iter()
+        .any(|report| report.starts_with(&header) && report.contains(cause)),
+      "{reports:?}"
+    );
+  }
+  let collected = handle(
+    &opened,
+    "rlm.collect",
+    json!({ "targets": [left.rlm_child_id] }),
+  )
+  .await
+  .unwrap();
+  assert_eq!(collected["results"][0]["status"], "error");
+  assert_eq!(collected["results"][0]["error"], reason);
+  assert_eq!(collected["results"][0]["answer_preview"], "changed…");
+  let local = super::super::tree::read_local(&opened.harness, ROOT_CONVERSATION_ID, cx())
+    .await
+    .unwrap()
+    .unwrap();
+  let node = local.crown().tree.at(&[Dir::Left]).unwrap().info();
+  assert_eq!(node.status, Status::Failed);
+  assert_eq!(node.patch, vec![None, Some(1), None]);
+  assert_eq!(
+    local.crown().tree.at(&[Dir::Right]).unwrap().info().status,
+    Status::Failed
+  );
+  assert_eq!(host.prompt_keys().len(), 2);
+  assert_eq!(lock(&host.state).checks, []);
+  assert_eq!(lock(&host.state).closes, []);
+  opened.harness.close(cx()).await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_writers_hand_back_shows_before_its_checks_end() {
   let setup = setup();
   let host = FakeHost::new();

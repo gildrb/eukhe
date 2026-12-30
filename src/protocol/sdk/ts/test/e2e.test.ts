@@ -20,6 +20,7 @@ async function sandbox(t: TestContext, script: unknown): Promise<Sandbox> {
   const socket = join(home, "daemon.sock");
   const env: Record<string, string> = {
     HOME: home,
+    EUKHE_CODING_AGENT_DIR: join(home, ".eukhe"),
     EUKHE_DAEMON_SOCKET: socket,
     EUKHE_INTERNAL_WORKER_SUPERVISOR_LOST_EXIT_MS: "15000",
   };
@@ -98,6 +99,37 @@ test("start, session, prompt with run report, cancel, close", { skip, timeout: 1
       assert.ok(error.available.length > 0);
       return true;
     });
+  } finally {
+    await eukhe.close();
+  }
+});
+
+test("resume attaches only the requested conversation and rejects another workspace", { skip, timeout: 120_000 }, async (t) => {
+  const box = await sandbox(t, { engine: "faux", responses: [{ userText: true }, { userText: true }] });
+  const options = { bin: BIN ?? "", env: box.env };
+  const eukhe = await Eukhe.start({ ...options, cwd: box.home });
+  try {
+    const [a, b] = await Promise.all([eukhe.session(), eukhe.session()]);
+    assert.notEqual(a.id, b.id);
+    const turns = await Promise.all([collect(a.prompt("alpha")), collect(b.prompt("bravo"))]);
+    for (const [i, events] of turns.entries()) {
+      const answer = i === 0 ? "alpha" : "bravo";
+      assert.equal(events.flatMap((e) => e.$ === "Text" ? [e.text] : []).join(""), answer);
+      assert.deepEqual(events.flatMap((e) => e.$ === "RunReport" ? [e.report.answer] : []), [answer]);
+    }
+    await a.close();
+    const elsewhere = await Eukhe.start({ ...options, cwd: await mkdtemp(join(box.home, "other-")) });
+    try {
+      await assert.rejects(elsewhere.resume(a.id), { $: "AgentFailed", method: "session/resume", code: -32602 });
+    } finally {
+      await elsewhere.close();
+    }
+    const resumed = await eukhe.resume(a.id);
+    const events = await collect(resumed.prompt("charlie"));
+    const text = events.flatMap((e) => e.$ === "Text" ? [e.text] : []).join("");
+    assert.equal(text, "alpha\n\ncharlie");
+    assert.deepEqual(events.flatMap((e) => e.$ === "RunReport" ? [e.report.answer] : []), [text]);
+    assert.deepEqual(events.at(-1), { $: "TurnEnd", stopReason: "end_turn" });
   } finally {
     await eukhe.close();
   }

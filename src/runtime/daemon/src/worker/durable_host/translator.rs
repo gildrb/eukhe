@@ -12,7 +12,7 @@ use eukhe_core::{
     CUSTOM_STATE_ENTRY,
   },
 };
-use eukhe_durable::entries::{ASSISTANT_ENTRY, COMPACTION_ENTRY, USER_ENTRY};
+use eukhe_durable::entries::{UserData, ASSISTANT_ENTRY, COMPACTION_ENTRY, USER_ENTRY};
 use eukhe_durable::harness::types::{AgentState, CompactionReason, ConversationRetryPolicy};
 use eukhe_durable::harness::usage::UsageState;
 use eukhe_durable::harness::{
@@ -20,7 +20,8 @@ use eukhe_durable::harness::{
   ToolEventCall, ToolOutputUpdate, ToolSlotStatus, COMPACTION_TASK, GENERATION_TASK, TOOL_TASK,
 };
 use eukhe_durable::types::{
-  EntryId, EntryRecord, SubmissionId, SubmissionRecord, SubmissionState, TaskId, WriteSubmission,
+  EntryData as _, EntryId, EntryRecord, SubmissionId, SubmissionRecord, SubmissionState, TaskId,
+  WriteSubmission,
 };
 use eukhe_tokens::{ModelRef, Part, Tokenizer};
 use eukhe_types::ai::{TextContent, UserContentBlock};
@@ -28,6 +29,7 @@ use eukhe_types::daemon::{
   CompactionResult, ErrorSeverity, Failover, FailoverReason, SessionEvent, StreamUpdate,
   ToolOutput, TurnAnswer,
 };
+use eukhe_types::input_origin::{InputOrigin, Report};
 use eukhe_types::pi_ai::{AssistantContentBlock, AssistantMessage, Message, StopReason, Usage};
 use eukhe_types::session::{AgentMessage, CustomMessage};
 use serde::Deserialize as _;
@@ -423,7 +425,46 @@ impl EventTranslator {
       }
     }
     for event in ordered {
+      let first = frames.len();
       self.translate_into(event, &mut frames);
+      // The submission and its input entry are committed in the same batch,
+      // but the entry event comes first. Correlate only the live user event;
+      // don't change the transcript, provider messages or run history.
+      let AgentEvent::MessageEnd { entry } = event else {
+        continue;
+      };
+      let Some(SessionEvent::MessageEnd {
+        message: AgentMessage::User(user),
+      }) = frames[first..].last_mut()
+      else {
+        continue;
+      };
+      if UserData::decode(entry.data.as_ref()).is_ok_and(|data| {
+        matches!(
+          data.origin,
+          InputOrigin::Report {
+            report: Report::ChildExited { .. }
+              | Report::ChildStopped { .. }
+              | Report::ChildFailed { .. }
+          }
+        )
+      }) {
+        user
+          .rest
+          .insert("childReport".to_owned(), Value::Bool(true));
+        continue;
+      }
+      if let Some(public) = events.iter().find_map(|event| match event {
+        AgentEvent::Submission { record } if record.state.entry() == Some(entry.id) => record
+          .request_id
+          .as_deref()
+          .and_then(crate::prompt_admission::acp_admission),
+        _ => None,
+      }) {
+        user
+          .rest
+          .insert("admissionId".to_owned(), Value::from(public));
+      }
     }
     self.failures.clear_tasks();
     frames

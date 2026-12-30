@@ -1319,7 +1319,9 @@ fn a_stalled_autonomous_run_is_steered_once_then_ends_not_done() {
     .map(|_| serde_json::json!({ "text": "Waiting for the build." }))
     .collect();
   let script = serde_json::json!({ "responses": responses });
-  let (stdout, stderr, code) = run(
+  let home = isolated_home();
+  let (stdout, stderr, code) = run_in_home(
+    home.path(),
     &[
       "--mode",
       "json",
@@ -1352,6 +1354,13 @@ fn a_stalled_autonomous_run_is_steered_once_then_ends_not_done() {
     ),
     "last record: {last}"
   );
+  let (output, errors, resumed) = run_in_home(
+    home.path(),
+    &["--continue", "--mode", "json", "-p", "/autonomous off"],
+    &serde_json::json!({ "responses": [] }),
+  );
+  assert_eq!(resumed, 0, "{errors}");
+  assert!(!output.contains("task_incomplete"), "{output}");
 }
 
 #[test]

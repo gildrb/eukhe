@@ -5,6 +5,8 @@ use sha2::{Digest, Sha256};
 
 use eukhe_platform::subprocess::{signal_process_group, Signal};
 
+use crate::storage::workspace_snapshot::{file_digest, git};
+
 const MAX_CHILD_PROCESS_OUTPUT_CHARS: usize = 1024 * 1024;
 const SNAPSHOT_TIMEOUT_MS: u64 = 10_000;
 
@@ -62,22 +64,9 @@ pub struct GitWorktreeSnapshot {
   pub untracked_hash: String,
 }
 
-const SNAPSHOT_EXCLUDES: [&str; 6] = [
-  "verification",
-  "target",
-  ".vf-eukhe",
-  "Cargo.lock",
-  "submission.tar.gz",
-  "runner_args.log",
-];
-
 pub async fn capture_git_worktree_snapshot(cwd: &Path) -> Option<GitWorktreeSnapshot> {
   if !cwd.is_dir() {
     return None;
-  }
-  let mut pathspec: Vec<String> = vec!["--".to_string(), ".".to_string()];
-  for exclude in SNAPSHOT_EXCLUDES {
-    pathspec.push(format!(":(exclude){exclude}"));
   }
   let status = run_git(
     &[
@@ -87,8 +76,9 @@ pub async fn capture_git_worktree_snapshot(cwd: &Path) -> Option<GitWorktreeSnap
       "-z",
       "-uall",
       "--no-renames",
+      "--",
+      ".",
     ],
-    &pathspec,
     cwd,
   )
   .await?;
@@ -97,14 +87,25 @@ pub async fn capture_git_worktree_snapshot(cwd: &Path) -> Option<GitWorktreeSnap
       "--no-optional-locks",
       "diff",
       "--no-ext-diff",
-      "--binary",
+      "--no-textconv",
       "HEAD",
+      "--",
+      ".",
     ],
-    &pathspec,
     cwd,
   )
   .await?;
-  let untracked_hash = hash_untracked_files(cwd, &status);
+  let paths = untracked_paths_from_status(&status);
+  let untracked_hash = if paths.is_empty() {
+    format!("{:x}", Sha256::digest([]))
+  } else {
+    let root = git::resolve_worktree_root(cwd, SNAPSHOT_TIMEOUT_MS)
+      .await
+      .ok()?;
+    tokio::task::spawn_blocking(move || hash_untracked_files(&root, paths))
+      .await
+      .ok()?
+  };
   Some(GitWorktreeSnapshot {
     status,
     diff,
@@ -112,14 +113,8 @@ pub async fn capture_git_worktree_snapshot(cwd: &Path) -> Option<GitWorktreeSnap
   })
 }
 
-async fn run_git(prefix: &[&str], pathspec: &[String], cwd: &Path) -> Option<String> {
-  let mut args: Vec<String> = eukhe_shell::GIT_UNTRUSTED_REPO_ARGS
-    .iter()
-    .chain(prefix)
-    .map(std::string::ToString::to_string)
-    .collect();
-  args.extend(pathspec.iter().cloned());
-  let result = run_child_process("git", &args, cwd, Some(SNAPSHOT_TIMEOUT_MS))
+async fn run_git(args: &[&str], cwd: &Path) -> Option<String> {
+  let result = run_child_process(git::git_command(args, cwd), Some(SNAPSHOT_TIMEOUT_MS))
     .await
     .ok()?;
   if result.status != Some(0) || result.output_truncated {
@@ -128,9 +123,9 @@ async fn run_git(prefix: &[&str], pathspec: &[String], cwd: &Path) -> Option<Str
   Some(result.stdout)
 }
 
-fn hash_untracked_files(cwd: &Path, status: &str) -> String {
+fn hash_untracked_files(cwd: &Path, paths: Vec<String>) -> String {
   let mut aggregate = Sha256::new();
-  for path in untracked_paths_from_status(status) {
+  for path in paths {
     aggregate.update(path.as_bytes());
     aggregate.update([0]);
     aggregate.update(hash_untracked_path(&cwd.join(path)).as_bytes());
@@ -171,12 +166,8 @@ fn hash_untracked_path(path: &Path) -> String {
         .map_or(0, |duration| duration.as_millis())
     );
   }
-  match std::fs::read(path) {
-    Ok(bytes) => {
-      let mut hasher = Sha256::new();
-      hasher.update(&bytes);
-      format!("file:{:x}", hasher.finalize())
-    }
+  match file_digest(path, 64 * 1024) {
+    Ok(digest) => format!("file:{digest:x}"),
     Err(error) => format!("error:{error}"),
   }
 }
@@ -192,14 +183,10 @@ impl Drop for GateChild {
 }
 
 async fn run_child_process(
-  program: &str,
-  args: &[String],
-  cwd: &Path,
+  mut command: tokio::process::Command,
   timeout_ms: Option<u64>,
 ) -> anyhow::Result<ChildProcessResult> {
-  let child = tokio::process::Command::new(program)
-    .args(args)
-    .current_dir(cwd)
+  let child = command
     .stdin(std::process::Stdio::null())
     .stdout(std::process::Stdio::piped())
     .stderr(std::process::Stdio::piped())
@@ -232,8 +219,9 @@ pub async fn run_gate_command(
   cwd: &Path,
   timeout_ms: Option<u64>,
 ) -> anyhow::Result<ChildProcessResult> {
-  let args = ["-c".to_string(), command.to_string()];
-  run_child_process("bash", &args, cwd, timeout_ms).await
+  let mut shell = tokio::process::Command::new("bash");
+  shell.args(["-c", command]).current_dir(cwd);
+  run_child_process(shell, timeout_ms).await
 }
 
 async fn read_pipe_capped<R: tokio::io::AsyncRead + Unpin>(

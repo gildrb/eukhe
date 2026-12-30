@@ -7,7 +7,7 @@ use eukhe_types::acceptance::{AcceptanceLabel, CheckSpec};
 use eukhe_types::budget::{BudgetDimension, BudgetPhase, BudgetReport, LimitValue, RunLimits};
 use serde::{Deserialize, Serialize};
 
-pub const DEFAULT_AUTONOMOUS_CONTINUATION_PROMPT: &str = "No human input is available in autonomous mode. Continue the task. If you were asking the user a question, make a reasonable assumption and verify it. A failed command is something to fix. When every part is done, give your final answer: the run's checks judge it, and a refuted claim comes back with its evidence.";
+pub const DEFAULT_AUTONOMOUS_CONTINUATION_PROMPT: &str = "No human input is available in autonomous mode. Follow the user's latest directions. Answer outstanding questions directly and finish only the work still requested. Make and verify reasonable assumptions; report any step that needs the user. When done, give the final answer. The run's checks judge it and return a refuted claim with evidence.";
 
 pub const UNLIMITED_AUTONOMOUS_LIMIT: u64 = 9_007_199_254_740_991;
 

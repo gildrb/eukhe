@@ -43,10 +43,9 @@ pub(crate) fn extension(deps: &Arc<HostDeps>) -> Arc<Extension> {
           .collect()
       });
       async move {
-        let (mut rules, deps) =
-          tokio::task::spawn_blocking(move || (load(&deps.cwd, &deps.agent_dir), deps))
-            .await
-            .map_err(SessionError::other)?;
+        let (mut rules, deps) = tokio::task::spawn_blocking(move || (load(&deps.settings), deps))
+          .await
+          .map_err(SessionError::other)?;
         rules.retain(|rule| !previous.contains(&rule.name));
         let gap = rules.iter().map(|rule| rule.repeat_gap).max().unwrap_or(0);
         if gap > 0 {

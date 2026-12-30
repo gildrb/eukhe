@@ -11,8 +11,7 @@ use eukhe_ai::utils::event_stream::{
 };
 use eukhe_ai::utils::retry::BUDGET_REFUSAL_DIAGNOSTIC;
 use eukhe_budget::{
-  actual_spend, worst_case_cost_micros, RequestBound, Reservation, Use, FINAL_MIN_MS,
-  REQUEST_MIN_MS,
+  actual_spend, worst_case_cost_micros, RequestBound, Use, FINAL_MIN_MS, REQUEST_MIN_MS,
 };
 use eukhe_chord::context::AbortSignal;
 use eukhe_durable::harness::generation::IDEMPOTENCY_KEY_HEADER;
@@ -309,8 +308,7 @@ pub(super) struct Request<O> {
 }
 
 struct Granted {
-  reservation: Reservation,
-  use_: Use,
+  held: Held,
   report: BudgetReport,
   context: TranscriptContext,
   asked: tokio::time::Instant,
@@ -789,10 +787,11 @@ impl<O: GatedOptions> Request<O> {
       Ok(Admission::Pass) => return self.pass(&context, options).await,
       Err(error) => return self.refuse(notices::ledger_failed("the request was not sent", &error)),
       Ok(Admission::Granted {
-        reservation,
+        held,
         report,
         offers,
       }) => {
+        let reservation = &held.reservation;
         options.stream_mut().max_tokens = Some(caps[reservation.index]);
         let turn = if agent_turn {
           if reservation.low {
@@ -812,8 +811,7 @@ impl<O: GatedOptions> Request<O> {
           Turn::Side
         };
         let granted = Granted {
-          reservation,
-          use_,
+          held,
           report,
           context,
           asked: asked_at,
@@ -873,14 +871,8 @@ impl<O: GatedOptions> Request<O> {
       .await;
     match asked {
       Ok(Admission::Refused { short, report }) => (short, report),
-      Ok(Admission::Granted {
-        reservation,
-        report,
-        ..
-      }) => {
-        Held::start(&self.gate, &reservation, Use::Work)
-          .settle(BudgetAmounts::default())
-          .await;
+      Ok(Admission::Granted { held, report, .. }) => {
+        held.settle(BudgetAmounts::default()).await;
         (time, self.gate.reports.borrow().clone().unwrap_or(report))
       }
       Ok(Admission::Pass) => (time, report),
@@ -945,11 +937,11 @@ impl<O: GatedOptions> Request<O> {
       Err(error) => self.refuse(notices::ledger_failed("the request was not sent", &error)),
       Ok(Admission::Refused { short, .. }) => self.refuse(notices::request_refused(short)),
       Ok(Admission::Granted {
-        reservation,
+        held,
         report: granted,
         ..
       }) => {
-        let cap = final_caps[reservation.index];
+        let cap = final_caps[held.reservation.index];
         let notice = notice(cap);
         self
           .gate
@@ -963,8 +955,7 @@ impl<O: GatedOptions> Request<O> {
         options.stream_mut().max_tokens = Some(cap);
         let context = TranscriptContext::from_normalized_messages(messages);
         let granted = Granted {
-          reservation,
-          use_: Use::Final,
+          held,
           report: granted,
           context,
           asked: asked_at,
@@ -984,8 +975,7 @@ impl<O: GatedOptions> Request<O> {
     mut turn: Turn<O>,
   ) -> Option<Stopped<O>> {
     let Granted {
-      reservation,
-      use_,
+      held,
       report,
       context,
       asked,
@@ -993,10 +983,9 @@ impl<O: GatedOptions> Request<O> {
     let model = &self.model;
     let stop_at = report
       .deadline_ms
-      .map(|_| asked + Duration::from_millis(reservation.amount.time_ms));
+      .map(|_| asked + Duration::from_millis(held.reservation.amount.time_ms));
     let stopper = StreamCancellation::new(options.stream_mut().request.signal.take());
     options.stream_mut().request.signal = Some(stopper.signal().clone());
-    let held = Held::start(&self.gate, &reservation, use_);
     if self.cancelled(&options) {
       held.settle(BudgetAmounts::default()).await;
       return None;
@@ -1083,12 +1072,12 @@ impl<O: GatedOptions> Request<O> {
               tokenizer,
               &streamed.usage,
               &streamed,
-              held.full,
+              held.full(),
             )
           }
           None => BudgetAmounts {
             requests: 1,
-            ..held.full
+            ..held.full()
           },
         };
         held.settle(spend).await;
@@ -1126,7 +1115,7 @@ impl<O: GatedOptions> Request<O> {
         let spend = match &started {
           None if !timed_out && stopper.signal().aborted() => BudgetAmounts {
             requests: 1,
-            ..held.full
+            ..held.full()
           },
           None => BudgetAmounts {
             requests: 1,
@@ -1138,7 +1127,7 @@ impl<O: GatedOptions> Request<O> {
               .as_ref()
               .and_then(AssistantMessageEvent::terminal_message)
               .map_or(&streamed.usage, |message| &message.usage);
-            failed_spend(&model.cost, tokenizer, reported, &streamed, held.full)
+            failed_spend(&model.cost, tokenizer, reported, &streamed, held.full())
           }
         };
         if timed_out && !self.sink.is_closed() {
