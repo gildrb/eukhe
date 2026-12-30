@@ -87,10 +87,10 @@ impl Session {
     }
   }
 
-  fn first_prompt(&mut self) {
+  fn prompt(&mut self, message: &str) {
     let done = self.client.request(
       &json!({
-          "type": "prompt_and_wait", "activeSessionId": self.id, "message": FIRST_PROMPT,
+          "type": "prompt_and_wait", "activeSessionId": self.id, "message": message,
       }),
       BUDGET,
     );
@@ -129,10 +129,9 @@ impl Session {
   }
 }
 
-#[test]
-fn the_first_prompt_titles_the_session() {
-  let mut session = Session::start(&json!({}));
-  session.first_prompt();
+fn assert_first_title(settings: &Value, message: &str) {
+  let mut session = Session::start(settings);
+  session.prompt(message);
   session
     .client
     .wait_event_from(0, BUDGET, "the session title", |event| {
@@ -153,9 +152,22 @@ fn the_first_prompt_titles_the_session() {
 }
 
 #[test]
+fn the_first_prompt_titles_the_session() {
+  assert_first_title(&json!({}), FIRST_PROMPT);
+}
+
+#[test]
+fn titles_generate_true_uses_the_prepared_prompt() {
+  assert_first_title(
+    &json!({ "titles": { "generate": true } }),
+    &format!("/b calls=9 {FIRST_PROMPT}"),
+  );
+}
+
+#[test]
 fn titles_generate_false_titles_nothing() {
   let mut session = Session::start(&json!({ "titles": { "generate": false } }));
-  session.first_prompt();
+  session.prompt(FIRST_PROMPT);
   assert_eq!(
     (
       session.renames(),

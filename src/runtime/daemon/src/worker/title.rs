@@ -8,34 +8,39 @@ use eukhe_core::providers::tiny::TinyHome;
 use super::{lock_core, HostedSession, Worker};
 
 impl Worker {
-  pub(crate) fn start_title(&self, hosted: &Arc<HostedSession>, message: &str) {
-    let text = message.trim();
-    if text.is_empty() || text.starts_with('/') || self.scripted_models.get().is_some() {
-      return;
+  // Admission can publish the new user entry before the prepared title text arrives.
+  pub(super) fn first_prompt_owner(&self) -> Option<Weak<Self>> {
+    if self.scripted_models.get().is_some() || self.title_started.load(Ordering::SeqCst) {
+      return None;
     }
-    let Some(worker) = self.this.get().and_then(Weak::upgrade) else {
-      return;
-    };
+    let core = lock_core(&self.core);
+    let top_level = core.rlm_depth == 0
+      && core.parent_session_id.is_none()
+      && core.parent_active_session_id.is_none()
+      && core.rlm_child_id.is_none();
+    if !top_level || core.session_name.is_some() {
+      return None;
+    }
+    if core
+      .view
+      .as_ref()
+      .and_then(super::summary::first_message)
+      .is_some()
     {
-      let core = lock_core(&self.core);
-      let top_level = core.rlm_depth == 0
-        && core.parent_session_id.is_none()
-        && core.parent_active_session_id.is_none()
-        && core.rlm_child_id.is_none();
-      let first = core
-        .view
-        .as_ref()
-        .is_none_or(|view| super::summary::first_message(view).is_none());
-      if !top_level || core.session_name.is_some() || !first {
-        return;
-      }
+      return None;
+    }
+    self.this.get().cloned()
+  }
+
+  pub(super) fn start_title(self: &Arc<Self>, hosted: Arc<HostedSession>, message: &str) {
+    let text = message.trim();
+    if text.is_empty() || text.starts_with('/') || lock_core(&self.core).session_name.is_some() {
+      return;
     }
     if self.title_started.swap(true, Ordering::SeqCst) {
       return;
     }
-    let weak = Arc::downgrade(&worker);
-    drop(worker);
-    let hosted = Arc::clone(hosted);
+    let weak = Arc::downgrade(self);
     let text = text.to_owned();
     tokio::spawn(async move { title_session(weak, hosted, text).await });
   }

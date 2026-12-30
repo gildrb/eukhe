@@ -353,7 +353,7 @@ impl Worker {
       .transpose()
       .map_err(cancelled)?;
     let session = hosted.session().map_err(|error| prompt_error(&error))?;
-    let owner = self.this.get().cloned();
+    let owner = self.first_prompt_owner();
     let target = Arc::clone(&hosted);
     let prompt = HostedPrompt {
       input,
@@ -361,7 +361,7 @@ impl Worker {
       reply,
       title: Box::new(move |text| {
         if let Some(worker) = owner.and_then(|worker| worker.upgrade()) {
-          worker.start_title(&target, text);
+          worker.start_title(target, text);
         }
       }),
     };
