@@ -202,7 +202,11 @@ fn bash(script: &str) -> Value {
 fn the_sdk_client_runs_the_embedding_flow_and_resumes_in_a_fresh_process() {
   let sandbox = Sandbox::new();
   let gate = sandbox.path().join("gate");
-  std::fs::write(sandbox.path().join(".git/info/exclude"), "/gate\n/remote.git/\n").unwrap();
+  std::fs::write(
+    sandbox.path().join(".git/info/exclude"),
+    "/gate\n/remote.git/\n",
+  )
+  .unwrap();
   let stream = "printf 'streamed-%s\\n' one; while [ ! -f gate ]; do [ \"$SECONDS\" -lt 60 ] || exit 1; sleep 0.05; done; printf 'hello\\n' > note.txt; printf 'streamed-%s\\n' two";
   let push = "git push origin HEAD:refs/heads/main";
   let script = sandbox.script(

@@ -7,6 +7,7 @@ pub mod pending;
 mod prompt;
 mod registry;
 mod retry_outcome;
+pub mod sdk;
 pub(crate) mod service_task;
 pub(crate) mod session_commands;
 pub(crate) mod settings;

@@ -43,8 +43,25 @@ impl SessionUi {
     changed: Vec<Value>,
     removed: Vec<String>,
     resync: bool,
+    view: &mut AgentView,
   ) {
+    let refresh_workers = resync
+      || changed.iter().any(|row| self.is_own_row(row))
+      || self
+        .roster
+        .iter()
+        .find(|row| self.is_own_row(row))
+        .and_then(|row| row.get("agentId")?.as_str())
+        .is_some_and(|id| {
+          removed.iter().any(|removed_id| removed_id == id)
+            || changed
+              .iter()
+              .any(|row| row.get("agentId").and_then(Value::as_str) == Some(id))
+        });
     crate::agents_view_state::update_roster(&mut self.roster, changed, removed, resync);
+    if refresh_workers {
+      self.sync_workers(view);
+    }
   }
 
   pub(super) fn family_identity(&self) -> crate::subagents::SessionIdentity {
@@ -57,7 +74,6 @@ impl SessionUi {
 
   pub(super) fn update_subagent_summary(&mut self, view: &mut AgentView) {
     let identity = self.family_identity();
-    self.sync_workers(view);
     view.chrome.cost_usd = crate::subagents::family_cost(&self.roster, &identity);
     view.quota_park = self
       .own_summary()
@@ -101,15 +117,20 @@ impl SessionUi {
     self.refresh_agent_mentions(view);
   }
 
-  fn own_summary(&self) -> Option<&Value> {
+  fn is_own_row(&self, row: &Value) -> bool {
+    row
+      .get("summary")
+      .and_then(|summary| summary.get("activeSessionId"))
+      .and_then(Value::as_str)
+      == Some(self.active_session_id.as_str())
+  }
+
+  pub(super) fn own_summary(&self) -> Option<&Value> {
     self
       .roster
       .iter()
-      .filter_map(|row| row.get("summary"))
-      .find(|summary| {
-        summary.get("activeSessionId").and_then(Value::as_str)
-          == Some(self.active_session_id.as_str())
-      })
+      .find(|row| self.is_own_row(row))?
+      .get("summary")
   }
 
   fn own_waiting_on(&self) -> Option<crate::activity::WaitingOn> {

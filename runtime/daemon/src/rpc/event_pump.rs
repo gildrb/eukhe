@@ -1,7 +1,6 @@
 use std::sync::{Arc, Mutex, PoisonError};
 
 use eukhe_chord::context::Context;
-use eukhe_core::acceptance::watch_acceptance_updates;
 use eukhe_core::budget::BudgetGate;
 use eukhe_core::lifecycle::EukheSession;
 use eukhe_core::orchestration::loop_mode::watch_loop_updates;
@@ -55,7 +54,8 @@ impl EventPump {
     last_budget: &Arc<Mutex<Option<BudgetReport>>>,
     cx: &Context,
   ) -> SessionResult<Self> {
-    let conversation_id = session.main().id();
+    let main = session.main();
+    let conversation_id = main.id();
     let stream = watch_events(session.harness(), conversation_id, cx).await?;
     let translation = Arc::new(Mutex::new(Translation {
       translator: EventTranslator::new(stream.snapshot(), CoalesceMode::Immediate),
@@ -85,7 +85,7 @@ impl EventPump {
       outputs.clone(),
       Arc::clone(last_budget),
     ));
-    let mut changes = watch_acceptance_updates(session.harness(), conversation_id, cx)?;
+    let mut changes = session.watch_acceptance_updates(&main, cx)?;
     let acceptance_outputs = outputs.clone();
     let acceptance = tokio::spawn(async move {
       if changes.next().await.is_none() {

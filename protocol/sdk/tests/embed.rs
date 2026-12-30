@@ -274,6 +274,17 @@ async fn a_foreign_conversation_cannot_spend_either_sessions_budget() -> anyhow:
   let before = audit_budget(&first).await?;
   let stream = watch(&first, &second.main(), cx).await;
   assert!(matches!(stream, Err(error) if error.to_string().contains("another session")));
+  let foreign = second.main();
+  let effects = eukhe_sdk::unknown_effects(&first, &foreign, cx).await;
+  assert!(matches!(effects, Err(error) if error.to_string().contains("another session")));
+  let updates = eukhe_sdk::watch_unknown_effects(&first, &foreign, cx);
+  assert!(matches!(updates, Err(error) if error.to_string().contains("another session")));
+  let state = first.acceptance_state(&foreign, cx).await;
+  assert!(matches!(state, Err(error) if error.to_string().contains("another session")));
+  let checks = first.set_acceptance(&foreign, Vec::new(), None, cx).await;
+  assert!(matches!(checks, Err(error) if error.to_string().contains("another session")));
+  let changes = first.watch_acceptance_updates(&foreign, cx);
+  assert!(matches!(changes, Err(error) if error.to_string().contains("another session")));
   let switched = first.set_main(&second.main(), cx).await;
   assert!(matches!(switched, Err(error) if error.to_string().contains("another session")));
   let refused = prompt(&first, &second.main(), "/b calls=9 wrong target", cx).await;

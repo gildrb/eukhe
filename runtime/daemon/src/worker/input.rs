@@ -3,7 +3,12 @@ use std::future::Future;
 use std::sync::Arc;
 use std::time::Duration;
 
-use eukhe_chord::context::{Context, BACKGROUND_CONTEXT};
+use eukhe_chord::context::Context;
+use eukhe_core::lifecycle::submission::hosted::{
+  CompactOutcome, CompactSchedule, CompactTurn, CompactionHost, HeldInput, HostedMessage,
+  Placement, PromptDisposition,
+};
+use eukhe_core::lifecycle::submission::queue::{self, QueueReply, QueueSource};
 use eukhe_core::lifecycle::submission::{HostedPrompt, PromptReply};
 use eukhe_core::orchestration::children::Wake;
 use eukhe_core::storage::input_entry;
@@ -17,6 +22,7 @@ use serde_json::{json, Value};
 use super::durable_host::suspended::WithdrawnInput;
 use super::{lock_core, CommandResult, HostedSession, RunAdmission, Worker};
 use crate::agent_message_delivery::{AgentMessageDelivery, Recipient, RecipientRun};
+use crate::child_status_notices;
 use crate::compaction::durable::ManualCompactionError;
 use crate::compaction::{CompactionManager, RunningTurn};
 use crate::error_chain::ErrorChain;
@@ -60,7 +66,6 @@ impl InputRequest {
     UserContent::Blocks(blocks)
   }
 
-  /// # Errors
   fn entry(&self) -> Result<Option<InputEntry>, InputRowError> {
     let Some(row) = &self.custom_row else {
       return Ok(None);
@@ -87,7 +92,6 @@ impl InputRequest {
     )?))
   }
 
-  /// # Errors
   pub(crate) fn draft(&self) -> Result<InputSubmissionDraft, InputRowError> {
     Ok(InputSubmissionDraft {
       request_id: self.request_id.clone(),
@@ -159,9 +163,9 @@ fn intake_custom_message(payload: &Value) -> Result<Option<Value>, String> {
     parse_custom_message(payload.get("customMessage")).map_err(|error| error.to_string())?;
   if row
     .as_ref()
-    .is_some_and(crate::child_status_notices::is_reserved_child_status_custom_type)
+    .is_some_and(child_status_notices::is_reserved_child_status_custom_type)
   {
-    return Err(crate::child_status_notices::reserved_intake_error());
+    return Err(child_status_notices::reserved_intake_error());
   }
   Ok(row)
 }
@@ -170,10 +174,10 @@ fn intake_custom_message(payload: &Value) -> Result<Option<Value>, String> {
 pub(crate) async fn submit_input(
   conversation: &Conversation,
   request: &InputRequest,
-  _admission: &RunAdmission,
+  admission: &RunAdmission,
   cx: &Context,
 ) -> Result<SubmissionHandle, AdmitError> {
-  Ok(conversation.submit(request.draft()?, cx).await?)
+  Ok(queue::submit_input(conversation, request.draft()?, admission, cx).await?)
 }
 
 fn prompt_error(error: &SessionError) -> PromptError {
@@ -185,44 +189,43 @@ fn prompt_error(error: &SessionError) -> PromptError {
   PromptError::Message(ErrorChain(error).to_string())
 }
 
-async fn compact_session_command(
-  compaction: &CompactionManager,
-  hosted: &HostedSession,
-  main: &Conversation,
-  session_command: &eukhe_core::lifecycle::SessionCommand,
-  running_turn: RunningTurn,
-  core: &Arc<std::sync::Mutex<super::SessionCore>>,
-  mut committed: Option<CommittedAdmission>,
-) -> Result<(), String> {
-  let admission = RunAdmission::enter(core).await;
-  start_command(&mut committed).map_err(|error| error.to_string())?;
-  let cx = &BACKGROUND_CONTEXT;
-  eukhe_core::lifecycle::commit_session_command_echo(main, session_command, cx)
-    .await
-    .map_err(|error| error.to_string())?;
-  let instructions = (!session_command.args.is_empty()).then(|| session_command.args.clone());
-  let outcome = match compaction
-    .compact(instructions, running_turn, &admission)
-    .await
-  {
-    Ok(_) | Err(ManualCompactionError::Skipped(_) | ManualCompactionError::Aborted) => Ok(()),
-    Err(error @ ManualCompactionError::Failed(_)) => {
-      let message = error.to_string();
-      match eukhe_core::lifecycle::commit_session_command_failure(
-        main,
-        session_command,
-        &message,
-        cx,
-      )
-      .await
-      {
-        Ok(()) => Err(message),
-        Err(commit) => Err(commit.to_string()),
-      }
+struct WorkerCompaction {
+  compaction: CompactionManager,
+  hosted: Arc<HostedSession>,
+  core: Arc<std::sync::Mutex<super::SessionCore>>,
+  committed: Option<CommittedAdmission>,
+}
+
+impl CompactionHost for WorkerCompaction {
+  type Admission = RunAdmission;
+
+  async fn enter(&mut self) -> Result<Self::Admission, String> {
+    let admission = RunAdmission::enter(&self.core).await;
+    start_command(&mut self.committed).map_err(|error| error.to_string())?;
+    Ok(admission)
+  }
+
+  async fn compact(
+    &self,
+    instructions: Option<String>,
+    turn: CompactTurn,
+    admission: &Self::Admission,
+  ) -> CompactOutcome {
+    let turn = match turn {
+      CompactTurn::Interrupt => RunningTurn::Interrupt,
+      CompactTurn::Keep => RunningTurn::Keep,
+    };
+    match self.compaction.compact(instructions, turn, admission).await {
+      Ok(_) => CompactOutcome::Completed,
+      Err(ManualCompactionError::Skipped(_)) => CompactOutcome::Skipped,
+      Err(ManualCompactionError::Aborted) => CompactOutcome::Aborted,
+      Err(error @ ManualCompactionError::Failed(_)) => CompactOutcome::Failed(error.to_string()),
     }
-  };
-  hosted.events_delivered().await;
-  outcome
+  }
+
+  async fn events_delivered(&self) {
+    self.hosted.events_delivered().await;
+  }
 }
 
 fn start_command(committed: &mut Option<CommittedAdmission>) -> Result<(), AdmissionCancelled> {
@@ -238,35 +241,20 @@ pub(super) enum PromptError {
   Limits(SwitchError),
 }
 
-enum InputReply<'a> {
-  Queued,
-  Agent(&'a AgentMessageDelivery, RecipientRun),
-}
-
-impl InputReply<'_> {
-  fn acknowledgement(&self) -> Option<Value> {
-    matches!(self, Self::Queued).then(|| json!({ "queued": true }))
-  }
-}
-
 impl Worker {
   async fn hold_input(
     core: &Arc<std::sync::Mutex<super::SessionCore>>,
     events: &Arc<super::EventPump>,
     hosted: &HostedSession,
-    input: InputSubmissionDraft,
+    input: HeldInput,
   ) -> Result<(), SessionError> {
     let held = WithdrawnInput {
       id: None,
-      mode: input.when_busy.unwrap_or(WhenBusy::FollowUp).into(),
+      mode: input.mode.into(),
       content: input.content,
       entry: input.entry,
       origin: input.origin,
-      request: Some(
-        input
-          .request_id
-          .unwrap_or_else(|| format!("held:{}", uuid::Uuid::new_v4())),
-      ),
+      request: Some(input.request),
     };
     super::mutate_withdrawn(hosted, core, events, move |mut state| {
       state.held.push(held);
@@ -288,9 +276,7 @@ impl Worker {
       .and_then(Value::as_str)
       .unwrap_or_default();
     let images = parse_prompt_images(payload);
-    if message.is_empty() && images.is_empty() {
-      return Err(PromptError::Empty);
-    }
+    let prompt = HostedMessage::new(message, &images).ok_or(PromptError::Empty)?;
     let custom_row = intake_custom_message(payload).map_err(PromptError::Message)?;
     let admission_id = payload
       .get("admissionId")
@@ -298,50 +284,72 @@ impl Worker {
       .filter(|id| !id.is_empty());
     let pending = admission_id.map(|id| self.prompt_admissions.register(id));
     let cancelled = |error: AdmissionCancelled| PromptError::Message(error.to_string());
-    let commit_admission = || {
-      pending
-        .map(PendingAdmission::commit)
-        .transpose()
-        .map_err(cancelled)
+    let behavior = match payload.get("streamingBehavior").and_then(Value::as_str) {
+      Some("steer") => Some(WhenBusy::Steer),
+      Some("followUp") => Some(WhenBusy::FollowUp),
+      Some(_) | None => None,
     };
-    if images.is_empty() && custom_row.is_none() {
-      if let Some(on) = budget_toggle(message) {
-        let mut committed = commit_admission()?;
+    let reply = if command == "prompt_and_wait" {
+      PromptReply::Wait
+    } else {
+      PromptReply::Acknowledge
+    };
+    let disposition = PromptDisposition::classify(&prompt, custom_row.is_some(), behavior);
+    let mut committed = pending
+      .map(PendingAdmission::commit)
+      .transpose()
+      .map_err(cancelled)?;
+    let when_busy = match disposition {
+      PromptDisposition::BudgetLimits(on) => {
         start_command(&mut committed).map_err(cancelled)?;
         return self
           .answer_budget_limits(on)
           .await
           .map_err(PromptError::Limits);
       }
-      if let Some(prompt_command) = eukhe_core::lifecycle::classify_prompt_command(message) {
-        let committed = commit_admission()?;
-        let queue_behind_turn =
-          payload.get("streamingBehavior").and_then(Value::as_str) == Some("followUp");
-        let result = match prompt_command {
-          eukhe_core::lifecycle::PromptCommand::Session(session_command) => {
-            self
-              .run_session_command(
-                hosted,
-                command,
-                session_command,
-                queue_behind_turn,
-                committed,
-              )
-              .await
+      PromptDisposition::Compact(compact) => {
+        let session = hosted
+          .session()
+          .map_err(|error| PromptError::Message(error.to_string()))?;
+        let main = session.main();
+        let busy = lock_core(&self.core).is_busy();
+        let host = WorkerCompaction {
+          compaction: self.compaction.clone(),
+          hosted,
+          core: Arc::clone(&self.core),
+          committed,
+        };
+        return match compact.schedule(main, busy, reply, host) {
+          CompactSchedule::Foreground(run) => {
+            run.await.map(|()| None).map_err(PromptError::Message)
           }
-          eukhe_core::lifecycle::PromptCommand::Removed(removed_command) => {
-            self
-              .run_removed_command(hosted, removed_command, committed)
-              .await
+          CompactSchedule::Background(run) => {
+            tokio::spawn(async move {
+              if let Err(error) = run.await {
+                eprintln!("eukhe-daemon: the queued /compact failed: {error}");
+              }
+            });
+            Ok(Some(json!({ "compactionQueued": true })))
           }
         };
-        return result.map_err(PromptError::Message);
       }
-    }
-    let committed = commit_admission()?;
-    let when_busy = match payload.get("streamingBehavior").and_then(Value::as_str) {
-      Some("steer") => WhenBusy::Steer,
-      Some(_) | None => WhenBusy::FollowUp,
+      PromptDisposition::Command(command) => {
+        let session = hosted
+          .session()
+          .map_err(|error| PromptError::Message(error.to_string()))?;
+        let main = session.main();
+        start_command(&mut committed).map_err(cancelled)?;
+        let result = session
+          .run_hosted_command(main, command, hosted.events_delivered(), |error| {
+            self.emit_worker_event(eukhe_types::daemon::SessionEvent::RefineFailed {
+              error: error.to_string(),
+            });
+          })
+          .await
+          .map_err(|error| PromptError::Message(error.to_string()))?;
+        return Ok(result.map(|text| json!({ "text": text })));
+      }
+      PromptDisposition::Input(mode) => mode,
     };
     let request = InputRequest {
       text: message.to_owned(),
@@ -350,11 +358,6 @@ impl Worker {
       when_busy,
       request_id: admission_id.map(str::to_owned),
       origin: InputOrigin::User,
-    };
-    let reply = if command == "prompt_and_wait" {
-      PromptReply::Wait
-    } else {
-      PromptReply::Acknowledge
     };
     let input = request
       .into_draft()
@@ -384,41 +387,33 @@ impl Worker {
         }
       }),
     };
-    if self.input_pauses.paused() {
-      let core = Arc::clone(&self.core);
-      let events = Arc::clone(&self.events);
-      session
-        .hold_prompt(prompt, move |held| async move {
-          Self::hold_input(&core, &events, &hosted, held).await?;
-          if let Some(starting) = starting {
-            starting.held();
-          }
-          drop(admission);
-          Ok(())
-        })
-        .await
-        .map_err(|error| prompt_error(&error))?;
-      return match reply {
-        PromptReply::Wait => Err(PromptError::Message("Session input is paused".to_owned())),
-        PromptReply::Acknowledge => Ok(None),
-      };
-    }
-    let outcome = session
-      .deliver_prompt(
+    session
+      .submit_hosted(
         prompt,
-        move |ticket| {
-          let placed = starting.map(|starting| starting.admitted(ticket));
+        self.input_pauses.paused(),
+        move |placement| {
+          let placed = starting.and_then(|starting| match placement {
+            Placement::Held => {
+              starting.held();
+              None
+            }
+            Placement::Admitted(ticket) => Some(starting.admitted(ticket)),
+          });
           drop(admission);
           placed
         },
-        self.heard_waking(&hosted),
+        || {
+          let core = Arc::clone(&self.core);
+          let events = Arc::clone(&self.events);
+          let hosted = Arc::clone(&hosted);
+          move |held| async move { Self::hold_input(&core, &events, &hosted, held).await }
+        },
+        |wake| self.hear(&hosted, wake),
+        hosted.events_delivered(),
       )
       .await
-      .map_err(|error| prompt_error(&error))?;
-    if reply == PromptReply::Wait {
-      hosted.events_delivered().await;
-    }
-    outcome.map_err(|error| PromptError::Message(error.to_string()))?;
+      .map_err(|error| prompt_error(&error))?
+      .map_err(|error| PromptError::Message(error.to_string()))?;
     Ok(None)
   }
 
@@ -426,134 +421,32 @@ impl Worker {
     &self,
     hosted: &Arc<HostedSession>,
     request: &InputRequest,
-    reply: InputReply<'_>,
+    source: QueueSource<(&AgentMessageDelivery, RecipientRun)>,
   ) -> CommandResult {
-    if self.input_pauses.paused() {
-      Self::hold_input(&self.core, &self.events, hosted, request.draft()?).await?;
-      return Ok(reply.acknowledgement());
-    }
-    let admission = RunAdmission::enter(&self.core).await;
-    submit_input(&hosted.main()?, request, &admission, &BACKGROUND_CONTEXT)
-      .await
-      .map_err(|error| anyhow::anyhow!("{}", ErrorChain(&error)))?;
-    drop(admission);
-    if let InputReply::Agent(delivery, run) = reply {
-      heard(hosted, Wake::Waits).await;
-      return Ok(Some(delivery.receipt(run)));
-    }
-    self.heard_waking(hosted).await;
-    Ok(reply.acknowledgement())
-  }
-
-  async fn run_session_command(
-    &self,
-    hosted: Arc<HostedSession>,
-    command: &str,
-    session_command: eukhe_core::lifecycle::SessionCommand,
-    queue_behind_turn: bool,
-    mut committed: Option<CommittedAdmission>,
-  ) -> Result<Option<Value>, String> {
-    let session = hosted.session().map_err(|error| error.to_string())?;
-    let main = session.main();
-    if session_command.name == eukhe_core::lifecycle::SessionCommandName::Compact {
-      return self
-        .run_compact_command(
-          hosted,
-          main,
-          command,
-          session_command,
-          queue_behind_turn,
-          committed,
-        )
-        .await;
-    }
-    start_command(&mut committed).map_err(|error| error.to_string())?;
-    let outcome = eukhe_core::lifecycle::execute_session_command(
-      &session,
-      &main,
-      &session_command,
-      &BACKGROUND_CONTEXT,
-    )
-    .await;
-    hosted.events_delivered().await;
-    if let Some(error) = outcome.refinement_failed() {
-      self.emit_worker_event(eukhe_types::daemon::SessionEvent::RefineFailed {
-        error: error.to_string(),
-      });
-    }
-    if let Some(error) = outcome.error {
-      Err(error.to_string())
-    } else {
-      Ok(outcome.rule_result.map(|text| json!({ "text": text })))
-    }
-  }
-
-  async fn run_removed_command(
-    &self,
-    hosted: Arc<HostedSession>,
-    removed: eukhe_core::lifecycle::RemovedCommand,
-    mut committed: Option<CommittedAdmission>,
-  ) -> Result<Option<Value>, String> {
-    let session = hosted.session().map_err(|error| error.to_string())?;
-    let main = session.main();
-    start_command(&mut committed).map_err(|error| error.to_string())?;
-    eukhe_core::lifecycle::execute_removed_command(&main, &removed, &BACKGROUND_CONTEXT)
-      .await
-      .map_err(|error| error.to_string())?;
-    hosted.events_delivered().await;
-    Ok(None)
-  }
-
-  async fn run_compact_command(
-    &self,
-    hosted: Arc<HostedSession>,
-    main: Conversation,
-    command: &str,
-    session_command: eukhe_core::lifecycle::SessionCommand,
-    queue_behind_turn: bool,
-    committed: Option<CommittedAdmission>,
-  ) -> Result<Option<Value>, String> {
-    let busy = self.core.lock().unwrap().is_busy();
-    if !(busy && queue_behind_turn) {
-      return compact_session_command(
-        &self.compaction,
-        &hosted,
-        &main,
-        &session_command,
-        RunningTurn::Interrupt,
-        &self.core,
-        committed,
+    let receipt = source
+      .deliver(
+        self.input_pauses.paused(),
+        async {
+          Self::hold_input(&self.core, &self.events, hosted, request.draft()?.into()).await?;
+          Ok::<_, anyhow::Error>(())
+        },
+        async {
+          let admission = RunAdmission::enter(&self.core).await;
+          let main = hosted.main()?;
+          let input = request
+            .draft()
+            .map_err(|error| anyhow::anyhow!("{}", ErrorChain(&error)))?;
+          Ok((admission, main, input))
+        },
+        |error| anyhow::anyhow!("{}", ErrorChain(&error)),
+        |wake| self.hear(hosted, wake),
       )
-      .await
-      .map(|()| None);
-    }
-    let compaction = self.compaction.clone();
-    let core = Arc::clone(&self.core);
-    let queued = async move {
-      main
-        .wait_for_idle(&BACKGROUND_CONTEXT)
-        .await
-        .map_err(|error| error.to_string())?;
-      compact_session_command(
-        &compaction,
-        &hosted,
-        &main,
-        &session_command,
-        RunningTurn::Keep,
-        &core,
-        committed,
-      )
-      .await
-    };
-    if command == "prompt_and_wait" {
-      return queued.await.map(|()| None);
-    }
-    tokio::spawn(async move {
-      if let Err(error) = queued.await {
-        eprintln!("eukhe-daemon: the queued /compact failed: {error}");
-      }
-    });
-    Ok(Some(json!({ "compactionQueued": true })))
+      .await?;
+    Ok(match receipt {
+      QueueReply::Queued => Some(json!({ "queued": true })),
+      QueueReply::Agent((delivery, run)) => Some(delivery.receipt(run)),
+      QueueReply::Held => None,
+    })
   }
 
   pub(crate) async fn handle_queue(&self, payload: &Value, when_busy: WhenBusy) -> CommandResult {
@@ -575,17 +468,14 @@ impl Worker {
       origin: InputOrigin::User,
     };
     self
-      .deliver_input(&hosted, &request, InputReply::Queued)
+      .deliver_input(&hosted, &request, QueueSource::User)
       .await
   }
 
   pub(crate) async fn handle_worker_deliver_message(&self, payload: &Value) -> CommandResult {
     let hosted = self.ready_session()?;
     let message = AgentMessageDelivery::validated_message(payload)?;
-    if self.agent_messages.paused() {
-      anyhow::bail!("Agent messaging is paused");
-    }
-    let (delivery, run) = {
+    let prepare = || {
       let core = lock_core(&self.core);
       let mut target = json!({
           "activeSessionId": core.active_session_id,
@@ -607,29 +497,25 @@ impl Worker {
         RecipientRun::Idle
       };
       let delivery = AgentMessageDelivery::prepare(payload, message, &recipient, pending, target)?;
-      (delivery, run)
+      Ok::<_, anyhow::Error>((delivery, run))
     };
-    delivery
-      .record_child_reply(hosted.harness(), || Ok(hosted.main()?))
-      .await;
+    let (delivery, run) = queue::prepare_agent(
+      self.agent_messages.paused(),
+      prepare,
+      async |(delivery, _)| {
+        delivery
+          .record_child_reply(hosted.harness(), || Ok(hosted.main()?))
+          .await;
+      },
+    )
+    .await?;
     self
       .deliver_input(
         &hosted,
         &delivery.request,
-        InputReply::Agent(&delivery, run),
+        QueueSource::Agent((&delivery, run)),
       )
       .await
-  }
-}
-
-async fn heard(hosted: &HostedSession, wake: Wake) {
-  if let Err(error) = hosted
-    .deps()
-    .run_pause
-    .message(wake, &BACKGROUND_CONTEXT)
-    .await
-  {
-    eprintln!("eukhe-daemon worker: the run pause missed a message: {error:#}");
   }
 }
 
@@ -657,14 +543,22 @@ impl Worker {
     Some((socket.clone(), main))
   }
 
-  fn heard_waking(&self, hosted: &Arc<HostedSession>) -> impl Future<Output = ()> + Send + 'static {
-    let parent = self.wake_parent(hosted);
+  fn hear(
+    &self,
+    hosted: &Arc<HostedSession>,
+    wake: Wake,
+  ) -> impl Future<Output = ()> + Send + 'static {
+    let parent = match wake {
+      Wake::Wakes => self.wake_parent(hosted),
+      Wake::Waits => None,
+    };
     let hosted = Arc::clone(hosted);
     async move {
-      let pause = &hosted.deps().run_pause;
-      let was_paused = pause.view().paused;
-      heard(&hosted, Wake::Wakes).await;
-      if !was_paused || pause.view().paused {
+      let resume = queue::heard(&hosted.deps().run_pause, wake, |error| {
+        eprintln!("eukhe-daemon worker: the run pause missed a message: {error:#}");
+      })
+      .await;
+      if !resume {
         return;
       }
       let Some((socket, main)) = parent else {
@@ -683,14 +577,4 @@ impl Worker {
       });
     }
   }
-}
-
-pub(crate) fn budget_toggle(message: &str) -> Option<bool> {
-  let mut words = message.split_whitespace();
-  let toggle = match (words.next(), words.next()) {
-    (Some("/budget"), Some("on")) => true,
-    (Some("/budget"), Some("off")) => false,
-    (_, _) => return None,
-  };
-  words.next().is_none().then_some(toggle)
 }

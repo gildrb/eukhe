@@ -79,7 +79,10 @@ async fn run_watching(
   };
   let Ok(status) = tokio::time::timeout(std::time::Duration::from_secs(90), run).await else {
     child.kill().await.expect("stop timed out binary");
-    panic!("job fixture timed out: {}", String::from_utf8_lossy(&errors));
+    panic!(
+      "job fixture timed out: {}",
+      String::from_utf8_lossy(&errors)
+    );
   };
   (
     status.code(),

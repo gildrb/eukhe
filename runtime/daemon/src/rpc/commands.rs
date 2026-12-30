@@ -1,7 +1,6 @@
 use std::sync::Arc;
 
 use eukhe_chord::context::Context;
-use eukhe_core::acceptance::acceptance_state;
 use eukhe_core::execution::rlm::{refine_now, RefineRequest};
 use eukhe_core::lifecycle::cvar_agent::{set_cvar, CvarLineScope};
 use eukhe_core::lifecycle::EukheSession;
@@ -116,7 +115,7 @@ async fn get_state(state: &Arc<RpcState>) -> Result<ResponseData, RpcCommandErro
   let messages = context_messages(&main, &cx).await?;
   let meta = read_session_meta(harness, &cx).await?;
   let loop_mode = loop_status(harness, main.id(), &cx).await?;
-  let acceptance = acceptance_state(harness, main.id(), &cx).await?;
+  let acceptance = session.acceptance_state(&main, &cx).await?;
   let settings = deps.settings.manager();
 
   let mut object = serde_json::Map::new();

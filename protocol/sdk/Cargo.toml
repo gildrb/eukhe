@@ -12,7 +12,6 @@ desktop = ["eukhe-core/desktop"]
 
 [dependencies]
 eukhe-core = { path = "../../engine/agent", default-features = false }
-eukhe-durable.workspace = true
 eukhe-ai.workspace = true
 eukhe-chord.workspace = true
 eukhe-types.workspace = true

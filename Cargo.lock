@@ -1124,7 +1124,6 @@ dependencies = [
  "eukhe-ai",
  "eukhe-chord",
  "eukhe-core",
- "eukhe-durable",
  "eukhe-types",
  "futures",
  "serde_json",

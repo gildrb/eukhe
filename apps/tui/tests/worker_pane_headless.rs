@@ -184,6 +184,10 @@ fn serve(listener: &UnixListener) -> Vec<String> {
         asked.push(format!("pause_workers:{target}"));
         json!({ "workers": [worker_row("paused")] })
       }
+      ("resume_workers", _) => {
+        asked.push(format!("resume_workers:{target}"));
+        json!({ "workers": [worker_row("running")] })
+      }
       _ => json!({}),
     };
     write_json(
@@ -279,6 +283,13 @@ fn the_worker_pane_shows_the_stream_and_esc_esc_pauses_the_worker() {
         needle: "| worker - paused".to_string(),
         timeout_ms: 10_000,
       },
+      HeadlessStep::Submit("/resume".to_string()),
+      HeadlessStep::WaitGone {
+        needle: "1 paused".to_string(),
+        timeout_ms: 10_000,
+      },
+      key(KeyCode::Char('w'), KeyModifiers::ALT),
+      wait("| worker - running"),
     ],
     width: 160,
     height: 40,
@@ -288,7 +299,8 @@ fn the_worker_pane_shows_the_stream_and_esc_esc_pauses_the_worker() {
     asked,
     vec![
       "attach:w1:watch".to_string(),
-      "pause_workers:s1".to_string()
+      "pause_workers:s1".to_string(),
+      "resume_workers:s1".to_string()
     ]
   );
   let shown = frames

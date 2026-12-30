@@ -5,7 +5,6 @@ eukhe_rust_library(
     visibility = ["//bazel:embedders"],
     deps = [
         "//engine/agent:eukhe_core",
-        "//engine/session:eukhe_durable",
         "//integrations/ai:eukhe_ai",
         "//runtime/chord:eukhe_chord",
         "//protocol/types:eukhe_types",

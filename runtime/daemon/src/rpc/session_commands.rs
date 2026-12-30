@@ -1,7 +1,6 @@
 use eukhe_ai::utils::text::MessageContent;
 use std::sync::Arc;
 
-use eukhe_core::acceptance::{acceptance_state, set_acceptance};
 use eukhe_core::budget::BudgetError;
 use eukhe_core::history::window::WindowStats;
 use eukhe_core::storage::{
@@ -259,21 +258,17 @@ async fn set_acceptance_checks(
   let (specs, max_returns) = AcceptanceRequest::parse(payload)?.specs();
   let _lease = state.session.replacement_lease().await;
   let session = state.session.session().await;
-  let acceptance = set_acceptance(
-    session.harness(),
-    session.main().id(),
-    specs,
-    max_returns,
-    &session.deps().cwd,
-    &rpc_context(),
-  )
-  .await?;
+  let acceptance = session
+    .set_acceptance(&session.main(), specs, max_returns, &rpc_context())
+    .await?;
   ResponseData::serialized(acceptance)
 }
 
 async fn read_acceptance(state: &Arc<RpcState>) -> Result<ResponseData, RpcCommandError> {
   let session = state.session.session().await;
-  let acceptance = acceptance_state(session.harness(), session.main().id(), &rpc_context()).await?;
+  let acceptance = session
+    .acceptance_state(&session.main(), &rpc_context())
+    .await?;
   ResponseData::serialized(acceptance)
 }
 

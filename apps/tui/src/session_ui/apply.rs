@@ -402,7 +402,7 @@ impl SessionUi {
         removed,
         resync,
       } => {
-        self.apply_roster_update(changed, removed, resync);
+        self.apply_roster_update(changed, removed, resync, view);
         self.update_subagent_summary(view);
         self.dirty = true;
       }

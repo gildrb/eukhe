@@ -1,15 +1,7 @@
 use std::sync::Arc;
 
-use eukhe_chord::context::Context;
-use eukhe_core::lifecycle::{
-  classify_prompt_command, execute_removed_command, execute_session_command, EukheSession,
-  PromptCommand, SessionCommand,
-};
-use eukhe_durable::errors::ConversationBusy;
+use eukhe_core::lifecycle::submission::configured::ConfiguredPromptError;
 use eukhe_durable::harness::types::WhenBusy;
-use eukhe_durable::harness::Conversation;
-use eukhe_durable::session::SessionError;
-use eukhe_durable::types::TaskOutcome;
 use serde_json::Value;
 
 use super::commands::RpcState;
@@ -31,78 +23,30 @@ pub(crate) async fn prompt(
   let images = protocol::command_images(payload);
   let behavior = protocol::command_streaming_behavior(payload);
   let handle = state.session.handle().await;
-  let session = &handle.session;
-  let cx = rpc_context();
-  if let Some(command) = classify_prompt_command(message) {
-    let main = session.main();
-    match command {
-      PromptCommand::Session(command) => {
-        run_session_command(state, session, &main, &command, &cx).await?;
-      }
-      PromptCommand::Removed(command) => {
-        let _ops = state.session_ops.lock().await;
-        execute_removed_command(&main, &command, &cx).await?;
-      }
-    }
-    return Ok(ResponseData::Absent);
-  }
-  session
-    .acknowledge_prompt(
-      protocol::command_content(message, images),
-      behavior.unwrap_or(WhenBusy::Reject),
-      &cx,
+  handle
+    .session
+    .submit_configured(
+      message,
+      move || protocol::command_content(message, images),
+      behavior,
+      state.session_ops.lock(),
+      &rpc_context(),
     )
-    .await
-    .map_err(|error| {
-      if is_busy_refusal(&error) {
-        RpcCommandError::PromptWhileBusy { source: error }
-      } else {
-        RpcCommandError::Session(error)
-      }
-    })?;
+    .await?;
   Ok(ResponseData::Absent)
 }
 
-fn is_busy_refusal(error: &SessionError) -> bool {
-  if let SessionError::Other(inner) = error {
-    inner.downcast_ref::<ConversationBusy>().is_some()
-  } else {
-    false
-  }
-}
-
-async fn run_session_command(
-  state: &RpcState,
-  session: &EukheSession,
-  main: &Conversation,
-  command: &SessionCommand,
-  cx: &Context,
-) -> Result<(), RpcCommandError> {
-  let outcome = {
-    let _ops = state.session_ops.lock().await;
-    execute_session_command(session, main, command, cx).await
-  };
-  if let Some(error) = outcome.error {
-    return Err(error.into());
-  }
-  if let Some(task) = outcome.compaction {
-    let settled = session.harness().wait_for_task(task, cx).await?;
-    match settled.outcome {
-      TaskOutcome::Completed { .. } => {}
-      TaskOutcome::Failed { error, .. } | TaskOutcome::Faulted { error } => {
-        return Err(RpcCommandError::CompactionFailed {
-          message: error.message,
-        });
-      }
-      TaskOutcome::Aborted { reason, .. } => {
-        return Err(RpcCommandError::CompactionAborted { reason });
-      }
-      TaskOutcome::Orphaned { reason } => {
-        return Err(RpcCommandError::CompactionOrphaned { reason });
-      }
+impl From<ConfiguredPromptError> for RpcCommandError {
+  fn from(error: ConfiguredPromptError) -> Self {
+    match error {
+      ConfiguredPromptError::Busy(source) => Self::PromptWhileBusy { source },
+      ConfiguredPromptError::Session(error) => Self::Session(error),
+      ConfiguredPromptError::Command(error) => Self::SessionCommand(error),
+      ConfiguredPromptError::CompactionFailed(message) => Self::CompactionFailed { message },
+      ConfiguredPromptError::CompactionAborted(reason) => Self::CompactionAborted { reason },
+      ConfiguredPromptError::CompactionOrphaned(reason) => Self::CompactionOrphaned { reason },
     }
   }
-  Ok(())
 }
 
 /// # Errors

@@ -44,13 +44,7 @@ fn after_key(mode: PaneMode, key: PaneKey) -> PaneMode {
 impl SessionUi {
   fn roster_workers(&self) -> Vec<SessionWorker> {
     self
-      .roster
-      .iter()
-      .filter_map(|row| row.get("summary"))
-      .find(|summary| {
-        summary.get("activeSessionId").and_then(Value::as_str)
-          == Some(self.active_session_id.as_str())
-      })
+      .own_summary()
       .and_then(|summary| summary.get("workers"))
       .and_then(|workers| Vec::<SessionWorker>::deserialize(workers).ok())
       .unwrap_or_default()
@@ -229,6 +223,7 @@ impl SessionUi {
               self.note_as("This session has no worker.", StatusKind::Warning, view);
             }
             self.set_workers(workers, view);
+            self.update_subagent_summary(view);
           }
           Err(error) => {
             let verb = match action {

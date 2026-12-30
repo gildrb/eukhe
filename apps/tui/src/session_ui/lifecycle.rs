@@ -610,6 +610,7 @@ impl SessionUi {
     view.chrome.budget.clone_from(&self.budget);
     view.chrome.memory = self.memory;
     view.chrome.verification = self.verification;
+    self.sync_workers(view);
     self.update_subagent_summary(view);
     self.sync_activity_dock(view);
     view.pending_bash = held_bash;
