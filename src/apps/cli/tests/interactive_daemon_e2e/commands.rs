@@ -1434,6 +1434,15 @@ async fn tui_session_tree_navigates_forks_and_clones() {
   let source = section(0, separators[0]);
   let forked = section(separators[0] + 1, separators[1]);
   let moved = section(separators[1] + 1, rows.len());
+  for branch in [&source, &forked, &moved] {
+    for row in ["first question", "first answer"] {
+      assert_eq!(
+        branch.matches(row).count(),
+        1,
+        "each branch shows the shared {row} exactly once:\n{settled}"
+      );
+    }
+  }
   assert!(
     source.contains("second question") && source.contains("second answer"),
     "the source transcript stays in the scrollback above the fork's separator:\n{settled}"

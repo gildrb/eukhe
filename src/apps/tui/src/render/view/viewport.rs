@@ -58,7 +58,7 @@ pub(crate) struct Viewport {
 impl Viewport {
   pub(super) fn replace(&mut self, why: super::TranscriptBreak) {
     match why {
-      super::TranscriptBreak::Session => {
+      super::TranscriptBreak::Session | super::TranscriptBreak::Branch => {
         *self = Self::default();
         self.stale = true;
       }

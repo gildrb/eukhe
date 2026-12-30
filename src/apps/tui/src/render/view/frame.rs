@@ -21,6 +21,8 @@ pub(super) enum Scrollback {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TranscriptBreak {
   Session,
+  /// A selected branch starts a fresh transcript, including shared ancestors.
+  Branch,
   Resync,
   Rebuild,
 }
@@ -120,7 +122,7 @@ impl AgentView {
     let label = match why {
       TranscriptBreak::Session => "new session",
       TranscriptBreak::Resync => "reconnected",
-      TranscriptBreak::Rebuild => "transcript rebuilt",
+      TranscriptBreak::Branch | TranscriptBreak::Rebuild => "transcript rebuilt",
     };
     let rule = crate::render::glyphs::RULE;
     let mut text = if let Some(name) = &self.chrome.session_name {

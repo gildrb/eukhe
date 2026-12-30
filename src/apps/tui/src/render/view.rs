@@ -413,7 +413,7 @@ impl AgentView {
   fn reset_chat(&mut self, why: frame::TranscriptBreak, entries: &[ChatEntry]) {
     let committed = self.ledger.committed();
     let shared = match why {
-      TranscriptBreak::Session => 0,
+      TranscriptBreak::Session | TranscriptBreak::Branch => 0,
       TranscriptBreak::Resync | TranscriptBreak::Rebuild => self
         .chat
         .iter()

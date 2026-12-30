@@ -3,6 +3,7 @@ use super::{
   InteractiveOptions, Map, RebuildKind, Result, SessionSelection, SessionUi, TreeSelector,
   TreeSelectorAction, UserMessageSelector, UserMessageSelectorAction, Value, UI_REQUEST_TIMEOUT_MS,
 };
+use crate::render::view::TranscriptBreak;
 use eukhe_types::daemon::DaemonSessionLifecycle;
 
 impl SessionUi {
@@ -133,7 +134,7 @@ impl SessionUi {
       self.note("Navigation cancelled", view);
       return Ok(());
     }
-    self.rebuild_transcript(view).await;
+    self.rebuild_transcript(view, TranscriptBreak::Branch).await;
     if let Some(editor_text) = data.get("editorText").and_then(Value::as_str) {
       if view.editor.get_text().trim().is_empty() {
         view.editor.set_text(editor_text);
@@ -222,7 +223,7 @@ impl SessionUi {
     if data.get("cancelled").and_then(Value::as_bool) == Some(true) {
       return;
     }
-    self.rebuild_transcript(view).await;
+    self.rebuild_transcript(view, TranscriptBreak::Branch).await;
     let selected_text = data.get("selectedText").and_then(Value::as_str);
     if let Some(text) = selected_text {
       view.editor.set_text(text);

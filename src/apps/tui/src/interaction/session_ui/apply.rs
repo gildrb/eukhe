@@ -9,6 +9,7 @@ use super::{
   CompactionReason, CompactionState, DaemonClientEvent, DaemonCommand, Duration, Map, RetryState,
   SessionUi, StatusKind, ToolResultView, TurnUpdate, Value, UI_REQUEST_TIMEOUT_MS,
 };
+use crate::render::view::TranscriptBreak;
 use crate::status::activity::TurnPhase;
 use crate::transcript::snapshot::TurnOutcome;
 
@@ -231,7 +232,7 @@ impl SessionUi {
     }
   }
 
-  pub(crate) async fn rebuild_transcript(&mut self, view: &mut AgentView) {
+  pub(crate) async fn rebuild_transcript(&mut self, view: &mut AgentView, why: TranscriptBreak) {
     self.transcript_stale = false;
     self.last_status_index = None;
     let Ok(data) = self
@@ -287,7 +288,7 @@ impl SessionUi {
       });
     }
     entries.extend_from_slice(&self.carried_rows);
-    view.replace_chat(crate::render::view::TranscriptBreak::Rebuild, entries);
+    view.replace_chat(why, entries);
     self.dirty = true;
   }
 

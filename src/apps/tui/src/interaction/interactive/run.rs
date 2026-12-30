@@ -11,7 +11,7 @@ use super::{
   ReconnectConnect, ReconnectLoop, Renderer, Result, SessionReconnect, SessionSelection, SessionUi,
   SurfaceExit, UiInput, UiMode, VecDeque,
 };
-use crate::render::view::SelectionKey;
+use crate::render::view::{SelectionKey, TranscriptBreak};
 use anyhow::Context;
 use std::path::Path;
 
@@ -710,7 +710,7 @@ async fn run_interactive_surface(
             if let Some(event) = maybe_event {
                 apply_event_batch(event, &mut events, &mut session, &mut view);
                 if session.transcript_stale {
-                    session.rebuild_transcript(&mut view).await;
+                    session.rebuild_transcript(&mut view, TranscriptBreak::Rebuild).await;
                     session.refresh_stats().await;
                     session.rebuild_tray(&mut view);
                 }

@@ -2,6 +2,7 @@ use super::{
   AgentView, DaemonCommand, Duration, Map, PathBuf, Result, SessionUi, StatusKind, Value,
   UI_REQUEST_TIMEOUT_MS,
 };
+use crate::render::view::TranscriptBreak;
 
 pub(crate) type ReloadNote = Result<()>;
 
@@ -130,7 +131,9 @@ impl SessionUi {
       self.note("Import cancelled", view);
       return Ok(());
     }
-    self.rebuild_transcript(view).await;
+    self
+      .rebuild_transcript(view, TranscriptBreak::Rebuild)
+      .await;
     self.refresh_stats().await;
     self.rebuild_tray(view);
     self.note(&format!("Session imported from: {input_path}"), view);
@@ -674,7 +677,9 @@ impl SessionUi {
       self.dirty = true;
       return;
     }
-    self.rebuild_transcript(view).await;
+    self
+      .rebuild_transcript(view, TranscriptBreak::Rebuild)
+      .await;
     let mut keybindings = view.editor.keybindings().clone();
     keybindings.reload();
     self.warning_rows(keybindings.warnings(), view);
