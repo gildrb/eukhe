@@ -1,0 +1,168 @@
+exports_files(["defs.bzl"])
+
+config_setting(
+    name = "no_desktop",
+    define_values = {"eukhe_desktop": "off"},
+    visibility = ["//src/engine:__pkg__"],
+)
+
+package_group(
+    name = "apps",
+    packages = [
+        "//src/apps/cli",
+        "//src/apps/dashboard",
+        "//src/apps/gateway",
+        "//src/apps/tui",
+    ],
+)
+
+package_group(
+    name = "session_hosts",
+    packages = [
+        "//src/apps/cli",
+        "//src/runtime/daemon",
+        "//src/protocol/sdk",
+    ],
+)
+
+package_group(
+    name = "platform_consumers",
+    packages = [
+        "//src/apps/cli",
+        "//src/apps/tui",
+        "//src/engine",
+        "//src/engine/storage",
+        "//src/integrations/ai",
+        "//src/integrations/tiny",
+        "//src/protocol/client",
+        "//src/runtime/daemon",
+        "//src/runtime/docs",
+        "//src/runtime/shell",
+        "//verification/bridge",
+    ],
+)
+
+package_group(
+    name = "theme_consumers",
+    packages = [
+        "//src/apps/cli",
+        "//src/apps/tui",
+        "//src/engine",
+        "//src/runtime/daemon",
+        "//verification/bridge",
+    ],
+)
+
+package_group(
+    name = "token_consumers",
+    packages = [
+        "//src/apps/tui",
+        "//src/engine",
+        "//src/engine/storage",
+        "//src/integrations/ai",
+        "//src/runtime/daemon",
+    ],
+)
+
+package_group(
+    name = "type_consumers",
+    packages = [
+        "//src/apps/cli",
+        "//src/apps/dashboard",
+        "//src/apps/gateway",
+        "//src/apps/tui",
+        "//src/engine/budget",
+        "//src/engine",
+        "//src/engine/storage",
+        "//src/engine/tokens",
+        "//src/integrations/ai",
+        "//src/integrations/desktop",
+        "//src/integrations/models",
+        "//src/protocol/client",
+        "//src/protocol/sdk",
+        "//src/runtime/daemon",
+        "//src/runtime/docs",
+        "//src/runtime/platform",
+        "//src/runtime/shell",
+        "//verification/bridge",
+    ],
+)
+
+package_group(
+    name = "bend_consumers",
+    packages = [
+        "//src/apps/cli",
+        "//src/apps/dashboard",
+        "//src/apps/gateway",
+        "//src/apps/tui",
+        "//src/engine/budget",
+        "//src/engine",
+        "//src/engine/storage",
+        "//src/integrations/ai",
+        "//src/integrations/models",
+        "//src/integrations/tiny",
+        "//src/protocol/client",
+        "//src/runtime/build-info",
+        "//src/runtime/daemon",
+        "//src/runtime/docs",
+        "//src/runtime/shell",
+    ],
+)
+
+package_group(
+    name = "ai_consumers",
+    packages = [
+        "//src/apps/cli",
+        "//src/engine",
+        "//src/engine/storage",
+        "//src/integrations/models",
+        "//src/protocol/sdk",
+        "//src/runtime/daemon",
+    ],
+)
+
+package_group(
+    name = "build_info_consumers",
+    packages = [
+        "//src/apps/cli",
+        "//src/apps/dashboard",
+        "//src/apps/tui",
+        "//src/integrations/tiny",
+        "//src/protocol/client",
+        "//src/runtime/daemon",
+    ],
+)
+
+package_group(
+    name = "chord_consumers",
+    packages = [
+        "//src/apps/cli",
+        "//src/engine",
+        "//src/engine/storage",
+        "//src/integrations/ai",
+        "//src/protocol/sdk",
+        "//src/runtime/daemon",
+    ],
+)
+
+package_group(
+    name = "tiny_consumers",
+    packages = [
+        "//src/apps/cli",
+        "//src/engine",
+        "//src/integrations/tiny-onnx",
+        "//src/runtime/daemon",
+    ],
+)
+
+package_group(
+    name = "embedders",
+    packages = [
+        "public",
+        "-//src/...",
+        "-//verification/...",
+        "-//tools/...",
+        "-//skills/...",
+        "-//.github/...",
+    ],
+)

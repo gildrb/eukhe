@@ -2,6 +2,7 @@
 /target
 /bazel-*
 /.bazelrc.user
+!/tools/build/
 /bin/
 __pycache__/
 steer-queue-runs/
