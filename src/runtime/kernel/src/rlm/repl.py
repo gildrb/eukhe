@@ -108,6 +108,7 @@ _inflight: set[str] = set()
 _pending_interrupts: dict[str, Any] = {"ids": set(), "any": False}
 _sigint_target: str | None = None
 _finishing_rid: str | None = None
+_delivering_result = False
 _handoff_interrupted = False
 
 
@@ -494,6 +495,9 @@ def _sigint_handler(signum: int, frame: types.FrameType | None) -> None:
       _handoff_interrupted = True
       return
     if _sigint_target is not None and _sigint_target == _finishing_rid:
+      if _delivering_result:
+        _handoff_interrupted = True
+        return
       raise KeyboardInterrupt
     return
   _active["interrupted"] = True
@@ -515,12 +519,15 @@ def _request_interrupt(target: str | None) -> None:
   is still interrupted (never parked: parking would hit the NEXT request).
   Interrupts for finished or unknown requests are dropped.
   """
-  global _sigint_target
+  global _sigint_target, _handoff_interrupted
   with _interrupt_lock:
     rid = _active["rid"]
     if rid is not None and (target is None or target == rid):
       _sigint_target = rid
     elif _finishing_rid is not None and (target is None or target == _finishing_rid):
+      if _delivering_result:
+        _handoff_interrupted = True
+        return
       _sigint_target = _finishing_rid
     elif target is not None:
       if target in _inflight:
@@ -740,7 +747,7 @@ async def _run_guarded(
 
 
 async def _handle_execute(req: dict[str, Any], ns: dict[str, Any]) -> None:
-  global _cell_counter
+  global _cell_counter, _delivering_result
   cell_id = req["id"]
   _cell_counter += 1
   filename = f"<cell-{_cell_counter}>"
@@ -764,17 +771,24 @@ async def _handle_execute(req: dict[str, Any], ns: dict[str, Any]) -> None:
         except BaseException as exc:  # noqa: BLE001 - a broken __repr__ is a cell error
           status, error = "error", _error_event(cell_id, exc)
       _drain_output()
+      if result_text is not None:
+        with _interrupt_lock:
+          _delivering_result = True
+        for start in range(0, max(len(result_text), 1), _STREAM_FRAME_TEXT_CAP):
+          _send(
+            {
+              "event": "result",
+              "id": cell_id,
+              "text": result_text[start : start + _STREAM_FRAME_TEXT_CAP],
+            }
+          )
     finally:
-      _finish_request(cell_id)
-    if result_text is not None:
-      for start in range(0, max(len(result_text), 1), _STREAM_FRAME_TEXT_CAP):
-        _send(
-          {
-            "event": "result",
-            "id": cell_id,
-            "text": result_text[start : start + _STREAM_FRAME_TEXT_CAP],
-          }
-        )
+      with _interrupt_lock:
+        interrupted = _handoff_interrupted
+        _finish_locked(cell_id)
+        _delivering_result = False
+    if interrupted and status == "ok":
+      status, error = "error", _error_event(cell_id, KeyboardInterrupt())
     if error is not None:
       _send(error)
     _send({"event": "done", "id": cell_id, "status": status})

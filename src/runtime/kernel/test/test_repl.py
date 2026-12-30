@@ -2478,6 +2478,53 @@ class FinishRequestTest(unittest.TestCase):
     self.repl_module._sigint_target = None
     self.repl_module._active.update({"task": None, "rid": None, "interrupted": False})
 
+  def test_interrupt_between_result_frames_finishes_output_without_cancelling_next(
+    self,
+  ):
+    from unittest import mock
+
+    repl = self.repl_module
+    text = "x" * 65536 + "last"
+    for target in ("first", None):
+      with self.subTest(target=target):
+        sent = []
+
+        def send(event, sent=sent, target=target):
+          sent.append(event)
+          if len(sent) == 1 and event["event"] == "result":
+            repl._request_interrupt(target)
+
+        async def main():
+          repl._inflight.update({"first", "next"})
+          with mock.patch.object(repl, "_loop", asyncio.get_running_loop()):
+            for rid, code in (("first", "text"), ("next", "42")):
+              await repl._handle_request(
+                repl._handle_execute, {"id": rid, "code": code}, {"text": text}
+              )
+
+        with (
+          mock.patch.object(repl, "_send", send),
+          mock.patch.object(repl, "_drain_output", lambda: None),
+        ):
+          asyncio.run(main())
+
+        self.assertEqual(
+          [(e["id"], e["event"]) for e in sent],
+          [
+            ("first", "result"),
+            ("first", "result"),
+            ("first", "error"),
+            ("first", "done"),
+            ("next", "result"),
+            ("next", "done"),
+          ],
+        )
+        self.assertEqual(sent[0]["text"] + sent[1]["text"], repr(text))
+        self.assertEqual(sent[2]["ename"], "KeyboardInterrupt")
+        self.assertEqual(sent[3]["status"], "error")
+        self.assertEqual(sent[4]["text"], "42")
+        self.assertEqual(sent[5]["status"], "ok")
+
   def test_parked_any_survives_while_another_request_is_inflight(self):
     repl = self.repl_module
     repl._inflight.update({"a", "b"})
