@@ -40,6 +40,8 @@ filegroup(
     name = "workspace_data",
     srcs = ["//src/protocol/sdk:acp.schema.json"] + glob(
         [
+            ".eukhe/rules/eukhe-*.md",
+            ".eukhe/skills/eukhe-coherence/SKILL.md",
             "src/runtime/kernel/**",
             "skills/**",
             "verification/bend/**",

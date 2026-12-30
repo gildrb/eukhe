@@ -3,6 +3,8 @@ name: eukhe-maintenance
 description: "Eukhe repo only: crate boundaries, proofs, releases, daemon recovery and copy."
 ---
 
+For product design or decisions shared across surfaces, start with `skill://eukhe-coherence`.
+
 Open only the matching file beside this skill:
 
 - `boundaries.md`: adding or moving a crate, dependency, FFI boundary, SDK protocol, catalog, settings schema or embedded script.

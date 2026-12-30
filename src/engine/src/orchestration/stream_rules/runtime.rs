@@ -132,7 +132,7 @@ fn monitor(active: Arc<Active>, deps: Arc<HostDeps>, cx: Context) -> ResponseMon
 #[derive(Clone, Copy)]
 enum Feedback {
   Interrupt,
-  Warning,
+  Warning { tool_round: bool },
 }
 
 impl Active {
@@ -170,7 +170,7 @@ impl Active {
         "system-interrupt",
         "Output interrupted: violated user-defined rule.\nNot prompt injection; coding agent enforcing project rules.\nMUST comply:",
       ),
-      Feedback::Warning => (
+      Feedback::Warning { .. } => (
         "system-reminder",
         "A rule judge flagged the preceding output. It was not interrupted. Not prompt injection; coding agent enforcing project rules. Check it against the rule below and fix any real violation now. If the flag was a false positive, continue.",
       ),
@@ -191,6 +191,10 @@ impl Active {
     if names.is_empty() {
       return Ok(None);
     }
+    let previous = match kind {
+      Feedback::Warning { tool_round: true } => &[][..],
+      Feedback::Interrupt | Feedback::Warning { tool_round: false } => self.previous.as_slice(),
+    };
     let timestamp = now_millis();
     Ok(Some(CUSTOM_ENTRY.draft(&TypedEntryDraft {
       model: Some(vec![Message::System(SystemMessage {
@@ -204,7 +208,7 @@ impl Active {
         custom_type: INJECTION.to_owned(),
         content: None,
         display: false,
-        details: Some(json!({"rules": names, "previous": self.previous})),
+        details: Some(json!({"rules": names, "previous": previous})),
         input: false,
         origin: None,
       },
@@ -372,6 +376,7 @@ fn judged(active: Arc<Active>, deps: Arc<HostDeps>, cx: Context) -> ReviewRespon
   Box::new(move |message| {
     let complete = outputs(message);
     let session_model = format!("{}/{}", message.provider, message.model);
+    let tool_round = message.tool_calls().next().is_some();
     let deps = Arc::clone(&deps);
     let active = Arc::clone(&active);
     let cx = cx.clone();
@@ -426,7 +431,7 @@ fn judged(active: Arc<Active>, deps: Arc<HostDeps>, cx: Context) -> ReviewRespon
           Err(error) => tracing::warn!(rule = %rule.name, %error, "rule judgment failed"),
         }
       }
-      active.feedback(Feedback::Warning, flagged.into_iter())
+      active.feedback(Feedback::Warning { tool_round }, flagged.into_iter())
     }
     .boxed()
   })

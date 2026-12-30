@@ -68,3 +68,96 @@ fn structural_patterns_match_nodes_not_string_literals() {
     ));
   }
 }
+
+#[test]
+fn project_coherence_targets_decisions_not_inspection_or_copy() {
+  use super::outputs::{tool_outputs, Phase};
+  use crate::resources::skills::{expand_skill_command, load_skills, LoadSkillsOptions};
+
+  let agent = tempfile::tempdir().expect("agent");
+  let checkout = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+  let rules = load(&checkout, agent.path());
+  let skills = load_skills(&LoadSkillsOptions {
+    cwd: checkout,
+    agent_dir: agent.path().to_path_buf(),
+    skill_paths: Vec::new(),
+    include_defaults: true,
+  });
+  let check = |tool, args: serde_json::Value| {
+    let args = args
+      .as_object()
+      .expect("tool arguments")
+      .clone()
+      .into_iter()
+      .collect();
+    let changes = tool_outputs(tool, &args, Phase::Complete);
+    rules
+      .iter()
+      .find(|rule| changes.iter().any(|change| rule.matches(change)))
+  };
+  let risk = "fn exit_code() -> i32 { 0 }";
+  let edit = serde_json::json!({"input":format!("*** Begin Patch\n[src/app.rs#A1B2]\nPUT >$:\n+{risk}\n*** End Patch")});
+  let rule = check("edit", edit).expect("a new exit decision requires review");
+  let target = rule
+    .body
+    .split_whitespace()
+    .find_map(|word| word.strip_prefix("skill://"))
+    .expect("a loadable review procedure");
+  let (_, selected) = expand_skill_command(&format!("/skill:{target}"), &skills.skills);
+  assert!(selected.is_some_and(|skill| !skill.disable_model_invocation));
+  for (path, content, review) in [
+    (
+      "src/a.rs",
+      "pub fn harness(&self) -> &Harness { &self.inner }",
+      true,
+    ),
+    ("src/a.ts", "type TaskState = 'done' | 'idle'", true),
+    ("src/a.rs", "let label = AcceptanceLabel::Verified;", true),
+    ("notes.md", risk, false),
+    ("src/ui.rs", "fn title_width() -> usize { 8 }", false),
+  ] {
+    let args = serde_json::json!({"path": path, "content": content});
+    assert_eq!(check("write", args).is_some(), review, "{path}: {content}");
+  }
+  assert!(check("read", serde_json::json!({"path":"src/a.rs", "i":risk})).is_none());
+}
+
+#[test]
+fn project_completion_rejects_zero_agent_process_state_as_task_evidence() {
+  use super::outputs::Output;
+
+  let agent = tempfile::tempdir().expect("agent");
+  let checkout = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+  let rule = load(&checkout, agent.path())
+    .into_iter()
+    .find(|rule| rule.name == "eukhe-completion")
+    .expect("project completion rule");
+  let matches = |content: &str| {
+    rule.matches(&Output {
+      scope: "text".to_owned(),
+      path: None,
+      content: content.to_owned(),
+    })
+  };
+  for trigger in [
+    "No agents are running, so the task is done.",
+    "0 agents, so the task is complete.",
+    "0 agents are running, so the task is complete.",
+    "There are zero agents running, therefore the work is finished.",
+  ] {
+    assert!(matches(trigger), "{trigger}");
+  }
+  for miss in [
+    "No agents are running. A build is still outstanding.",
+    "0 agents are running right now.",
+    "There are 0 agents and 2 jobs running.",
+    "No agents are running, so the task is not done.",
+    "0 agents, so the task is incomplete.",
+    "Never write \"0 agents, so the task is complete.\"",
+    "\"No agents are running, so the task is done.\"",
+    "No agents are running, so I will keep checking.",
+    "0 agents, 2 jobs, and the task is complete.",
+  ] {
+    assert!(!matches(miss), "{miss}");
+  }
+}

@@ -83,6 +83,92 @@ async fn repeat_gap_counts_tool_rounds_not_results_and_restarts_on_each_injectio
 }
 
 #[tokio::test]
+async fn a_warned_tool_round_rearms_interrupts_but_interleaved_retries_do_not() {
+  use crate::providers::tiny::judge::{classifier_model, local_provider};
+  use eukhe_ai::api::{ClassifyFn, ProviderClassifier};
+  use eukhe_ai::models::{create_provider, CreateProviderOptions};
+  use eukhe_types::pi_ai::{
+    AnyModel, ClassifierAnswer, ClassifierResult, ClassifierStopReason, IndexMap, ProviderId,
+  };
+
+  let fixture = open_with_settings(
+    &[
+      json!("guess"),
+      json!("stale"),
+      json!({
+        "content": [
+          {"type":"text", "text":"stale guess"},
+          {"type":"toolCall", "id":"a", "name":"bash", "arguments":{"script":"echo one"}}
+        ],
+        "stopReason": "toolUse"
+      }),
+      json!("stale"),
+      json!("Measured one."),
+    ],
+    &json!({"modelRoles":{"judge":"review/lfm2.5-230m"}}),
+  )
+  .await;
+  let deps = fixture.session.deps();
+  let mut model = classifier_model(eukhe_tiny::find("lfm2.5-230m").expect("judge model"));
+  model.provider = ProviderId::parse("review");
+  let classify: ClassifyFn = Arc::new(|model, _, _| {
+    let verdict = ClassifierResult {
+      api: model.api.clone(),
+      provider: model.provider.clone(),
+      model: model.id.clone(),
+      answers: IndexMap::from_iter([(
+        "violation".to_owned(),
+        ClassifierAnswer::Bool { probability: 1.0 },
+      )]),
+      usage: None,
+      stop_reason: ClassifierStopReason::Stop,
+      error_message: None,
+      timestamp: 0,
+    };
+    Box::pin(async move { verdict })
+  });
+  deps.models.set_provider(
+    create_provider(CreateProviderOptions {
+      id: "review".to_owned(),
+      auth: local_provider(&deps.agent_dir).auth,
+      classifiers: Some(IndexMap::from_iter([(
+        model.api.clone(),
+        ProviderClassifier { classify },
+      )])),
+      models: Arc::from([AnyModel::Classifier(model)]),
+      ..CreateProviderOptions::default()
+    })
+    .expect("review provider"),
+  );
+  let dir = deps.agent_dir.join("rules");
+  std::fs::create_dir(&dir).expect("rules directory");
+  for (name, trigger) in [
+    ("evidence", "condition: stale\nscope: text\nrepeatGap: 1"),
+    ("proof", "condition: guess\nscope: text"),
+    ("review", "question: Is this unnecessary?\nscope: tool:bash"),
+  ] {
+    std::fs::write(
+      dir.join(format!("{name}.md")),
+      format!("---\nname: {name}\n{trigger}\n---\nCheck the evidence.\n"),
+    )
+    .expect("rule");
+  }
+  fixture.ask("Check the evidence").await;
+  let rows = fixture.rows(&["ttsr-injection"]).await;
+  let fired: Vec<_> = rows
+    .iter()
+    .map(|row| {
+      row.details.as_ref().expect("feedback")["rules"][0]
+        .as_str()
+        .expect("rule name")
+    })
+    .collect();
+  assert_eq!(fired, ["proof", "evidence", "review", "evidence"]);
+  assert_eq!(fixture.provider.get_pending_response_count(), 0);
+  fixture.close().await;
+}
+
+#[tokio::test]
 async fn a_scoped_rule_discards_the_tool_before_it_writes() {
   let fixture = open(&[
         json!({"content":[{"type":"toolCall", "id":"call-1", "name":"bash", "arguments":{"script":"echo stale > evidence.txt"}}], "stopReason":"toolUse"}),
@@ -95,5 +181,30 @@ async fn a_scoped_rule_discards_the_tool_before_it_writes() {
   assert!(!fixture.session.deps().cwd.join("evidence.txt").exists());
   assert_eq!(fixture.provider.get_pending_response_count(), 0);
   assert_eq!(fixture.rows(&["ttsr-injection"]).await.len(), 1);
+  fixture.close().await;
+}
+
+#[tokio::test]
+async fn project_completion_challenges_false_inferences_without_rejecting_evidence() {
+  let fixture = open(&[
+    json!("All 9,108 tests passed, so the migration is done."),
+    json!("The tests passed. Ownership is still split."),
+    json!("The worker is idle, so the task is complete."),
+    json!("All checks passed, so I checked the remaining work."),
+    json!("No agents are running. A build is still outstanding."),
+    json!("The command exited 0, therefore the task is verified."),
+    json!("The counterexample still fails."),
+  ])
+  .await;
+  let rules = fixture.session.deps().cwd.join(".eukhe/rules");
+  std::fs::create_dir_all(&rules).expect("project rules");
+  let policy = "eukhe-completion.md";
+  let project = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../.eukhe/rules");
+  std::fs::copy(project.join(policy), rules.join(policy)).expect("install project rule");
+  for expected in [1, 1, 1, 1, 2] {
+    fixture.ask("What was verified?").await;
+    assert_eq!(fixture.rows(&["ttsr-injection"]).await.len(), expected);
+  }
+  assert_eq!(fixture.provider.get_pending_response_count(), 0);
   fixture.close().await;
 }

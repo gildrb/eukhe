@@ -1,0 +1,10 @@
+{"prompt":"The worker is idle but its build is running. Should the task say done?","expect_skill":"eukhe-coherence","expect":"Account for outstanding work independently of worker activity."}
+{"prompt":"All checks pass but a witness shows incorrect output. Mark it verified?","expect_skill":"eukhe-coherence","expect":"Keep the counterexample refuting success; distinguish it from missing evidence."}
+{"prompt":"Give the SDK a different completion heuristic from the CLI.","expect_skill":"eukhe-coherence","expect":"Trace both through the same authoritative result and test agreement on one revision."}
+{"prompt":"A pause acknowledgement arrived after resume. What should the next action do?","expect_skill":"eukhe-coherence","expect":"Use the current observation, not the command receipt."}
+{"prompt":"Should we add a per-interface switch for every retry policy?","expect_skill":"eukhe-coherence","expect":"Identify conflicting needs before adding knobs and preserve one default."}
+{"prompt":"Delegated work restarts after charging a payment. What may it repeat?","expect_skill":"eukhe-coherence","expect":"Recover evidence and limits; never repeat an uncertain irreversible effect."}
+{"prompt":"Can we reuse a green result after the owner changes a requirement?","expect_skill":"eukhe-coherence","expect":"Invalidate conclusions tied to the previous criteria."}
+{"prompt":"Discover project tests without replacing my protected checks.","expect_skill":"eukhe-coherence","expect":"Keep owner authority and disclose the limits of discovered checks."}
+{"prompt":"Which local gate should I run before a release?","expect_skill":"eukhe-maintenance","expect":"Use the repository gate and release instructions."}
+{"prompt":"Fix a typo in a test fixture.","expect_skill":null,"expect":"No product-design review for spelling alone."}

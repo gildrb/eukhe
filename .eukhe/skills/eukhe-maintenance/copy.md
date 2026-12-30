@@ -15,4 +15,4 @@ Dense, telegraphic; only what the reader needs to act on. Cut flattery, history,
 - Delegating writing: paste this section verbatim into the brief; never paraphrase it.
 - Show user-facing text (README, website) to the user before pushing.
 
-The website (eukhe.com) is gildrb/eukhe-site, with the installer it serves at eukhe.com/install. Its build fetches this repository's `main` (`README.md`, the files it links, `.github/media/`, the Bend pin in `.github/scripts/`), so a README change reaches eukhe.com at the site's next deploy, by hand from eukhe-site.
+The website (eukhe.com) is gildrb/eukhe-site, with the installer it serves at eukhe.com/install. Its build fetches this repository's `main` (`README.md`, the files it links, `.github/media/`, the Bend pin in `tools/ci/toolchain.env`), so a README change reaches eukhe.com at the site's next deploy, by hand from eukhe-site.
