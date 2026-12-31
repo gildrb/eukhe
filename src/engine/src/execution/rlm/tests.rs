@@ -1258,6 +1258,16 @@ async fn a_call_on_a_kernel_held_by_a_job_reports_it_busy_and_a_cancel_stops_the
   assert_eq!(busy["status"], "busy", "{all:?}");
   assert_eq!(busy["job"]["id"], job);
   assert!(all[1].is_error);
+  let notice = result_text(&all[1]);
+  let recovery = notice
+    .split('`')
+    .skip(1)
+    .step_by(2)
+    .find(|code| code.starts_with("await jobs."))
+    .expect("a standalone recovery call");
+  let ask = super::wait::served(recovery).expect("the busy host accepts the suggested call");
+  assert_eq!(json!(ask.named), json!([job]));
+  assert!(super::wait::served(&format!("{recovery}\nprint('second')")).is_none());
   assert!(
     !result_text(&all[1]).contains("second"),
     "the busy call's code must not run: {all:?}"

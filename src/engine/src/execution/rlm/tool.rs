@@ -449,8 +449,8 @@ fn detached_result(
              holding the kernel until it ends; a python call before then is answered busy. Its \
              result arrives on its own as a [job-settled job:{job}] message: never poll. Meanwhile \
              `read`, `grep`, `glob`, `edit` and the `bash` tool work without the kernel: do the work \
-             that does not need this result. `await jobs.wait(\"{job}\")` only when nothing else can \
-             proceed."
+             that does not need this result. If blocked, run `await jobs.wait(\"{job}\")` alone in \
+             a Python cell."
         ),
         omitted: None,
         artifact: None,
@@ -478,9 +478,8 @@ fn busy_result(running: &Job) -> ToolExecutionResult {
   ToolExecutionResult {
     output: Some(vec![UserContentBlock::Text(TextContent::new(format!(
       "Not run: job {job} holds the kernel (\"{label}\", running {minutes}m {seconds:02}s). \
-             `read`, `grep`, `glob`, `edit` and the `bash` tool work without the kernel: use them \
-             meanwhile. The job's result arrives on its own as [job-settled job:{job}]; \
-             `await jobs.cancel(\"{job}\")` stops it."
+       Use `read`, `grep`, `glob`, `edit` or the `bash` tool meanwhile. The result arrives \
+       automatically. If blocked, run `await jobs.wait(\"{job}\")` alone in a Python cell."
     )))]),
     is_error: Some(true),
     details: Some(JsonValue::from(json!({
