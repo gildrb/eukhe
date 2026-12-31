@@ -542,6 +542,59 @@ async fn repairs_the_declared_dialect_with_warnings_and_rejects_unknown_keys() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn chains_before_tool_arguments_but_shows_after_tool_the_original_call() {
+  let setup = setup();
+  let seen = Arc::default();
+  add_tool(&setup.registry, recording_echo(&seen), None).unwrap();
+  for suffix in ["a", "b"] {
+    let observed = Arc::clone(&seen);
+    add_hooks(
+      &setup.registry,
+      tool_task(),
+      ToolHooks {
+        before_tool: Some(Arc::new(move |call, _, _| {
+          let mut arguments = call.arguments.clone();
+          if let Some(PiJsonValue::String(text)) = arguments.get_mut("text") {
+            text.push_str(suffix);
+          }
+          futures::future::ready(Ok(Some(BeforeToolDecision {
+            arguments: Some(arguments),
+            block: None,
+          })))
+          .boxed()
+        })),
+        after_tool: Some(Arc::new(move |call, _, _, _| {
+          observed
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push(call.arguments["text"].clone());
+          futures::future::ready(Ok(None)).boxed()
+        })),
+      },
+      None,
+    )
+    .unwrap();
+  }
+  let ran = run(
+    &setup,
+    vec![
+      calls(&[("echo", serde_json::json!({ "text": 1 }), "c1")]).into(),
+      done().into(),
+    ],
+  )
+  .await;
+  assert_eq!(
+    locked(&seen),
+    [
+      serde_json::json!({ "text": "1ab" }),
+      serde_json::json!(1),
+      serde_json::json!(1),
+    ]
+  );
+  ran.harness.close(context()).await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn lets_the_first_before_tool_block_win_and_skips_later_handlers() {
   let setup = setup();
   add_tool(

@@ -16,7 +16,6 @@ use eukhe_types::acceptance::{AcceptanceCheck, CheckResult, CheckSpec, Protected
 use eukhe_types::pi_ai::{Context as PiContext, Message, StopReason, UserContent, UserMessage};
 use futures::future::BoxFuture;
 use futures::FutureExt;
-use sha2::{Digest, Sha256};
 
 use super::ran::ran_commands;
 use super::strength::Pass;
@@ -296,10 +295,8 @@ fn hash_file(cwd: &Path, path: &str) -> std::io::Result<String> {
       non_regular_reason(&metadata),
     ));
   }
-  let bytes = std::fs::read(&full)?;
-  let mut hasher = Sha256::new();
-  hasher.update(&bytes);
-  Ok(format!("{:x}", hasher.finalize()))
+  let digest = crate::storage::workspace_snapshot::file_digest(&full, 64 * 1024)?;
+  Ok(format!("{digest:x}"))
 }
 
 pub(crate) fn protect(cwd: &Path, paths: &[String]) -> SessionResult<Vec<ProtectedFile>> {

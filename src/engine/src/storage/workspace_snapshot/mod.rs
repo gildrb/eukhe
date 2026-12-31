@@ -227,17 +227,11 @@ pub(crate) fn file_digest(
   path: &Path,
   buffer_size: usize,
 ) -> std::io::Result<sha2::digest::Output<Sha256>> {
-  use std::io::Read as _;
-  let mut file = std::fs::File::open(path)?;
+  let file = std::fs::File::open(path)?;
+  let mut reader = std::io::BufReader::with_capacity(buffer_size, file);
   let mut hasher = Sha256::new();
-  let mut buffer = vec![0u8; buffer_size];
-  loop {
-    let read = file.read(&mut buffer)?;
-    if read == 0 {
-      return Ok(hasher.finalize());
-    }
-    hasher.update(&buffer[..read]);
-  }
+  std::io::copy(&mut reader, &mut hasher)?;
+  Ok(hasher.finalize())
 }
 
 pub(crate) fn git_blob_oid(content: &[u8], sha256: bool) -> String {

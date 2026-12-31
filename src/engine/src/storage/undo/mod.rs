@@ -25,7 +25,7 @@ use crate::session::EukheSession;
 pub(crate) use hooks::extension;
 pub use prune::prune_snapshots;
 
-use store::{Blob, Change, Loaded, Store};
+use store::{Blob, Change, Listing, Loaded, Store};
 
 const SNAPSHOTS_DIR: &str = "snapshots";
 
@@ -222,8 +222,12 @@ impl TurnSnapshots {
   /// # Errors
   pub async fn take_turn(&self, run: u64) -> Result<u64, UndoError> {
     let _gate = self.gate.lock().await;
-    let old = match self.store.load().await {
-      Ok(old) => old,
+    let (old, prefetched) = match tokio::try_join!(
+      biased;
+      self.store.load(),
+      async { Ok(self.store.prefetch().await) },
+    ) {
+      Ok(loaded) => loaded,
       Err(error @ UndoError::Unread { .. }) => return Err(error),
       Err(error) => {
         self.lose(None, &error);
@@ -238,13 +242,19 @@ impl TurnSnapshots {
       .max()
       .map_or(1, |turn| turn.saturating_add(1));
     self
-      .start_turn(turn, run, &old.state)
+      .start_turn(turn, run, &old.state, prefetched)
       .await
       .inspect_err(|error| self.lose(Some(turn), error))?;
     Ok(turn)
   }
 
-  async fn start_turn(&self, turn: u64, run: u64, old: &Snapshots) -> Result<(), UndoError> {
+  async fn start_turn(
+    &self,
+    turn: u64,
+    run: u64,
+    old: &Snapshots,
+    prefetched: Option<Listing>,
+  ) -> Result<(), UndoError> {
     let (new, act) = rules::step(old, Event::TurnStart { turn })?;
     match act {
       Act::Took => {}
@@ -252,7 +262,7 @@ impl TurnSnapshots {
         return Err(UndoError::Answer(format!("{act:?}"), "a turn start"));
       }
     }
-    let tree = self.store.keep(turn).await?;
+    let tree = self.store.keep(turn, prefetched).await?;
     self.store.keep_run(turn, run)?;
     if new.base == Some(turn) && old.base != Some(turn) {
       self.store.keep_base(turn, &tree).await?;
@@ -347,8 +357,12 @@ impl TurnSnapshots {
   }
 
   async fn compare(&self, turn: u64) -> Result<Comparison, UndoError> {
-    let mut snapshot = self.store.snapshot(turn).await?;
-    let mut now = self.store.take().await?;
+    let (mut snapshot, prefetched) = tokio::try_join!(
+      biased;
+      self.store.snapshot(turn),
+      async { Ok(self.store.prefetch().await) },
+    )?;
+    let mut now = self.store.take(prefetched).await?;
     let changes = self.store.changes(&snapshot.tree, &now.tree).await?;
     let gone: Vec<_> = changes
       .iter()

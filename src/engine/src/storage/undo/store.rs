@@ -1,3 +1,5 @@
+mod blobs;
+
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
@@ -29,6 +31,14 @@ pub(crate) struct Loaded {
 }
 
 const OWN_EXCLUDES: &str = ".git\n.eukhe\n";
+const LITERAL_ATTRIBUTES: &[u8] = b"* -text -crlf !eol -ident !filter !working-tree-encoding\n";
+
+pub(super) const SYMLINK_MODE: &str = "120000";
+
+pub(super) enum Content<'a> {
+  Bytes(&'a [u8]),
+  Spilled(tempfile::TempPath),
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Taken {
@@ -54,6 +64,12 @@ pub(crate) struct Store {
   git_dir: PathBuf,
   workspace: PathBuf,
   excludes: String,
+}
+
+pub(super) struct Listing {
+  excludes: String,
+  candidates: Result<Vec<u8>, UndoError>,
+  ignored: Result<Vec<u8>, UndoError>,
 }
 
 impl Store {
@@ -88,12 +104,16 @@ impl Store {
     args: &[&str],
     input: Option<Vec<u8>>,
   ) -> Result<Vec<u8>, UndoError> {
+    run(self.command(flags, args), args, input).await
+  }
+
+  fn command(&self, flags: &[&str], args: &[&str]) -> tokio::process::Command {
     let git_dir = format!("--git-dir={}", self.git_dir.display());
     let work_tree = format!("--work-tree={}", self.workspace.display());
     let mut all = vec![git_dir.as_str(), work_tree.as_str()];
     all.extend_from_slice(flags);
     all.extend_from_slice(args);
-    run(git_command(&all, &self.workspace), args, input).await
+    git_command(&all, &self.workspace)
   }
 
   async fn ensure(&self) -> Result<(), UndoError> {
@@ -121,25 +141,53 @@ impl Store {
     Ok(())
   }
 
-  fn write_excludes(&self) -> Result<(), UndoError> {
+  fn excludes(&self) -> String {
     let workspace_excludes =
       std::fs::read_to_string(self.workspace.join(".git/info/exclude")).unwrap_or_default();
-    let info = self.git_dir.join("info");
-    std::fs::create_dir_all(&info)?;
-    std::fs::write(
-      info.join("exclude"),
-      format!("{}{workspace_excludes}", self.excludes),
-    )?;
-    Ok(())
+    format!("{}{workspace_excludes}", self.excludes)
   }
 
-  async fn stage(&self) -> Result<BTreeSet<String>, UndoError> {
+  async fn listing(&self, excludes: String) -> Listing {
+    let (candidates, ignored) =
+      tokio::join!(self.list_files("--others"), self.list_files("--ignored"));
+    Listing {
+      excludes,
+      candidates,
+      ignored,
+    }
+  }
+
+  pub(super) async fn prefetch(&self) -> Option<Listing> {
+    if !self.git_dir.join("HEAD").is_file() {
+      return None;
+    }
+    let excludes = self.excludes();
+    if !matches_file(&self.git_dir.join("info/exclude"), excludes.as_bytes()) {
+      return None;
+    }
+    Some(self.listing(excludes).await)
+  }
+
+  async fn stage(&self, prefetched: Option<Listing>) -> Result<BTreeSet<String>, UndoError> {
     self.ensure().await?;
-    self.write_excludes()?;
+    let excludes = self.excludes();
+    let info = self.git_dir.join("info");
+    std::fs::create_dir_all(&info)?;
+    let attributes = info.join("attributes");
+    let literal = matches_file(&attributes, LITERAL_ATTRIBUTES);
+    if !literal {
+      existing(std::fs::remove_file(self.git_dir.join("index")))?;
+      let mut file = tempfile::NamedTempFile::new_in(&info)?;
+      std::io::Write::write_all(&mut file, LITERAL_ATTRIBUTES)?;
+      file.persist(attributes).map_err(|error| error.error)?;
+    }
+    std::fs::write(info.join("exclude"), &excludes)?;
     let sorted = {
-      let (candidates, ignored) =
-        tokio::join!(self.list_files("--others"), self.list_files("--ignored"));
-      sort_candidates(&self.workspace, &candidates?, &ignored?)?
+      let listing = match prefetched.filter(|listing| literal && listing.excludes == excludes) {
+        Some(listing) => listing,
+        None => self.listing(excludes).await,
+      };
+      sort_candidates(&self.workspace, &listing.candidates?, &listing.ignored?)?
     };
     if !sorted.drop.is_empty() {
       self
@@ -164,8 +212,8 @@ impl Store {
     Ok(text(&self.git(&["write-tree"], None).await?))
   }
 
-  pub(crate) async fn take(&self) -> Result<Taken, UndoError> {
-    let held = self.stage().await?;
+  pub(super) async fn take(&self, prefetched: Option<Listing>) -> Result<Taken, UndoError> {
+    let held = self.stage(prefetched).await?;
     let tree = self.write_tree().await?;
     Ok(Taken { tree, held })
   }
@@ -185,8 +233,17 @@ impl Store {
       .await
   }
 
-  pub(crate) async fn keep(&self, turn: u64) -> Result<String, UndoError> {
-    let paths = self.stage().await?;
+  pub(super) async fn keep(
+    &self,
+    turn: u64,
+    prefetched: Option<Listing>,
+  ) -> Result<String, UndoError> {
+    const UPDATE: &[&str] = &["update-ref", "--stdin", "-z"];
+    let paths = self.stage(prefetched).await?;
+    let publisher = spawn(
+      self.command(&["--literal-pathspecs"], UPDATE),
+      Stdio::piped(),
+    );
     let (tree, held) = tokio::join!(
       self.write_tree(),
       self.git(&["hash-object", "-w", "--stdin"], Some(nul_join(&paths))),
@@ -194,9 +251,7 @@ impl Store {
     let tree = tree?;
     let held = text(&held?);
     let updates = format!("update {HELD}{turn}\0{held}\0\0update {TURNS}{turn}\0{tree}\0\0");
-    self
-      .git(&["update-ref", "--stdin", "-z"], Some(updates.into_bytes()))
-      .await?;
+    finish(publisher?, UPDATE, Some(updates.into_bytes())).await?;
     Ok(tree)
   }
 
@@ -315,13 +370,20 @@ impl Store {
   }
 
   pub(crate) async fn snapshot(&self, turn: u64) -> Result<Taken, UndoError> {
-    let tree = if let Ok(tree) = self.resolve(&format!("{TURNS}{turn}")).await {
-      tree
-    } else {
-      self.resolve(&format!("{BASE}{turn}")).await?
+    let tree = async {
+      if let Ok(tree) = self.resolve(&format!("{TURNS}{turn}")).await {
+        Ok(tree)
+      } else {
+        self.resolve(&format!("{BASE}{turn}")).await
+      }
     };
-    let held_oid = self.resolve(&format!("{HELD}{turn}")).await?;
-    let held = self.blob(&held_oid).await?;
+    let held = async {
+      let oid = self.resolve(&format!("{HELD}{turn}")).await?;
+      self.blob(&oid).await
+    };
+    let (tree, held) = tokio::join!(biased; tree, held);
+    let tree = tree?;
+    let held = held?;
     Ok(Taken {
       tree,
       held: nul_split(&String::from_utf8_lossy(&held))
@@ -399,6 +461,13 @@ impl Store {
   pub(crate) async fn blob(&self, oid: &str) -> Result<Vec<u8>, UndoError> {
     self.git(&["cat-file", "blob", oid], None).await
   }
+}
+
+fn matches_file(path: &Path, expected: &[u8]) -> bool {
+  path
+    .symlink_metadata()
+    .is_ok_and(|meta| meta.is_file() && meta.len() == expected.len() as u64)
+    && std::fs::read(path).is_ok_and(|bytes| bytes == expected)
 }
 
 struct Sorted {
@@ -505,21 +574,36 @@ fn text(bytes: &[u8]) -> String {
   String::from_utf8_lossy(bytes).trim().to_owned()
 }
 
-async fn run(
+fn spawn(
   mut command: tokio::process::Command,
+  stdin: Stdio,
+) -> std::io::Result<tokio::process::Child> {
+  command
+    .stdin(stdin)
+    .stdout(Stdio::piped())
+    .stderr(Stdio::piped())
+    .kill_on_drop(true)
+    .spawn()
+}
+
+async fn run(
+  command: tokio::process::Command,
   args: &[&str],
   input: Option<Vec<u8>>,
 ) -> Result<Vec<u8>, UndoError> {
-  command
-    .stdin(if input.is_some() {
-      Stdio::piped()
-    } else {
-      Stdio::null()
-    })
-    .stdout(Stdio::piped())
-    .stderr(Stdio::piped())
-    .kill_on_drop(true);
-  let mut child = command.spawn()?;
+  let stdin = if input.is_some() {
+    Stdio::piped()
+  } else {
+    Stdio::null()
+  };
+  finish(spawn(command, stdin)?, args, input).await
+}
+
+async fn finish(
+  mut child: tokio::process::Child,
+  args: &[&str],
+  input: Option<Vec<u8>>,
+) -> Result<Vec<u8>, UndoError> {
   let stdin = child.stdin.take();
   let feed = tokio::spawn(async move {
     if let (Some(mut stdin), Some(input)) = (stdin, input) {

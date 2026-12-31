@@ -177,6 +177,137 @@ async fn undo_restores_a_plain_directory() {
 }
 
 #[tokio::test]
+async fn undo_restores_empty_and_binary_blobs_in_path_order() -> Result<(), UndoError> {
+  let f = fixture();
+  let ws = &f.workspace;
+  let large = b"\xff\0\n\x80".repeat(usize::try_from(FILE_CAP_BYTES).unwrap() / 4);
+  let tail = b"\0\xfe\n\n";
+  write(ws, "empty", b"");
+  write(ws, "large", &large);
+  write(ws, "tail", tail);
+  let target: &std::ffi::OsStr = std::os::unix::ffi::OsStrExt::from_bytes(b"target-\xff");
+  std::os::unix::fs::symlink(target, ws.join("link"))?;
+  f.snapshots.take_turn(1).await?;
+  write(ws, "empty", b"changed");
+  write(ws, "extra", b"added");
+  std::fs::remove_file(ws.join("large"))?;
+  std::fs::remove_file(ws.join("link"))?;
+  write(ws, "tail", b"changed");
+
+  let reply = f.snapshots.undo(&ledger()).await?;
+  assert_eq!(reply.restored, ["empty", "extra", "large", "link", "tail"]);
+  assert_eq!(std::fs::read(ws.join("empty"))?, b"");
+  assert!(!ws.join("extra").try_exists()?);
+  assert!(std::fs::read(ws.join("large"))? == large);
+  assert_eq!(std::fs::read_link(ws.join("link"))?, Path::new(target));
+  assert_eq!(std::fs::read(ws.join("tail"))?, tail);
+  Ok(())
+}
+
+#[tokio::test]
+async fn undo_preserves_workspace_bytes_despite_git_attributes() -> Result<(), UndoError> {
+  let f = fixture();
+  let ws = &f.workspace;
+  let latin = vec![0xe9; 9 * 1024 * 1024];
+  let text = b"$Id: original $\r\n";
+  write(
+    ws,
+    "nested/.gitattributes",
+    b"latin working-tree-encoding=ISO-8859-1\ntext text eol=lf ident\n",
+  );
+  write(ws, "nested/latin", &latin);
+  write(ws, "nested/text", text);
+  f.snapshots.take_turn(1).await?;
+  write(ws, "nested/latin", b"changed");
+  write(ws, "nested/text", b"$Id$\n");
+
+  let reply = f.snapshots.undo(&ledger()).await?;
+  assert_eq!(reply.restored, ["nested/latin", "nested/text"]);
+  assert!(std::fs::read(ws.join("nested/latin"))? == latin);
+  assert_eq!(std::fs::read(ws.join("nested/text"))?, text);
+  Ok(())
+}
+
+#[tokio::test]
+async fn undo_reindexes_literal_bytes_and_reads_expanded_legacy_blobs() -> Result<(), UndoError> {
+  let f = fixture();
+  let ws = &f.workspace;
+  write(
+    ws,
+    ".gitattributes",
+    b"latin !filter working-tree-encoding=ISO-8859-1\n",
+  );
+  write(ws, "tail", b"after large blob");
+  f.snapshots.take_turn(1).await?;
+  let dir = snapshots_dir(&f.agent)
+    .ok_or(UndoError::NoSnapshots)?
+    .join("s1.git");
+  std::fs::remove_file(dir.join("info/attributes"))?;
+  let git = async |args: &[&str]| -> std::io::Result<Vec<u8>> {
+    let output = crate::storage::workspace_snapshot::git::git_command(args, ws)
+      .env("GIT_DIR", &dir)
+      .env("GIT_WORK_TREE", ws)
+      .output()
+      .await?;
+    assert!(output.status.success(), "{output:?}");
+    Ok(output.stdout)
+  };
+  let latin = vec![0xe9; 9 * 1024 * 1024];
+  write(ws, "latin", &latin);
+  git(&["update-index", "--add", "latin"]).await?;
+  let tree = git(&["write-tree"]).await?;
+  let tree = String::from_utf8_lossy(&tree);
+  git(&["update-ref", "refs/eukhe/turns/1", tree.trim()]).await?;
+
+  f.snapshots.take_turn(2).await?;
+  write(ws, "latin", b"changed");
+  let recent = f.snapshots.undo(&ledger()).await?;
+  assert_eq!(recent.restored, ["latin"]);
+  assert!(std::fs::read(ws.join("latin"))? == latin);
+  write(ws, "tail", b"changed");
+  let legacy = f.snapshots.undo(&ledger()).await?;
+  assert_eq!(legacy.restored, ["latin", "tail"]);
+  let expanded = std::fs::read(ws.join("latin"))?;
+  assert_eq!(expanded.len(), latin.len() * 2);
+  let (pairs, rest) = expanded.as_chunks::<2>();
+  assert!(rest.is_empty() && pairs.iter().all(|pair| pair == b"\xc3\xa9"));
+  assert_eq!(std::fs::read(ws.join("tail"))?, b"after large blob");
+  Ok(())
+}
+
+#[tokio::test]
+async fn missing_snapshot_blob_keeps_the_target_and_turn() -> Result<(), UndoError> {
+  let f = fixture();
+  write(&f.workspace, "target", b"original");
+  f.snapshots.take_turn(1).await?;
+  write(&f.workspace, "target", b"changed");
+  let comparison = f.snapshots.compare(1).await?;
+  let blob = comparison.entries[0]
+    .before
+    .as_ref()
+    .ok_or(UndoError::NoSnapshots)?;
+  let (dir, name) = blob.oid.split_at(2);
+  let object = snapshots_dir(&f.agent)
+    .ok_or(UndoError::NoSnapshots)?
+    .join("s1.git/objects")
+    .join(dir)
+    .join(name);
+  let saved = f.workspace.with_file_name("saved-blob");
+  std::fs::rename(&object, &saved)?;
+
+  assert!(matches!(
+    f.snapshots.undo(&ledger()).await,
+    Err(UndoError::Git { .. })
+  ));
+  assert_eq!(read(&f.workspace.join("target")), "changed");
+  std::fs::rename(saved, object)?;
+  let reply = f.snapshots.undo(&ledger()).await?;
+  assert_eq!(reply.turn, 1);
+  assert_eq!(read(&f.workspace.join("target")), "original");
+  Ok(())
+}
+
+#[tokio::test]
 async fn undo_keeps_the_repository_and_nested_ones() {
   let f = fixture();
   let git = |dir: &Path| {
@@ -209,6 +340,29 @@ async fn undo_keeps_the_repository_and_nested_ones() {
     ),
     (head, b"y\n".to_vec(), b"one\n".to_vec())
   );
+}
+
+#[tokio::test]
+async fn snapshots_refresh_workspace_excludes_between_turns() -> Result<(), UndoError> {
+  let f = fixture();
+  let ws = &f.workspace;
+  write(ws, "first", b"one");
+  write(ws, "second", b"two");
+  write(ws, ".git/info/exclude", b"/second\n");
+  f.snapshots.take_turn(1).await?;
+  write(ws, ".git/info/exclude", b"/first\n");
+  f.snapshots.take_turn(2).await?;
+  write(ws, "first", b"ignored change");
+  write(ws, "second", b"visible change");
+
+  let diff = f.snapshots.diff(DiffScope::All).await?;
+  assert_eq!(diff.paths, ["second"]);
+  assert_eq!(diff.skipped, ["first"]);
+  let reply = f.snapshots.undo(&ledger()).await?;
+  assert_eq!(reply.restored, ["second"]);
+  assert_eq!(read(&ws.join("first")), "ignored change");
+  assert_eq!(read(&ws.join("second")), "two");
+  Ok(())
 }
 
 #[tokio::test]

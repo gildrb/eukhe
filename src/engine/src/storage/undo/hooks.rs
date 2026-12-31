@@ -4,8 +4,8 @@ use std::time::SystemTime;
 use eukhe_chord::context::Context;
 use eukhe_durable::harness::define::{define_extension, hook};
 use eukhe_durable::harness::effects::EFFECTS_DOC;
-use eukhe_durable::harness::types::{Extension, GenerationHooks, HookApi, ToolHooks};
-use eukhe_durable::harness::{GENERATION_TASK, LIVE_DOC, TOOL_TASK};
+use eukhe_durable::harness::types::{Extension, GenerationHooks, HookApi};
+use eukhe_durable::harness::{GENERATION_TASK, LIVE_DOC};
 use eukhe_durable::session::SessionResult;
 use futures::FutureExt;
 
@@ -18,43 +18,25 @@ pub const UNDO_EXTENSION: &str = "eukhe.undo";
 
 pub(crate) fn extension(deps: &Arc<HostDeps>, snapshots: &Arc<TurnSnapshots>) -> Arc<Extension> {
   prune_in_background(deps);
-  let (begin, ready) = (Arc::clone(snapshots), Arc::clone(snapshots));
+  let begin = Arc::clone(snapshots);
   define_extension(Extension {
     name: UNDO_EXTENSION.to_owned(),
-    hooks: vec![
-      hook(
-        &*GENERATION_TASK,
-        GenerationHooks {
-          before_prepare: Some(Arc::new(move |api, cx| {
-            let (begin, api, cx) = (Arc::clone(&begin), api.clone(), cx.clone());
-            async move {
-              if let Some((turn, run)) = turn_of(&api, &cx).await? {
-                begin.begin(turn, run);
-              }
-              Ok(None)
+    hooks: vec![hook(
+      &*GENERATION_TASK,
+      GenerationHooks {
+        before_prepare: Some(Arc::new(move |api, cx| {
+          let (begin, api, cx) = (Arc::clone(&begin), api.clone(), cx.clone());
+          async move {
+            if let Some((turn, run)) = turn_of(&api, &cx).await? {
+              begin.begin(turn, run);
             }
-            .boxed()
-          })),
-          ..GenerationHooks::default()
-        },
-      ),
-      hook(
-        &*TOOL_TASK,
-        ToolHooks {
-          before_tool: Some(Arc::new(move |call, _, _| {
-            let (ready, nested) = (Arc::clone(&ready), call.parent.is_some());
-            async move {
-              if !nested {
-                ready.ready().await;
-              }
-              Ok(None)
-            }
-            .boxed()
-          })),
-          after_tool: None,
-        },
-      ),
-    ],
+            Ok(None)
+          }
+          .boxed()
+        })),
+        ..GenerationHooks::default()
+      },
+    )],
     ..Extension::default()
   })
 }

@@ -180,7 +180,7 @@ pub static TOOL_TASK: LazyLock<ToolTask> = LazyLock::new(|| {
 async fn call(task: Running, runtime: Runtime, cx: Context) -> SessionResult<()> {
   let input = task.input;
   let (call, tool) = resolve_call(&runtime, &input, &cx).await?;
-  let (call, tool) = match effect::enter(call, offered(tool)) {
+  let (mut call, tool) = match effect::enter(call, offered(tool)) {
     Enter::Run { call, tool } => (call, tool),
     Enter::Unavailable(call) => {
       let agent = runtime.agent(&cx).await?;
@@ -202,18 +202,18 @@ async fn call(task: Running, runtime: Runtime, cx: Context) -> SessionResult<()>
   .map_err(|source| ToolArgumentError::Repair { source })
   .and_then(|repaired| {
     let args = prepare(&tool, repaired.arguments)?;
-    Ok((validate(&tool, &call, args)?, repaired.repairs))
+    Ok((validate(&tool, &mut call.call, args)?, repaired.repairs))
   });
   let (args, repairs) = match checked {
     Ok(checked) => checked,
     Err(error) => return complete(&runtime, &input, &call, invalid(&error), &cx).await,
   };
-  let (args, block) = before_tool(&runtime, &call, args, &cx).await?;
+  let (args, block) = before_tool(&runtime, &mut call, args, &cx).await?;
   if let Some(block) = block {
     let blocked = harness_error("blocked", &format!("Tool call blocked: {block}"));
     return complete(&runtime, &input, &call, blocked, &cx).await;
   }
-  let args = match validate(&tool, &call, args) {
+  let args = match validate(&tool, &mut call.call, args) {
     Ok(args) => args,
     Err(error) => return complete(&runtime, &input, &call, invalid(&error), &cx).await,
   };
@@ -635,14 +635,13 @@ fn prepare(tool: &ToolRegistration, args: PiJsonObject) -> Result<PiJsonObject, 
 
 fn validate(
   tool: &ToolRegistration,
-  call: &ToolCall,
+  call: &mut ToolCall,
   args: PiJsonObject,
 ) -> Result<PiJsonObject, ToolArgumentError> {
-  let mut probe = call.clone();
-  probe.arguments = args;
-  let value = validate_tool_arguments(&tool.tool(), &probe)
-    .map_err(|source| ToolArgumentError::Validation { source })?;
-  into_arguments(value)
+  let original = std::mem::replace(&mut call.arguments, args);
+  let validated = validate_tool_arguments(&tool.tool(), call);
+  call.arguments = original;
+  into_arguments(validated.map_err(|source| ToolArgumentError::Validation { source })?)
 }
 
 fn invalid(error: &ToolArgumentError) -> ToolExecutionResult {
@@ -671,14 +670,15 @@ async fn complete(
 
 async fn before_tool(
   runtime: &Runtime,
-  call: &ToolHookCall,
+  call: &mut ToolHookCall,
   args: PiJsonObject,
   cx: &Context,
 ) -> SessionResult<(PiJsonObject, Option<String>)> {
-  let state = Mutex::new((args, None::<String>));
+  let original = std::mem::replace(&mut call.call.arguments, args);
+  let state = Mutex::new((call, None::<String>));
   let hook_api = runtime.hook_api();
   let signal = runtime.signal();
-  runtime
+  let dispatched = runtime
     .hooks()
     .each(
       |hooks: &ToolHooks| hooks.before_tool.clone(),
@@ -687,23 +687,21 @@ async fn before_tool(
         let hook_api = &hook_api;
         let signal = &signal;
         async move {
-          let probe = {
+          let pending = {
             let current = state.lock().unwrap_or_else(PoisonError::into_inner);
             if current.1.is_some() {
               return Ok(());
             }
-            let mut probe = call.clone();
-            probe.call.arguments.clone_from(&current.0);
-            probe
+            hook(current.0, hook_api, cx)
           };
-          let decision = hook(&probe, hook_api, cx).await;
+          let decision = pending.await;
           let mut current = state.lock().unwrap_or_else(PoisonError::into_inner);
           match decision {
             Ok(Some(decision)) => {
               if let Some(block) = decision.block {
                 current.1 = Some(block);
               } else if let Some(arguments) = decision.arguments {
-                current.0 = arguments;
+                current.0.call.arguments = arguments;
               }
             }
             Ok(None) => {}
@@ -714,8 +712,11 @@ async fn before_tool(
         }
       },
     )
-    .await?;
-  Ok(state.into_inner().unwrap_or_else(PoisonError::into_inner))
+    .await;
+  let (call, block) = state.into_inner().unwrap_or_else(PoisonError::into_inner);
+  let args = std::mem::replace(&mut call.call.arguments, original);
+  dispatched?;
+  Ok((args, block))
 }
 
 fn finish_call_slot(

@@ -20,22 +20,13 @@ pub(super) fn dirname(path: &str) -> &str {
       matched_slash = false;
     }
   }
-  end.map_or_else(
-    || {
-      if has_root {
-        "/"
-      } else {
-        "."
-      }
-    },
-    |end| {
-      if end == 1 && has_root {
-        "//"
-      } else {
-        &path[..end]
-      }
-    },
-  )
+  end.map_or(if has_root { "/" } else { "." }, |end| {
+    if end == 1 && has_root {
+      "//"
+    } else {
+      &path[..end]
+    }
+  })
 }
 
 pub(super) fn ancestors_of(path: &str) -> Vec<String> {

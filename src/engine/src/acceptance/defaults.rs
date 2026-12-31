@@ -28,6 +28,11 @@ pub(super) struct Automatic {
   candidates: Vec<AcceptanceCheck>,
 }
 
+struct Capture {
+  baseline: Option<String>,
+  automatic: Automatic,
+}
+
 fn assigned(doc: &AcceptanceDoc) -> bool {
   doc.automatic.is_none() && (doc.workspace.is_some() || !doc.checks.is_empty())
 }
@@ -44,15 +49,29 @@ fn trusted(deps: &HostDeps) -> bool {
 
 pub(super) fn tool_hook(verifier: &Verifier) -> HookRegistration {
   let verifier = verifier.clone();
+  let snapshots = verifier
+    .deps
+    .as_ref()
+    .and_then(Weak::upgrade)
+    .and_then(|deps| deps.turn_snapshots.clone());
   hook(
     &*TOOL_TASK,
     ToolHooks {
       before_tool: Some(Arc::new(move |call, api, cx| {
-        let nested = call.parent.is_some();
+        if call.parent.is_some() {
+          return std::future::ready(Ok(None)).boxed();
+        }
+        let snapshots = snapshots.clone();
         let (verifier, api, cx) = (verifier.clone(), api.clone(), cx.clone());
         async move {
-          if !nested {
-            verifier.capture(&api, &cx).await?;
+          let ready = async {
+            if let Some(snapshots) = snapshots {
+              snapshots.ready().await;
+            }
+          };
+          let ((), capture) = tokio::join!(biased; ready, verifier.capture(&api, &cx));
+          if let Some(capture) = capture? {
+            verifier.record_capture(&api, &cx, capture).await?;
           }
           Ok(None)
         }
@@ -98,52 +117,61 @@ impl Verifier {
       .await
   }
 
-  async fn capture(&self, api: &HookApi, cx: &Context) -> SessionResult<()> {
+  async fn capture(&self, api: &HookApi, cx: &Context) -> SessionResult<Option<Capture>> {
     let Some(deps) = self.deps.as_ref().and_then(Weak::upgrade) else {
-      return Ok(());
+      return Ok(None);
     };
     let id = api.conversation_id();
     if !deps.role.is_root() || deps.role.worker || main_conversation_id(api, cx).await? != id {
-      return Ok(());
+      return Ok(None);
     }
     if stored(api, id, cx)
       .await?
       .is_some_and(|doc| assigned(&doc) || doc.automatic.is_some())
     {
-      return Ok(());
+      return Ok(None);
     }
     let Some(input) = run_input(api, id, cx).await? else {
-      return Ok(());
+      return Ok(None);
     };
     let cwd = deps.cwd.clone();
     let allow_commands = trusted(&deps);
     let baseline = super::strength::baseline(&cwd).await;
-    let (baseline, automatic) = tokio::task::spawn_blocking(move || {
+    tokio::task::spawn_blocking(move || {
       let candidates = if allow_commands {
         prepare(discover(&cwd), &cwd)?
       } else {
         Vec::new()
       };
       let before = sources(&cwd, baseline.as_deref());
-      Ok::<_, SessionError>((
+      Ok(Some(Capture {
         baseline,
-        Automatic {
+        automatic: Automatic {
           input,
           before: Arc::new(before),
           candidates,
         },
-      ))
+      }))
     })
     .await
-    .map_err(SessionError::other)??;
+    .map_err(SessionError::other)?
+  }
+
+  async fn record_capture(
+    &self,
+    api: &HookApi,
+    cx: &Context,
+    capture: Capture,
+  ) -> SessionResult<()> {
+    let id = api.conversation_id();
     conversation_of(&self.harness.require()?, id, cx)
       .await?
       .commit(
         move |tx| async move {
           let (draft, mut doc) = open_doc(&tx, &ACCEPTANCE_DOC, id).await?;
           if !assigned(&doc) && doc.automatic.is_none() {
-            doc.automatic = Some(automatic);
-            doc.baseline = baseline;
+            doc.automatic = Some(capture.automatic);
+            doc.baseline = capture.baseline;
             write_doc(&draft, &doc)?;
           }
           Ok(())

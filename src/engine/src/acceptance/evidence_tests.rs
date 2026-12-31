@@ -31,6 +31,25 @@ fn a_judges_answer_is_its_first_word() {
   );
 }
 
+#[test]
+fn protected_file_checks_include_the_tail_after_full_buffers() {
+  use sha2::{Digest, Sha256};
+
+  let root = tempfile::tempdir().unwrap();
+  let path = root.path().join("fixture");
+  let mut bytes = vec![0xff; 128 * 1024 + 1];
+  std::fs::write(&path, &bytes).unwrap();
+  let files = protect(root.path(), &["fixture".to_owned()]).unwrap();
+  assert_eq!(
+    files[0].sha256,
+    Some(format!("{:x}", Sha256::digest(&bytes)))
+  );
+  assert!(changed(root.path(), &files).is_none());
+  bytes[128 * 1024] = 0;
+  std::fs::write(path, bytes).unwrap();
+  assert_eq!(changed(root.path(), &files), Some(&files[0]));
+}
+
 #[cfg(unix)]
 #[test]
 fn protection_rejects_non_regular_files_and_keeps_regular_files_usable() {

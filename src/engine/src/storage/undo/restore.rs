@@ -1,11 +1,12 @@
+use std::ffi::OsStr;
+use std::os::unix::ffi::OsStrExt;
 use std::path::Path;
 
 use eukhe_bend::rules::undo::Fix;
 
-use super::store::{Blob, Store};
+use super::store::{Blob, Content, Store, SYMLINK_MODE};
 use super::{existing, Entry, UndoError};
 
-const SYMLINK_MODE: &str = "120000";
 const EXECUTABLE_MODE: &str = "100755";
 
 pub(super) async fn apply(
@@ -25,26 +26,35 @@ pub(super) async fn apply(
       remove(workspace, &entry.path)?;
     }
   }
-  let mut restored = Vec::new();
-  for (entry, fix) in entries.into_iter().zip(fixes) {
-    match fix {
-      Fix::Keep => continue,
-      Fix::Remove => {}
-      Fix::Write => {
-        let Some(blob) = entry.before else {
-          return Err(::core::convert::Into::into({
-            UndoError::Answer(
-              format!("a write of {} the snapshot does not have", entry.path),
-              "/undo",
-            )
-          }));
-        };
-        write(store, workspace, &entry.path, &blob).await?;
+  let writes = entries
+    .iter()
+    .zip(fixes)
+    .filter_map(|(entry, fix)| match fix {
+      Fix::Write => Some(entry),
+      Fix::Keep | Fix::Remove => None,
+    })
+    .map(|entry| {
+      let blob = entry.before.as_ref().ok_or_else(|| {
+        UndoError::Answer(
+          format!("a write of {} the snapshot does not have", entry.path),
+          "/undo",
+        )
+      })?;
+      let full = workspace.join(&entry.path);
+      if let Some(parent) = full.parent() {
+        std::fs::create_dir_all(parent)?;
       }
-    }
-    restored.push(entry.path);
-  }
-  Ok(restored)
+      Ok((full, blob))
+    });
+  store.read_blobs(writes, write).await?;
+  Ok(
+    entries
+      .into_iter()
+      .zip(fixes)
+      .filter(|(_, fix)| **fix != Fix::Keep)
+      .map(|(entry, _)| entry.path)
+      .collect(),
+  )
 }
 
 fn remove(workspace: &Path, path: &str) -> Result<(), UndoError> {
@@ -62,30 +72,27 @@ fn remove(workspace: &Path, path: &str) -> Result<(), UndoError> {
   Ok(())
 }
 
-async fn write(store: &Store, workspace: &Path, path: &str, blob: &Blob) -> Result<(), UndoError> {
-  let full = workspace.join(path);
-  if let Some(parent) = full.parent() {
-    std::fs::create_dir_all(parent)?;
-  }
-  let content = store.blob(&blob.oid).await?;
-  if let Some(meta) = existing(std::fs::symlink_metadata(&full))? {
+fn write(full: &Path, blob: &Blob, content: Content<'_>) -> Result<(), UndoError> {
+  if let Some(meta) = existing(std::fs::symlink_metadata(full))? {
     if meta.is_dir() {
-      std::fs::remove_dir(&full)?;
-    } else {
-      std::fs::remove_file(&full)?;
+      std::fs::remove_dir(full)?;
+    } else if matches!(content, Content::Bytes(_)) {
+      std::fs::remove_file(full)?;
     }
   }
-  if blob.mode == SYMLINK_MODE {
-    let target = String::from_utf8_lossy(&content);
-    std::os::unix::fs::symlink(&*target, &full)?;
-    return Ok(());
+  match content {
+    Content::Bytes(bytes) if blob.mode == SYMLINK_MODE => {
+      std::os::unix::fs::symlink(OsStr::from_bytes(bytes), full)?;
+      return Ok(());
+    }
+    Content::Bytes(bytes) => std::fs::write(full, bytes)?,
+    Content::Spilled(temp) => temp.persist(full).map_err(|error| error.error)?,
   }
-  std::fs::write(&full, &content)?;
   let mode = if blob.mode == EXECUTABLE_MODE {
     0o755
   } else {
     0o644
   };
-  std::fs::set_permissions(&full, std::os::unix::fs::PermissionsExt::from_mode(mode))?;
+  std::fs::set_permissions(full, std::os::unix::fs::PermissionsExt::from_mode(mode))?;
   Ok(())
 }

@@ -23,6 +23,39 @@ fn a_directory_fingerprint_moves_with_every_file_change() {
   assert_eq!(fingerprint_blocking(dir.path()), first);
 }
 
+#[cfg(unix)]
+#[test]
+fn source_scan_follows_physical_parents_and_repo_creation() {
+  let dir = tempfile::tempdir().unwrap();
+  let root = dir.path().join("project");
+  let nested = root.join("src");
+  std::fs::create_dir_all(&nested).unwrap();
+  let link = dir.path().join("linked");
+  std::os::unix::fs::symlink(&nested, &link).unwrap();
+  std::fs::write(root.join(".gitignore"), "ignored.rs\n").unwrap();
+  std::fs::write(nested.join("ignored.rs"), "ignored").unwrap();
+  std::fs::write(nested.join("visible.rs"), "visible").unwrap();
+  let plain = sources(&link, None);
+  assert!(plain.contains_key("ignored.rs"));
+  let metadata = dir.path().join("metadata");
+  assert!(Command::new("git")
+    .args(["init", "-q", "--separate-git-dir"])
+    .arg(&metadata)
+    .current_dir(&root)
+    .status()
+    .unwrap()
+    .success());
+  let tracked = sources(&link, None);
+  assert!(!tracked.contains_key("ignored.rs"));
+  assert_eq!(tracked.get("visible.rs"), plain.get("visible.rs"));
+  assert_eq!(
+    git(&metadata, &["rev-parse", "--git-dir"]).as_deref(),
+    Some(b".\n".as_slice())
+  );
+  std::fs::remove_file(root.join(".git")).unwrap();
+  assert_eq!(sources(&link, None), plain);
+}
+
 /// The fingerprint of a git workspace moves with a tracked edit and
 /// with an untracked file's content, never with an ignored file.
 #[test]

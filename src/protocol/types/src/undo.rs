@@ -52,7 +52,7 @@ pub fn undo_text(reply: &UndoReply) -> String {
 
 #[must_use]
 pub fn diff_text(reply: &TurnDiffReply) -> String {
-  let mut text = if reply.paths.as_slice().is_empty() {
+  let mut text = if reply.paths.is_empty() {
     "No changes.\n".to_owned()
   } else {
     reply.diff.clone()

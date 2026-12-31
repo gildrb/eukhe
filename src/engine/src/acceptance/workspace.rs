@@ -134,7 +134,31 @@ pub(crate) async fn fingerprint(cwd: &Path) -> [u8; 32] {
     .unwrap_or([0; 32])
 }
 
+fn may_have_repository(dir: &Path) -> bool {
+  let Ok(mut path) = dir.canonicalize() else {
+    return true;
+  };
+  loop {
+    for marker in [".git", "HEAD"] {
+      path.push(marker);
+      if !path
+        .symlink_metadata()
+        .is_err_and(|error| error.kind() == std::io::ErrorKind::NotFound)
+      {
+        return true;
+      }
+      path.pop();
+    }
+    if !path.pop() {
+      return false;
+    }
+  }
+}
+
 pub(crate) fn git(dir: &Path, args: &[&str]) -> Option<Vec<u8>> {
+  if !may_have_repository(dir) {
+    return None;
+  }
   let output = crate::storage::workspace_snapshot::git::git_command(args, dir)
     .into_std()
     .env("GIT_OPTIONAL_LOCKS", "0")
@@ -268,8 +292,8 @@ fn hash_file(path: &Path, hasher: &mut Sha256) {
     return;
   };
   if meta.is_file() && meta.len() <= MAX_HASHED_FILE {
-    if let Ok(bytes) = std::fs::read(path) {
-      field(hasher, &Sha256::digest(&bytes));
+    if let Ok(digest) = crate::storage::workspace_snapshot::file_digest(path, 64 * 1024) {
+      field(hasher, &digest);
     } else {
       field(hasher, b"unreadable");
     }
