@@ -109,7 +109,7 @@ jobs:
           previous="$(git describe --tags --abbrev=0 --match 'eukhe-v*' --first-parent "${sha}" 2>/dev/null || true)"
           echo "releasing ${sha} (previous release: ${previous:-none})"
           git checkout --quiet --detach "${sha}"
-          cargo build --locked --quiet -p eukhe-build-info --bin eukhe-next-version
+          CARGO_PROFILE_DEV_DEBUG=0 CFLAGS=-O0 cargo build --locked --quiet -p eukhe-build-info --bin eukhe-next-version
           cut -f2 "${RUNNER_TEMP}/tags" | sed 's|^refs/tags/||' | target/debug/eukhe-next-version > "${RUNNER_TEMP}/version"
           cat "${RUNNER_TEMP}/version"
           {
@@ -230,13 +230,14 @@ jobs:
         run: cargo fetch --locked --target "${TARGET}"
       - name: Build (dist profile, frozen, offline)
         # The build identity names the released commit.
-        # Thin LTO in 16 units stays inside the runner's memory; fat LTO in
-        # one unit OOMs once jj-lib links into the binary.
         env:
           EUKHE_BUILD_COMMIT: ${{ needs.version.outputs.sha }}
-          CARGO_PROFILE_DIST_LTO: "thin"
-          CARGO_PROFILE_DIST_CODEGEN_UNITS: "16"
-        run: cargo build --profile dist --frozen --target "${TARGET}" -j 4 -p eukhe-cli --bin eukhe
+        run: cargo build --profile dist --frozen --timings --target "${TARGET}" -j 4 -p eukhe-cli --bin eukhe
+      - uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f
+        with:
+          name: timings-${{ matrix.target }}
+          path: target/cargo-timings/cargo-timing.html
+          retention-days: 7
       - name: Split the shipped binary and its debug decoder
         run: |
           set -euo pipefail
@@ -330,10 +331,14 @@ jobs:
         env:
           EUKHE_BUILD_COMMIT: ${{ needs.version.outputs.sha }}
           CARGO_PROFILE_DIST_LTO: "false"
-          CARGO_PROFILE_DIST_CODEGEN_UNITS: "16"
           CARGO_PROFILE_DIST_DEBUG: "0"
           CARGO_PROFILE_DIST_STRIP: debuginfo
-        run: cargo build --profile dist --frozen --target "${TARGET}" -j 4 -p eukhe-cli --bin eukhe
+        run: cargo build --profile dist --frozen --timings --target "${TARGET}" -j 4 -p eukhe-cli --bin eukhe
+      - uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f
+        with:
+          name: timings-${{ matrix.target }}
+          path: target/cargo-timings/cargo-timing.html
+          retention-days: 7
       - name: "Livecheck: --version prints the release version"
         run: |
           set -euo pipefail

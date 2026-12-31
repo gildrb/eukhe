@@ -289,22 +289,47 @@ def run() -> int:
   else:
     git("worktree", "prune")
     git("worktree", "add", "--quiet", "--detach", "--force", worktree, sha)
-  try:
-    refreshed = RELEASE and refresh_catalog(worktree)
-  except subprocess.CalledProcessError as error:
-    tee(
-      [
-        f"{datetime.now(timezone.utc).isoformat()} catalog refresh failed: {error}; keeping pin"
-      ]
-    )
-    refreshed = False
-  if refreshed:
-    sha = git("-C", worktree, "rev-parse", "HEAD")
-  elif RELEASE:
-    if git("log", "-1", "--format=%s", sha).startswith("nix: release.json for "):
+  refreshed = False
+  if RELEASE:
+    pins = ("rust-toolchain.toml", "MODULE.bazel.lock", "flake.lock")
+    try:
+      subprocess.run(
+        [sys.executable, "tools/release/rust_toolchain.py"], cwd=worktree, check=True
+      )
+      changed = git("-C", worktree, "diff", "--name-only", "HEAD", "--", *pins)
+      if changed:
+        git(
+          "-C",
+          worktree,
+          "commit",
+          "-m",
+          "rust: refresh stable toolchain",
+          "--",
+          *changed.splitlines(),
+        )
+    except subprocess.CalledProcessError as error:
+      git("-C", worktree, "checkout", "--quiet", "--detach", "--force", sha)
+      stamp = datetime.now(timezone.utc).isoformat()
+      tee([f"{stamp} {sha} FAILED: Rust refresh: {error}"])
+      return 1
+    try:
+      catalog = refresh_catalog(worktree)
+    except subprocess.CalledProcessError as error:
+      tee(
+        [
+          f"{datetime.now(timezone.utc).isoformat()} catalog refresh failed: {error}; keeping pin"
+        ]
+      )
+      catalog = False
+    refreshed = bool(changed) or catalog
+    if refreshed:
+      sha = git("-C", worktree, "rev-parse", "HEAD")
+    elif git("log", "-1", "--format=%s", sha).startswith("nix: release.json for "):
       sha = git("rev-parse", f"{sha}^")
-    git("-C", worktree, "checkout", "--quiet", "--detach", "--force", sha)
+    if not catalog:
+      git("-C", worktree, "checkout", "--quiet", "--detach", "--force", sha)
   stamp = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+  release_start = time.monotonic()
   released = git("tag", "--points-at", sha, "--list", "eukhe-v*")
   if released:
     tee(
@@ -395,9 +420,11 @@ def run() -> int:
       if builder is None:
         tee([f"{stamp} {sha} passed in {minutes} min", *flaky])
         return 0
+      wait_start = time.monotonic()
       if builder.wait() != 0:
         tee([f"{stamp} {sha} FAILED: Linux x64 packaging"])
         return 1
+      handoff_start = time.monotonic()
     finally:
       if builder is not None and builder.poll() is None:
         builder.terminate()
@@ -408,10 +435,16 @@ def run() -> int:
     except subprocess.CalledProcessError:
       tee([f"{stamp} {sha} FAILED: release handoff"])
       raise
+  finished = time.monotonic()
+  minutes, seconds = divmod(int(finished - release_start), 60)
+  gate = "full gate reused" if reused else "full gate"
   tee(
     [
-      f"{stamp} {sha} passed in {minutes} min: release started"
-      + (" (full gate reused)" if reused else ""),
+      f"{stamp} {sha} passed in {minutes} min {seconds} s: release started"
+      f" (preflight and setup {start - release_start:.1f} s,"
+      f" {gate} {wait_start - start:.1f} s,"
+      f" packaging wait after gate {handoff_start - wait_start:.1f} s,"
+      f" handoff {finished - handoff_start:.1f} s)",
       *flaky,
     ]
   )

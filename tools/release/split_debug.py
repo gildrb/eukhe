@@ -110,7 +110,10 @@ def main() -> int:
       fail("objcopy --only-keep-debug produced no decoder file")
     with (
       keep.open("rb") as src,
-      gzip.GzipFile(filename="", mode="wb", fileobj=decoder.open("wb"), mtime=0) as gz,
+      decoder.open("wb") as raw,
+      gzip.GzipFile(
+        filename="", mode="wb", fileobj=raw, mtime=0, compresslevel=6
+      ) as gz,
     ):
       shutil.copyfileobj(src, gz)
 

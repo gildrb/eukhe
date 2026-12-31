@@ -4,7 +4,9 @@ fn main() {
   println!("cargo:rerun-if-changed=c/shim.c");
   println!("cargo:rerun-if-changed=c/core.c");
   let mut build = cc::Build::new();
-  let opt_level = if std::env::var_os("EUKHE_BAZEL").is_some() {
+  let opt_level = if std::env::var_os("EUKHE_BAZEL").is_some()
+    || std::env::var("PROFILE").as_deref() == Ok("release")
+  {
     std::env::var("OPT_LEVEL")
       .ok()
       .and_then(|value| value.parse::<u32>().ok())

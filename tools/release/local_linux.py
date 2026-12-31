@@ -60,7 +60,7 @@ BUILD = (
 exec 3>&1 1>&2
 cd src
 cut -f2 | sed 's|^refs/tags/||' > /tmp/tags
-cargo build --frozen -p eukhe-build-info --bin eukhe-next-version
+CARGO_PROFILE_DEV_DEBUG=0 CFLAGS=-O0 cargo build --frozen -p eukhe-build-info --bin eukhe-next-version
 target/debug/eukhe-next-version < /tmp/tags | tee /tmp/version
 VERSION=$(sed -n 's/^version=//p' /tmp/version)
 [[ $VERSION =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]

@@ -124,7 +124,6 @@ RELEASE_LINK_FLAGS = -C link-arg=-Wl,--build-id
 else
 ifeq ($(TARGET),aarch64-apple-darwin)
 export CARGO_PROFILE_DIST_LTO = false
-export CARGO_PROFILE_DIST_CODEGEN_UNITS = 16
 export CARGO_PROFILE_DIST_DEBUG = 0
 export CARGO_PROFILE_DIST_STRIP = debuginfo
 endif
@@ -147,6 +146,9 @@ MODELS_DEV_REF ?= main
 models-dev-pin:
 	python3 tools/release/models_dev.py refresh --commit $(MODELS_DEV_REF)
 	python3 tools/ci/generate-catalog-fixture.py
+
+rust-pin:
+	python3 tools/release/rust_toolchain.py
 
 release-dry-run:
 	$(RELEASE_CARGO_BUILD)
@@ -197,4 +199,4 @@ sdk-ts:
 	cd src/protocol/sdk/ts && npm ci --no-audit --no-fund && npm run check && \
 		EUKHE_E2E_BIN=$(CURDIR)/target/debug/eukhe EUKHE_KERNEL_PYTHON=$(SDK_TS_VENV)/bin/python npm test
 
-.PHONY: check fmt ci-fast ci-local lock nightly release nightly-status check-status hooks runtime-test nix-test nix-check nix-vendor laws bend-core bend-core-check embedded-js embedded-js-check dashboard-tokens deny actionlint glibc-gate release-dry-run audit-build package catalog-assets models-dev-pin catalog-assets-gates runtime-lock runtime-lock-check dashboard-ui sdk-ts
+.PHONY: check fmt ci-fast ci-local lock nightly release nightly-status check-status hooks runtime-test nix-test nix-check nix-vendor laws bend-core bend-core-check embedded-js embedded-js-check dashboard-tokens deny actionlint glibc-gate release-dry-run audit-build package catalog-assets models-dev-pin rust-pin catalog-assets-gates runtime-lock runtime-lock-check dashboard-ui sdk-ts

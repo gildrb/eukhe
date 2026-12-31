@@ -297,7 +297,9 @@ def pack_tarball(staging: Path, out_path: Path, entries: list[str]) -> None:
   try:
     with (
       open(out_path, "wb") as raw,
-      gzip.GzipFile(filename="", mode="wb", fileobj=raw, mtime=0) as gz,
+      gzip.GzipFile(
+        filename="", mode="wb", fileobj=raw, mtime=0, compresslevel=6
+      ) as gz,
       tarfile.open(fileobj=gz, mode="w", format=tarfile.PAX_FORMAT) as archive,
     ):
       for name in sorted(entries):
