@@ -4,7 +4,7 @@ use std::collections::HashMap;
 use std::fs::{File, Metadata};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, OnceLock};
+use std::sync::{LazyLock, Mutex};
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub(super) struct Generation {
@@ -33,7 +33,7 @@ impl Generation {
     Ok(*self == Self::of(&file.metadata()?) && *self == Self::of(&std::fs::metadata(path)?))
   }
 }
-pub(super) const SNAPSHOT_VERSION: u32 = 7;
+pub(super) const SNAPSHOT_VERSION: u32 = 8;
 
 #[derive(Clone, Serialize, Deserialize)]
 // The mirrored TS API shape is deliberate (the booleans are the
@@ -43,6 +43,7 @@ pub(super) struct Snapshot {
   pub version: u32,
   pub generation: Generation,
   pub header: String,
+  pub header_bytes: u64,
   pub start: u64,
   pub leaf: String,
   pub thinking: String,
@@ -66,19 +67,27 @@ fn cache_path(path: &Path) -> PathBuf {
   path.with_extension("window-cache.json")
 }
 
-fn live_snapshots() -> &'static Mutex<HashMap<PathBuf, Snapshot>> {
-  static SNAPSHOTS: OnceLock<Mutex<HashMap<PathBuf, Snapshot>>> = OnceLock::new();
-  SNAPSHOTS.get_or_init(|| Mutex::new(HashMap::new()))
+#[derive(Clone)]
+struct LiveSnapshot {
+  snapshot: Snapshot,
+  encoded_bytes: u64,
 }
 
+static LIVE_SNAPSHOTS: LazyLock<Mutex<HashMap<PathBuf, LiveSnapshot>>> =
+  LazyLock::new(|| Mutex::new(HashMap::new()));
+
 pub(super) fn load(path: &Path, file: &File, stats: &mut WindowReadStats) -> Option<Snapshot> {
-  let live = live_snapshots().lock().ok()?.get(path).cloned();
-  if let Some(snapshot) = live {
+  let live = LIVE_SNAPSHOTS.lock().ok()?.get(path).cloned();
+  if let Some(LiveSnapshot {
+    snapshot,
+    encoded_bytes,
+  }) = live
+  {
     if snapshot.version == SNAPSHOT_VERSION && snapshot.generation.valid(file, path).ok()? {
-      stats.cache_bytes += serde_json::to_vec(&snapshot).ok()?.len() as u64;
+      stats.cache_bytes += encoded_bytes;
       return Some(snapshot);
     }
-    live_snapshots().lock().ok()?.remove(path);
+    LIVE_SNAPSHOTS.lock().ok()?.remove(path);
   }
   let data = std::fs::read(cache_path(path)).ok()?;
   stats.cache_bytes += data.len() as u64;
@@ -86,46 +95,59 @@ pub(super) fn load(path: &Path, file: &File, stats: &mut WindowReadStats) -> Opt
   if snapshot.version != SNAPSHOT_VERSION || !snapshot.generation.valid(file, path).ok()? {
     return None;
   }
-  live_snapshots()
-    .lock()
-    .ok()?
-    .insert(path.to_owned(), snapshot.clone());
+  LIVE_SNAPSHOTS.lock().ok()?.insert(
+    path.to_owned(),
+    LiveSnapshot {
+      snapshot: snapshot.clone(),
+      encoded_bytes: data.len() as u64,
+    },
+  );
   Some(snapshot)
 }
 #[cfg(test)]
 pub(super) fn evict_live_snapshot(path: &Path) {
-  if let Ok(mut snapshots) = live_snapshots().lock() {
+  if let Ok(mut snapshots) = LIVE_SNAPSHOTS.lock() {
     snapshots.remove(path);
   }
 }
 
 pub(super) fn save(path: &Path, snapshot: &Snapshot) -> io::Result<()> {
   let temp = path.with_extension(format!("window-cache-{}.tmp", uuid::Uuid::new_v4()));
-  let result = (|| {
-    let mut file = std::fs::OpenOptions::new()
+  let result: io::Result<u64> = (|| {
+    let file = std::fs::OpenOptions::new()
       .write(true)
       .create_new(true)
       .open(&temp)?;
+    let mut file = io::BufWriter::new(file);
     serde_json::to_writer(&mut file, snapshot)?;
     file.flush()?;
-    std::fs::rename(&temp, cache_path(path))
+    let encoded_bytes = file.get_ref().metadata()?.len();
+    std::fs::rename(&temp, cache_path(path))?;
+    Ok(encoded_bytes)
   })();
-  if result.is_err() {
+  let encoded_bytes = result.inspect_err(|_| {
     let _ = std::fs::remove_file(temp);
-  } else if let Ok(mut snapshots) = live_snapshots().lock() {
-    snapshots.insert(path.to_owned(), snapshot.clone());
+  })?;
+  if let Ok(mut snapshots) = LIVE_SNAPSHOTS.lock() {
+    snapshots.insert(
+      path.to_owned(),
+      LiveSnapshot {
+        snapshot: snapshot.clone(),
+        encoded_bytes,
+      },
+    );
   }
-  result
+  Ok(())
 }
 
 /// # Errors
 pub fn flush(path: &Path) -> io::Result<()> {
-  let snapshot = live_snapshots()
+  let live = LIVE_SNAPSHOTS
     .lock()
     .ok()
     .and_then(|snapshots| snapshots.get(path).cloned());
-  if let Some(snapshot) = snapshot {
-    save(path, &snapshot)
+  if let Some(live) = live {
+    save(path, &live.snapshot)
   } else {
     Ok(())
   }

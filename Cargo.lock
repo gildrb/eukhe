@@ -897,6 +897,7 @@ dependencies = [
  "getrandom 0.3.4",
  "ignore",
  "libc",
+ "memchr",
  "nix",
  "proptest",
  "reqwest",
@@ -951,7 +952,6 @@ dependencies = [
  "tokio",
  "tokio-util",
  "tracing",
- "url",
  "uuid",
 ]
 
@@ -1157,7 +1157,6 @@ version = "0.10.0"
 dependencies = [
  "serde",
  "serde_json",
- "tempfile",
  "thiserror",
 ]
 
@@ -1230,7 +1229,6 @@ dependencies = [
  "fancy-regex 0.14.0",
  "ignore",
  "nix",
- "proptest",
  "regex",
  "rustix 1.1.6",
  "serde",

@@ -37,7 +37,6 @@ filetime = "0.2"
 tempfile = "3"
 socket2 = "0.6"
 proptest = { workspace = true }
-url = "2"
 tokio = { workspace = true, features = ["test-util"] }
 rustix = { version = "1", features = ["process", "event"] }
 

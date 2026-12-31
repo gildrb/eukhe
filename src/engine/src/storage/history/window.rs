@@ -1,6 +1,6 @@
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
-use std::io::{self, Read, Seek, SeekFrom};
+use std::io::{self, BufRead, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 
 use super::window_cache::{self, Generation, Snapshot};
@@ -33,7 +33,7 @@ impl ReverseLines {
   fn next(&mut self) -> io::Result<Option<Vec<u8>>> {
     let mut pieces = Vec::new();
     loop {
-      if let Some(index) = self.pending.iter().rposition(|byte| *byte == b'\n') {
+      if let Some(index) = memchr::memrchr(b'\n', &self.pending) {
         let mut line = self.pending.split_off(index + 1);
         self.pending.pop();
         self.line_start = self.position + self.pending.len() as u64 + 1;
@@ -337,6 +337,7 @@ impl WindowedSessionStore {
     let mut model = None;
     let mut boundary_model = None;
     let mut header = None;
+    let mut header_bytes = 0;
     while let Some(line) = reader.next()? {
       let Ok(text) = std::str::from_utf8(&line) else {
         return Ok(None);
@@ -354,6 +355,7 @@ impl WindowedSessionStore {
           return Ok(None);
         }
         header = serde_json::from_slice::<FileEntry>(&line).ok();
+        header_bytes = line.len() as u64 + 1;
         break;
       }
       non_bootstrap |= !meta.kind.is_setting();
@@ -572,6 +574,7 @@ impl WindowedSessionStore {
       version: window_cache::SNAPSHOT_VERSION,
       generation,
       header: serde_json::to_string(&retained[0])?,
+      header_bytes,
       start: retained_start,
       leaf: leaf_id,
       thinking: thinking.unwrap_or_else(|| "off".to_owned()),
@@ -610,12 +613,9 @@ impl WindowedSessionStore {
   ) -> io::Result<Option<Self>> {
     file.seek(SeekFrom::Start(0))?;
     let mut header = Vec::new();
-    let mut byte = [0];
-    while file.read(&mut byte)? != 0 {
-      header.push(byte[0]);
-      if byte[0] == b'\n' {
-        break;
-      }
+    io::BufReader::new(file.take(snapshot.header_bytes)).read_until(b'\n', &mut header)?;
+    if header.len() as u64 != snapshot.header_bytes || !header.ends_with(b"\n") {
+      return Ok(None);
     }
     reads.jsonl_bytes += header.len() as u64;
     reads.jsonl_ranges.push((0, header.len() as u64));

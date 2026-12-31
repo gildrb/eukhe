@@ -181,6 +181,37 @@ fn warm_cache_reads_only_header_and_suffix() {
   );
 }
 
+#[test]
+fn disk_and_live_cache_account_for_the_physical_header() {
+  let dir = tempfile::tempdir().unwrap();
+  let path = dir.path().join("physical.jsonl");
+  let body = fixture().replacen('\n', &format!("{}\r\n", " ".repeat(10_000)), 1);
+  let header_bytes = (body.find('\n').unwrap() + 1) as u64;
+  std::fs::write(&path, &body).unwrap();
+  let cold = WindowedSessionStore::open(&path).unwrap().unwrap();
+  let cache = path.with_extension("window-cache.json");
+  let bytes = cache.metadata().unwrap().len();
+  super::super::window_cache::evict_live_snapshot(&path);
+  for _ in 0..2 {
+    let warm = WindowedSessionStore::open(&path).unwrap().unwrap();
+    let reads = warm.read_stats();
+    assert!(reads.cache_hit);
+    assert_eq!(reads.jsonl_ranges[0], (0, header_bytes));
+    assert_eq!(reads.cache_bytes, bytes);
+    assert_eq!(warm.context().messages, cold.context().messages);
+  }
+  let mut sidecar: serde_json::Value =
+    serde_json::from_slice(&std::fs::read(&cache).unwrap()).unwrap();
+  for wrong in [header_bytes - 1, u64::MAX] {
+    sidecar["header_bytes"] = json!(wrong);
+    std::fs::write(&cache, serde_json::to_vec(&sidecar).unwrap()).unwrap();
+    super::super::window_cache::evict_live_snapshot(&path);
+    let rebuilt = WindowedSessionStore::open(&path).unwrap().unwrap();
+    assert!(!rebuilt.read_stats().cache_hit);
+    assert_eq!(rebuilt.context().messages, cold.context().messages);
+  }
+}
+
 #[tokio::test]
 async fn historical_refinement_is_read_only_on_trigger_not_in_hot_cache() {
   let dir = tempfile::tempdir().unwrap();

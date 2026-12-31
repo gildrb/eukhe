@@ -36,6 +36,7 @@ eukhe-jj = { path = "../integrations/jj" }
 base64 = "0.22"
 fancy-regex = "0.14"
 libc = "0.2"
+memchr = "2"
 nix = { version = "0.29", features = ["signal", "process", "user", "fs", "dir", "resource"] }
 tokio-util = "0.7"
 uuid = { version = "1", features = ["v4", "v7"] }

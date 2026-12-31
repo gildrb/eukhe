@@ -12,9 +12,9 @@ eukhe_rust_library(
         "//verification/bridge:eukhe_bend",
         "//src/protocol/client:eukhe_client",
         "//src/protocol/theme:eukhe_theme",
-        "//src/runtime/build-info:eukhe_build_info",
         "//src/engine/tokens:eukhe_tokens",
     ],
+    dev_deps = ["//src/runtime/build-info:eukhe_build_info"],
     test_compile_data = ["//src/protocol/theme:test_support"],
     unit_tests = True,
 )
