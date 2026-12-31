@@ -12,7 +12,7 @@ use eukhe_types::path_policy::RealPath;
 use crate::gate::{Access, AccessGate, AccessRefusal};
 use crate::notice::{with_notices, Notice, NoticeKind, Omitted, Unit};
 use crate::store::{EditStore, MAX_SNAPSHOT_FILE_BYTES};
-use crate::text::{encoding_name, format_bytes, Projection};
+use crate::text::{encoding_name, format_bytes, LineEnding, Projection};
 use crate::url::{Located, Url, UrlError};
 
 pub use image::{ImageFormat, ImageView};
@@ -281,9 +281,13 @@ fn project_path(
     }
   }
   let sniffed_nul = bytes[..bytes.len().min(BINARY_SNIFF_BYTES)].contains(&0);
-  let decoded = std::str::from_utf8(&bytes);
+  let decoded = String::from_utf8(bytes);
+  let bytes = match &decoded {
+    Ok(text) => text.as_bytes(),
+    Err(error) => error.as_bytes(),
+  };
   let utf8 = decoded.is_ok();
-  let utf16 = matches!(bytes.as_slice(), [0xFF, 0xFE, ..] | [0xFE, 0xFF, ..]);
+  let utf16 = matches!(bytes, [0xFF, 0xFE, ..] | [0xFE, 0xFF, ..]);
   let facts = Facts {
     raw: selector.is_raw(),
     utf8,
@@ -295,7 +299,7 @@ fn project_path(
     Gate::NotUtf8 => {
       return Err(ReadError::NotUtf8 {
         display,
-        encoding: encoding_name(&bytes),
+        encoding: encoding_name(bytes),
       })
     }
     Gate::Binary => {
@@ -305,16 +309,18 @@ fn project_path(
       })
     }
   }
-  store.saw_bytes(open, &bytes);
+  store.saw_bytes(open, bytes);
   let size = u64::try_from(bytes.len()).unwrap_or(u64::MAX);
-  let raw_text = decoded.map_or_else(
-    |_| String::from_utf8_lossy(&bytes),
-    std::borrow::Cow::Borrowed,
-  );
+  let raw_text =
+    decoded.unwrap_or_else(|error| String::from_utf8_lossy(error.as_bytes()).into_owned());
   let lines = Projection::of(&raw_text);
-  let text = lines.lf_text();
   let shown = view::view(&selector, utf8, size > MAX_SNAPSHOT_FILE_BYTES, &lines);
   let page = page(&lines, &shown, &display, size);
+  let text = if lines.bom || lines.endings().any(|ending| ending == LineEnding::CrLf) {
+    lines.lf_text()
+  } else {
+    raw_text
+  };
   let tag = shown.tag.then(|| store.record(open, &text, None));
   let rendered = if let (Some(tag), false) = (&tag, shown.raw) {
     format!("[{display}#{tag}]\n{}", page.text)

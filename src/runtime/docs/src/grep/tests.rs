@@ -134,6 +134,10 @@ fn line_ranged_target_restricts_matches_and_context_to_its_lines() {
     ranged("f.rs:1-2,9").text,
     format!("[f.rs#{tag}]\n 1:1\n*2:needle a\n...\n*9:needle c")
   );
+  assert_eq!(
+    ranged("f.rs:1-2,4-4,6-6,9").text,
+    format!("[f.rs#{tag}]\n 1:1\n*2:needle a\n...\n*9:needle c")
+  );
 }
 
 #[test]

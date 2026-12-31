@@ -158,6 +158,7 @@ fn scan_span(
   }
 }
 
+#[cfg(test)]
 fn is_osc8_close(seq: &str) -> bool {
   seq == OSC8_CLOSE || seq == "\x1b]8;;\x07"
 }
@@ -170,26 +171,25 @@ pub fn strip_osc8(line: &mut Line) {
   }
 }
 
-/// # Panics
 #[must_use]
 pub fn strip_osc8_content(text: &str) -> String {
   let mut out = String::with_capacity(text.len());
-  let mut i = 0usize;
-  while i < text.len() {
-    if let Some(len) = crate::render::width::escape_len(&text[i..]) {
-      let seq = &text[i..i + len];
-      let is_open = seq.starts_with("\x1b]8;;") && !is_osc8_close(seq);
-      if !is_open && !is_osc8_close(seq) {
-        out.push_str(seq);
-      }
-      i += len;
-      continue;
-    }
-    let ch = text[i..].chars().next().expect("char at byte index");
-    out.push(ch);
-    i += ch.len_utf8();
-  }
+  append_without_osc8(&mut out, text);
   out
+}
+
+pub(crate) fn append_without_osc8(out: &mut String, mut text: &str) {
+  while let Some(at) = text.find('\x1b') {
+    let (plain, rest) = text.split_at(at);
+    out.push_str(plain);
+    let len = crate::render::width::escape_len(rest).unwrap_or(1);
+    let (seq, tail) = rest.split_at(len);
+    if !seq.starts_with("\x1b]8;;") {
+      out.push_str(seq);
+    }
+    text = tail;
+  }
+  out.push_str(text);
 }
 
 #[cfg(test)]

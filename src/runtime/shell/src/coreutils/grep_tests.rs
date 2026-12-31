@@ -13,6 +13,8 @@ fn grep_matches_like_gnu_grep() {
   let cases: Vec<(&[&str], &[u8])> = vec![
     (&["grep", "-n", "foo(1)", "d/a"], b""),
     (&["grep", "-ic", "foo", "d/a", "d/b"], b""),
+    (&["grep", "-n", "foo"], b"foo\xff\r\nfoo\x80"),
+    (&["grep", "-c", "foo"], b"foo\xff\r\nfoo\x80"),
     (&["grep", "-r", "-l", "o", "d"], b""),
     (&["grep", "-v", "\\(ba\\)\\+"], b"bar\nbaz\nqux\n"),
     (&["grep", "-E", "-x", "ba(r|z)"], b"bar\nbaz\nqux\n"),
@@ -34,6 +36,8 @@ fn grep_matches_like_gnu_grep() {
     vec![
       ok("1:foo(1)\n"),
       ok("d/a:2\nd/b:0\n"),
+      ok("1:foo\u{fffd}\r\n2:foo\u{fffd}\n"),
+      ok("2\n"),
       ok("d/a\nd/b\n"),
       ok("qux\n"),
       ok("bar\nbaz\n"),

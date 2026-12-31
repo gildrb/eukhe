@@ -4,7 +4,7 @@ use std::io::Write as _;
 use std::path::{Path, PathBuf};
 
 use grep_regex::RegexMatcherBuilder;
-use grep_searcher::sinks::Lossy;
+use grep_searcher::sinks::Bytes;
 use grep_searcher::SearcherBuilder;
 
 use super::{broken, message, operands_or, options, reason, Io, Options, Syntax};
@@ -148,14 +148,16 @@ pub(super) fn grep(args: &[String], cwd: &Path, io: &mut Io) -> Option<i32> {
     let prefix = text.len();
     let mut count = 0u64;
     let mut unwritten: Option<std::io::Error> = None;
-    let sink = Lossy(|number, line| {
+    let sink = Bytes(|number, line| {
       count += 1;
       if show_lines {
         text.truncate(prefix);
         if numbers {
           let _ = write!(text, "{number}:");
         }
-        text.push_str(line);
+        let line =
+          std::str::from_utf8(line).map_or_else(|_| String::from_utf8_lossy(line), Cow::Borrowed);
+        text.push_str(&line);
         if !line.ends_with('\n') {
           text.push('\n');
         }

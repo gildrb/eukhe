@@ -22,7 +22,7 @@ use crate::{
   notice::{Notice, NoticeKind, Omitted, Tally, Unit},
   path_tree::{build_path_tree, walk_path_tree, GroupedTreeEventKind},
   read::{
-    selector::{line_in_ranges, parse_selector, split_path_and_selector, LineRange, Selector},
+    selector::{parse_selector, split_path_and_selector, LineRange, Selector},
     Row,
   },
   scope::{glob_start, normalize_path_input, search_target, shown_path, workspace_relative},
@@ -593,16 +593,8 @@ fn search_files(
       searched.leave(left, || shown_path(root, path));
       continue;
     }
-    let hits = file_searcher.search(&regex, &buffer, fetch)?;
+    let hits = file_searcher.search(&regex, &buffer, fetch, ranges)?;
     let mut matches = hits.matches;
-    if !ranges.is_empty() {
-      let inside = |line: &ContextLine| line_in_ranges(u64::from(line.line_number), ranges);
-      matches.retain(|matched| line_in_ranges(u64::from(matched.line_number), ranges));
-      for matched in &mut matches {
-        matched.context_before.retain(inside);
-        matched.context_after.retain(inside);
-      }
-    }
     let found = matches.len();
     let said = walk.opened(found, read == FileRead::Partial);
     if said.partial {

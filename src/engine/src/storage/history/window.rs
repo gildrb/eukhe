@@ -172,6 +172,11 @@ struct MessageMetadata {
   content: Option<MessageContentMetadata>,
 }
 
+enum FirstUserLine {
+  Retained(usize),
+  Older(String),
+}
+
 enum MessageContentMetadata {
   Blocks(Vec<ContentMetadata>),
   Text,
@@ -344,9 +349,10 @@ impl WindowedSessionStore {
     let mut header = None;
     let mut header_bytes = 0;
     while let Some(line) = reader.next()? {
-      let Ok(text) = std::str::from_utf8(&line) else {
+      let Ok(line) = String::from_utf8(line) else {
         return Ok(None);
       };
+      let text = line.as_str();
       let Ok(meta) = serde_json::from_str::<Envelope>(text) else {
         return Ok(None);
       };
@@ -359,21 +365,19 @@ impl WindowedSessionStore {
         {
           return Ok(None);
         }
-        header = serde_json::from_slice::<FileEntry>(&line).ok();
+        header = serde_json::from_str::<FileEntry>(text).ok();
         header_bytes = line.len() as u64 + 1;
         break;
       }
       non_bootstrap |= !meta.kind.is_setting();
       compaction_count += usize::from(meta.kind == EntryKind::Compaction);
-      if meta.kind == EntryKind::Message {
-        message_count += 1;
-        if meta
+      let is_user = meta.kind == EntryKind::Message
+        && meta
           .message
           .as_ref()
-          .is_some_and(|message| message.role == Role::User)
-        {
-          first_user_line = Some(line.clone());
-        }
+          .is_some_and(|message| message.role == Role::User);
+      if meta.kind == EntryKind::Message {
+        message_count += 1;
       } else if window_done
         && (matches!(
           meta.kind,
@@ -453,7 +457,7 @@ impl WindowedSessionStore {
             || (!anthropic_warning_shown
               && meta.custom_type == Some(CustomKind::AnthropicSubscriptionWarningShown))))
       {
-        if let Ok(entry) = serde_json::from_slice::<FileEntry>(&line) {
+        if let Ok(entry) = serde_json::from_str::<FileEntry>(text) {
           Some(entry)
         } else {
           return Ok(None);
@@ -505,10 +509,12 @@ impl WindowedSessionStore {
         window_done = on_path && first_kept.as_deref() == Some(id);
         retained_start = reader.line_start;
         retained.push(entry.expect("window entries parsed"));
-        raw_entries.push(
-          String::from_utf8(line)
-            .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?,
-        );
+        if is_user {
+          first_user_line = Some(FirstUserLine::Retained(raw_entries.len()));
+        }
+        raw_entries.push(line);
+      } else if is_user {
+        first_user_line = Some(FirstUserLine::Older(line));
       }
     }
     let Some(FileEntry::Header {
@@ -522,6 +528,14 @@ impl WindowedSessionStore {
     if expected.is_some() {
       return Ok(None);
     }
+    let first_user_message = first_user_line.and_then(|line| {
+      let text = match &line {
+        FirstUserLine::Retained(index) => &raw_entries[*index],
+        FirstUserLine::Older(text) => text,
+      };
+      let mut row = serde_json::from_str::<serde_json::Value>(text).ok()?;
+      row.get_mut("message").map(serde_json::Value::take)
+    });
     retained.push(header.expect("header checked"));
     retained.reverse();
     raw_entries.reverse();
@@ -567,9 +581,6 @@ impl WindowedSessionStore {
       let folded = older_aggregates.get(id).unwrap_or(usage);
       older_path_stats.add_spend(folded);
     }
-    let first_user_message = first_user_line
-      .and_then(|line| serde_json::from_slice::<serde_json::Value>(&line).ok())
-      .and_then(|row| row.get("message").cloned());
     let thinking_present = thinking.is_some();
     let tier_present = tier.is_some();
     let Some(leaf_id) = leaf_id else {
@@ -645,16 +656,15 @@ impl WindowedSessionStore {
       .filter(|line| !line.is_empty())
       .map(str::to_owned)
       .collect();
-    let Ok(entries) = std::iter::once(Ok(canonical))
-      .chain(
-        raw_entries
-          .iter()
-          .map(|line| serde_json::from_str::<FileEntry>(line)),
-      )
-      .collect::<Result<Vec<_>, _>>()
-    else {
-      return Ok(None);
-    };
+    drop(suffix);
+    let mut entries = Vec::with_capacity(raw_entries.len() + 1);
+    entries.push(canonical);
+    for line in &raw_entries {
+      let Ok(entry) = serde_json::from_str(line) else {
+        return Ok(None);
+      };
+      entries.push(entry);
+    }
     if entries.last().and_then(FileEntry::id) != Some(snapshot.leaf.as_str())
       || !snapshot.generation.valid(file, path)?
     {

@@ -16,6 +16,7 @@ use grep_searcher::{
 use super::{ContextLine, GrepError, GrepMatch};
 use crate::{
   notice::Tally,
+  read::selector::{line_in_ranges, LineRange},
   scope::{shown_path, SearchWalk},
 };
 
@@ -316,10 +317,14 @@ impl FileSearcher {
     matcher: &RegexMatcher,
     content: &[u8],
     max_count: u64,
+    ranges: &[LineRange],
   ) -> io::Result<FileHits> {
     let mut collector = Collector {
       max_columns: self.max_columns,
       max_count,
+      ranges,
+      rejected: 0,
+      last_rejected: false,
       limit_reached: false,
       pending_before: Vec::new(),
       matches: Vec::new(),
@@ -334,15 +339,24 @@ impl FileSearcher {
   }
 }
 
-struct Collector {
+struct Collector<'a> {
   max_columns: usize,
   max_count: u64,
+  ranges: &'a [LineRange],
+  rejected: usize,
+  last_rejected: bool,
   limit_reached: bool,
   pending_before: Vec<ContextLine>,
   matches: Vec<GrepMatch>,
 }
 
-impl Sink for Collector {
+impl Collector<'_> {
+  fn outside_ranges(&self, number: u32) -> bool {
+    !self.ranges.is_empty() && !line_in_ranges(u64::from(number), self.ranges)
+  }
+}
+
+impl Sink for Collector<'_> {
   type Error = io::Error;
 
   fn matched(&mut self, _searcher: &Searcher, matched: &SinkMatch<'_>) -> io::Result<bool> {
@@ -351,33 +365,42 @@ impl Sink for Collector {
     }
     let first = line_number(matched.line_number())?;
     for (offset, bytes) in (0_u64..).zip(matched.lines()) {
+      let line_number = clamp_u32(first.saturating_add(offset));
+      self.last_rejected = self.outside_ranges(line_number);
+      if self.last_rejected {
+        self.rejected += 1;
+        self.pending_before.clear();
+        continue;
+      }
       let (line, truncated) = row_text(bytes, self.max_columns);
       self.matches.push(GrepMatch {
-        line_number: clamp_u32(first.saturating_add(offset)),
+        line_number,
         line,
         truncated,
         context_before: std::mem::take(&mut self.pending_before),
         context_after: Vec::new(),
       });
     }
-    self.limit_reached = u64::try_from(self.matches.len()).unwrap_or(u64::MAX) >= self.max_count;
+    let seen = self.matches.len() + self.rejected;
+    self.limit_reached = u64::try_from(seen).unwrap_or(u64::MAX) >= self.max_count;
     Ok(true)
   }
 
   fn context(&mut self, _searcher: &Searcher, context: &SinkContext<'_>) -> io::Result<bool> {
+    let line_number = clamp_u32(line_number(context.line_number())?);
+    if self.outside_ranges(line_number) {
+      return Ok(true);
+    }
     let (line, _) = row_text(context.bytes(), self.max_columns);
-    let line = ContextLine {
-      line_number: clamp_u32(line_number(context.line_number())?),
-      line,
-    };
+    let line = ContextLine { line_number, line };
     match context.kind() {
       SinkContextKind::Before => self.pending_before.push(line),
-      SinkContextKind::After => {
+      SinkContextKind::After if !self.last_rejected => {
         if let Some(last) = self.matches.last_mut() {
           last.context_after.push(line);
         }
       }
-      SinkContextKind::Other => {}
+      SinkContextKind::After | SinkContextKind::Other => {}
     }
     Ok(true)
   }

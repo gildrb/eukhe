@@ -290,20 +290,24 @@ impl StateTree {
     results
   }
 
-  fn apply_commit(&mut self, seq: Seq, planned: Vec<Planned>) -> Vec<Result<Applied, StateError>> {
+  fn apply_commit(
+    &mut self,
+    seq: Seq,
+    mut planned: Vec<Planned>,
+  ) -> Vec<Result<Applied, StateError>> {
     let mut results = Vec::with_capacity(planned.len());
-    let mut puts = Vec::new();
     let mut dels = Vec::new();
-    for plan in planned {
-      match plan {
-        Planned::Put { key, parent, node } => puts.push((key, parent, node)),
-        Planned::Del { key } => dels.push(key),
-      }
-    }
     loop {
-      let before = puts.len();
+      let before = results.len();
       let mut waiting = Vec::new();
-      for (key, parent, node) in puts {
+      for plan in planned {
+        let (key, parent, node) = match plan {
+          Planned::Put { key, parent, node } => (key, parent, node),
+          Planned::Del { key } => {
+            dels.push(key);
+            continue;
+          }
+        };
         let parent_id = if let Some(parent) = &parent {
           self
             .ids
@@ -326,16 +330,21 @@ impl StateTree {
               value: node,
             }))));
           }
-          None => waiting.push((key, parent, node)),
+          None => waiting.push(Planned::Put { key, parent, node }),
         }
       }
-      puts = waiting;
-      if puts.is_empty() || puts.len() == before {
+      planned = waiting;
+      if planned.is_empty() || results.len() == before {
         break;
       }
     }
-    for (key, parent, _) in puts {
-      if let Some(parent) = parent {
+    for plan in planned {
+      if let Planned::Put {
+        key,
+        parent: Some(parent),
+        ..
+      } = plan
+      {
         results.push(Err(StateError::UnknownParent { seq, key, parent }));
       }
     }

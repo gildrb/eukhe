@@ -3,6 +3,7 @@ use eukhe_types::cvar::{parse_script, Aliases, Binds, Command, ExpandError};
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, OnceLock};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct KeybindingDefinition {
@@ -41,14 +42,14 @@ struct ParsedKeyId {
 }
 
 fn parse_key_id(id: &str) -> Option<ParsedKeyId> {
-  let parts: Vec<&str> = id.split('+').collect();
-  let raw_key = parts.last()?.trim().to_lowercase();
+  let mut parts = id.split('+');
+  let raw_key = parts.next_back()?.trim().to_lowercase();
   if raw_key.is_empty() {
     return None;
   }
   let key = match raw_key.as_str() {
     "esc" => "escape".to_string(),
-    other => other.to_string(),
+    _ => raw_key,
   };
   let mut parsed = ParsedKeyId {
     key,
@@ -57,13 +58,15 @@ fn parse_key_id(id: &str) -> Option<ParsedKeyId> {
     alt: false,
     super_key: false,
   };
-  for part in &parts {
-    match part.trim().to_lowercase().as_str() {
-      "ctrl" => parsed.ctrl = true,
-      "shift" => parsed.shift = true,
-      "alt" => parsed.alt = true,
-      "super" => parsed.super_key = true,
-      _ => {}
+  for part in parts.map(str::trim).chain([parsed.key.as_str()]) {
+    if part.eq_ignore_ascii_case("ctrl") {
+      parsed.ctrl = true;
+    } else if part.eq_ignore_ascii_case("shift") {
+      parsed.shift = true;
+    } else if part.eq_ignore_ascii_case("alt") {
+      parsed.alt = true;
+    } else if part.eq_ignore_ascii_case("super") {
+      parsed.super_key = true;
     }
   }
   Some(parsed)
@@ -352,15 +355,23 @@ fn canonical_key(id: &str) -> Option<String> {
       key.push_str(name);
     }
   }
+  if key.is_empty() {
+    return Some(parsed.key);
+  }
   key.push_str(&parsed.key);
   Some(key)
 }
 
 #[derive(Debug, Clone)]
 pub struct KeybindingsManager {
+  bindings: Arc<Keymap>,
+}
+
+#[derive(Debug)]
+struct Keymap {
   user_keys: Vec<(String, String)>,
   presses: Presses,
-  actions: BTreeMap<String, Vec<String>>,
+  actions: BTreeMap<String, OnceLock<Box<[String]>>>,
   agent_dir: Option<PathBuf>,
   warnings: Vec<String>,
 }
@@ -368,19 +379,19 @@ pub struct KeybindingsManager {
 impl KeybindingsManager {
   #[must_use]
   pub fn new() -> Self {
-    Self::with_binds(&[], None)
+    Self::with_binds(&[], None, Vec::new())
   }
 
   #[must_use]
   pub fn with_user_bindings(user_bindings: &KeybindingsConfig) -> Self {
-    Self::with_binds(&legacy_binds(user_bindings), None)
+    Self::with_binds(&legacy_binds(user_bindings), None, Vec::new())
   }
 
   #[must_use]
   pub fn create(agent_dir: &Path) -> Self {
     let (text, read_warning) = read_binds_file(agent_dir);
     let mut script = Vec::new();
-    let mut warnings = Vec::new();
+    let mut warnings: Vec<_> = read_warning.into_iter().collect();
     for (at, line) in text.lines().enumerate() {
       let number = at + 1;
       let (commands, errors) = parse_script(line);
@@ -428,24 +439,21 @@ impl KeybindingsManager {
         script.push(command);
       }
     }
-    let mut manager = Self::with_binds(&script, Some(agent_dir.to_path_buf()));
-    manager.warnings.extend(read_warning);
-    manager.warnings.extend(warnings);
-    manager
+    Self::with_binds(&script, Some(agent_dir.to_path_buf()), warnings)
   }
 
   pub fn reload(&mut self) {
-    if let Some(agent_dir) = self.agent_dir.take() {
-      *self = Self::create(&agent_dir);
+    if let Some(agent_dir) = self.bindings.agent_dir.as_deref() {
+      *self = Self::create(agent_dir);
     }
   }
 
   #[must_use]
   pub fn warnings(&self) -> &[String] {
-    &self.warnings
+    &self.bindings.warnings
   }
 
-  fn with_binds(script: &[Command], agent_dir: Option<PathBuf>) -> Self {
+  fn with_binds(script: &[Command], agent_dir: Option<PathBuf>, warnings: Vec<String>) -> Self {
     let mut binds = Binds::default();
     let mut aliases = Aliases::default();
     let mut user_keys: Vec<(String, String)> = Vec::new();
@@ -484,12 +492,25 @@ impl KeybindingsManager {
       binds.push(key, body);
     }
     let presses = Presses::new(&binds, &aliases);
-    let mut actions: BTreeMap<String, Vec<String>> = BTreeMap::new();
-    for (key, _) in binds.iter() {
-      if actions.contains_key(key) {
-        continue;
-      }
-      let ids = presses.press(key).map_or_default(|commands| {
+    let actions = binds
+      .iter()
+      .map(|(key, _)| (key.to_owned(), OnceLock::new()))
+      .collect();
+    Self {
+      bindings: Arc::new(Keymap {
+        user_keys,
+        presses,
+        actions,
+        agent_dir,
+        warnings,
+      }),
+    }
+  }
+
+  fn actions(&self, key: &str) -> Option<&[String]> {
+    let slot = self.bindings.actions.get(key)?;
+    Some(slot.get_or_init(|| {
+      self.bindings.presses.press(key).map_or_default(|commands| {
         commands
           .into_iter()
           .filter_map(|command| match command {
@@ -501,22 +522,14 @@ impl KeybindingsManager {
             | Command::Run { .. } => None,
           })
           .collect()
-      });
-      actions.insert(key.to_string(), ids);
-    }
-    Self {
-      user_keys,
-      presses,
-      actions,
-      agent_dir,
-      warnings: Vec::new(),
-    }
+      })
+    }))
   }
 
   /// # Errors
   pub fn press(&self, data: &str) -> Result<Vec<Command>, ExpandError> {
     if let Some(key) = canonical_key(data) {
-      self.presses.press(&key)
+      self.bindings.presses.press(&key)
     } else {
       Ok(Vec::new())
     }
@@ -528,7 +541,7 @@ impl KeybindingsManager {
   }
 
   pub(crate) fn matcher(&self, data: &str) -> impl Fn(&str) -> bool + Copy + '_ {
-    let actions = canonical_key(data).and_then(|key| self.actions.get(&key));
+    let actions = canonical_key(data).and_then(|key| self.actions(&key));
     move |binding| actions.is_some_and(|ids| ids.iter().any(|id| id == binding))
   }
 
@@ -543,13 +556,13 @@ impl KeybindingsManager {
       .iter()
       .filter_map(|written| canonical_key(written).map(|key| (Cow::Owned(key), *written)));
     let user = self
+      .bindings
       .user_keys
       .iter()
       .map(|(key, label)| (Cow::Borrowed(key.as_str()), label.as_str()));
     defaults.chain(user).filter(move |(key, _)| {
       self
-        .actions
-        .get(&**key)
+        .actions(key)
         .is_some_and(|actions| actions.iter().any(|id| id == keybinding))
     })
   }

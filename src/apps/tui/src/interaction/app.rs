@@ -249,10 +249,13 @@ pub(crate) fn draw_fullscreen(
 }
 
 pub(crate) fn plain_row(line: &crate::Line) -> String {
-  let mut stripped = crate::render::soft_wrap::content(line).to_vec();
-  crate::terminal::osc133::strip(&mut stripped);
-  crate::render::hyperlinks::strip_osc8(&mut stripped);
-  stripped.iter().map(|s| s.content.as_str()).collect()
+  let mut text = String::new();
+  for span in crate::render::soft_wrap::content(line) {
+    if !crate::terminal::osc133::markers_only(&span.content) {
+      crate::render::hyperlinks::append_without_osc8(&mut text, &span.content);
+    }
+  }
+  text
 }
 
 pub fn render_frame_text(view: &mut AgentView, width: u16, height: u16) -> Vec<String> {

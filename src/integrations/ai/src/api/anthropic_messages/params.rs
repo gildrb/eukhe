@@ -160,12 +160,22 @@ fn convert_content_blocks<B: Borrow<UserContentBlock>>(content: &[B]) -> JsonVal
 }
 
 fn convert_tool_result(message: &ToolResultMessage) -> JsonValue {
-  json!({
-      "type": "tool_result",
-      "tool_use_id": message.tool_call_id,
-      "content": convert_content_blocks(&sent_blocks(&message.content, message.is_error)),
-      "is_error": message.is_error,
-  })
+  let mut result = JsonObject::with_capacity(4);
+  result.insert("type".into(), "tool_result".into());
+  result.insert("tool_use_id".into(), message.tool_call_id.clone().into());
+  result.insert(
+    "content".into(),
+    convert_content_blocks(&sent_blocks(&message.content, message.is_error)),
+  );
+  result.insert("is_error".into(), message.is_error.into());
+  JsonValue::Object(result)
+}
+
+fn block_message(role: &str, blocks: Vec<JsonValue>) -> JsonValue {
+  let mut message = JsonObject::with_capacity(2);
+  message.insert("role".into(), role.into());
+  message.insert("content".into(), JsonValue::Array(blocks));
+  JsonValue::Object(message)
 }
 
 pub(crate) fn is_anthropic_effort(value: &str) -> bool {
@@ -258,7 +268,7 @@ fn convert_messages(
           );
         }
         if !blocks.is_empty() {
-          pending_system.push(json!({ "role": "system", "content": blocks }));
+          pending_system.push(block_message("system", blocks));
         }
       }
       Message::User(message) => match &message.content {
@@ -285,7 +295,7 @@ fn convert_messages(
             })
             .collect();
           if !blocks.is_empty() {
-            params.push(json!({ "role": "user", "content": blocks }));
+            params.push(block_message("user", blocks));
           }
         }
       },
@@ -350,7 +360,7 @@ fn convert_messages(
           continue;
         }
         let message_index = params.len();
-        params.push(json!({ "role": "assistant", "content": blocks }));
+        params.push(block_message("assistant", blocks));
         let managed_level = message
           .provider_thinking_level
           .as_deref()
@@ -368,7 +378,7 @@ fn convert_messages(
           results.push(convert_tool_result(result));
           index += 1;
         }
-        params.push(json!({ "role": "user", "content": results }));
+        params.push(block_message("user", results));
         continue;
       }
     }

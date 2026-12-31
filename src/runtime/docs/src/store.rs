@@ -103,6 +103,7 @@ pub fn seen_lines_from_body(body: &str) -> Vec<u32> {
 
 struct PathHistory {
   versions: Vec<Snapshot>,
+  text_units: usize,
   seen_bytes: Vec<String>,
   touched: u64,
 }
@@ -111,9 +112,18 @@ impl PathHistory {
   fn new(touched: u64) -> Self {
     Self {
       versions: Vec::new(),
+      text_units: 0,
       seen_bytes: Vec::new(),
       touched,
     }
+  }
+
+  fn refresh_text_units(&mut self) {
+    self.text_units = self
+      .versions
+      .iter()
+      .map(|version| version.text.encode_utf16().count())
+      .sum();
   }
 }
 
@@ -222,6 +232,7 @@ impl EditStore {
       merge_seen(&mut snapshot, seen_lines);
       history.versions.insert(0, snapshot);
       history.versions.truncate(max_versions);
+      history.refresh_text_units();
     }
     evict(&mut state);
     hash
@@ -379,6 +390,7 @@ impl EditStore {
     merged.truncate(max_versions);
     let mut history = PathHistory::new(touched);
     history.versions = merged;
+    history.refresh_text_units();
     state.histories.insert(to.to_owned(), history);
     evict(&mut state);
   }
@@ -436,13 +448,7 @@ fn retained_units(state: &StoreState) -> usize {
   state
     .histories
     .values()
-    .map(|history| {
-      1 + history
-        .versions
-        .iter()
-        .map(|v| v.text.encode_utf16().count())
-        .sum::<usize>()
-    })
+    .map(|history| 1 + history.text_units)
     .sum()
 }
 

@@ -174,10 +174,22 @@ struct SessionEventFrame<'a> {
   meta: Option<&'a RawValue>,
 }
 
+// Both readers probe every frame as a session event. Reject other kinds without
+// formatting an unknown-variant diagnostic that the probe would discard.
 #[derive(Deserialize)]
-#[serde(rename_all = "snake_case")]
-enum SessionEventFrameKind {
-  SessionEvent,
+#[serde(try_from = "FrameKind")]
+struct SessionEventFrameKind;
+
+impl TryFrom<FrameKind> for SessionEventFrameKind {
+  type Error = &'static str;
+
+  fn try_from(kind: FrameKind) -> Result<Self, Self::Error> {
+    if matches!(kind, FrameKind::SessionEvent) {
+      Ok(Self)
+    } else {
+      Err("not a session event")
+    }
+  }
 }
 
 impl SessionEventFrame<'_> {

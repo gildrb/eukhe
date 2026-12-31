@@ -26,6 +26,7 @@ percent-encoding = "2"
 uuid = { version = "1", features = ["v4"] }
 sha2 = "0.10"
 indexmap = "2"
+memchr = "2"
 rquickjs = "0.15"
 base64 = "0.22"
 

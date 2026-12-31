@@ -31,7 +31,7 @@ pub fn render(
   } else {
     output = card
       .result()
-      .map_or_default(|result| result.text_output(show_images));
+      .map_or_default(|result| result.display_text(show_images));
     let text = output.trim();
     (NativeBody::Text(text), summary_row(card, text, None))
   };

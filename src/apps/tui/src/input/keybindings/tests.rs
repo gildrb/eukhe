@@ -320,6 +320,7 @@ fn binds_cfg_lines_that_do_not_apply_are_warnings() {
 fn reload_picks_up_binds_cfg_changes() {
   let (dir, mut kb) = with_binds_cfg("bind ctrl+e \"action app.tools.expand\"\n");
   assert!(kb.matches("ctrl+e", "app.tools.expand"));
+  let original = kb.clone();
   std::fs::write(
     dir.path().join("binds.cfg"),
     "bind ctrl+t \"action app.tools.expand\"\n",
@@ -328,6 +329,8 @@ fn reload_picks_up_binds_cfg_changes() {
   kb.reload();
   assert!(kb.matches("ctrl+t", "app.tools.expand"));
   assert!(!kb.matches("ctrl+e", "app.tools.expand"));
+  assert!(original.matches("ctrl+e", "app.tools.expand"));
+  assert!(!original.matches("ctrl+t", "app.tools.expand"));
 }
 
 #[test]

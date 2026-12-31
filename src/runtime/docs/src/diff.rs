@@ -92,12 +92,17 @@ fn build_runs(last: Option<&Component>, mut old: usize, mut new: usize) -> Vec<R
 }
 
 pub(crate) fn myers_diff<T: Eq>(old: &[T], new: &[T]) -> Vec<Run> {
+  bounded_diff(old, new, old.len() + new.len())
+    .unwrap_or_else(|| unreachable!("Myers diff terminates within oldLen + newLen edits"))
+}
+
+fn bounded_diff<T: Eq>(old: &[T], new: &[T], max_edit: usize) -> Option<Vec<Run>> {
+  if old.len().abs_diff(new.len()) > max_edit {
+    return None;
+  }
   let old_len = old.len() as isize;
   let new_len = new.len() as isize;
-  let max_edit = old_len + new_len;
-  let offset = max_edit + 1;
-  let mut best: Vec<Option<PathState>> = Vec::new();
-  best.resize_with((2 * max_edit + 3) as usize, || None);
+  let max_edit = max_edit as isize;
 
   let mut seed = PathState {
     old_pos: -1,
@@ -105,8 +110,11 @@ pub(crate) fn myers_diff<T: Eq>(old: &[T], new: &[T]) -> Vec<Run> {
   };
   let seed_new_pos = extract_common(&mut seed, new, old, 0);
   if seed.old_pos + 1 >= old_len && seed_new_pos + 1 >= new_len {
-    return build_runs(seed.last.as_deref(), old.len(), new.len());
+    return Some(build_runs(seed.last.as_deref(), old.len(), new.len()));
   }
+  let offset = max_edit + 1;
+  let mut best: Vec<Option<PathState>> = Vec::new();
+  best.resize_with((2 * max_edit + 3) as usize, || None);
   best[offset as usize] = Some(seed);
 
   let mut min_diagonal = isize::MIN;
@@ -136,7 +144,7 @@ pub(crate) fn myers_diff<T: Eq>(old: &[T], new: &[T]) -> Vec<Run> {
       };
       let new_pos = extract_common(&mut base_path, new, old, diagonal);
       if base_path.old_pos + 1 >= old_len && new_pos + 1 >= new_len {
-        return build_runs(base_path.last.as_deref(), old.len(), new.len());
+        return Some(build_runs(base_path.last.as_deref(), old.len(), new.len()));
       }
       if base_path.old_pos + 1 >= old_len {
         max_diagonal = max_diagonal.min(diagonal - 1);
@@ -149,14 +157,18 @@ pub(crate) fn myers_diff<T: Eq>(old: &[T], new: &[T]) -> Vec<Run> {
     }
     edit_length += 1;
   }
-  unreachable!("Myers diff terminates within oldLen + newLen edits")
+  None
 }
 
 pub(crate) fn line_tokens(text: &str) -> Vec<&str> {
   text.split_inclusive('\n').collect()
 }
 
-fn diff_tokens<'a>(old: &[&'a str], new: &[&'a str]) -> Vec<Run> {
+pub(crate) fn diff_tokens<'a>(old: &[&'a str], new: &[&'a str]) -> Vec<Run> {
+  const DIRECT_EDIT_LIMIT: usize = 8;
+  if let Some(runs) = bounded_diff(old, new, DIRECT_EDIT_LIMIT.min(old.len() + new.len())) {
+    return runs;
+  }
   let mut ids: HashMap<&'a str, u32> = HashMap::with_capacity(old.len() + new.len());
   let mut assign = |token: &'a str| -> u32 {
     let next = ids.len() as u32;

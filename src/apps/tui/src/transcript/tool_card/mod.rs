@@ -8,6 +8,7 @@ mod layout;
 mod summary;
 pub mod worker;
 
+use std::borrow::Cow;
 use std::time::Instant;
 
 use serde_json::Value;
@@ -318,7 +319,13 @@ impl ToolResultView {
     parts.join("\n")
   }
 
-  fn collapsed_text(&self, show_images: bool) -> Option<&str> {
+  fn display_text(&self, show_images: bool) -> Cow<'_, str> {
+    self
+      .plain_text(show_images)
+      .map_or_else(|| Cow::Owned(self.text_output(show_images)), Cow::Borrowed)
+  }
+
+  fn plain_text(&self, show_images: bool) -> Option<&str> {
     let mut plain = None;
     for block in &self.content {
       let text = match block.get("type").and_then(Value::as_str) {

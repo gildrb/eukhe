@@ -43,7 +43,7 @@ pub fn strip(line: &mut Line) {
   line.retain(|span| !markers_only(&span.content));
 }
 
-fn markers_only(content: &str) -> bool {
+pub(crate) fn markers_only(content: &str) -> bool {
   let mut rest = content;
   loop {
     if rest.starts_with(ZONE_START) {

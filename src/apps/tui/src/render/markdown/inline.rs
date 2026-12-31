@@ -54,34 +54,28 @@ impl InlineOutput {
 
   fn render(&mut self, text: &str, style: &MarkdownStyle, in_link: bool) {
     let start = self.spans.len();
-    let chars: Vec<char> = text.chars().collect();
-    let offsets: Vec<usize> = text
-      .char_indices()
-      .map(|(i, _)| i)
-      .chain([text.len()])
-      .collect();
-    let slice = |from: usize, to: usize| &text[offsets[from]..offsets[to]];
+    let bytes = text.as_bytes();
     let line_has_at = text.contains('@');
     let mut plain = 0;
     let mut i = 0;
-    while i < chars.len() {
-      let c = chars[i];
-      if c == '`' {
-        if let Some(close) = find_closing(&chars, i + 1, c, 1) {
-          self.plain(slice(plain, i), style);
+    while i < bytes.len() {
+      let c = bytes[i];
+      if c == b'`' {
+        if let Some(close) = find_closing(bytes, i + 1, c, 1) {
+          self.plain(&text[plain..i], style);
           self
             .spans
-            .push(Span::styled(slice(i + 1, close), style.code));
+            .push(Span::styled(&text[i + 1..close], style.code));
           i = close + 1;
           plain = i;
           continue;
         }
       }
-      if c == '[' {
-        if let Some((end_label, close)) = link_bounds(&chars, i + 1) {
-          self.plain(slice(plain, i), style);
-          let label = slice(i + 1, end_label);
-          let url = slice(end_label + 2, close);
+      if c == b'[' {
+        if let Some((end_label, close)) = link_bounds(bytes, i + 1) {
+          self.plain(&text[plain..i], style);
+          let label = &text[i + 1..end_label];
+          let url = &text[end_label + 2..close];
           let first = self.spans.len();
           self.render(label, style, true);
           self.link(first, label, url, style);
@@ -90,10 +84,10 @@ impl InlineOutput {
           continue;
         }
       }
-      if let Some((len, close, modifier)) = emphasis(&chars, i, style) {
-        let inner = slice(i + len, close);
+      if let Some((len, close, modifier)) = emphasis(bytes, i, style) {
+        let inner = &text[i + len..close];
         if len == 3 || !inner.trim().is_empty() {
-          self.plain(slice(plain, i), style);
+          self.plain(&text[plain..i], style);
           if len == 3 {
             self
               .spans
@@ -112,11 +106,10 @@ impl InlineOutput {
         i += 1;
         continue;
       }
-      let rest = &text[offsets[i]..];
-      let token = if c == '<' {
-        crate::render::autolink::angle_token(rest)
-      } else if !in_link && crate::render::autolink::bare_candidate(&chars, i, line_has_at) {
-        crate::render::autolink::bare_token(rest)
+      let token = if c == b'<' {
+        crate::render::autolink::angle_token(&text[i..])
+      } else if !in_link && crate::render::autolink::bare_candidate(bytes, i, line_has_at) {
+        crate::render::autolink::bare_token(&text[i..])
       } else {
         None
       };
@@ -124,38 +117,38 @@ impl InlineOutput {
         i += 1;
         continue;
       };
-      self.plain(slice(plain, i), style);
+      self.plain(&text[plain..i], style);
       let first = self.spans.len();
       self
         .spans
         .push(Span::styled(token.text.clone(), style.body));
       self.link(first, &token.text, &token.href, style);
-      i += token.raw.chars().count();
+      i += token.raw.len();
       plain = i;
     }
-    self.plain(&text[offsets[plain]..], style);
+    self.plain(&text[plain..], style);
     if self.spans.len() == start {
       self.spans.push(Span::raw(""));
     }
   }
 }
 
-fn link_bounds(chars: &[char], from: usize) -> Option<(usize, usize)> {
-  let label = find_closing(chars, from, ']', 1)?;
-  if chars.get(label + 1) != Some(&'(') {
+fn link_bounds(bytes: &[u8], from: usize) -> Option<(usize, usize)> {
+  let label = find_closing(bytes, from, b']', 1)?;
+  if bytes.get(label + 1) != Some(&b'(') {
     return None;
   }
   let mut depth = 0usize;
   let mut i = label + 2;
-  while i < chars.len() {
-    if chars[i] == ')' {
+  while i < bytes.len() {
+    if bytes[i] == b')' {
       if depth == 0 {
         return Some((label, i));
       }
       depth -= 1;
-    } else if chars[i] == '(' {
+    } else if bytes[i] == b'(' {
       depth += 1;
-    } else if chars[i] == '\\' {
+    } else if bytes[i] == b'\\' {
       i += 1;
     }
     i += 1;
@@ -163,31 +156,31 @@ fn link_bounds(chars: &[char], from: usize) -> Option<(usize, usize)> {
   None
 }
 
-fn emphasis(chars: &[char], i: usize, style: &MarkdownStyle) -> Option<(usize, usize, Modifier)> {
-  let c = chars[i];
-  if !matches!(c, '*' | '_' | '~') {
+fn emphasis(bytes: &[u8], i: usize, style: &MarkdownStyle) -> Option<(usize, usize, Modifier)> {
+  let c = bytes[i];
+  if !matches!(c, b'*' | b'_' | b'~') {
     return None;
   }
-  if c != '~' && chars[i..].starts_with(&[c; 3]) {
-    if let Some(close) = find_closing(chars, i + 3, c, 3) {
+  if c != b'~' && bytes[i..].starts_with(&[c; 3]) {
+    if let Some(close) = find_closing(bytes, i + 3, c, 3) {
       return Some((3, close, style.bold | style.italic));
     }
   }
-  let (len, modifier) = if c == '~' {
-    if chars.get(i + 1) != Some(&c) {
+  let (len, modifier) = if c == b'~' {
+    if bytes.get(i + 1) != Some(&c) {
       return None;
     }
     (2, style.strikethrough)
-  } else if chars.get(i + 1) == Some(&c) {
+  } else if bytes.get(i + 1) == Some(&c) {
     (2, style.bold)
   } else {
     (1, style.italic)
   };
-  find_closing(chars, i + len, c, len).map(|close| (len, close, modifier))
+  find_closing(bytes, i + len, c, len).map(|close| (len, close, modifier))
 }
 
-fn find_closing(chars: &[char], from: usize, delim: char, len: usize) -> Option<usize> {
-  chars[from..]
+fn find_closing(bytes: &[u8], from: usize, delim: u8, len: usize) -> Option<usize> {
+  bytes[from..]
     .windows(len)
     .position(|run| run.iter().all(|&c| c == delim))
     .map(|offset| from + offset)

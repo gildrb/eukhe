@@ -16,7 +16,7 @@ use crate::api::openai_responses_shared::{
 };
 use crate::session_resources::register_session_resource_cleanup;
 use crate::utils::diagnostics::{format_thrown_value, Thrown};
-use crate::utils::js::json_stringify;
+use crate::utils::js::{js_object_entries, json_stringify};
 use crate::utils::transcript::normalize_context;
 use crate::utils::wire_type::wire_type;
 
@@ -389,15 +389,36 @@ async fn acquire_websocket(
   })
 }
 
-fn request_body_without_input(body: &JsonValue) -> String {
-  let rest: JsonObject = body
+struct WireValue<'a>(&'a JsonValue);
+
+impl PartialEq for WireValue<'_> {
+  fn eq(&self, other: &Self) -> bool {
+    match (self.0, other.0) {
+      (JsonValue::Object(left), JsonValue::Object(right)) => {
+        wire_entries(left).eq(wire_entries(right))
+      }
+      (JsonValue::Array(left), JsonValue::Array(right)) => {
+        left.iter().map(WireValue).eq(right.iter().map(WireValue))
+      }
+      (JsonValue::Number(left), JsonValue::Number(right)) => {
+        left == right || json_stringify(self.0) == json_stringify(other.0)
+      }
+      (JsonValue::Null | JsonValue::Bool(_) | JsonValue::String(_), _) => self.0 == other.0,
+      (JsonValue::Object(_) | JsonValue::Array(_) | JsonValue::Number(_), _) => false,
+    }
+  }
+}
+
+fn wire_entries(map: &JsonObject) -> impl Iterator<Item = (&str, WireValue<'_>)> {
+  js_object_entries(map).map(|(key, value)| (key.as_str(), WireValue(value)))
+}
+
+fn request_body_without_input(body: &JsonValue) -> impl Iterator<Item = (&str, WireValue<'_>)> {
+  body
     .as_object()
     .into_iter()
-    .flatten()
-    .filter(|(key, _)| !matches!(key.as_str(), "input" | "previous_response_id"))
-    .map(|(key, value)| (key.clone(), value.clone()))
-    .collect();
-  json_stringify(&JsonValue::Object(rest))
+    .flat_map(wire_entries)
+    .filter(|(key, _)| !matches!(*key, "input" | "previous_response_id"))
 }
 
 fn body_input(body: &JsonValue) -> &[JsonValue] {
@@ -411,7 +432,8 @@ fn get_cached_websocket_input_delta<'a>(
   body: &'a JsonValue,
   continuation: &ContinuationState,
 ) -> Option<&'a [JsonValue]> {
-  if request_body_without_input(body) != request_body_without_input(&continuation.last_request_body)
+  if !request_body_without_input(body)
+    .eq(request_body_without_input(&continuation.last_request_body))
   {
     return None;
   }
@@ -428,7 +450,7 @@ fn get_cached_websocket_input_delta<'a>(
   prefix
     .iter()
     .zip(baseline)
-    .all(|(current, last)| json_stringify(current) == json_stringify(last))
+    .all(|(current, last)| WireValue(current) == WireValue(last))
     .then_some(delta)
 }
 

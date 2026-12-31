@@ -1036,6 +1036,7 @@ dependencies = [
  "eukhe-types",
  "futures",
  "indexmap",
+ "memchr",
  "nix",
  "percent-encoding",
  "rquickjs",

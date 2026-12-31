@@ -54,6 +54,37 @@ fn adds_matching_bracket_line_beyond_context() {
 }
 
 #[test]
+fn follows_nested_context_past_escaped_unicode_and_comments() {
+  let old = [
+    "outer {",
+    "  call(",
+    "",
+    r#"    "\é\" ) }", // ) }"#,
+    "  # ) }",
+    "  /* ) }",
+    "  */",
+    "  )",
+    "",
+    "}",
+  ];
+  let mut new = old;
+  new[0] = "renamed {";
+  assert_eq!(
+    rows(&old, &new),
+    [
+      "-1|outer {",
+      "+1|renamed {",
+      " 2|  call(",
+      " 3|",
+      "",
+      " 8|  )",
+      "",
+      " 10|}",
+    ]
+  );
+}
+
+#[test]
 fn translates_new_block_context_to_old_line_numbers() {
   let old = [
     "function outer() {",

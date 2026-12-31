@@ -19,19 +19,9 @@ pub fn render(
   show_images: bool,
 ) -> Vec<Line> {
   let script = script(card);
-  let result = card.result();
-  let borrowed = if detail.tool_output_expanded() {
-    None
-  } else {
-    result.and_then(|result| result.collapsed_text(show_images))
-  };
-  let owned;
-  let output = if let Some(output) = borrowed {
-    output
-  } else {
-    owned = result.map_or_default(|result| result.text_output(show_images));
-    owned.as_str()
-  };
+  let output = card
+    .result()
+    .map_or_default(|result| result.display_text(show_images));
   let output = output.trim();
   let summary = summary_row(card, script, output);
   let column =

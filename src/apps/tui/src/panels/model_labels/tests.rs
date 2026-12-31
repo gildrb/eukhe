@@ -40,6 +40,16 @@ fn cuts_keep_where_the_rows_differ() {
   );
 }
 
+#[test]
+fn shared_prefixes_skip_duplicates_and_count_whole_clusters() {
+  assert_eq!(shared_prefixes(&["abc", "ab", "abc", "ax"]), [2, 2, 2, 1]);
+  assert_eq!(shared_prefixes(&["x\r\ny", "x\r\nz", "x\rz"]), [2, 2, 1]);
+  assert_eq!(
+    shared_prefixes(&["a\u{301}x", "a\u{301}y", "ab"]),
+    [1, 1, 0]
+  );
+}
+
 /// Two models of one provider with the same name show their ids; the
 /// same name under another provider stays bare (the provider column
 /// tells them apart).

@@ -65,3 +65,19 @@ fn truncate_to_width_keeps_the_ellipsis_inside_the_budget() {
   // An empty ellipsis is a hard truncate at the budget.
   assert_eq!(truncate_to_width("abcdef", 4, ""), "abcd");
 }
+
+#[test]
+fn clipping_keeps_graphemes_across_printable_runs_and_escapes() {
+  let text = "path/1\u{fe0f}\u{20e3}/a\u{301}bc";
+  assert_eq!(str_width(text), 11);
+  assert_eq!(truncate_to_width(text, 6, ""), "path/");
+  assert_eq!(
+    truncate_to_width(text, 9, ""),
+    "path/1\u{fe0f}\u{20e3}/a\u{301}"
+  );
+  assert_eq!(str_width("src/\x1b[32mexample\x1b[0m.rs"), 14);
+  assert_eq!(
+    truncate_to_width("src/\x1b[32mhi\x1b[0m", 6, "..."),
+    "src/\x1b[32mhi\x1b[0m"
+  );
+}

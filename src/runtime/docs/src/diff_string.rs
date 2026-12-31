@@ -6,13 +6,13 @@ use std::borrow::Cow;
 use std::collections::BTreeSet;
 use std::fmt::Write as _;
 
-use crate::diff::{line_runs, Kind, Run};
+use crate::diff::{diff_tokens, line_tokens, Kind, Run};
 
 const DIFF_CONTEXT_LINES: usize = 2;
 const ADDED_RUN_CONTEXT_LINES: usize = 2;
 const PREVIEW_ELISION_MARKER: &str = "…";
 const PREVIEW_GAP_ROW: &str = "";
-const OPENERS: [(char, char); 3] = [(')', '('), (']', '['), ('}', '{')];
+const OPENERS: [(u8, u8); 3] = [(b')', b'('), (b']', b'['), (b'}', b'{')];
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct DiffOutput {
@@ -39,9 +39,14 @@ fn visible_lines(runs: &[Run], span: impl Fn(&Run) -> &std::ops::Range<usize>) -
 }
 
 pub(crate) fn generate_diff_string(old: &str, new: &str) -> DiffOutput {
-  let runs = line_runs(old, new);
-  let old_lines: Vec<_> = old.split('\n').collect();
-  let new_lines: Vec<_> = new.split('\n').collect();
+  let mut old_lines = line_tokens(old);
+  let mut new_lines = line_tokens(new);
+  let runs = diff_tokens(&old_lines, &new_lines);
+  for line in old_lines.iter_mut().chain(&mut new_lines) {
+    if let Some(content) = line.strip_suffix('\n') {
+      *line = content;
+    }
+  }
   let old_visible = visible_lines(&runs, |run| &run.old);
   let new_visible = visible_lines(&runs, |run| &run.new);
   let old_brackets = find_block_context_lines(&old_lines, &old_visible);
@@ -84,13 +89,13 @@ pub(crate) fn generate_diff_string(old: &str, new: &str) -> DiffOutput {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum ScannerMode {
   Code,
-  Quoted(char),
+  Quoted(u8),
   BlockComment,
 }
 
 #[derive(Debug)]
 struct StackEntry {
-  opener: char,
+  opener: u8,
   line_number: usize,
   visible: bool,
 }
@@ -109,16 +114,17 @@ fn find_block_context_lines(full_lines: &[&str], visible: &BTreeSet<usize>) -> B
   let mut stack: Vec<StackEntry> = Vec::new();
   let mut mode = ScannerMode::Code;
   let mut escaped = false;
+  let mut remaining = visible.iter().copied().peekable();
+  let mut first_pending_opener = None;
 
   for (line_number, &line) in full_lines.iter().enumerate() {
-    let line_visible = visible.contains(&line_number);
-    let mut chars = line.char_indices().peekable();
-    while let Some((byte_index, character)) = chars.next() {
-      let next = chars.peek().map(|(_, value)| *value);
+    let line_visible = remaining.next_if_eq(&line_number).is_some();
+    let mut bytes = line.bytes().enumerate();
+    while let Some((byte_index, byte)) = bytes.next() {
       if mode == ScannerMode::BlockComment {
-        if character == '*' && next == Some('/') {
+        if byte == b'*' && line.as_bytes().get(byte_index + 1) == Some(&b'/') {
           mode = ScannerMode::Code;
-          chars.next();
+          bytes.next();
         }
         continue;
       }
@@ -127,33 +133,36 @@ fn find_block_context_lines(full_lines: &[&str], visible: &BTreeSet<usize>) -> B
           escaped = false;
           continue;
         }
-        if character == '\\' {
+        if byte == b'\\' {
           escaped = true;
           continue;
         }
-        if character == quote {
+        if byte == quote {
           mode = ScannerMode::Code;
         }
         continue;
       }
-      if character == '/' && next == Some('/') {
-        break;
-      }
-      if character == '/' && next == Some('*') {
-        mode = ScannerMode::BlockComment;
-        chars.next();
+      if byte == b'/' {
+        match line.as_bytes().get(byte_index + 1) {
+          Some(b'/') => break,
+          Some(b'*') => {
+            mode = ScannerMode::BlockComment;
+            bytes.next();
+          }
+          _ => {}
+        }
         continue;
       }
-      if character == '#' && is_hash_comment_start(line, byte_index) {
+      if byte == b'#' && is_hash_comment_start(line, byte_index) {
         break;
       }
-      if matches!(character, '\'' | '"' | '`') {
-        mode = ScannerMode::Quoted(character);
+      if matches!(byte, b'\'' | b'"' | b'`') {
+        mode = ScannerMode::Quoted(byte);
         continue;
       }
-      if matches!(character, '(' | '[' | '{') {
+      if matches!(byte, b'(' | b'[' | b'{') {
         stack.push(StackEntry {
-          opener: character,
+          opener: byte,
           line_number,
           visible: line_visible,
         });
@@ -161,7 +170,7 @@ fn find_block_context_lines(full_lines: &[&str], visible: &BTreeSet<usize>) -> B
       }
       let opener = OPENERS
         .iter()
-        .find_map(|&(close, open)| (character == close).then_some(open));
+        .find_map(|&(close, open)| (byte == close).then_some(open));
       let matched_index =
         opener.and_then(|opener| stack.iter().rposition(|entry| entry.opener == opener));
       if let Some(match_index) = matched_index {
@@ -173,9 +182,18 @@ fn find_block_context_lines(full_lines: &[&str], visible: &BTreeSet<usize>) -> B
         if matched.visible && !line_visible {
           context.insert(line_number);
         }
+        if first_pending_opener.is_some_and(|depth| match_index <= depth) {
+          return context;
+        }
       }
     }
-    if matches!(mode, ScannerMode::Quoted('\'' | '"')) {
+    if line_visible && remaining.peek().is_none() {
+      first_pending_opener = stack.iter().position(|entry| entry.visible);
+      if first_pending_opener.is_none() {
+        break;
+      }
+    }
+    if matches!(mode, ScannerMode::Quoted(b'\'' | b'"')) {
       mode = ScannerMode::Code;
       escaped = false;
     }

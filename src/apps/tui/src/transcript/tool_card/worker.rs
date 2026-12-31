@@ -33,7 +33,7 @@ pub fn render(card: &ToolCallCard, frame: usize, theme: &Theme, width: usize) ->
   let error = card
     .final_result()
     .filter(|result| result.is_error)
-    .map(|result| summarize_error_details(result.text_output(false).trim()));
+    .map(|result| summarize_error_details(result.display_text(false).trim()));
   let argument = if kind.is_empty() {
     format!("{} {worker}", crate::render::glyphs::ARROW)
   } else {

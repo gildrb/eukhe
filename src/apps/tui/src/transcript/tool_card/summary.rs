@@ -5,7 +5,7 @@ use super::{ToolCallCard, ToolRun};
 use crate::preferences::theme::{Theme, ThemeColor};
 use crate::render::element::{Element, Fit, Inline, Status};
 use crate::render::rows::Gutter;
-use crate::render::width::{str_width, truncate_to_width, wrap_line};
+use crate::render::width::{capped_width, str_width, truncate_to_width, wrap_line};
 use crate::Span;
 
 pub(super) const MARGIN: usize = Gutter::Step.mark_col();
@@ -88,13 +88,13 @@ impl SummaryRow<'_> {
     let error_lead = lead_width(first_tail + tail.len());
     let error_width = error
       .as_ref()
-      .map_or(0, |text| error_lead + str_width(text));
+      .map_or(0, |text| error_lead + capped_width(text, budget));
     let argument_budget = if has_argument {
       let room = budget
         .saturating_sub(error_width)
         .max(MIN_ARGUMENT_WIDTH + gap_width)
         .min(budget);
-      (gap_width + str_width(&argument)).min(room)
+      (gap_width + capped_width(&argument, room)).min(room)
     } else {
       0
     };

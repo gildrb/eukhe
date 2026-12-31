@@ -288,12 +288,12 @@ impl State {
   fn resolve_document_copies(
     &self,
     writes: Vec<StorageWrite>,
-  ) -> Result<Vec<StorageWrite>, StorageError> {
+  ) -> Result<(Vec<StorageWrite>, Vec<bool>), StorageError> {
     if !writes
       .iter()
       .any(|write| matches!(write, StorageWrite::DocumentCopy { .. }))
     {
-      return Ok(writes);
+      return Ok((writes, Vec::new()));
     }
     let mut changed_document_ids = BTreeSet::new();
     for write in &writes {
@@ -310,12 +310,15 @@ impl State {
         | StorageWrite::Submission { .. } => {}
       }
     }
-    writes
+    let mut resolved_copies = vec![false; writes.len()];
+    let resolved = writes
       .into_iter()
-      .map(|write| {
+      .enumerate()
+      .map(|(index, write)| {
         let StorageWrite::DocumentCopy { record, source } = write else {
           return Ok(write);
         };
+        resolved_copies[index] = true;
         let id = record.id;
         let resolved = (|| -> Result<StorageWrite, StorageError> {
           if changed_document_ids.contains(&source.id) {
@@ -338,14 +341,15 @@ impl State {
         resolved
           .map_err(|error| failure_with_cause(format!("Document copy {id} was rejected"), error))
       })
-      .collect()
+      .collect::<Result<_, _>>()?;
+    Ok((resolved, resolved_copies))
   }
 
   fn check_global_ids(&self, writes: &[StorageWrite]) -> Result<(), StorageError> {
-    let mut claimed: HashMap<u64, TableName> = HashMap::new();
-    for write in writes {
-      let (table, id) = match write {
-        StorageWrite::DocumentChange { .. } | StorageWrite::DocumentRetire { .. } => continue,
+    const LINEAR_LIMIT: usize = 8;
+    fn identity(write: &StorageWrite) -> Option<(TableName, u64)> {
+      Some(match write {
+        StorageWrite::DocumentChange { .. } | StorageWrite::DocumentRetire { .. } => return None,
         StorageWrite::Conversation { value } => (TableName::Conversation, value.id.get()),
         StorageWrite::Entry { value } => (TableName::Entry, value.id.get()),
         StorageWrite::Task { value } => (TableName::Task, value.id.get()),
@@ -353,16 +357,33 @@ impl State {
         StorageWrite::DocumentCreate { record, .. } | StorageWrite::DocumentCopy { record, .. } => {
           (TableName::Document, record.id.get())
         }
+      })
+    }
+
+    let mut claimed = None;
+    for (index, write) in writes.iter().enumerate() {
+      let Some((table, id)) = identity(write) else {
+        continue;
       };
       let replaceable = matches!(table, TableName::Task | TableName::Submission);
       let conflicts = |existing: &TableName| !replaceable || *existing != table;
-      if let Some(existing) = self.record_types.get(&id).copied().filter(conflicts) {
-        return Err(failure(format!("ID {id} already belongs to {existing}")));
+      if let Some(existing) = self.record_types.get(&id) {
+        if conflicts(existing) {
+          return Err(failure(format!("ID {id} already belongs to {existing}")));
+        }
+        continue;
       }
-      if claimed
-        .insert(id, table)
-        .is_some_and(|earlier| conflicts(&earlier))
-      {
+      let earlier = if writes.len() <= LINEAR_LIMIT {
+        writes[..index]
+          .iter()
+          .filter_map(identity)
+          .find_map(|(table, other)| (other == id).then_some(table))
+      } else {
+        claimed
+          .get_or_insert_with(|| HashMap::with_capacity(writes.len() - index))
+          .insert(id, table)
+      };
+      if earlier.as_ref().is_some_and(conflicts) {
         let reason = if replaceable {
           "as two record types"
         } else {
@@ -420,7 +441,7 @@ impl State {
 
   fn apply_prepared_commit(
     &mut self,
-    prepared: &[StorageWrite],
+    prepared: impl IntoIterator<Item = StorageWrite>,
     document_actions: &DocumentActions,
     seq: Seq,
   ) {
@@ -429,7 +450,7 @@ impl State {
         StorageWrite::Conversation { value } => {
           let id = value.id.get();
           self.register_record(id, TableName::Conversation);
-          self.conversations.insert(id, *value);
+          self.conversations.insert(id, value);
           self.conversation_ids.insert(id);
           if let Some(owner) = value.owner {
             self
@@ -447,7 +468,6 @@ impl State {
         StorageWrite::Entry { value } => {
           let id = value.id.get();
           self.register_record(id, TableName::Entry);
-          self.entries.insert(id, value.clone());
           self.entry_commit_seqs.insert(id, seq);
           self
             .entry_ids
@@ -461,17 +481,19 @@ impl State {
               .or_default()
               .insert(id);
           }
+          self.entries.insert(id, value);
         }
         StorageWrite::Task { value } => {
           let id = value.id.get();
           self.register_record(id, TableName::Task);
-          let previous = self.tasks.insert(id, value.clone());
+          let status = value.state.status() as usize;
+          let previous = self.tasks.insert(id, value);
           index_status(
             &mut self.task_ids,
             &mut self.task_ids_by_status,
             id,
             previous.map(|task| task.state.status() as usize),
-            value.state.status() as usize,
+            status,
           );
         }
         StorageWrite::Submission { value } => self.apply_submission(value),
@@ -487,10 +509,13 @@ impl State {
     self.next_seq = seq.get() + 1;
   }
 
-  fn apply_submission(&mut self, value: &SubmissionRecord) {
+  fn apply_submission(&mut self, value: SubmissionRecord) {
     let id = value.id.get();
     self.register_record(id, TableName::Submission);
-    let previous = self.submissions.insert(id, value.clone());
+    let status = value.state.status() as usize;
+    let conversation_id = value.conversation_id.get();
+    let request_id = value.request_id.clone();
+    let previous = self.submissions.insert(id, value);
     index_status(
       &mut self.submission_ids,
       &mut self.submission_ids_by_status,
@@ -498,7 +523,7 @@ impl State {
       previous
         .as_ref()
         .map(|record| record.state.status() as usize),
-      value.state.status() as usize,
+      status,
     );
     if let Some(SubmissionRecord {
       request_id: Some(request_id),
@@ -518,12 +543,12 @@ impl State {
         }
       }
     }
-    if let Some(request_id) = &value.request_id {
+    if let Some(request_id) = request_id {
       self
         .submission_ids_by_request
-        .entry(value.conversation_id.get())
+        .entry(conversation_id)
         .or_default()
-        .insert(request_id.clone(), id);
+        .insert(request_id, id);
     }
   }
 
@@ -653,8 +678,26 @@ impl PreparedMemoryCommit {
 
   pub fn apply(&self) -> Seq {
     if !self.applied.swap(true, Ordering::AcqRel) {
-      let mut state = lock_state(&self.state);
-      state.apply_prepared_commit(&self.writes, &self.document_actions, self.seq);
+      let records = self.writes.iter().filter(|write| {
+        !matches!(
+          write,
+          StorageWrite::DocumentCreate { .. }
+            | StorageWrite::DocumentChange { .. }
+            | StorageWrite::DocumentRetire { .. }
+        )
+      });
+      lock_state(&self.state).apply_prepared_commit(
+        records.cloned(),
+        &self.document_actions,
+        self.seq,
+      );
+    }
+    self.seq
+  }
+
+  pub(super) fn apply_owned(self) -> Seq {
+    if !self.applied.into_inner() {
+      lock_state(&self.state).apply_prepared_commit(self.writes, &self.document_actions, self.seq);
     }
     self.seq
   }
@@ -717,11 +760,7 @@ impl MemoryStorage {
         "Commit sequence {seq} does not strictly increase"
       )));
     }
-    let resolved_copies = writes
-      .iter()
-      .map(|write| matches!(write, StorageWrite::DocumentCopy { .. }))
-      .collect();
-    let writes = state.resolve_document_copies(writes)?;
+    let (writes, resolved_copies) = state.resolve_document_copies(writes)?;
     state.check_global_ids(&writes)?;
     let document_actions = prepare_document_actions(&writes)?;
     state.check_document_actions(&document_actions)?;
@@ -975,7 +1014,7 @@ impl Storage for MemoryStorage {
     ready(
       self
         .prepare_commit(writes, None)
-        .map(|prepared| prepared.apply()),
+        .map(PreparedMemoryCommit::apply_owned),
     )
   }
 

@@ -111,7 +111,7 @@ impl PieceMatcher {
     }
     while let Some(u) = queue.pop_front() {
       let fail = self.states[u as usize].fail;
-      self.states[u as usize].dict = if self.states[fail as usize].out_len > 0 {
+      self.states[u as usize].dict = if self.states[fail as usize].out_len > 1 {
         fail
       } else {
         self.states[fail as usize].dict
@@ -130,16 +130,27 @@ impl PieceMatcher {
   fn goto(&self, state: u32, b: u8) -> Option<u32> {
     let st = &self.states[state as usize];
     let start = st.edge_start as usize;
-    let bytes = &self.edge_bytes[start..start + usize::from(st.edge_count)];
-    let hit = if bytes.len() <= 8 {
-      bytes
-        .iter()
-        .position(|&e| e >= b)
-        .filter(|&i| bytes[i] == b)
-    } else {
-      bytes.binary_search(&b).ok()
-    }?;
-    Some(self.edge_targets[start + hit])
+    let end = start + usize::from(st.edge_count);
+    let mut at = start;
+    while at < end {
+      let Some(block) = self.edge_bytes[at..].first_chunk::<16>() else {
+        return self.edge_bytes[at..end]
+          .iter()
+          .position(|&e| e == b)
+          .map(|i| self.edge_targets[at + i]);
+      };
+      let hits = block.map(|e| e == b);
+      let hits = hits
+        .into_iter()
+        .enumerate()
+        .fold(0u16, |mask, (i, hit)| mask | (u16::from(hit) << i));
+      if hits != 0 {
+        let i = at + hits.trailing_zeros() as usize;
+        return (i < end).then(|| self.edge_targets[i]);
+      }
+      at += 16;
+    }
+    None
   }
 
   #[inline]
@@ -211,10 +222,17 @@ impl Tiler<'_> {
     for &b in bytes {
       state = vocab.advance(state, b);
       end += 1;
+      if b.is_ascii() {
+        let mut cost = best[(end - 1) & mask] + 1;
+        for len in vocab.matches(state) {
+          cost = cost.min(best[(end - len) & mask] + 1);
+        }
+        best[end & mask] = cost;
+        continue;
+      }
       if !is_continuation(b) {
         ch_len = 0;
         ch_need = match b {
-          0x00..=0x7f => 1,
           0xc0..=0xdf => 2,
           0xe0..=0xef => 3,
           _ => 4,

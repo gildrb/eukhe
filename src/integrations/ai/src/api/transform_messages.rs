@@ -119,20 +119,25 @@ pub fn transform_messages(
   let mut tool_call_id_map: HashMap<String, String> = HashMap::new();
   let supports_images = model.input.contains(&Modality::Image);
 
-  let transformed: Vec<Message> = messages
-    .iter()
-    .map(|message| match message {
-      Message::User(UserMessage {
-        content: UserContent::Blocks(blocks),
-        timestamp,
-      }) if !supports_images => Message::User(UserMessage {
-        content: UserContent::Blocks(replace_images_with_placeholder(
-          blocks,
-          NON_VISION_USER_IMAGE_PLACEHOLDER,
-        )),
-        timestamp: *timestamp,
-      }),
-      Message::System(_) | Message::User(_) => message.clone(),
+  let mut pass = TransformOutput {
+    result: Vec::with_capacity(messages.len()),
+    ..TransformOutput::default()
+  };
+  for message in messages {
+    match message {
+      Message::User(user) => {
+        pass.close_pending_tool_calls();
+        let content = match &user.content {
+          UserContent::Blocks(blocks) if !supports_images => UserContent::Blocks(
+            replace_images_with_placeholder(blocks, NON_VISION_USER_IMAGE_PLACEHOLDER),
+          ),
+          content => content.clone(),
+        };
+        pass.result.push(Message::User(UserMessage {
+          content,
+          timestamp: user.timestamp,
+        }));
+      }
       Message::ToolResult(source) => {
         let mut result = source.clone();
         if !supports_images {
@@ -145,24 +150,18 @@ pub fn transform_messages(
         {
           result.tool_call_id.clone_from(normalized);
         }
-        Message::ToolResult(result)
+        pass
+          .existing_tool_result_ids
+          .insert(result.tool_call_id.clone());
+        pass.result.push(Message::ToolResult(result));
       }
-      Message::Assistant(assistant) => Message::Assistant(transform_assistant(
-        assistant,
-        model,
-        normalize_tool_call_id,
-        &mut tool_call_id_map,
-      )),
-    })
-    .collect();
-
-  let mut pass = SecondPass {
-    result: Vec::with_capacity(transformed.len()),
-    ..SecondPass::default()
-  };
-  for message in transformed {
-    match message {
       Message::Assistant(assistant) => {
+        let assistant = transform_assistant(
+          assistant,
+          model,
+          normalize_tool_call_id,
+          &mut tool_call_id_map,
+        );
         pass.close_pending_tool_calls();
         if matches!(
           assistant.stop_reason,
@@ -177,62 +176,70 @@ pub fn transform_messages(
         );
         pass.result.push(Message::Assistant(assistant));
       }
-      Message::ToolResult(result) => {
-        pass
-          .existing_tool_result_ids
-          .insert(result.tool_call_id.clone());
-        pass.result.push(Message::ToolResult(result));
-      }
-      Message::System(system) => {
+      Message::System(_) => {
         if pass.pending_tool_calls.is_empty() {
-          pass.result.push(Message::System(system));
+          pass.result.push(message.clone());
         } else {
-          pass.held_system_messages.push(Message::System(system));
+          pass.held_system_messages.push(message.clone());
         }
-      }
-      Message::User(user) => {
-        pass.close_pending_tool_calls();
-        pass.result.push(Message::User(user));
       }
     }
   }
   pass.close_pending_tool_calls();
-  pass.result
+  pass.finish()
 }
 
 #[derive(Default)]
-struct SecondPass {
+struct TransformOutput {
   result: Vec<Message>,
   pending_tool_calls: Vec<(String, String)>,
   existing_tool_result_ids: HashSet<String>,
   held_system_messages: Vec<Message>,
+  missing_results: Vec<(usize, String, String)>,
 }
 
-impl SecondPass {
+impl TransformOutput {
   fn close_pending_tool_calls(&mut self) {
-    self.result.extend(
+    let position = self.result.len();
+    self.missing_results.extend(
       self
         .pending_tool_calls
         .drain(..)
         .filter(|(id, _)| !self.existing_tool_result_ids.contains(id))
-        .map(|(id, name)| {
-          Message::ToolResult(ToolResultMessage {
-            tool_call_id: id,
-            tool_name: name,
-            content: vec![UserContentBlock::Text(TextContent::new(
-              "No result provided",
-            ))],
-            details: None,
-            usage: None,
-            nested_calls: None,
-            is_error: true,
-            timestamp: crate::utils::now_ms(),
-            duration_ms: None,
-          })
-        }),
+        .map(|(id, name)| (position, id, name)),
     );
     self.existing_tool_result_ids.clear();
     self.result.append(&mut self.held_system_messages);
+  }
+
+  // Sample synthetic timestamps only after every normalization callback has run,
+  // including those on discarded assistants. Complete histories need no merge.
+  fn finish(self) -> Vec<Message> {
+    if self.missing_results.is_empty() {
+      return self.result;
+    }
+    let mut output = Vec::with_capacity(self.result.len() + self.missing_results.len());
+    let mut messages = self.result.into_iter();
+    let mut consumed = 0;
+    for (position, id, name) in self.missing_results {
+      output.extend(messages.by_ref().take(position - consumed));
+      consumed = position;
+      output.push(Message::ToolResult(ToolResultMessage {
+        tool_call_id: id,
+        tool_name: name,
+        content: vec![UserContentBlock::Text(TextContent::new(
+          "No result provided",
+        ))],
+        details: None,
+        usage: None,
+        nested_calls: None,
+        is_error: true,
+        timestamp: crate::utils::now_ms(),
+        duration_ms: None,
+      }));
+    }
+    output.extend(messages);
+    output
   }
 }
 

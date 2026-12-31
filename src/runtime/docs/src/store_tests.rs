@@ -43,6 +43,24 @@ fn total_limit_counts_utf16_units() {
 }
 
 #[test]
+fn total_limit_tracks_truncation_and_relocation() {
+  let store = EditStore::with_limits(8, 2, 8);
+  let from = Path::new("from");
+  let to = Path::new("to");
+  store.record(from, "abcd", None);
+  store.record(from, "é", None);
+  store.record(from, "xy", None);
+  store.record(to, "123", None);
+  assert!(store.head(from).is_some());
+
+  store.relocate(from, to);
+  store.record(Path::new("next"), "abc", None);
+  assert!(store.by_content(to, "é").is_some());
+  store.record(Path::new("last"), "abcd", None);
+  assert!(store.head(to).is_none());
+}
+
+#[test]
 fn relocation_merges_and_rewrites_paths() {
   let store = EditStore::new();
   let shared = store.record(Path::new("from"), "same", Some(&[1]));

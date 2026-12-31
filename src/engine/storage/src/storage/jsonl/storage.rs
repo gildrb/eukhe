@@ -833,7 +833,7 @@ impl JsonlStorage {
         "a commit's plan acknowledges nothing".to_owned(),
       ))));
     }
-    let seq = prepared.apply();
+    let seq = prepared.apply_owned();
     changes.adopt(&mut self.lock());
     self.keep_history(seq, || writes.to_vec());
     self.reclaim_sidecars(&reclamations, cx).await;
@@ -1240,20 +1240,22 @@ impl JsonlStorage {
       }
     }
 
-    for line in &main.lines {
-      let marker = &line.value;
-      let mut batch: Vec<JsonValue> = Vec::new();
-      for operation in &marker.writes {
+    let history = writer.filter(|storage| storage.lock().history.is_some());
+    let has_commits = !main.lines.is_empty();
+    for line in main.lines {
+      let marker = line.value;
+      let mut batch = Vec::with_capacity(marker.writes.len());
+      for operation in marker.writes {
         match operation {
           MainOperation::Record(write)
           | MainOperation::Task { write, .. }
-          | MainOperation::DocumentRetire { write, .. } => batch.push(write.clone()),
+          | MainOperation::DocumentRetire { write, .. } => batch.push(write),
           MainOperation::TaskSidecar { id, ordinal } => {
-            let terminal = final_task_is_live.get(id) == Some(&false);
+            let terminal = final_task_is_live.get(&id) == Some(&false);
             let value = confirm_record(
               marker.seq,
-              *ordinal,
-              Sidecar::Task(*id),
+              ordinal,
+              Sidecar::Task(id),
               &mut record_by_key,
               terminal,
             )?;
@@ -1266,14 +1268,14 @@ impl JsonlStorage {
             ordinal,
             record,
           } => {
-            let reclaimed = retired_current_only.contains(id)
+            let reclaimed = retired_current_only.contains(&id)
               || latest_bases
-                .get(id)
-                .is_some_and(|&base| (marker.seq, *ordinal) < base);
+                .get(&id)
+                .is_some_and(|&base| (marker.seq, ordinal) < base);
             let content = confirm_record(
               marker.seq,
-              *ordinal,
-              Sidecar::Document(*id),
+              ordinal,
+              Sidecar::Document(id),
               &mut record_by_key,
               reclaimed,
             )?;
@@ -1293,22 +1295,22 @@ impl JsonlStorage {
               });
               batch.push(object([
                 ("type", "document.create".into()),
-                ("record", record.clone()),
+                ("record", record),
                 ("content", content),
               ]));
             } else if let (false, Some(content)) = (reclaimed, content) {
               batch.push(object([
                 ("type", "document.change".into()),
-                ("id", number(*id)),
+                ("id", number(id)),
                 ("content", content.clone()),
               ]));
             }
           }
         }
       }
-      Self::replay(memory, writer, marker.seq, &batch)?;
+      Self::replay(memory, history, marker.seq, &batch)?;
     }
-    if let Some(check) = check.flatten().filter(|_| !main.lines.is_empty()) {
+    if let Some(check) = check.flatten().filter(|_| has_commits) {
       let reader = crate::session::Session::new(Arc::new(memory.clone()));
       check(Box::new(reader)).await?;
     }
@@ -1422,11 +1424,13 @@ impl JsonlStorage {
     let prepared: PreparedMemoryCommit = memory
       .prepare_commit_owned(typed, Some(sequence))
       .map_err(|error| invalid(Arc::new(error)))?;
-    prepared.apply();
     if let Some(writer) = writer {
+      prepared.apply();
       writer.keep_history(sequence, || {
         original.unwrap_or_else(|| prepared.into_writes())
       });
+    } else {
+      prepared.apply_owned();
     }
     Ok(())
   }
@@ -1544,7 +1548,7 @@ async fn read_lines<T>(
     }
     Err(error) => return Err(failed(error_from_file(format!("read of {name}"), error))),
   };
-  let last = bytes.iter().rposition(|&byte| byte == b'\n');
+  let last = memchr::memrchr(b'\n', &bytes);
   let complete_size = match plan::tail(bytes.len(), last).map_err(failed)? {
     Tail::Whole => bytes.len(),
     Tail::Torn(size) => size,
@@ -1561,11 +1565,8 @@ async fn read_lines<T>(
   };
   let mut lines = Vec::new();
   let mut start = 0;
-  let mut line_number = 1;
-  for (end, &byte) in complete.iter().enumerate() {
-    if byte != b'\n' {
-      continue;
-    }
+  for (index, end) in memchr::memchr_iter(b'\n', complete).enumerate() {
+    let line_number = index + 1;
     let text = decode_line(&bytes[start..end]).map_err(|error| {
       failed(JsonlCorruptionError::caused(
         format!("Invalid UTF-8 in complete {name} line {line_number}"),
@@ -1577,7 +1578,6 @@ async fn read_lines<T>(
       start,
     });
     start = end + 1;
-    line_number += 1;
   }
   Ok(ParsedFile {
     path: path.to_owned(),

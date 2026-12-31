@@ -96,4 +96,13 @@ fn strip_removes_only_osc8() {
     strip_osc8_content("a\x1b]8;;https://y\x1b\\b\x1b]8;;\x1b\\c"),
     "abc"
   );
+  assert_eq!(
+    crate::interaction::app::plain_row(&vec![
+      Span::raw(crate::terminal::osc133::ZONE_START),
+      Span::raw("é\x1b[32m\x1b]8;;url\x07東京\x1b]8;;\x07\x1b[0m"),
+      Span::raw("\x1b]8;;unterminated"),
+      Span::raw("end\x07"),
+    ]),
+    "é\x1b[32m東京\x1b[0m\x1b]8;;unterminatedend\x07"
+  );
 }

@@ -1,7 +1,18 @@
+fn lowercase_chars(value: &str) -> Vec<char> {
+  if value.is_ascii() {
+    value
+      .bytes()
+      .map(|byte| char::from(byte.to_ascii_lowercase()))
+      .collect()
+  } else {
+    value.to_lowercase().chars().collect()
+  }
+}
+
 #[must_use]
 pub fn fuzzy_match(query: &str, text: &str) -> Option<f64> {
-  let text_lower: Vec<char> = text.to_lowercase().chars().collect();
-  FuzzyQuery::new(query.to_lowercase().chars().collect()).score(&text_lower)
+  let text_lower: Vec<char> = lowercase_chars(text);
+  FuzzyQuery::new(lowercase_chars(query)).score(&text_lower)
 }
 
 #[derive(Debug)]
@@ -94,14 +105,14 @@ pub fn fuzzy_filter<'s, T: Clone, S: AsRef<str>>(
 ) -> Vec<T> {
   let tokens: Vec<FuzzyQuery> = query
     .split_whitespace()
-    .map(|token| FuzzyQuery::new(token.to_lowercase().chars().collect()))
+    .map(|token| FuzzyQuery::new(lowercase_chars(token)))
     .collect();
   if tokens.is_empty() {
     return items.to_vec();
   }
   let mut scored: Vec<(T, f64)> = Vec::new();
   for item in items {
-    let text: Vec<char> = get_text(item).as_ref().to_lowercase().chars().collect();
+    let text: Vec<char> = lowercase_chars(get_text(item).as_ref());
     let mut total = 0.0f64;
     let mut all_match = true;
     for token in &tokens {

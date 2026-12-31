@@ -31,7 +31,7 @@ pub fn truncate_to_width(text: &str, max_width: usize, ellipsis: &str) -> String
   if max_width == 0 || text.is_empty() {
     return String::new();
   }
-  if str_width(text) <= max_width {
+  if capped_width(text, max_width.saturating_add(1)) <= max_width {
     return text.to_string();
   }
   let ellipsis_width = str_width(ellipsis);
@@ -50,6 +50,15 @@ pub fn truncate_to_width(text: &str, max_width: usize, ellipsis: &str) -> String
   }
   let target = max_width - ellipsis_width;
   let mut kept = String::with_capacity(target + ellipsis.len());
+  if text
+    .as_bytes()
+    .get(..=target)
+    .is_some_and(|bytes| bytes.iter().copied().all(printable_ascii))
+  {
+    kept.push_str(&text[..target]);
+    kept.push_str(ellipsis);
+    return kept;
+  }
   let mut used = 0usize;
   for grapheme in text.graphemes(true) {
     let width = grapheme_width(grapheme);
@@ -76,6 +85,13 @@ pub fn truncate_middle(text: &str, max_width: usize, ellipsis: &str) -> String {
   let target = max_width - ellipsis_width;
   let tail_budget = target.div_ceil(2);
   let head_budget = target - tail_budget;
+  if text.bytes().all(printable_ascii) {
+    let mut cut = String::with_capacity(target + ellipsis.len());
+    cut.push_str(&text[..head_budget]);
+    cut.push_str(ellipsis);
+    cut.push_str(&text[text.len() - tail_budget..]);
+    return cut;
+  }
   let graphemes: Vec<&str> = text.graphemes(true).collect();
   let mut tail_start = graphemes.len();
   let mut tail_used = 0usize;
@@ -165,15 +181,21 @@ pub(crate) fn escape_len(s: &str) -> Option<usize> {
 /// # Panics
 #[must_use]
 pub fn str_width(s: &str) -> usize {
+  capped_width(s, usize::MAX)
+}
+
+fn printable_ascii(byte: u8) -> bool {
+  (0x20..=0x7e).contains(&byte)
+}
+
+pub(crate) fn capped_width(s: &str, cap: usize) -> usize {
   use unicode_segmentation::UnicodeSegmentation;
-  if s.is_empty() {
-    return 0;
-  }
-  if s.bytes().all(|b| (0x20..=0x7e).contains(&b)) {
-    return s.len();
+  let end = s.len().min(cap);
+  if s.as_bytes()[..end].iter().copied().all(printable_ascii) {
+    return end;
   }
   if let Some(width) = width_cache().lock().unwrap().get(s) {
-    return *width;
+    return (*width).min(cap);
   }
   let expanded;
   let measured = if s.contains('\t') {
@@ -184,23 +206,28 @@ pub fn str_width(s: &str) -> usize {
   };
   let mut width = 0;
   let mut rest = measured;
-  while !rest.is_empty() {
+  loop {
     if let Some(len) = escape_len(rest) {
       rest = &rest[len..];
-    } else {
-      let g = rest.graphemes(true).next().expect("non-empty rest");
-      width += grapheme_width(g);
-      rest = &rest[g.len()..];
+      continue;
     }
+    let ascii = rest.bytes().take_while(|&b| printable_ascii(b)).count();
+    if ascii > 1 {
+      width += ascii - 1;
+      rest = &rest[ascii - 1..];
+    }
+    let Some(g) = rest.graphemes(true).next() else {
+      break;
+    };
+    width += grapheme_width(g);
+    rest = &rest[g.len()..];
   }
   let mut cache = width_cache().lock().unwrap();
   if cache.len() >= WIDTH_CACHE_SIZE {
-    if let Some(key) = cache.keys().next().cloned() {
-      cache.remove(&key);
-    }
+    let _ = cache.extract_if(|_, _| true).next();
   }
   cache.insert(s.to_string().into_boxed_str(), width);
-  width
+  width.min(cap)
 }
 
 const WIDTH_CACHE_SIZE: usize = 512;
@@ -357,7 +384,15 @@ pub fn pad_line(mut line: Line, width: usize) -> Line {
 /// # Panics
 #[must_use]
 pub fn truncate_line(line: &Line, max_width: usize, ellipsis: &str) -> Line {
-  if line_width(line) <= max_width {
+  let mut remaining = max_width;
+  if line.iter().all(|span| {
+    let width = capped_width(&span.content, remaining.saturating_add(1));
+    if width > remaining {
+      return false;
+    }
+    remaining -= width;
+    true
+  }) {
     return line.clone();
   }
   let ellipsis_width = str_width(ellipsis);
