@@ -1,6 +1,7 @@
 #[cfg(test)]
 use std::collections::VecDeque;
 use std::future::Future;
+use std::ops::Range;
 
 use eukhe_chord::context::AbortSignal;
 use eukhe_types::pi_ai::{JsonObject, JsonValue};
@@ -76,6 +77,7 @@ pub(super) async fn stream_api_call(
       signal: signal.cloned(),
       decoder: Utf8StreamDecoder::default(),
       buffer: String::new(),
+      start: 0,
       done: false,
     })),
     vertexai,
@@ -121,6 +123,7 @@ struct HttpSource {
   signal: Option<AbortSignal>,
   decoder: Utf8StreamDecoder,
   buffer: String,
+  start: usize,
   done: bool,
 }
 
@@ -138,6 +141,19 @@ pub(crate) struct GenerateContentStream {
 const DATA_PREFIX: &str = "data:";
 const DELIMITERS: [&str; 3] = ["\n\n", "\r\r", "\r\n\r\n"];
 
+fn event_delimiter(buffer: &str, searched: usize) -> Option<Range<usize>> {
+  let from = buffer.floor_char_boundary(searched.saturating_sub(3));
+  buffer[from..]
+    .match_indices(['\r', '\n'])
+    .find_map(|(offset, _)| {
+      let start = from + offset;
+      DELIMITERS
+        .iter()
+        .find(|&&delimiter| buffer[start..].starts_with(delimiter))
+        .map(|delimiter| start..start + delimiter.len())
+    })
+}
+
 impl GenerateContentStream {
   #[cfg(test)]
   pub(crate) fn from_chunks(chunks: Vec<JsonValue>) -> Self {
@@ -154,12 +170,16 @@ impl GenerateContentStream {
         if source.done {
           return Ok(None);
         }
-        let event = source.next_event().await;
-        source.done = !matches!(event, Ok(Some(_)));
-        let Some(text) = event? else {
-          return Ok(None);
+        let parsed = loop {
+          let event = source.next_frame().await;
+          source.done = !matches!(event, Ok(Some(_)));
+          let Some(range) = event? else {
+            return Ok(None);
+          };
+          if let Some(data) = js_trim(&source.buffer[range]).strip_prefix(DATA_PREFIX) {
+            break parse_response(js_trim(data))?;
+          }
         };
-        let parsed = parse_response(&text)?;
         let mut response = if vertexai {
           generate_content_response_from_vertex(&parsed)
         } else {
@@ -175,11 +195,17 @@ impl GenerateContentStream {
 }
 
 impl HttpSource {
-  async fn next_event(&mut self) -> Result<Option<String>, Thrown> {
+  async fn next_frame(&mut self) -> Result<Option<Range<usize>>, Thrown> {
+    let mut searched = 0;
     loop {
-      if let Some(event) = self.buffered_event() {
-        return Ok(Some(event));
+      if let Some(delimiter) = event_delimiter(&self.buffer[self.start..], searched) {
+        let frame = self.start..self.start + delimiter.start;
+        self.start += delimiter.end;
+        return Ok(Some(frame));
       }
+      self.buffer.drain(..self.start);
+      self.start = 0;
+      searched = self.buffer.len();
       let Ok(chunk) = abortable(self.response.chunk(), self.signal.as_ref()).await? else {
         return Err(::core::convert::Into::into(terminated()));
       };
@@ -189,32 +215,9 @@ impl HttpSource {
         }
         return Ok(None);
       };
-      let chunk_string = self.decoder.decode(&bytes);
-      if let Some(error) = chunk_error(&chunk_string) {
+      self.decoder.decode_into(&bytes, &mut self.buffer);
+      if let Some(error) = chunk_error(&self.buffer[searched..]) {
         return Err(error);
-      }
-      self.buffer.push_str(&chunk_string);
-    }
-  }
-
-  fn buffered_event(&mut self) -> Option<String> {
-    loop {
-      let (index, length) = DELIMITERS
-        .iter()
-        .filter_map(|delimiter| {
-          self
-            .buffer
-            .find(delimiter)
-            .map(|index| (index, delimiter.len()))
-        })
-        .min_by_key(|(index, _)| *index)?;
-      let data = js_trim(&self.buffer[..index])
-        .strip_prefix(DATA_PREFIX)
-        .map(js_trim)
-        .map(str::to_owned);
-      self.buffer.drain(..index + length);
-      if data.is_some() {
-        return data;
       }
     }
   }
@@ -306,3 +309,7 @@ fn generate_content_response_from_vertex(response: &JsonValue) -> JsonObject {
   }
   to
 }
+
+#[cfg(test)]
+#[path = "response_tests.rs"]
+mod tests;

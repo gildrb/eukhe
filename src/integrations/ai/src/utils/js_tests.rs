@@ -57,3 +57,16 @@ fn stringifies_like_json_stringify() {
   assert_eq!(utf16_len("a🙈"), 3);
   assert_eq!(eukhe_chord::json::utf16_prefix("a🙈b", 2), "a");
 }
+
+#[test]
+fn escapes_provider_keys_and_nested_text_without_changing_indentation() {
+  let value = json!({"tool\"\\\u{1}": ["", {"名\n": "λ\t\r\n\\\"\u{1f}\u{2028}"}]});
+  assert_eq!(
+    json_stringify(&value),
+    serde_json::to_string(&value).unwrap()
+  );
+  assert_eq!(
+    json_stringify_pretty(&value),
+    serde_json::to_string_pretty(&value).unwrap()
+  );
+}

@@ -37,12 +37,6 @@ impl Utf8StreamDecoder {
     self.pending.drain(..consumed);
   }
 
-  pub(crate) fn decode(&mut self, bytes: &[u8]) -> String {
-    let mut out = String::new();
-    self.decode_into(bytes, &mut out);
-    out
-  }
-
   pub(crate) fn finish_into(&mut self, out: &mut String) {
     if !self.pending.is_empty() {
       self.pending.clear();

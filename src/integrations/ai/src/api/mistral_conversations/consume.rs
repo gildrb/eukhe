@@ -1,6 +1,6 @@
 use eukhe_types::pi_ai::{
   AssistantContentBlock, AssistantMessage, AssistantMessageEvent, IndexMap, JsonObject, JsonValue,
-  Model, Partial, StopReason, TextContent, ThinkingContent, ToolCall,
+  Model, Partial, StopReason, StreamingPartial, TextContent, ThinkingContent, ToolCall,
 };
 
 use super::derive_mistral_tool_call_id;
@@ -40,8 +40,17 @@ struct ToolBlock {
 struct ChatStreamState<'a> {
   output: &'a mut AssistantMessage,
   stream: &'a AssistantMessageEventStream,
+  writer: StreamingPartial,
   current: Option<CurrentBlock>,
   tool_blocks: IndexMap<ToolKey, ToolBlock>,
+}
+
+impl Drop for ChatStreamState<'_> {
+  fn drop(&mut self) {
+    if self.current.is_some() {
+      self.writer.flush(self.output);
+    }
+  }
 }
 
 fn number_or_zero(value: Option<&JsonValue>) -> f64 {
@@ -114,9 +123,19 @@ fn text_or_empty(value: Option<&JsonValue>) -> String {
   js_to_string(value)
 }
 
-impl ChatStreamState<'_> {
+impl<'a> ChatStreamState<'a> {
+  fn new(output: &'a mut AssistantMessage, stream: &'a AssistantMessageEventStream) -> Self {
+    Self {
+      writer: stream.streaming_partial(output),
+      output,
+      stream,
+      current: None,
+      tool_blocks: IndexMap::new(),
+    }
+  }
+
   fn emit(&self, event: impl FnOnce(Partial) -> AssistantMessageEvent) {
-    self.stream.push_partial(self.output, event);
+    self.stream.push_streaming(&self.writer, self.output, event);
   }
 
   fn block_index(&self) -> usize {
@@ -127,6 +146,7 @@ impl ChatStreamState<'_> {
     let Some(current) = self.current.take() else {
       return;
     };
+    self.writer.flush(self.output);
     let content_index = self.block_index();
     match (current, &self.output.content[content_index]) {
       (CurrentBlock::Text, AssistantContentBlock::Text(block)) => {
@@ -166,9 +186,6 @@ impl ChatStreamState<'_> {
       });
     }
     let content_index = self.block_index();
-    if let Some(AssistantContentBlock::Text(block)) = self.output.content.last_mut() {
-      block.text = format!("{}{delta}", block.text).into();
-    }
     self.emit(|partial| AssistantMessageEvent::TextDelta {
       content_index,
       delta,
@@ -190,9 +207,6 @@ impl ChatStreamState<'_> {
       });
     }
     let content_index = self.block_index();
-    if let Some(AssistantContentBlock::Thinking(block)) = self.output.content.last_mut() {
-      block.thinking = format!("{}{delta}", block.thinking).into();
-    }
     self.emit(|partial| AssistantMessageEvent::ThinkingDelta {
       content_index,
       delta,
@@ -433,12 +447,7 @@ pub(super) async fn consume_chat_stream(
   events: &mut MistralEventReader,
   on_provider_stream_event: Option<&OnProviderStreamEvent>,
 ) -> Result<(), Thrown> {
-  let mut state = ChatStreamState {
-    output,
-    stream,
-    current: None,
-    tool_blocks: IndexMap::new(),
-  };
+  let mut state = ChatStreamState::new(output, stream);
   while let Some(event) = events.next_event().await? {
     if let Some(callback) = on_provider_stream_event {
       callback(&event, model).await?;

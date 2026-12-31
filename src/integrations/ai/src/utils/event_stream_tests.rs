@@ -152,6 +152,40 @@ async fn a_dropped_waiting_consumer_returns_its_event_to_the_queue() {
 }
 
 #[test]
+fn returned_delta_precedes_the_rest_of_a_buffered_reply() {
+  let stream = AssistantMessageEventStream::new();
+  let mut first = stream.events();
+  assert!(first.next().now_or_never().is_none());
+  let partial = Partial::new(message(1, None));
+  let reply = [
+    AssistantMessageEvent::ThinkingDelta {
+      content_index: 2,
+      delta: "why".into(),
+      partial: partial.clone(),
+    },
+    AssistantMessageEvent::TextDelta {
+      content_index: 3,
+      delta: "answer".into(),
+      partial: partial.clone(),
+    },
+    AssistantMessageEvent::ToolCallDelta {
+      content_index: 4,
+      delta: "{\"q\":".into(),
+      partial: partial.clone(),
+    },
+    done(message(2, None)),
+  ];
+  for event in &reply {
+    stream.push(event.clone());
+  }
+  drop(first);
+  partial.replace(&message(3, None));
+  let received = stream.events().collect::<Vec<_>>().now_or_never();
+  assert_eq!(received.as_deref(), Some(reply.as_slice()));
+  assert_eq!(stream.result().now_or_never(), Some(message(2, None)));
+}
+
+#[test]
 fn cancelling_a_delivery_hands_it_to_the_next_waiter() {
   let stream = numbers(|_| false);
   let mut first = stream.events();

@@ -2,7 +2,7 @@ use base64::engine::general_purpose::STANDARD;
 use base64::Engine as _;
 use eukhe_types::pi_ai::{
   AssistantContentBlock, AssistantMessage, AssistantMessageEvent, JsonObject, JsonValue, Model,
-  Partial, TextContent, ThinkingContent, ToolCall,
+  Partial, StreamingPartial, TextContent, ThinkingContent, ToolCall,
 };
 use std::sync::Arc;
 
@@ -28,8 +28,8 @@ impl BlockScratch {
   }
 }
 
-#[derive(Debug, Default)]
 pub(crate) struct StreamBlocks {
+  writer: StreamingPartial,
   scratch: Vec<BlockScratch>,
 }
 
@@ -70,6 +70,22 @@ fn blob_bytes(value: Option<&JsonValue>) -> Vec<u8> {
 }
 
 impl StreamBlocks {
+  pub(super) fn new(writer: StreamingPartial) -> Self {
+    Self {
+      writer,
+      scratch: Vec::new(),
+    }
+  }
+
+  pub(super) fn emit(
+    &self,
+    stream: &AssistantMessageEventStream,
+    output: &AssistantMessage,
+    event: impl FnOnce(Partial) -> AssistantMessageEvent,
+  ) {
+    stream.push_streaming(&self.writer, output, event);
+  }
+
   fn find(&self, index: Option<&JsonValue>) -> Option<usize> {
     self
       .scratch
@@ -91,7 +107,7 @@ impl StreamBlocks {
       index: index.cloned(),
       ..BlockScratch::default()
     });
-    stream.push_partial(output, |partial| event(content_index, partial));
+    self.emit(stream, output, |partial| event(content_index, partial));
     content_index
   }
 
@@ -152,10 +168,9 @@ impl StreamBlocks {
           },
         )
       });
-      if let AssistantContentBlock::Text(block) = &mut output.content[content_index] {
+      if let AssistantContentBlock::Text(_) = &output.content[content_index] {
         let text = js_to_string(text);
-        block.text = format!("{}{text}", block.text).into();
-        stream.push_partial(output, |partial| AssistantMessageEvent::TextDelta {
+        self.emit(stream, output, |partial| AssistantMessageEvent::TextDelta {
           content_index,
           delta: text,
           partial,
@@ -171,10 +186,12 @@ impl StreamBlocks {
         let partial_json = &mut self.scratch[content_index].partial_json;
         partial_json.push_str(&input);
         block.arguments = parse_streaming_json_object(Some(partial_json));
-        stream.push_partial(output, |partial| AssistantMessageEvent::ToolCallDelta {
-          content_index,
-          delta: input,
-          partial,
+        self.emit(stream, output, |partial| {
+          AssistantMessageEvent::ToolCallDelta {
+            content_index,
+            delta: input,
+            partial,
+          }
         });
         return;
       }
@@ -213,15 +230,16 @@ impl StreamBlocks {
     stream: &AssistantMessageEventStream,
   ) {
     if let Some(text) = reasoning.get("text").filter(|text| js_truthy(text)) {
-      let AssistantContentBlock::Thinking(block) = &mut output.content[content_index] else {
+      let AssistantContentBlock::Thinking(_) = &output.content[content_index] else {
         return;
       };
       let text = js_to_string(text);
-      block.thinking = format!("{}{text}", block.thinking).into();
-      stream.push_partial(output, |partial| AssistantMessageEvent::ThinkingDelta {
-        content_index,
-        delta: text,
-        partial,
+      self.emit(stream, output, |partial| {
+        AssistantMessageEvent::ThinkingDelta {
+          content_index,
+          delta: text,
+          partial,
+        }
       });
     }
     let AssistantContentBlock::Thinking(block) = &mut output.content[content_index] else {
@@ -243,16 +261,18 @@ impl StreamBlocks {
     }
     block.redacted = Some(true);
     block.thinking_signature = Some(String::new());
-    block.thinking = format!("{}{REDACTED_THINKING_PLACEHOLDER}", block.thinking).into();
-    stream.push_partial(output, |partial| AssistantMessageEvent::ThinkingDelta {
-      content_index,
-      delta: REDACTED_THINKING_PLACEHOLDER.to_owned(),
-      partial,
+    self.emit(stream, output, |partial| {
+      AssistantMessageEvent::ThinkingDelta {
+        content_index,
+        delta: REDACTED_THINKING_PLACEHOLDER.to_owned(),
+        partial,
+      }
     });
     self.scratch[content_index].redacted_bytes = redacted;
   }
 
   pub(crate) fn finalize(self, output: &mut AssistantMessage) {
+    self.writer.flush(output);
     for (mut scratch, block) in self.scratch.into_iter().zip(&mut output.content) {
       if let AssistantContentBlock::Thinking(thinking) = block {
         scratch.flush_redacted_content(thinking);
@@ -269,12 +289,13 @@ impl StreamBlocks {
     let Some(content_index) = self.find(event.get("contentBlockIndex")) else {
       return;
     };
+    self.writer.flush(output);
     let scratch = &mut self.scratch[content_index];
     scratch.index = None;
     match &mut output.content[content_index] {
       AssistantContentBlock::Text(block) => {
         let content = block.text.clone();
-        stream.push_partial(output, |partial| AssistantMessageEvent::TextEnd {
+        self.emit(stream, output, |partial| AssistantMessageEvent::TextEnd {
           content_index,
           content: content.to_string(),
           partial,
@@ -283,20 +304,24 @@ impl StreamBlocks {
       AssistantContentBlock::Thinking(block) => {
         scratch.flush_redacted_content(block);
         let content = block.thinking.clone();
-        stream.push_partial(output, |partial| AssistantMessageEvent::ThinkingEnd {
-          content_index,
-          content: content.to_string(),
-          partial,
+        self.emit(stream, output, |partial| {
+          AssistantMessageEvent::ThinkingEnd {
+            content_index,
+            content: content.to_string(),
+            partial,
+          }
         });
       }
       AssistantContentBlock::ToolCall(block) => {
         let partial_json = std::mem::take(&mut scratch.partial_json);
         block.arguments = parse_tool_call_arguments(Some(&partial_json));
         let tool_call = block.clone();
-        stream.push_partial(output, |partial| AssistantMessageEvent::ToolCallEnd {
-          content_index,
-          tool_call,
-          partial,
+        self.emit(stream, output, |partial| {
+          AssistantMessageEvent::ToolCallEnd {
+            content_index,
+            tool_call,
+            partial,
+          }
         });
       }
     }
@@ -330,3 +355,7 @@ pub(crate) fn handle_metadata(event: &JsonObject, model: &Model, output: &mut As
   };
   calculate_cost(model, &mut output.usage);
 }
+
+#[cfg(test)]
+#[path = "events_tests.rs"]
+mod tests;

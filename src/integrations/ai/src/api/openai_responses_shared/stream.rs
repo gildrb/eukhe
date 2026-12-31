@@ -5,7 +5,7 @@ use std::sync::Arc;
 use futures::{Stream, StreamExt};
 use serde_json::json;
 
-use eukhe_types::pi_ai::TextSignaturePhase;
+use eukhe_types::pi_ai::{StreamingPartial, TextSignaturePhase};
 
 use super::tags::{EventType, ItemType, PartType};
 use super::{GrammarToolInputProperties, JsonObject};
@@ -161,12 +161,19 @@ fn encode_text_signature(id: Option<&JsonValue>, phase: Option<&JsonValue>) -> S
 pub(in crate::api) struct Processor<'a> {
   pub(in crate::api) output: &'a mut AssistantMessage,
   stream: &'a AssistantMessageEventStream,
+  writer: StreamingPartial,
   model: &'a Model,
   options: &'a OpenAIResponsesStreamOptions,
   saw_terminal_response_event: bool,
   output_slots: HashMap<String, usize>,
   reasoning_blocks_by_id: HashMap<String, usize>,
   scratch: HashMap<usize, ToolScratch>,
+}
+
+impl Drop for Processor<'_> {
+  fn drop(&mut self) {
+    self.writer.flush(self.output);
+  }
 }
 
 type ProcessorEventHandler<'a> =
@@ -180,6 +187,7 @@ impl<'a> Processor<'a> {
     options: &'a OpenAIResponsesStreamOptions,
   ) -> Self {
     Self {
+      writer: stream.streaming_partial(output),
       output,
       stream,
       model,
@@ -192,7 +200,7 @@ impl<'a> Processor<'a> {
   }
 
   fn emit(&self, event: impl FnOnce(Partial) -> AssistantMessageEvent) {
-    self.stream.push_partial(self.output, event);
+    self.stream.push_streaming(&self.writer, self.output, event);
   }
 
   fn start_block(
@@ -426,9 +434,9 @@ impl<'a> Processor<'a> {
     Ok(())
   }
 
-  fn block(&mut self, key: &str) -> Option<(usize, &mut AssistantContentBlock)> {
+  fn block(&self, key: &str) -> Option<(usize, &AssistantContentBlock)> {
     let index = *self.output_slots.get(key)?;
-    Some((index, &mut self.output.content[index]))
+    Some((index, &self.output.content[index]))
   }
 
   #[allow(clippy::too_many_lines)] // Central dispatch of the Responses event types.
@@ -523,8 +531,7 @@ impl<'a> Processor<'a> {
     event_type: EventType,
     event: &JsonValue,
   ) -> Result<(), Thrown> {
-    let Some((content_index, AssistantContentBlock::Thinking(block))) =
-      self.block(&slot_key(event))
+    let Some((content_index, AssistantContentBlock::Thinking(_))) = self.block(&slot_key(event))
     else {
       return Ok(());
     };
@@ -533,7 +540,6 @@ impl<'a> Processor<'a> {
     } else {
       template(event.get("delta"))
     };
-    block.thinking = format!("{}{delta}", block.thinking).into();
     self.emit(|partial| AssistantMessageEvent::ThinkingDelta {
       content_index,
       delta,
@@ -544,12 +550,10 @@ impl<'a> Processor<'a> {
 
   #[allow(clippy::unnecessary_wraps)] // Handler table uses one Result signature.
   fn event_text_delta(&mut self, _event_type: EventType, event: &JsonValue) -> Result<(), Thrown> {
-    let Some((content_index, AssistantContentBlock::Text(block))) = self.block(&slot_key(event))
-    else {
+    let Some((content_index, AssistantContentBlock::Text(_))) = self.block(&slot_key(event)) else {
       return Ok(());
     };
     let delta = template(event.get("delta"));
-    block.text = format!("{}{delta}", block.text).into();
     self.emit(|partial| AssistantMessageEvent::TextDelta {
       content_index,
       delta,
@@ -587,6 +591,7 @@ impl<'a> Processor<'a> {
         }
       } else {
         // Rewritten arguments have no delta event: the live partial still takes them.
+        self.writer.flush(self.output);
         self.stream.publish_partial(self.output);
       }
     }
@@ -669,6 +674,9 @@ impl<'a> Processor<'a> {
     else {
       return Ok(());
     };
+    if matches!(kind, ItemType::Message | ItemType::Reasoning) {
+      self.writer.flush(self.output);
+    }
     match (kind, &mut self.output.content[content_index]) {
       (ItemType::Reasoning, AssistantContentBlock::Thinking(block)) => {
         let summary = join_parts(item.get("summary"), "\n\n", |_| "text");
@@ -677,11 +685,15 @@ impl<'a> Processor<'a> {
         } else {
           summary
         };
-        if !text.is_empty() {
-          block.thinking = text.into();
-        }
+        let content = if text.is_empty() {
+          block.thinking.to_string()
+        } else {
+          if block.thinking.as_ref() != text {
+            block.thinking = Arc::from(text.as_str());
+          }
+          text
+        };
         block.thinking_signature = Some(json_stringify(item));
-        let content = block.thinking.to_string();
         self
           .reasoning_blocks_by_id
           .insert(template(item.get("id")), content_index);
@@ -699,7 +711,9 @@ impl<'a> Processor<'a> {
             "refusal"
           }
         });
-        block.text = Arc::from(content.as_str());
+        if block.text.as_ref() != content {
+          block.text = Arc::from(content.as_str());
+        }
         block.text_signature = Some(encode_text_signature(item.get("id"), item.get("phase")));
         self.emit(|partial| AssistantMessageEvent::TextEnd {
           content_index,

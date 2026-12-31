@@ -542,6 +542,7 @@ async fn stream_with_deltas(
   }
 
   stream.push_partial(&partial, |partial| AssistantMessageEvent::Start { partial });
+  let writer = stream.streaming_partial(&partial);
 
   for (index, block) in message.content.iter().enumerate() {
     if aborted(signal) {
@@ -562,18 +563,19 @@ async fn stream_with_deltas(
         ) {
           schedule_chunk(&chunk, &tokenizer, pacing.tokens_per_second).await;
           if aborted(signal) {
+            writer.flush(&mut partial);
             end_aborted(stream, &partial);
             return Ok(());
           }
-          if let Some(AssistantContentBlock::Thinking(current)) = partial.content.get_mut(index) {
-            current.thinking = format!("{}{chunk}", current.thinking).into();
-          }
-          stream.push_partial(&partial, |partial| AssistantMessageEvent::ThinkingDelta {
-            content_index: index,
-            delta: chunk,
-            partial,
+          stream.push_streaming(&writer, &partial, |partial| {
+            AssistantMessageEvent::ThinkingDelta {
+              content_index: index,
+              delta: chunk,
+              partial,
+            }
           });
         }
+        writer.flush(&mut partial);
         stream.push_partial(&partial, |partial| AssistantMessageEvent::ThinkingEnd {
           content_index: index,
           content: thinking.thinking.to_string(),
@@ -591,18 +593,19 @@ async fn stream_with_deltas(
         {
           schedule_chunk(&chunk, &tokenizer, pacing.tokens_per_second).await;
           if aborted(signal) {
+            writer.flush(&mut partial);
             end_aborted(stream, &partial);
             return Ok(());
           }
-          if let Some(AssistantContentBlock::Text(current)) = partial.content.get_mut(index) {
-            current.text = format!("{}{chunk}", current.text).into();
-          }
-          stream.push_partial(&partial, |partial| AssistantMessageEvent::TextDelta {
-            content_index: index,
-            delta: chunk,
-            partial,
+          stream.push_streaming(&writer, &partial, |partial| {
+            AssistantMessageEvent::TextDelta {
+              content_index: index,
+              delta: chunk,
+              partial,
+            }
           });
         }
+        writer.flush(&mut partial);
         stream.push_partial(&partial, |partial| AssistantMessageEvent::TextEnd {
           content_index: index,
           content: text.text.to_string(),

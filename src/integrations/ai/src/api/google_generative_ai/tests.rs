@@ -85,6 +85,41 @@ async fn maps_stop_with_a_tool_call_to_tool_use() {
     .any(|block| matches!(block, AssistantContentBlock::ToolCall(_))));
 }
 
+#[tokio::test]
+async fn keeps_signed_blocks_and_unfinished_text_when_later_parts_are_malformed() {
+  let _mock = mock::install(vec![
+    json!({ "candidates": [{ "content": { "parts": [
+      { "thought": true, "text": "first", "thoughtSignature": "AAAA" },
+      { "thought": true, "text": " second" },
+      { "text": "before" },
+      { "text": "", "thoughtSignature": "BBBB" },
+      { "functionCall": { "id": "call-1", "name": "echo" }, "thoughtSignature": "CCCC" },
+      { "text": "after" }
+    ] } }] }),
+    json!({ "candidates": [{ "content": { "parts": [{ "text": " tool" }] } }] }),
+    json!({ "candidates": [{ "content": { "parts": {} }, "finishReason": "STOP" }] }),
+  ])
+  .await;
+  let message = stream(&gemini_flash(), &hello_context(), api_key_options())
+    .result()
+    .await;
+  assert_eq!(message.stop_reason, StopReason::Error);
+  assert!(matches!(
+    message.content.as_slice(),
+    [
+      AssistantContentBlock::Thinking(thinking),
+      AssistantContentBlock::Text(before),
+      AssistantContentBlock::ToolCall(call),
+      AssistantContentBlock::Text(after),
+    ] if thinking.thinking.as_ref() == "first second"
+      && thinking.thinking_signature.as_deref() == Some("AAAA")
+      && before.text.as_ref() == "before"
+      && before.text_signature.as_deref() == Some("BBBB")
+      && call.thought_signature.as_deref() == Some("CCCC")
+      && after.text.as_ref() == "after tool"
+  ));
+}
+
 pub(crate) type ReceivedEvents = Arc<Mutex<Vec<(JsonValue, Model)>>>;
 
 pub(crate) fn recording_observer() -> (OnProviderStreamEvent, ReceivedEvents) {

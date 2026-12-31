@@ -859,7 +859,7 @@ async fn supports_aborting_before_the_first_chunk() {
 async fn abort_at_first_delta(
   response: AssistantMessage,
   delta_type: &str,
-) -> (Vec<&'static str>, usize) {
+) -> (Vec<&'static str>, usize, Vec<AssistantContentBlock>) {
   let registration = register(paced(100.0));
   registration.set_responses(vec![response.into()]);
   let controller = AbortController::new();
@@ -874,12 +874,12 @@ async fn abort_at_first_delta(
       controller.abort(None);
     }
   }
-  (names, delta_count)
+  (names, delta_count, stream.result().await.content)
 }
 
 #[tokio::test(start_paused = true)]
 async fn supports_aborting_mid_text_stream_when_paced() {
-  let (events, count) = abort_at_first_delta(
+  let (events, count, content) = abort_at_first_delta(
     faux_assistant_message(
       "abcdefghijklmnopqrstuvwxyz",
       FauxAssistantMessageOptions::default(),
@@ -889,6 +889,7 @@ async fn supports_aborting_mid_text_stream_when_paced() {
   .await;
 
   assert_eq!(count, 1);
+  assert_eq!(content, [text_block("abcdefghijkl")]);
   assert!(events.contains(&"text_start"));
   assert!(events.contains(&"text_delta"));
   assert!(events.contains(&"error"));
@@ -897,7 +898,7 @@ async fn supports_aborting_mid_text_stream_when_paced() {
 
 #[tokio::test(start_paused = true)]
 async fn supports_aborting_mid_thinking_stream_when_paced() {
-  let (events, count) = abort_at_first_delta(
+  let (events, count, content) = abort_at_first_delta(
     AssistantMessage {
       content: vec![faux_thinking("abcdefghijklmnopqrstuvwxyz")],
       ..faux_assistant_message("ignored", FauxAssistantMessageOptions::default())
@@ -907,6 +908,7 @@ async fn supports_aborting_mid_thinking_stream_when_paced() {
   .await;
 
   assert_eq!(count, 1);
+  assert_eq!(content, [faux_thinking("abcdefghijkl")]);
   assert!(events.contains(&"thinking_start"));
   assert!(events.contains(&"thinking_delta"));
   assert!(events.contains(&"error"));
@@ -915,7 +917,7 @@ async fn supports_aborting_mid_thinking_stream_when_paced() {
 
 #[tokio::test(start_paused = true)]
 async fn supports_aborting_mid_toolcall_stream_when_paced() {
-  let (events, count) = abort_at_first_delta(
+  let (events, count, _) = abort_at_first_delta(
     AssistantMessage {
       content: vec![AssistantContentBlock::ToolCall(ToolCall {
         id: "tool-1".into(),

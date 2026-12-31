@@ -301,6 +301,7 @@ pub fn get_declared_tools<M: TranscriptMessage>(messages: &[M]) -> Vec<Tool> {
 }
 
 #[deprecated(
+  since = "0.10.100",
   note = "No built-in transport needs this anymore: Anthropic expresses redefinitions with inline \
             `tool_definition` blocks. Kept for API compatibility."
 )]

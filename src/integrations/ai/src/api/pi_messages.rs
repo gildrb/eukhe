@@ -6,8 +6,8 @@ use eukhe_chord::json::utf16_prefix;
 use eukhe_types::pi_ai::{
   AssistantContentBlock, AssistantMessage, AssistantMessageDiagnostic, AssistantMessageEvent,
   CacheRetention, DiagnosticCode, DiagnosticKind, DoneReason, ErrorReason, JsonObject, JsonValue,
-  Model, Partial, ProviderEnv, StopReason, TextContent, ThinkingContent, ToolCall, ToolChoice,
-  TranscriptContext, Usage,
+  Model, Partial, ProviderEnv, StopReason, StreamingPartial, TextContent, ThinkingContent,
+  ToolCall, ToolChoice, TranscriptContext, Usage,
 };
 use futures::future::BoxFuture;
 use reqwest::header::{HeaderMap, HeaderName, HeaderValue};
@@ -211,7 +211,7 @@ fn append_rewrite_diagnostic(message: &mut AssistantMessage, rewrite: Option<Jso
 
 struct EventConverter {
   partial: AssistantMessage,
-  live: Partial,
+  writer: StreamingPartial,
   tool_json: HashMap<usize, String>,
 }
 
@@ -235,7 +235,7 @@ impl EventConverter {
   fn new(model: &Model) -> Self {
     let partial = super::pending_message(model, model.api.clone());
     Self {
-      live: Partial::new(partial.clone()),
+      writer: StreamingPartial::new(Partial::new(partial.clone())),
       partial,
       tool_json: HashMap::new(),
     }
@@ -269,6 +269,7 @@ impl EventConverter {
   }
 
   fn set_block(&mut self, index: usize, block: AssistantContentBlock) -> Result<(), Thrown> {
+    self.writer.flush(&mut self.partial);
     let content = &mut self.partial.content;
     if index > content.len() {
       return Err(type_error(format!(
@@ -291,6 +292,7 @@ impl EventConverter {
     provider_thinking_level: Option<String>,
     rewrite: Option<JsonObject>,
   ) {
+    self.writer.flush(&mut self.partial);
     self.partial.stop_reason = stop_reason;
     self.partial.usage = usage;
     self.partial.response_id = response_id;
@@ -343,7 +345,7 @@ impl EventConverter {
         }
       }
       PiMessagesEvent::Start => AssistantMessageEvent::Start {
-        partial: self.live.clone(),
+        partial: self.writer.partial(),
       },
       PiMessagesEvent::TextStart { content_index } => {
         self.set_block(
@@ -352,19 +354,18 @@ impl EventConverter {
         )?;
         AssistantMessageEvent::TextStart {
           content_index,
-          partial: self.live.clone(),
+          partial: self.writer.partial(),
         }
       }
       PiMessagesEvent::TextDelta {
         content_index,
         delta,
       } => {
-        let block = self.text_block(content_index)?;
-        block.text = format!("{}{delta}", block.text).into();
+        self.text_block(content_index)?;
         AssistantMessageEvent::TextDelta {
           content_index,
           delta,
-          partial: self.live.clone(),
+          partial: self.writer.partial(),
         }
       }
       PiMessagesEvent::TextEnd {
@@ -372,13 +373,14 @@ impl EventConverter {
         content,
         content_signature,
       } => {
+        self.writer.flush(&mut self.partial);
         let block = self.text_block(content_index)?;
         block.text = Arc::from(content.as_str());
         block.text_signature = content_signature;
         AssistantMessageEvent::TextEnd {
           content_index,
           content,
-          partial: self.live.clone(),
+          partial: self.writer.partial(),
         }
       }
       PiMessagesEvent::ThinkingStart { content_index } => {
@@ -388,19 +390,18 @@ impl EventConverter {
         )?;
         AssistantMessageEvent::ThinkingStart {
           content_index,
-          partial: self.live.clone(),
+          partial: self.writer.partial(),
         }
       }
       PiMessagesEvent::ThinkingDelta {
         content_index,
         delta,
       } => {
-        let block = self.thinking_block(content_index)?;
-        block.thinking = format!("{}{delta}", block.thinking).into();
+        self.thinking_block(content_index)?;
         AssistantMessageEvent::ThinkingDelta {
           content_index,
           delta,
-          partial: self.live.clone(),
+          partial: self.writer.partial(),
         }
       }
       PiMessagesEvent::ThinkingEnd {
@@ -409,6 +410,7 @@ impl EventConverter {
         content_signature,
         redacted,
       } => {
+        self.writer.flush(&mut self.partial);
         let block = self.thinking_block(content_index)?;
         block.thinking = Arc::from(content.as_str());
         block.thinking_signature = content_signature;
@@ -416,7 +418,7 @@ impl EventConverter {
         AssistantMessageEvent::ThinkingEnd {
           content_index,
           content,
-          partial: self.live.clone(),
+          partial: self.writer.partial(),
         }
       }
       PiMessagesEvent::ToolCallStart {
@@ -437,7 +439,7 @@ impl EventConverter {
         self.tool_json.insert(content_index, String::new());
         AssistantMessageEvent::ToolCallStart {
           content_index,
-          partial: self.live.clone(),
+          partial: self.writer.partial(),
         }
       }
       PiMessagesEvent::ToolCallDelta {
@@ -451,7 +453,7 @@ impl EventConverter {
         AssistantMessageEvent::ToolCallDelta {
           content_index,
           delta,
-          partial: self.live.clone(),
+          partial: self.writer.partial(),
         }
       }
       PiMessagesEvent::ToolCallEnd {
@@ -469,12 +471,12 @@ impl EventConverter {
         AssistantMessageEvent::ToolCallEnd {
           content_index,
           tool_call,
-          partial: self.live.clone(),
+          partial: self.writer.partial(),
         }
       }
     };
-    if let Some(live) = event.partial() {
-      live.publish(&self.partial, &event);
+    if event.partial().is_some() {
+      self.writer.publish(&self.partial, &event);
     }
     Ok(event)
   }
@@ -836,6 +838,7 @@ pub fn stream(
   tokio::spawn(async move {
     let mut converter = EventConverter::new(&model);
     if let Err(failure) = run_stream(&model, &context, &options, &mut converter, &target).await {
+      converter.writer.flush(&mut converter.partial);
       let aborted = options
         .stream
         .request

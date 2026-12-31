@@ -10,8 +10,10 @@ use eukhe_ai::types::{JsonValue, OnProviderStreamEvent, ProviderStreamOptions};
 use eukhe_ai::utils::diagnostics::Thrown;
 use eukhe_ai::utils::event_stream::AssistantMessageEventStream;
 use eukhe_ai::utils::transcript::normalize_context;
-use eukhe_types::pi_ai::{AssistantMessage, AssistantMessageEvent, Context, Model, StopReason};
-use futures::StreamExt;
+use eukhe_types::pi_ai::{
+  AssistantContentBlock, AssistantMessage, AssistantMessageEvent, Context, Model, StopReason,
+};
+use futures::{FutureExt, StreamExt};
 use openai_responses_support::{collect, mock_fetch, sse_events, MockResponse};
 use serde_json::json;
 
@@ -311,6 +313,43 @@ async fn rejects_streams_that_end_before_a_terminal_response_event() {
   assert!(error
     .to_string()
     .contains("OpenAI Responses stream ended before a terminal response event"));
+  assert!(matches!(
+    &output.content[..],
+    [AssistantContentBlock::Thinking(block)]
+      if block.thinking.as_ref() == "partial reasoning before the stream ends"
+  ));
+}
+
+#[test]
+fn cancelling_between_items_keeps_the_corrected_answer_and_unfinished_reasoning() {
+  let model = create_model();
+  let mut output = create_output(&model);
+  let stream = AssistantMessageEventStream::new();
+  let events = [
+    json!({"type":"response.output_item.added","output_index":0,"item":{"type":"reasoning","id":"r"}}),
+    json!({"type":"response.reasoning_text.delta","output_index":0,"delta":"first"}),
+    json!({"type":"response.output_item.added","output_index":1,"item":{"type":"message","id":"m"}}),
+    json!({"type":"response.output_text.delta","output_index":1,"delta":"draft"}),
+    json!({"type":"response.reasoning_summary_part.done","output_index":0}),
+    json!({"type":"response.output_item.done","output_index":1,
+      "item":{"type":"message","id":"m","content":[{"type":"output_text","text":"final"}]}}),
+    json!({"type":"response.reasoning_summary_text.delta","output_index":0,"delta":"第二"}),
+  ];
+  let source = futures::stream::iter(events.into_iter().map(Ok)).chain(futures::stream::pending());
+  let processing = process_responses_stream(
+    source,
+    &mut output,
+    &stream,
+    &model,
+    &OpenAIResponsesStreamOptions::default(),
+  )
+  .now_or_never();
+  assert!(processing.is_none());
+  assert!(matches!(
+    &output.content[..],
+    [AssistantContentBlock::Thinking(reasoning), AssistantContentBlock::Text(answer)]
+      if reasoning.thinking.as_ref() == "first\n\n第二" && answer.text.as_ref() == "final"
+  ));
 }
 
 #[tokio::test]

@@ -2,6 +2,24 @@ use super::chat_completions_url;
 use crate::utils::utf8_stream::Utf8StreamDecoder;
 
 #[test]
+fn read_ahead_does_not_split_a_crlf_or_change_the_first_event() {
+  for padding in [0, 252, 253, 254, 255, 510, 511, 1024] {
+    let start = "x".repeat(padding);
+    for delimiter in ["\r\n\r\n", "\n\r\n", "\r\r", "\n\n"] {
+      let data = format!("{start}{delimiter}{}\n\n", "α".repeat(512));
+      assert_eq!(
+        super::event_window(&data, 0),
+        Some(padding..padding + delimiter.len())
+      );
+    }
+    let data = format!("{start}λ\r\nsecond line\n\nlater\n\n");
+    let end = data.find("\n\n").expect("test event delimiter");
+    assert_eq!(super::event_window(&data, 0), Some(end..end + 2));
+    assert_eq!(super::event_window(&data[..=end], padding), None);
+  }
+}
+
+#[test]
 fn decoder_joins_split_sequences() {
   let bytes = "héllo 🌍".as_bytes();
   let mut decoder = Utf8StreamDecoder::default();

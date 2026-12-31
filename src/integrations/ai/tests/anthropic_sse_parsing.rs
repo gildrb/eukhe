@@ -505,6 +505,32 @@ async fn preserves_content_from_content_block_start_events() {
 }
 
 #[tokio::test]
+async fn unfinished_blocks_keep_their_own_prefix_across_another_blocks_stop() {
+  let model = get("anthropic", "claude-haiku-4-5");
+  let body = sse_of(&[
+    json!({"type": "message_start", "message": {"id": "m", "usage": {"input_tokens": 1}}}),
+    json!({"type": "content_block_start", "index": 2, "content_block": {"type": "thinking", "thinking": "a"}}),
+    json!({"type": "content_block_delta", "index": 2, "delta": {"type": "thinking_delta", "thinking": "β"}}),
+    json!({"type": "content_block_start", "index": 5, "content_block": {"type": "text", "text": "x"}}),
+    json!({"type": "content_block_delta", "index": 5, "delta": {"type": "text_delta", "text": "λ"}}),
+    json!({"type": "content_block_stop", "index": 5}),
+    json!({"type": "content_block_delta", "index": 2, "delta": {"type": "thinking_delta", "thinking": "c"}}),
+  ]);
+  let result = run(&model, &hello_context(), body).await;
+  assert_eq!(
+    result.error_message.as_deref(),
+    Some("Anthropic stream ended before message_stop")
+  );
+  assert_eq!(
+    to_json(&result.content),
+    json!([
+      {"type": "thinking", "thinking": "aβc", "thinkingSignature": ""},
+      {"type": "text", "text": "xλ"},
+    ])
+  );
+}
+
+#[tokio::test]
 async fn preserves_refusal_stop_details_from_message_delta() {
   let model = get("anthropic", "claude-fable-5");
   let context = context(

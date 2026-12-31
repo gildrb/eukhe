@@ -238,9 +238,9 @@ impl<'a> StreamState<'a> {
   }
 
   fn emit(&self, event: impl FnOnce(Partial) -> AssistantMessageEvent) {
-    let event = event(self.writer.partial());
-    self.writer.publish(&self.output, &event);
-    self.stream.push(event);
+    self
+      .stream
+      .push_streaming(&self.writer, &self.output, event);
   }
 
   pub(super) fn flush_text(&mut self) {

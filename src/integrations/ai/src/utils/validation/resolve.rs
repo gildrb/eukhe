@@ -150,10 +150,9 @@ fn find_dynamic_anchor<'s>(schema: &'s JsValue, name: &str) -> Option<&'s JsValu
 }
 
 fn schema_base<'a>(schema: &JsValue, base: &'a Url) -> Result<Cow<'a, Url>, JsError> {
-  keywords::id(schema).map_or_else(
-    || Ok(Cow::Borrowed(base)),
-    |id| new_url(id, base.as_str()).map(Cow::Owned),
-  )
+  keywords::id(schema).map_or(Ok(Cow::Borrowed(base)), |id| {
+    new_url(id, base.as_str()).map(Cow::Owned)
+  })
 }
 
 fn find_base(schema: &JsValue, base: &Url, target: &JsValue) -> Result<Option<String>, JsError> {
@@ -171,7 +170,7 @@ fn match_id<'s>(
   reference: &Url,
 ) -> Result<Option<Resolved<'s>>, JsError> {
   let hash = fragment(reference);
-  if hash.map_or_else(|| id.is_empty(), |name| id.strip_prefix('#') == Some(name)) {
+  if hash.map_or(id.is_empty(), |name| id.strip_prefix('#') == Some(name)) {
     return Ok(Some(Resolved::Value(schema)));
   }
   let absolute = new_url(reference.as_str(), base.as_str())?;

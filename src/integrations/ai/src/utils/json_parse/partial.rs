@@ -99,11 +99,7 @@ impl Parser<'_> {
     while self.index < self.bytes.len()
       && (self.bytes[self.index] != b'"' || (escape && self.bytes[self.index - 1] == b'\\'))
     {
-      escape = if self.bytes[self.index] == b'\\' {
-        !escape
-      } else {
-        false
-      };
+      escape = self.bytes[self.index] == b'\\' && !escape;
       self.index += 1;
     }
     let escape_offset = usize::from(escape);

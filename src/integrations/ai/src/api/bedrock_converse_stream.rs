@@ -520,11 +520,9 @@ impl<'a> StreamRun<'a> {
   }
 
   fn message_start(&mut self, _event: &JsonObject) {
-    self
-      .target
-      .push_partial(&self.output, |partial| AssistantMessageEvent::Start {
-        partial,
-      });
+    self.blocks.emit(self.target, &self.output, |partial| {
+      AssistantMessageEvent::Start { partial }
+    });
   }
 
   fn content_block_start(&mut self, event: &JsonObject) {
@@ -582,11 +580,12 @@ pub fn stream(
   let model = model.clone();
   let events = target.clone();
   tokio::spawn(async move {
+    let output = crate::api::pending_message(&model, "bedrock-converse-stream".into());
     let mut run = StreamRun {
       model: &model,
       options: &options,
-      output: crate::api::pending_message(&model, "bedrock-converse-stream".into()),
-      blocks: StreamBlocks::default(),
+      blocks: StreamBlocks::new(events.streaming_partial(&output)),
+      output,
       target: &events,
       response_request_id: None,
     };

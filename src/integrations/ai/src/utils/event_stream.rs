@@ -14,6 +14,10 @@ use eukhe_types::pi_ai::{
   AssistantMessage, AssistantMessageEvent, Partial, ResponseTiming, StreamingPartial,
 };
 
+mod backlog;
+
+use backlog::{Backlog, BufferedEvent};
+
 type Completion<T, R> = Box<dyn Fn(&T) -> Option<R> + Send + Sync>;
 
 enum Delivery<T> {
@@ -40,10 +44,18 @@ impl<T> Waiter<T> {
 }
 
 struct State<T> {
-  queue: VecDeque<T>,
+  queue: Backlog<T>,
   waiting: VecDeque<Arc<Waiter<T>>>,
   done: bool,
   discard: bool,
+}
+
+impl<T> State<T> {
+  fn release_drained_queue(&mut self) {
+    if self.done && self.queue.len() == 0 {
+      self.queue.discard();
+    }
+  }
 }
 
 struct Inner<T, R> {
@@ -61,6 +73,7 @@ impl<T, R> Inner<T, R> {
 
   fn finish(&self, mut state: std::sync::MutexGuard<'_, State<T>>, wake: Option<Waker>) {
     state.done = true;
+    state.release_drained_queue();
     let waiting = std::mem::take(&mut state.waiting);
     drop(state);
     if self.result.get().is_some() {
@@ -114,14 +127,17 @@ impl<T: Send + 'static, R: Clone + Send + Sync + 'static> EventStream<T, R> {
     is_complete: impl Fn(&T) -> bool + Send + Sync + 'static,
     extract_result: impl Fn(&T) -> R + Send + Sync + 'static,
   ) -> Self {
-    Self::with_completion(move |event| is_complete(event).then(|| extract_result(event)))
+    Self::with_completion::<T>(move |event| is_complete(event).then(|| extract_result(event)))
   }
 
-  fn with_completion(completion: impl Fn(&T) -> Option<R> + Send + Sync + 'static) -> Self {
+  fn with_completion<Q>(completion: impl Fn(&T) -> Option<R> + Send + Sync + 'static) -> Self
+  where
+    Q: From<T> + Into<T> + Send + 'static,
+  {
     Self {
       inner: Arc::new(Inner {
         state: Mutex::new(State {
-          queue: VecDeque::new(),
+          queue: Backlog::new::<Q>(),
           waiting: VecDeque::new(),
           done: false,
           discard: false,
@@ -193,7 +209,7 @@ impl<T: Send + 'static, R: Clone + Send + Sync + 'static> EventStream<T, R> {
     {
       let mut state = self.inner.lock();
       state.discard = true;
-      state.queue = VecDeque::new();
+      state.queue.discard();
     }
     self.result().await
   }
@@ -231,6 +247,7 @@ impl<T, R> Stream for EventStreamIter<T, R> {
     }
     let mut state = this.stream.inner.lock();
     if let Some(event) = state.queue.pop_front() {
+      state.release_drained_queue();
       return Poll::Ready(Some(event));
     }
     if state.done {
@@ -399,7 +416,7 @@ impl AssistantMessageEventStream {
     let started_at = crate::utils::now_ms();
     let started_at_monotonic = Instant::now();
     Self {
-      inner: EventStream::with_completion(|event: &AssistantMessageEvent| {
+      inner: EventStream::with_completion::<BufferedEvent>(|event: &AssistantMessageEvent| {
         event.terminal_message().cloned()
       }),
       partial: Arc::new(OnceLock::new()),
@@ -468,6 +485,17 @@ impl AssistantMessageEventStream {
   pub(crate) fn streaming_partial(&self, output: &AssistantMessage) -> StreamingPartial {
     let partial = self.partial.get_or_init(|| Partial::new(output.clone()));
     StreamingPartial::new(partial.clone())
+  }
+
+  pub(crate) fn push_streaming(
+    &self,
+    writer: &StreamingPartial,
+    output: &AssistantMessage,
+    event: impl FnOnce(Partial) -> AssistantMessageEvent,
+  ) {
+    let event = event(writer.partial());
+    writer.publish(output, &event);
+    self.push(event);
   }
 
   pub fn push_partial(

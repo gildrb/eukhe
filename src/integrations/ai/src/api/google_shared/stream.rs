@@ -4,7 +4,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use eukhe_chord::context::AbortSignal;
 use eukhe_types::pi_ai::{
   AssistantContentBlock, AssistantMessage, AssistantMessageEvent, JsonObject, JsonValue, KnownApi,
-  Model, StopReason, TextContent, ThinkingContent, ToolCall, TranscriptContext, Usage,
+  Model, StopReason, StreamingPartial, TextContent, ThinkingContent, ToolCall, TranscriptContext,
+  Usage,
 };
 use serde_json::json;
 
@@ -246,12 +247,19 @@ async fn run(
   .await?;
 
   stream.push_partial(output, |partial| AssistantMessageEvent::Start { partial });
-  while let Some(chunk) = google_stream.next().await? {
-    if let Some(observer) = &options.stream.on_provider_stream_event {
-      observer(&chunk, model).await?;
+  let writer = stream.streaming_partial(output);
+  let result: Result<(), Thrown> = async {
+    while let Some(chunk) = google_stream.next().await? {
+      if let Some(observer) = &options.stream.on_provider_stream_event {
+        observer(&chunk, model).await?;
+      }
+      handle_chunk(kind, model, &chunk, output, stream, &writer)?;
     }
-    handle_chunk(kind, model, &chunk, output, stream)?;
+    Ok(())
   }
+  .await;
+  writer.flush(output);
+  result?;
   close_block(output, stream);
 
   if signal.is_some_and(AbortSignal::aborted) {
@@ -302,6 +310,7 @@ fn handle_chunk(
   chunk: &JsonValue,
   output: &mut AssistantMessage,
   stream: &AssistantMessageEventStream,
+  writer: &StreamingPartial,
 ) -> Result<(), Thrown> {
   if output.response_id.as_deref().is_none_or(str::is_empty) {
     output.response_id = chunk
@@ -322,7 +331,7 @@ fn handle_chunk(
       return Err(type_error("candidate.content.parts is not iterable"));
     };
     for part in parts {
-      handle_part(kind, part, output, stream);
+      handle_part(kind, part, output, stream, writer);
     }
   }
 
@@ -366,6 +375,7 @@ fn handle_part(
   part: &JsonValue,
   output: &mut AssistantMessage,
   stream: &AssistantMessageEventStream,
+  writer: &StreamingPartial,
 ) {
   let signature = part.get("thoughtSignature").and_then(JsonValue::as_str);
   if let Some(text) = part.get("text") {
@@ -377,6 +387,7 @@ fn handle_part(
         | (Some(AssistantContentBlock::Text(_)), false)
     );
     if !continuing {
+      writer.flush(output);
       close_block(output, stream);
       if is_thinking {
         output
@@ -399,19 +410,19 @@ fn handle_part(
     let index = output.content.len() - 1;
     match &mut output.content[index] {
       AssistantContentBlock::Thinking(thinking) => {
-        thinking.thinking = format!("{}{text}", thinking.thinking).into();
         thinking.thinking_signature =
           retain_thought_signature(thinking.thinking_signature.take(), signature);
-        stream.push_partial(output, |partial| AssistantMessageEvent::ThinkingDelta {
-          content_index: index,
-          delta: text,
-          partial,
+        stream.push_streaming(writer, output, |partial| {
+          AssistantMessageEvent::ThinkingDelta {
+            content_index: index,
+            delta: text,
+            partial,
+          }
         });
       }
       AssistantContentBlock::Text(block) => {
-        block.text = format!("{}{text}", block.text).into();
         block.text_signature = retain_thought_signature(block.text_signature.take(), signature);
-        stream.push_partial(output, |partial| AssistantMessageEvent::TextDelta {
+        stream.push_streaming(writer, output, |partial| AssistantMessageEvent::TextDelta {
           content_index: index,
           delta: text,
           partial,
@@ -423,6 +434,7 @@ fn handle_part(
 
   let function_call = part.get("functionCall");
   if let Some(function_call) = function_call.filter(|call| js_truthy(call)) {
+    writer.flush(output);
     close_block(output, stream);
     push_tool_call(kind, function_call, signature, output, stream);
   }

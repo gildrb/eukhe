@@ -191,13 +191,21 @@ pub(super) struct MistralEventReader {
   frames: FrameReader<reqwest::Response>,
 }
 
+fn event_window(buffer: &str, searched: usize) -> Option<std::ops::Range<usize>> {
+  let mut width = searched + 256;
+  while width < buffer.len() {
+    let prefix = &buffer[..buffer.floor_char_boundary(width)];
+    if let Some(span) = ai_text::event_boundary(prefix).filter(|span| span.end < prefix.len()) {
+      return Some(span);
+    }
+    width *= 2;
+  }
+  ai_text::event_boundary(buffer)
+}
+
 impl MistralEventReader {
   pub(super) async fn next_event(&mut self) -> Result<Option<JsonValue>, Thrown> {
-    while let Some(raw) = self
-      .frames
-      .next(|frame, _| ai_text::event_boundary(frame), read_chunk)
-      .await?
-    {
+    while let Some(raw) = self.frames.next(event_window, read_chunk).await? {
       let lines = ai_text::lines(raw);
       let data = join_with(
         "\n",

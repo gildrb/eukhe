@@ -123,9 +123,17 @@ async fn rewritten_final_arguments_reach_the_live_partial() {
   let model = test_model();
   let mut output = create_output(&model);
   let stream = AssistantMessageEventStream::new();
-  let events = create_function_call_events(r#"{"path":"OTHER.md"}"#);
+  let mut events = create_function_call_events(r#"{"path":"OTHER.md"}"#);
+  events.insert(
+    1,
+    json!({"type":"response.output_item.added","output_index":1,"item":{"type":"message","id":"m"}}),
+  );
+  events.insert(
+    2,
+    json!({"type":"response.output_text.delta","output_index":1,"delta":"before edit"}),
+  );
   let processed = process_responses_stream(
-    futures::stream::iter(events.into_iter().take(4).map(Ok)),
+    futures::stream::iter(events.into_iter().take(6).map(Ok)),
     &mut output,
     &stream,
     &model,
@@ -142,6 +150,10 @@ async fn rewritten_final_arguments_reach_the_live_partial() {
       _ => None,
     })
     .expect("Expected toolcall_delta event");
+  assert!(matches!(
+    &partial.content[1..],
+    [AssistantContentBlock::Text(block)] if block.text.as_ref() == "before edit"
+  ));
   let AssistantContentBlock::ToolCall(tool_call) = &partial.content[0] else {
     panic!("Expected toolCall block: {processed:?}");
   };

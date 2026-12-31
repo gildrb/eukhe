@@ -410,6 +410,14 @@ async fn propagates_server_sent_error_events() {
   let (base_url, _) = start_server(ResponderOptions {
         events: vec![
             json!({ "type": "start" }),
+            json!({ "type": "text_start", "contentIndex": 0 }),
+            json!({ "type": "thinking_start", "contentIndex": 1 }),
+            json!({ "type": "text_delta", "contentIndex": 0, "delta": "draft" }),
+            json!({ "type": "thinking_delta", "contentIndex": 1, "delta": "private" }),
+            json!({ "type": "text_end", "contentIndex": 0, "content": "answer", "contentSignature": "t" }),
+            json!({ "type": "thinking_delta", "contentIndex": 1, "delta": " notes" }),
+            json!({ "type": "thinking_end", "contentIndex": 1, "content": "", "contentSignature": "s", "redacted": true }),
+            json!({ "type": "text_delta", "contentIndex": 0, "delta": "!" }),
             json!({ "type": "error", "reason": "error", "usage": usage_json(), "errorMessage": "Upstream failed" }),
         ],
         ..ResponderOptions::default()
@@ -424,6 +432,13 @@ async fn propagates_server_sent_error_events() {
   assert_eq!(message.stop_reason, StopReason::Error);
   assert_eq!(message.error_message.as_deref(), Some("Upstream failed"));
   assert_eq!(message.usage, usage());
+  assert_eq!(
+    serde_json::to_value(&message.content).expect("content"),
+    json!([
+      { "type": "text", "text": "answer!", "textSignature": "t" },
+      { "type": "thinking", "thinking": "", "thinkingSignature": "s", "redacted": true },
+    ])
+  );
 }
 
 #[tokio::test]
@@ -454,9 +469,17 @@ async fn errors_when_the_stream_ends_without_a_terminal_event() {
   .await;
   let model = create_model(&base_url);
 
-  let message = stream(&model, &context(), options_with_key("test-key"))
-    .result()
-    .await;
+  let stream = stream(&model, &context(), options_with_key("test-key"));
+  let mut events = stream.events();
+  let start = events.next().await.expect("start");
+  let message = stream.result().await;
+  let retained = start.partial().expect("live partial").snapshot();
+  assert_eq!(retained.stop_reason, StopReason::Pending);
+  assert_eq!(
+    serde_json::to_value(&retained.content).expect("content"),
+    json!([{ "type": "text", "text": "partial" }])
+  );
+  assert_eq!(message.content, []);
 
   assert_eq!(message.stop_reason, StopReason::Error);
   assert!(message

@@ -5,7 +5,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use eukhe_types::pi_ai::{
   AssistantContentBlock, AssistantMessage, AssistantMessageDiagnostic, AssistantMessageEvent,
   DiagnosticKind, JsonObject, JsonValue, Model, Partial, StopReason, StreamFailureKind,
-  TextContent, ThinkingContent, Tool, ToolCall, Usage,
+  StreamingPartial, TextContent, ThinkingContent, Tool, ToolCall, Usage,
 };
 use reqwest::header::HeaderMap;
 
@@ -320,7 +320,14 @@ struct EventFold<'a> {
   input_transformations: Option<Vec<JsonValue>>,
   scratch: BlockScratch,
   stream: &'a AssistantMessageEventStream,
+  writer: StreamingPartial,
   phase: MessagePhase,
+}
+
+impl Drop for EventFold<'_> {
+  fn drop(&mut self) {
+    self.writer.flush(self.output);
+  }
 }
 
 type EventHandler<'a> =
@@ -328,7 +335,7 @@ type EventHandler<'a> =
 
 impl<'a> EventFold<'a> {
   fn emit(&self, event: impl FnOnce(Partial) -> AssistantMessageEvent) {
-    self.stream.push_partial(self.output, event);
+    self.stream.push_streaming(&self.writer, self.output, event);
   }
 
   fn apply(&mut self, event: &JsonValue) -> Result<(), StreamFailure> {
@@ -505,11 +512,10 @@ impl<'a> EventFold<'a> {
     let block = &mut self.output.content[content_index];
     match delta.and_then(wire_type) {
       Some(DeltaType::Text) => {
-        let AssistantContentBlock::Text(block) = block else {
+        let AssistantContentBlock::Text(_) = block else {
           return Ok(());
         };
         let text = field("text");
-        block.text = format!("{}{text}", block.text).into();
         self.emit(|partial| AssistantMessageEvent::TextDelta {
           content_index,
           delta: text,
@@ -517,11 +523,10 @@ impl<'a> EventFold<'a> {
         });
       }
       Some(DeltaType::Thinking) => {
-        let AssistantContentBlock::Thinking(block) = block else {
+        let AssistantContentBlock::Thinking(_) = block else {
           return Ok(());
         };
         let text = field("thinking");
-        block.thinking = format!("{}{text}", block.thinking).into();
         self.emit(|partial| AssistantMessageEvent::ThinkingDelta {
           content_index,
           delta: text,
@@ -560,6 +565,7 @@ impl<'a> EventFold<'a> {
       return Ok(());
     };
     self.scratch.index[content_index] = None;
+    self.writer.flush(self.output);
     match &mut self.output.content[content_index] {
       AssistantContentBlock::Text(block) => {
         let content = block.text.to_string();
@@ -660,6 +666,7 @@ pub(crate) async fn consume(
     model,
     is_oauth,
     current_tools,
+    writer: stream.streaming_partial(output),
     output,
     usage_model: Cow::Borrowed(model),
     unknown_fallback_model: None,
@@ -691,7 +698,8 @@ pub(crate) async fn consume(
       })),
     });
   }
-  let input_transformations = fold.input_transformations;
+  let input_transformations = fold.input_transformations.take();
+  drop(fold);
 
   if request
     .signal

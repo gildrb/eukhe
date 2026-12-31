@@ -1,3 +1,4 @@
+use eukhe_chord::json::write_json_string;
 use eukhe_types::pi_ai::{JsonObject, JsonValue};
 
 use crate::utils::text::join_with;
@@ -247,7 +248,7 @@ fn write_json(value: &JsonValue, indent: Option<&str>, depth: usize, out: &mut S
     JsonValue::Null => out.push_str("null"),
     JsonValue::Bool(flag) => out.push_str(if *flag { "true" } else { "false" }),
     JsonValue::Number(number) => out.push_str(&json_number_text(number, "null")),
-    JsonValue::String(_) => out.push_str(&value.to_string()),
+    JsonValue::String(text) => write_json_string(out, text),
     JsonValue::Array(items) => {
       write_members(out, ['[', ']'], indent, depth, items.iter(), |item, out| {
         write_json(item, indent, depth + 1, out);
@@ -260,7 +261,7 @@ fn write_json(value: &JsonValue, indent: Option<&str>, depth: usize, out: &mut S
       depth,
       js_object_entries(map),
       |(key, item), out| {
-        out.push_str(&JsonValue::String(key.clone()).to_string());
+        write_json_string(out, key);
         out.push(':');
         if indent.is_some() {
           out.push(' ');
