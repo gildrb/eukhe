@@ -16,6 +16,9 @@ unicode-normalization = "0.1.25"
 unicode-script = "=0.5.7"
 zstd = "0.14"
 
+[build-dependencies]
+zstd = "0.14"
+
 [dev-dependencies]
 fancy-regex = "0.14"
 regex = "1"

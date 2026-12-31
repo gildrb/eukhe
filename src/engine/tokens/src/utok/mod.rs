@@ -1,5 +1,8 @@
 mod bpe;
 mod claude;
+#[cfg(test)]
+mod compile;
+mod index;
 mod jev;
 mod pretoken;
 mod scan;

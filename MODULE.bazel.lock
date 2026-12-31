@@ -452,12 +452,127 @@
           }
         }
       }
+    },
+    "@@rules_rust+//crate_universe/private:internal_extensions.bzl%cu_nr": {
+      "general": {
+        "bzlTransitiveDigest": "0xrariLU6NRZzQeH5znzeJrmORdcrS6vrTaDRxIVFV8=",
+        "usagesDigest": "UqrJmbzeN3T1/yshfeyxBTF/bdRs2MEaekx9FDQjQj0=",
+        "recordedInputs": [
+          "REPO_MAPPING:bazel_features+,bazel_features_globals bazel_features++version_extension+bazel_features_globals",
+          "REPO_MAPPING:bazel_features+,bazel_features_version bazel_features++version_extension+bazel_features_version",
+          "REPO_MAPPING:rules_cc+,bazel_skylib bazel_skylib+",
+          "REPO_MAPPING:rules_cc+,bazel_tools bazel_tools",
+          "REPO_MAPPING:rules_cc+,cc_compatibility_proxy rules_cc++compatibility_proxy+cc_compatibility_proxy",
+          "REPO_MAPPING:rules_cc+,platforms platforms",
+          "REPO_MAPPING:rules_cc+,rules_cc rules_cc+",
+          "REPO_MAPPING:rules_cc++compatibility_proxy+cc_compatibility_proxy,rules_cc rules_cc+",
+          "REPO_MAPPING:rules_rust+,bazel_features bazel_features+",
+          "REPO_MAPPING:rules_rust+,bazel_skylib bazel_skylib+",
+          "REPO_MAPPING:rules_rust+,bazel_tools bazel_tools",
+          "REPO_MAPPING:rules_rust+,cui rules_rust++cu+cui",
+          "REPO_MAPPING:rules_rust+,package_metadata package_metadata+",
+          "REPO_MAPPING:rules_rust+,platforms platforms",
+          "REPO_MAPPING:rules_rust+,rrc rules_rust++i2+rrc",
+          "REPO_MAPPING:rules_rust+,rules_cc rules_cc+",
+          "REPO_MAPPING:rules_rust+,rules_rust rules_rust+"
+        ],
+        "generatedRepoSpecs": {
+          "cargo_bazel_bootstrap_cache": {
+            "repoRuleId": "@@rules_rust+//crate_universe/private:bootstrap_utils.bzl%cargo_bazel_bootstrap_cache_repository",
+            "attributes": {}
+          },
+          "cargo_bazel_bootstrap": {
+            "repoRuleId": "@@rules_rust+//cargo/private:cargo_bootstrap.bzl%cargo_bootstrap_repository",
+            "attributes": {
+              "cache": "@@rules_rust++cu_nr+cargo_bazel_bootstrap_cache//:BUILD.bazel",
+              "srcs": [
+                "@@rules_rust+//crate_universe/private/spdx:kinds.bzl",
+                "@@rules_rust+//crate_universe:src/api.rs",
+                "@@rules_rust+//crate_universe:src/api/lockfile.rs",
+                "@@rules_rust+//crate_universe:src/cli.rs",
+                "@@rules_rust+//crate_universe:src/cli/crate_info.rs",
+                "@@rules_rust+//crate_universe:src/cli/generate.rs",
+                "@@rules_rust+//crate_universe:src/cli/query.rs",
+                "@@rules_rust+//crate_universe:src/cli/render.rs",
+                "@@rules_rust+//crate_universe:src/cli/splice.rs",
+                "@@rules_rust+//crate_universe:src/cli/vendor.rs",
+                "@@rules_rust+//crate_universe:src/config.rs",
+                "@@rules_rust+//crate_universe:src/config/label_injection.rs",
+                "@@rules_rust+//crate_universe:src/context.rs",
+                "@@rules_rust+//crate_universe:src/context/crate_context.rs",
+                "@@rules_rust+//crate_universe:src/context/platforms.rs",
+                "@@rules_rust+//crate_universe:src/lib.rs",
+                "@@rules_rust+//crate_universe:src/lockfile.rs",
+                "@@rules_rust+//crate_universe:src/main.rs",
+                "@@rules_rust+//crate_universe:src/metadata.rs",
+                "@@rules_rust+//crate_universe:src/metadata/binary_only.rs",
+                "@@rules_rust+//crate_universe:src/metadata/cargo_bin.rs",
+                "@@rules_rust+//crate_universe:src/metadata/cargo_resolver.rs",
+                "@@rules_rust+//crate_universe:src/metadata/cargo_tree_resolver.rs",
+                "@@rules_rust+//crate_universe:src/metadata/cargo_tree_rustc_wrapper.bat",
+                "@@rules_rust+//crate_universe:src/metadata/cargo_tree_rustc_wrapper.sh",
+                "@@rules_rust+//crate_universe:src/metadata/dependency.rs",
+                "@@rules_rust+//crate_universe:src/metadata/metadata_annotation.rs",
+                "@@rules_rust+//crate_universe:src/metadata/rustc_cfgs.rs",
+                "@@rules_rust+//crate_universe:src/metadata/rustc_shim.rs",
+                "@@rules_rust+//crate_universe:src/metadata/tree_resolver_metadata.rs",
+                "@@rules_rust+//crate_universe:src/package_env.rs",
+                "@@rules_rust+//crate_universe:src/rendering.rs",
+                "@@rules_rust+//crate_universe:src/rendering/template_engine.rs",
+                "@@rules_rust+//crate_universe:src/rendering/templates/defs_bzl_shim.j2",
+                "@@rules_rust+//crate_universe:src/rendering/templates/module_bzl.j2",
+                "@@rules_rust+//crate_universe:src/rendering/templates/partials/header.j2",
+                "@@rules_rust+//crate_universe:src/rendering/templates/partials/module/aliases_map.j2",
+                "@@rules_rust+//crate_universe:src/rendering/templates/partials/module/deps_map.j2",
+                "@@rules_rust+//crate_universe:src/rendering/templates/partials/module/repo_git.j2",
+                "@@rules_rust+//crate_universe:src/rendering/templates/partials/module/repo_http.j2",
+                "@@rules_rust+//crate_universe:src/rendering/verbatim/alias_rules.bzl",
+                "@@rules_rust+//crate_universe:src/select.rs",
+                "@@rules_rust+//crate_universe:src/splicing.rs",
+                "@@rules_rust+//crate_universe:src/splicing/cargo_config.rs",
+                "@@rules_rust+//crate_universe:src/splicing/crate_index_lookup.rs",
+                "@@rules_rust+//crate_universe:src/splicing/splicer.rs",
+                "@@rules_rust+//crate_universe:src/test.rs",
+                "@@rules_rust+//crate_universe:src/utils.rs",
+                "@@rules_rust+//crate_universe:src/utils/starlark.rs",
+                "@@rules_rust+//crate_universe:src/utils/starlark/glob.rs",
+                "@@rules_rust+//crate_universe:src/utils/starlark/label.rs",
+                "@@rules_rust+//crate_universe:src/utils/starlark/select.rs",
+                "@@rules_rust+//crate_universe:src/utils/starlark/select_dict.rs",
+                "@@rules_rust+//crate_universe:src/utils/starlark/select_list.rs",
+                "@@rules_rust+//crate_universe:src/utils/starlark/select_scalar.rs",
+                "@@rules_rust+//crate_universe:src/utils/starlark/select_set.rs",
+                "@@rules_rust+//crate_universe:src/utils/starlark/serialize.rs",
+                "@@rules_rust+//crate_universe:src/utils/starlark/target_compatible_with.rs",
+                "@@rules_rust+//crate_universe:src/utils/symlink.rs",
+                "@@rules_rust+//crate_universe:src/utils/target_triple.rs"
+              ],
+              "binary": "cargo-bazel",
+              "cargo_lockfile": "@@rules_rust+//crate_universe:Cargo.lock",
+              "cargo_toml": "@@rules_rust+//crate_universe:Cargo.toml",
+              "version": "1.100.1",
+              "rust_toolchain_cargo_template": "@rust_host_tools//:bin/{tool}",
+              "rust_toolchain_rustc_template": "@rust_host_tools//:bin/{tool}",
+              "compressed_windows_toolchain_names": false,
+              "timeout": 900
+            }
+          }
+        },
+        "moduleExtensionMetadata": {
+          "explicitRootModuleDirectDeps": [
+            "cargo_bazel_bootstrap"
+          ],
+          "explicitRootModuleDirectDevDeps": [],
+          "useAllRepos": "NO",
+          "reproducible": false
+        }
+      }
     }
   },
   "facts": {
     "@@rules_rust+//crate_universe:extensions.bzl%crate": {
       "crates": {
-        "checksum": "468547be62b9f27480055309397ec988cfc59d4db9c50e635431c80307130a1c",
+        "checksum": "46f959672ee3ca79908ea3e179540aff11f6dfbdd0c6c18e4cc1fb5aa4a5693e",
         "crates": {
           "adler2 2.0.1": "{\"common_attrs\":{\"edition\":\"2021\"},\"license\":\"0BSD OR MIT OR Apache-2.0\",\"repository\":{\"Http\":{\"sha256\":\"320119579fcad9c21884f5c4861d16174d0e06250625266f50fe6898340abefa\",\"url\":\"https://static.crates.io/crates/adler2/2.0.1/download\"}},\"targets\":[{\"Library\":{\"crate_name\":\"adler2\",\"crate_root\":\"src/lib.rs\"}}]}",
           "aho-corasick 1.1.5": "{\"common_attrs\":{\"crate_features\":[\"default\",\"perf-literal\",\"std\"],\"deps\":[{\"id\":\"memchr 2.8.3\",\"target\":\"memchr\"}],\"edition\":\"2021\"},\"license\":\"Unlicense OR MIT\",\"repository\":{\"Http\":{\"sha256\":\"c982642fa9e8606056828ee9a8505737230110bb1099153c79efe865c59d12ba\",\"url\":\"https://static.crates.io/crates/aho-corasick/1.1.5/download\"}},\"targets\":[{\"Library\":{\"crate_name\":\"aho_corasick\",\"crate_root\":\"src/lib.rs\"}}]}",
@@ -561,7 +676,7 @@
           "eukhe-theme 0.10.0": "{\"common_attrs\":{\"deps\":[{\"id\":\"serde 1.0.230\",\"target\":\"serde\"},{\"id\":\"serde_json 1.0.157\",\"target\":\"serde_json\"},{\"id\":\"thiserror 2.0.24\",\"target\":\"thiserror\"}],\"deps_dev\":[{\"id\":\"tempfile 3.27.0\",\"target\":\"tempfile\"}],\"edition\":\"2021\"},\"license\":\"MIT\",\"repository\":null,\"targets\":[{\"Library\":{\"crate_name\":\"eukhe_theme\",\"crate_root\":\"src/lib.rs\"}}]}",
           "eukhe-tiny 0.10.0": "{\"common_attrs\":{\"deps\":[{\"id\":\"reqwest 0.12.28\",\"target\":\"reqwest\"},{\"id\":\"serde 1.0.230\",\"target\":\"serde\"},{\"id\":\"serde_json 1.0.157\",\"target\":\"serde_json\"},{\"id\":\"sha2 0.10.9\",\"target\":\"sha2\"},{\"id\":\"thiserror 2.0.24\",\"target\":\"thiserror\"},{\"id\":\"tokio 1.54.1\",\"target\":\"tokio\"},{\"id\":\"tracing 0.1.44\",\"target\":\"tracing\"}],\"deps_dev\":[{\"id\":\"tempfile 3.27.0\",\"target\":\"tempfile\"}],\"edition\":\"2021\"},\"license\":\"MIT\",\"repository\":null,\"targets\":[{\"Library\":{\"crate_name\":\"eukhe_tiny\",\"crate_root\":\"src/lib.rs\"}}]}",
           "eukhe-tiny-onnx 0.10.0": "{\"common_attrs\":{\"deps\":[{\"id\":\"aho-corasick 1.1.5\",\"target\":\"aho_corasick\"},{\"id\":\"fancy-regex 0.14.0\",\"target\":\"fancy_regex\"},{\"id\":\"hound 3.5.1\",\"target\":\"hound\"},{\"id\":\"ort 2.0.0-rc.14\",\"target\":\"ort\"},{\"id\":\"rustfft 6.4.1\",\"target\":\"rustfft\"},{\"id\":\"serde 1.0.230\",\"target\":\"serde\"},{\"id\":\"serde_json 1.0.157\",\"target\":\"serde_json\"},{\"id\":\"thiserror 2.0.24\",\"target\":\"thiserror\"}],\"deps_dev\":[{\"id\":\"proptest 1.11.0\",\"target\":\"proptest\"},{\"id\":\"tempfile 3.27.0\",\"target\":\"tempfile\"}],\"edition\":\"2021\"},\"license\":\"MIT\",\"repository\":null,\"targets\":[{\"Library\":{\"crate_name\":\"eukhe_tiny_onnx\",\"crate_root\":\"src/lib.rs\"}}]}",
-          "eukhe-tokens 0.10.0": "{\"common_attrs\":{\"deps\":[{\"id\":\"rayon 1.12.0\",\"target\":\"rayon\"},{\"id\":\"serde 1.0.230\",\"target\":\"serde\"},{\"id\":\"serde_json 1.0.157\",\"target\":\"serde_json\"},{\"id\":\"unicode-general-category 1.1.0\",\"target\":\"unicode_general_category\"},{\"id\":\"unicode-normalization 0.1.25\",\"target\":\"unicode_normalization\"},{\"id\":\"unicode-script 0.5.7\",\"target\":\"unicode_script\"},{\"id\":\"zstd 0.14.3\",\"target\":\"zstd\"}],\"deps_dev\":[{\"id\":\"fancy-regex 0.14.0\",\"target\":\"fancy_regex\"},{\"id\":\"regex 1.13.1\",\"target\":\"regex\"},{\"id\":\"tiktoken-rs 0.12.1\",\"target\":\"tiktoken_rs\"}],\"edition\":\"2024\"},\"license\":\"MIT\",\"repository\":null,\"targets\":[{\"Library\":{\"crate_name\":\"eukhe_tokens\",\"crate_root\":\"src/lib.rs\"}}]}",
+          "eukhe-tokens 0.10.0": "{\"build_script_attrs\":{\"deps\":[{\"id\":\"zstd 0.14.3\",\"target\":\"zstd\"}]},\"common_attrs\":{\"deps\":[{\"id\":\"rayon 1.12.0\",\"target\":\"rayon\"},{\"id\":\"serde 1.0.230\",\"target\":\"serde\"},{\"id\":\"serde_json 1.0.157\",\"target\":\"serde_json\"},{\"id\":\"unicode-general-category 1.1.0\",\"target\":\"unicode_general_category\"},{\"id\":\"unicode-normalization 0.1.25\",\"target\":\"unicode_normalization\"},{\"id\":\"unicode-script 0.5.7\",\"target\":\"unicode_script\"},{\"id\":\"zstd 0.14.3\",\"target\":\"zstd\"}],\"deps_dev\":[{\"id\":\"fancy-regex 0.14.0\",\"target\":\"fancy_regex\"},{\"id\":\"regex 1.13.1\",\"target\":\"regex\"},{\"id\":\"tiktoken-rs 0.12.1\",\"target\":\"tiktoken_rs\"}],\"edition\":\"2024\",\"extra_deps\":[\":build_script_build\"]},\"license\":\"MIT\",\"repository\":null,\"targets\":[{\"Library\":{\"crate_name\":\"eukhe_tokens\",\"crate_root\":\"src/lib.rs\"}},{\"BuildScript\":{\"crate_name\":\"build_script_build\",\"crate_root\":\"build.rs\"}}]}",
           "eukhe-tui 0.10.0": "{\"common_attrs\":{\"deps\":[{\"id\":\"anyhow 1.0.104\",\"target\":\"anyhow\"},{\"id\":\"base64 0.22.1\",\"target\":\"base64\"},{\"id\":\"clap 4.6.7\",\"target\":\"clap\"},{\"id\":\"crossterm 0.28.1\",\"target\":\"crossterm\"},{\"id\":\"fancy-regex 0.14.0\",\"target\":\"fancy_regex\"},{\"id\":\"ignore 0.4.33\",\"target\":\"ignore\"},{\"id\":\"nix 0.29.0\",\"target\":\"nix\"},{\"id\":\"regex 1.13.1\",\"target\":\"regex\"},{\"id\":\"rustix 1.1.6\",\"target\":\"rustix\"},{\"id\":\"serde 1.0.230\",\"target\":\"serde\"},{\"id\":\"serde_json 1.0.157\",\"target\":\"serde_json\"},{\"id\":\"tempfile 3.27.0\",\"target\":\"tempfile\"},{\"id\":\"thiserror 2.0.24\",\"target\":\"thiserror\"},{\"id\":\"tokio 1.54.1\",\"target\":\"tokio\"},{\"id\":\"tracing 0.1.44\",\"target\":\"tracing\"},{\"id\":\"unicode-properties 0.1.4\",\"target\":\"unicode_properties\"},{\"id\":\"unicode-segmentation 1.13.3\",\"target\":\"unicode_segmentation\"},{\"id\":\"unicode-width 0.2.0\",\"target\":\"unicode_width\"},{\"id\":\"url 2.5.9\",\"target\":\"url\"}],\"deps_dev\":[{\"id\":\"proptest 1.11.0\",\"target\":\"proptest\"}],\"edition\":\"2021\"},\"license\":\"MIT\",\"repository\":null,\"targets\":[{\"Library\":{\"crate_name\":\"eukhe_tui\",\"crate_root\":\"src/lib.rs\"}},{\"Binary\":{\"crate_name\":\"eukhe-tui-replay\",\"crate_root\":\"src/bin/eukhe-tui-replay.rs\"}}]}",
           "eukhe-types 0.10.0": "{\"common_attrs\":{\"deps\":[{\"id\":\"anyhow 1.0.104\",\"target\":\"anyhow\"},{\"id\":\"indexmap 2.14.2\",\"target\":\"indexmap\"},{\"id\":\"serde 1.0.230\",\"target\":\"serde\"},{\"id\":\"serde_json 1.0.157\",\"target\":\"serde_json\"},{\"id\":\"thiserror 2.0.24\",\"target\":\"thiserror\"}],\"edition\":\"2021\"},\"license\":\"MIT\",\"repository\":null,\"targets\":[{\"Library\":{\"crate_name\":\"eukhe_types\",\"crate_root\":\"src/lib.rs\"}}]}",
           "fancy-regex 0.14.0": "{\"common_attrs\":{\"crate_features\":[\"default\",\"perf\",\"std\",\"unicode\"],\"deps\":[{\"id\":\"bit-set 0.8.0\",\"target\":\"bit_set\"},{\"id\":\"regex-automata 0.4.18\",\"target\":\"regex_automata\"},{\"id\":\"regex-syntax 0.8.11\",\"target\":\"regex_syntax\"}],\"edition\":\"2018\"},\"license\":\"MIT\",\"repository\":{\"Http\":{\"sha256\":\"6e24cb5a94bcae1e5408b0effca5cd7172ea3c5755049c5f3af4cd283a165298\",\"url\":\"https://static.crates.io/crates/fancy-regex/0.14.0/download\"}},\"targets\":[{\"Library\":{\"crate_name\":\"fancy_regex\",\"crate_root\":\"src/lib.rs\"}}]}",
@@ -1076,7 +1191,7 @@
           "cargo_lock": "\"sha256:c3211b2f96aa4bb1d2f5bc95ffc40ceb0774d69f46213eed53fb009fef374677\"",
           "direct_packages": "\"sha256:44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a\"",
           "manifests": "\"sha256:30009e60130bcd1ecea34a0958c1c6ba13c85cdbd796f726a61998c57278f356\"",
-          "resolution": "\"sha256:b1458d4bf77372bad90794875f756d57206d05e0a1c1663200499edf32e6f2f5\"",
+          "resolution": "\"sha256:484e7c81701e28c680adbb6b45c46c7ace0ea6ea94c417393d1d3c0858edff4a\"",
           "resolver_version": "\"2\"",
           "rustc_cfgs": "\"sha256:956e1dcbff0ede81a69d0ef23db2edbfb34a6cba8cdc0413ba232f34bc1a64f3\"",
           "rustc_release": "\"1.100.1\"",
@@ -1112,6 +1227,9 @@
       }
     },
     "@@rules_rust+//rust:extensions.bzl%rust": {
+      "channel_manifests": {}
+    },
+    "@@rules_rust+//rust:extensions.bzl%rust_host_tools": {
       "channel_manifests": {}
     }
   },

@@ -1,8 +1,14 @@
-load("//tools/build:defs.bzl", "eukhe_rust_library")
+load("//tools/build:defs.bzl", "eukhe_build_script", "eukhe_rust_library")
+
+eukhe_build_script(
+    compile_data = ["src/utok/compile.rs", "src/utok/index.rs"],
+    data = glob(["data/*.bin.zst"]),
+)
 
 eukhe_rust_library(
     name = "eukhe_tokens",
     visibility = ["//tools/build:token_consumers"],
     deps = ["//src/protocol/types:eukhe_types"],
+    build_script = True,
     unit_tests = True,
 )

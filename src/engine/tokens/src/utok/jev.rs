@@ -9,28 +9,23 @@ use crate::utok::{
 const WINDOW: usize = 512;
 
 struct Jev {
-  base: RankTable,
-  whole: RankTable,
+  base: RankTable<'static>,
+  whole: RankTable<'static>,
 }
 
 static JEV: LazyLock<Jev> = LazyLock::new(|| Jev {
-  base: RankTable::parse(include_bytes!("../../data/jev_base.bin.zst")),
-  whole: RankTable::parse(include_bytes!("../../data/jev_whole.bin.zst")),
+  base: RankTable::parse(include_bytes!(concat!(env!("OUT_DIR"), "/jev_base.ranks"))),
+  whole: RankTable::parse(include_bytes!(concat!(env!("OUT_DIR"), "/jev_whole.ranks"))),
 });
 
 pub(crate) fn content_token_count<U: Unit>(units: &[U]) -> u32 {
   let jev = &*JEV;
-  PieceMemo::with(|memo| {
+  PieceMemo::with(units.len(), |memo| {
     let mut n = 0u32;
     bpe::for_each_piece(&Splitter::Qwen, true, units, &mut |piece| {
-      n += if jev.whole.rank(piece).is_some() {
-        1
-      } else {
-        piece
-          .chunks(WINDOW)
-          .map(|w| jev.base.count_merged(w, memo))
-          .sum()
-      };
+      n += jev.whole.count_with(piece, memo, || {
+        piece.chunks(WINDOW).map(|w| jev.base.merge_count(w)).sum()
+      });
     });
     n
   })
