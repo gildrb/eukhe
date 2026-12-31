@@ -8,12 +8,16 @@ check: fmt
 	cargo build --release --workspace --locked
 
 fmt:
-	cargo fmt --all --check
+	CHECK_RUSTFMT="$$RUSTFMT" RUSTFMT="$(CURDIR)/tools/ci/rustfmt_check.py" cargo fmt --all --check
 	ruff format --check --config 'include = ["*.py"]' .
 	ruff check --config 'include = ["*.py"]' .
 
 ci-fast:
 	@python3 tools/ci/ci_local.py fast
+
+.PHONY: push-main
+push-main:
+	@python3 tools/ci/ci_nightly.py push-main
 
 ci-local:
 	@python3 tools/ci/ci_local.py full

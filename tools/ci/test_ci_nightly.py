@@ -17,6 +17,34 @@ ci = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(ci)
 
 
+class DispatchTests(unittest.TestCase):
+  def test_origin_mirrors_and_separate_github(self):
+    github = "https://github.com/example/project.git"
+    with tempfile.TemporaryDirectory() as root:
+      archive = Path(root) / "archive"
+      archive.write_bytes(b"build")
+      for urls in (["primary", github], [github], ["primary"]):
+        with (
+          self.subTest(urls=urls),
+          mock.patch.object(
+            ci, "git", side_effect=[github, "\n".join(urls), ""]
+          ) as git,
+          mock.patch.object(ci.subprocess, "run") as run,
+        ):
+          ci.dispatch(root, "candidate", True, archive)
+          git.assert_any_call(
+            "-C", root, "remote", "get-url", "--push", "--all", "origin"
+          )
+          self.assertEqual(git.call_count, 2 if github in urls else 3)
+          if github not in urls:
+            git.assert_called_with(
+              "-C", root, "push", "github", "candidate:refs/heads/main"
+            )
+          first = run.call_args_list[0]
+          self.assertEqual(first.args[0][-2:], ["origin", "candidate:refs/heads/main"])
+          self.assertFalse(Path(first.kwargs["env"]["EUKHE_PUSH_SCOPE"]).exists())
+
+
 class FullGateReceiptTests(unittest.TestCase):
   def test_receipt_requires_exact_inputs_and_successful_write(self):
     with tempfile.TemporaryDirectory() as scratch:

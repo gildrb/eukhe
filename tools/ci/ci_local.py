@@ -50,6 +50,7 @@ secrets. Default: origin/main..HEAD.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
@@ -856,6 +857,41 @@ def full() -> int:
   return 0
 
 
+def push_test_key(base: str, to: str, rows: Rows) -> str | None:
+  if output("git", "rev-parse", "HEAD") != to or output(
+    "git",
+    "status",
+    "--porcelain",
+    "--untracked-files=normal",
+    "--ignore-submodules=none",
+  ):
+    return None
+  inputs = [
+    str(ROOT),
+    base,
+    to,
+    rows,
+    clean_env(),
+    output("rustc", "-vV"),
+    output("cargo", "nextest", "--version"),
+  ]
+  return hashlib.sha256(json.dumps(inputs, sort_keys=True).encode()).hexdigest()
+
+
+def push_tests(rows: Rows, base: str, to: str) -> None:
+  scope = os.environ.pop("EUKHE_PUSH_SCOPE", None)
+  if not scope or os.environ.get("PRE_COMMIT_REMOTE_BRANCH") != "refs/heads/main":
+    tests_touched(rows)
+    return
+  key = push_test_key(base, to, rows)
+  if key and (Path(scope) / key).is_dir():
+    print("touched tests passed for this range earlier in this push")
+    return
+  tests_touched(rows)
+  if key and key == push_test_key(base, to, rows):
+    (Path(scope) / key).mkdir()
+
+
 def pre_push() -> int:
   to = os.environ.get("PRE_COMMIT_TO_REF")
   if not to:
@@ -910,7 +946,7 @@ def pre_push() -> int:
   gate("dashboard ui", dashboard_ui_changed, rows)
   gate("nix vendor", nix_vendor_changed, rows)
   gate("laws lock", laws_lock, rows)
-  gate("tests (touched crates)", tests_touched, rows)
+  gate("tests (touched crates)", push_tests, rows, base, pushed)
   return 0
 
 

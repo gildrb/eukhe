@@ -44,7 +44,7 @@ from pathlib import Path
 ROOT = os.path.normpath(
   os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..")
 )
-USAGE = "usage: tools/ci/ci_nightly.py check|check-status|release|run|status"
+USAGE = "usage: tools/ci/ci_nightly.py check|check-status|push-main|release|run|status"
 STATE = Path.home() / ".eukhe" / "ci"
 CHECK = sys.argv[1:2] in (["check"], ["check-status"])
 RELEASE = sys.argv[1:2] == ["release"]
@@ -197,11 +197,22 @@ def refresh_catalog(worktree: str) -> bool:
   return True
 
 
+def push_main(worktree: str = ROOT, sha: str = "refs/heads/main") -> int:
+  with tempfile.TemporaryDirectory(prefix="eukhe-push-") as scope:
+    subprocess.run(
+      ["git", "-C", worktree, "push", "origin", f"{sha}:refs/heads/main"],
+      env={**os.environ, "EUKHE_PUSH_SCOPE": scope},
+      check=True,
+    )
+  return 0
+
+
 def dispatch(worktree: str, sha: str, refreshed: bool, archive: Path) -> None:
   github = git("remote", "get-url", "--push", "github")
   if refreshed:
-    git("-C", worktree, "push", "origin", f"{sha}:refs/heads/main")
-    if git("remote", "get-url", "--push", "origin") != github:
+    origins = git("-C", worktree, "remote", "get-url", "--push", "--all", "origin")
+    push_main(worktree, sha)
+    if github not in origins.splitlines():
       git("-C", worktree, "push", "github", f"{sha}:refs/heads/main")
   repo = re.sub(r"\.git$", "", re.sub(r".*github\.com[:/]", "", github))
   with archive.open("rb") as stream:
@@ -457,6 +468,7 @@ def main() -> int:
     return 1
   os.chdir(ROOT)
   modes = {
+    "push-main": push_main,
     "release": run,
     "run": run,
     "check": run,
