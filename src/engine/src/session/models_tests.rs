@@ -205,6 +205,38 @@ fn substitution(provider: &str, model_id: &str, reason: DefaultMiss) -> Substitu
 }
 
 #[tokio::test]
+async fn catalog_discovery_recovers_after_a_bad_credential_is_replaced() -> anyhow::Result<()> {
+  let dir = tempfile::tempdir()?;
+  let models = offline_models(dir.path()).models;
+  let path = dir.path().join("auth.json");
+  std::fs::write(&path, r#"{"openai":{"type":"api_key","key":42}}"#)?;
+  let result = models
+    .get_available(None, AuthOperationOptions::default())
+    .await;
+  assert!(result.is_err_and(|error| error.to_string().contains("openai")));
+  std::fs::write(
+    &path,
+    r#"{"openai":{"type":"api_key","key":"replacement"}}"#,
+  )?;
+  let available = models
+    .get_available(None, AuthOperationOptions::default())
+    .await
+    .map_err(|error| anyhow::anyhow!("{error}"))?;
+  assert!(available
+    .iter()
+    .any(|model| model.provider.as_str() == "openai"));
+  std::fs::remove_file(path)?;
+  let available = models
+    .get_available(None, AuthOperationOptions::default())
+    .await
+    .map_err(|error| anyhow::anyhow!("{error}"))?;
+  assert!(!available
+    .iter()
+    .any(|model| model.provider.as_str() == "openai"));
+  Ok(())
+}
+
+#[tokio::test]
 async fn custom_models_json_providers_and_overrides_appear_in_models() {
   let dir = tempfile::tempdir().unwrap();
   let anthropic = get_builtin_models("anthropic").remove(0);

@@ -1,4 +1,4 @@
-use std::sync::Arc;
+use std::sync::{Arc, LazyLock};
 
 use anyhow::{anyhow, Result};
 use eukhe_types::cvar::{Aliases, Binds, Command};
@@ -35,13 +35,29 @@ pub struct SettingsError {
   pub message: String,
 }
 
+static EMPTY_PROJECT: LazyLock<Settings> = LazyLock::new(Settings::default);
+
+struct ProjectOverlay {
+  document: Settings,
+  effective: Settings,
+  merged: Settings,
+}
+
+impl ProjectOverlay {
+  fn new(global: &Settings, document: Settings, effective: Settings) -> Box<Self> {
+    Box::new(Self {
+      merged: deep_merge(global, &effective),
+      document,
+      effective,
+    })
+  }
+}
+
 pub struct SettingsManager {
   storage: Arc<dyn SettingsStorage>,
   global: Settings,
-  project_document: Settings,
-  project: Settings,
+  project: Option<Box<ProjectOverlay>>,
   project_trust: ProjectTrust,
-  merged: Settings,
   cvars: Cvars,
   bounds: ConfigBounds,
   aliases: Aliases,
@@ -71,6 +87,7 @@ fn push_new<T: PartialEq>(list: &mut Vec<T>, value: T) {
 #[derive(Default)]
 struct ScopeLoad {
   settings: Settings,
+  normalized: Value,
   raw: Option<Value>,
   error: Option<String>,
   retired: Vec<&'static str>,
@@ -99,16 +116,21 @@ impl SettingsManager {
     .into_iter()
     .flat_map(|(scope, ids)| ids.iter().map(move |id| RetiredSetting { scope, id }))
     .collect();
-    let project_document = project.settings;
-    let trusted =
-      global_list(storage.as_ref(), &global.settings, &table::TRUSTED_PROJECTS).unwrap_or_default();
-    let (project, mut project_trust) =
-      apply_project_trust(storage.as_ref(), &trusted, &project_document, &mut errors);
-    let merged = deep_merge(&global.settings, &project);
+    let trusted = global_list(
+      storage.as_ref(),
+      &global.normalized,
+      &table::TRUSTED_PROJECTS,
+    )
+    .unwrap_or_default();
+    let (effective, mut project_trust) =
+      apply_project_trust(storage.as_ref(), &trusted, project.normalized, &mut errors);
+    let project = project
+      .raw
+      .map(|_| ProjectOverlay::new(&global.settings, project.settings, effective));
     let layer = config_layer(
       storage.as_ref(),
-      &global.settings,
-      &merged,
+      &global.normalized,
+      project.as_ref().map(|overlay| &overlay.merged),
       project_trust.level,
     );
     errors.extend(layer.errors);
@@ -124,10 +146,8 @@ impl SettingsManager {
     Self {
       storage,
       global: global.settings,
-      project_document,
       project,
       project_trust,
-      merged,
       cvars,
       bounds: layer.bounds,
       aliases: layer.aliases,
@@ -160,7 +180,10 @@ impl SettingsManager {
 
   #[must_use]
   pub fn settings(&self) -> &Settings {
-    &self.merged
+    self
+      .project
+      .as_ref()
+      .map_or(&self.global, |overlay| &overlay.merged)
   }
 
   #[must_use]
@@ -175,12 +198,18 @@ impl SettingsManager {
 
   #[must_use]
   pub fn project_settings(&self) -> &Settings {
-    &self.project
+    self
+      .project
+      .as_ref()
+      .map_or_else(|| &*EMPTY_PROJECT, |overlay| &overlay.effective)
   }
 
   #[must_use]
   pub fn project_document(&self) -> &Settings {
-    &self.project_document
+    self
+      .project
+      .as_ref()
+      .map_or_else(|| &*EMPTY_PROJECT, |overlay| &overlay.document)
   }
 
   #[must_use]
@@ -332,8 +361,11 @@ impl SettingsManager {
       return Some((SettingsScope::Global, CONFIG_CFG));
     }
     let in_project = decl.scope == CvarScope::Local
-      && serde_json::to_value(&self.project)
-        .is_ok_and(|project| decl.in_document(&project).is_some());
+      && self.project.as_ref().is_some_and(|overlay| {
+        decl
+          .in_document(&document_value(&overlay.effective))
+          .is_some()
+      });
     let scope = if in_project {
       SettingsScope::Project
     } else {
@@ -385,11 +417,10 @@ impl SettingsManager {
   }
 
   fn rebuild_cvars(&mut self) {
-    self.merged = deep_merge(&self.global, &self.project);
     let layer = config_layer(
       self.storage.as_ref(),
-      &self.global,
-      &self.merged,
+      &document_value(&self.global),
+      self.project.as_ref().map(|overlay| &overlay.merged),
       self.project_trust.level,
     );
     let family = self.cvars.family().to_vec();
@@ -399,8 +430,9 @@ impl SettingsManager {
     self.aliases = layer.aliases;
   }
 
-  fn refresh_project_scope(&mut self) {
-    (self.project, _) = effective_project(&self.project_document, self.project_trust.level);
+  fn refresh_project_scope(&mut self, document: Settings, normalized: Value) {
+    let (effective, _) = effective_project(normalized, self.project_trust.level);
+    self.project = Some(ProjectOverlay::new(&self.global, document, effective));
     self.rebuild_cvars();
   }
 
@@ -457,11 +489,13 @@ impl SettingsManager {
         self.global = loaded.settings;
         self.global_raw = Some(Value::Object(document));
         self.global_load_error = None;
+        if let Some(overlay) = &mut self.project {
+          overlay.merged = deep_merge(&self.global, &overlay.effective);
+        }
         self.rebuild_cvars();
       }
       SettingsScope::Project => {
-        self.project_document = loaded.settings;
-        self.refresh_project_scope();
+        self.refresh_project_scope(loaded.settings, loaded.normalized);
       }
     }
   }
@@ -746,6 +780,7 @@ fn load_scope(
   );
   ScopeLoad {
     settings: loaded.settings,
+    normalized: loaded.normalized,
     raw: Some(Value::Object(migrated.document)),
     error: None,
     retired: migrated.retired,

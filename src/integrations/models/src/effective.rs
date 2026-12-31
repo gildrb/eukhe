@@ -57,7 +57,7 @@ fn union(bs: &[Ent], cs: &[Ent]) -> Result<Vec<Ent>, Error> {
 }
 
 fn project_all<'a>(bundled: &'a [Model], compiled: &'a [Model]) -> (Vec<Ent>, Vec<Ent>) {
-  let mut keys: HashMap<(&'a str, &'a str), usize> = HashMap::new();
+  let mut keys = HashMap::with_capacity(bundled.len() + compiled.len());
   let mut apis: HashMap<&'a str, usize> = HashMap::new();
   let mut project = |model: &'a Model, place| {
     let key = (model.provider.as_str(), model.id.as_ref());
@@ -120,13 +120,7 @@ fn assemble(bundled: Vec<Model>, compiled: &[Model]) -> Result<Vec<Model>, Error
   let mut owned: Vec<Option<Model>> = bundled.into_iter().map(Some).collect();
   let mut models = Vec::with_capacity(picked.len());
   for ent in picked {
-    let [thinking, compat, featured, headers] = ent
-      .opts
-      .map(|place| place.and_then(|place| source(compiled, &owned, place)));
-    let thinking_level_map = thinking.and_then(|model| model.thinking_level_map.clone());
-    let compat = compat.and_then(|model| model.compat.clone());
-    let featured = featured.and_then(|model| model.featured);
-    let headers = headers.and_then(|model| model.headers.clone());
+    let [thinking, compat, featured, headers] = ent.opts;
     let model = if let Some(index) = ent.data.checked_sub(base) {
       compiled.get(index).cloned()
     } else {
@@ -138,10 +132,19 @@ fn assemble(bundled: Vec<Model>, compiled: &[Model]) -> Result<Vec<Model>, Error
         expected: "the place of an entry not yet taken",
       }));
     };
-    model.thinking_level_map = thinking_level_map;
-    model.compat = compat;
-    model.featured = featured;
-    model.headers = headers;
+    let field = |place: Option<usize>| place.and_then(|place| source(compiled, &owned, place));
+    if thinking != Some(ent.data) {
+      model.thinking_level_map = field(thinking).and_then(|row| row.thinking_level_map.clone());
+    }
+    if compat != Some(ent.data) {
+      model.compat = field(compat).and_then(|row| row.compat.clone());
+    }
+    if featured != Some(ent.data) {
+      model.featured = field(featured).and_then(|row| row.featured);
+    }
+    if headers != Some(ent.data) {
+      model.headers = field(headers).and_then(|row| row.headers.clone());
+    }
     models.push(model);
   }
   Ok(models)

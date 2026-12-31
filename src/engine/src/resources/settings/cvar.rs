@@ -328,13 +328,16 @@ impl Flag {
   }
 }
 
+fn document_path<'a>(document: &'a Value, path: &str) -> Option<&'a Value> {
+  path
+    .split('.')
+    .try_fold(document, |node, key| node.get(key))
+    .filter(|value| !value.is_null())
+}
+
 impl Decl {
   pub(super) fn in_document<'a>(&self, document: &'a Value) -> Option<&'a Value> {
-    self
-      .id
-      .split('.')
-      .try_fold(document, |node, key| node.get(key))
-      .filter(|value| !value.is_null())
+    document_path(document, self.id)
   }
 
   fn model(&self, number: u64, default: u64) -> cl::Decl {
@@ -382,6 +385,7 @@ pub enum RegistryError {
 pub struct Registry {
   decls: &'static [Decl],
   index: HashMap<&'static str, usize>,
+  nested: HashMap<&'static str, Vec<(usize, &'static str)>>,
   model: Vec<cl::Decl>,
 }
 
@@ -389,9 +393,13 @@ impl Registry {
   /// # Errors
   pub fn new(decls: &'static [Decl]) -> Result<Self, RegistryError> {
     let mut index: HashMap<&'static str, usize> = HashMap::with_capacity(decls.len());
+    let mut nested = HashMap::<_, Vec<_>>::new();
     let mut model = Vec::with_capacity(decls.len());
     for (at, decl) in decls.iter().enumerate() {
       let number = *index.entry(decl.id).or_insert(at);
+      if let Some((root, path)) = decl.id.split_once('.') {
+        nested.entry(root).or_default().push((at, path));
+      }
       model.push(decl.model(number as u64, at as u64));
     }
     let refused_id = |n| decls[place(n, decls.len())].id;
@@ -399,6 +407,7 @@ impl Registry {
       None => Ok(Self {
         decls,
         index,
+        nested,
         model,
       }),
       Some(cl::Refusal::Twice(n)) => Err(RegistryError::Duplicate { id: refused_id(n) }),
@@ -724,17 +733,36 @@ impl Cvars {
 
   fn resolved(&self) -> &[(Value, bool)] {
     self.resolved.get_or_init(|| {
+      static PLANS: Plans<Vec<cl::Bind>, cl::Resolved> = Mutex::new([None, None]);
       let model = Model::of(self);
-      let values = cl::values(&self.registry.model, &model.config, &model.chain());
-      assert_eq!(
-        values.len(),
-        self.registry.decls.len(),
-        "the cvar core answered a value per cvar"
-      );
-      values
-        .into_iter()
-        .map(|resolved| (model.refs.value(resolved.value), resolved.layered))
-        .collect()
+      let resolve = |values: &[cl::Resolved]| {
+        assert_eq!(
+          values.len(),
+          self.registry.decls.len(),
+          "the cvar core answered a value per cvar"
+        );
+        values
+          .iter()
+          .map(|resolved| (model.refs.value(resolved.value), resolved.layered))
+          .collect()
+      };
+      match model.family.as_slice() {
+        [(profile, sets)]
+          if profile.is_empty()
+            && sets.is_empty()
+            && model.config.len() <= self.registry.decls.len() =>
+        {
+          let values = self.registry.select(&PLANS, model.config, |config| {
+            cl::values(&self.registry.model, config, &[cl::Agent { profile, sets }])
+          });
+          resolve(&values)
+        }
+        _ => resolve(&cl::values(
+          &self.registry.model,
+          &model.config,
+          &model.chain(),
+        )),
+      }
     })
   }
 
@@ -944,49 +972,85 @@ fn document_key(id: &str) -> Result<(), CvarError> {
   Ok(())
 }
 
-struct DocumentPlan {
+type Plans<K, T> = Mutex<[Option<Plan<K, T>>; 2]>;
+
+struct Plan<K, T> {
   decls: &'static [Decl],
-  merged: Vec<cl::Bind>,
-  global: Vec<cl::Bind>,
-  selected: Arc<[cl::Bind]>,
+  input: K,
+  selected: Arc<[T]>,
 }
 
 impl Registry {
-  fn select_document(&self, merged: Vec<cl::Bind>, global: Vec<cl::Bind>) -> Arc<[cl::Bind]> {
-    static PLANS: Mutex<[Option<DocumentPlan>; 2]> = Mutex::new([None, None]);
-    let plans = PLANS.lock().unwrap_or_else(PoisonError::into_inner);
-    if let Some(plan) = plans.iter().flatten().find(|plan| {
-      std::ptr::eq(plan.decls, self.decls) && plan.merged == merged && plan.global == global
-    }) {
+  fn select<K: Eq, T>(
+    &self,
+    cache: &Plans<K, T>,
+    input: K,
+    compute: impl FnOnce(&K) -> Vec<T>,
+  ) -> Arc<[T]> {
+    let plans = cache.lock().unwrap_or_else(PoisonError::into_inner);
+    if let Some(plan) = plans
+      .iter()
+      .flatten()
+      .find(|plan| std::ptr::eq(plan.decls, self.decls) && plan.input == input)
+    {
       return Arc::clone(&plan.selected);
     }
     drop(plans);
-    let selected: Arc<[cl::Bind]> = cl::document(&self.model, &merged, &global).into();
-    let mut plans = PLANS.lock().unwrap_or_else(PoisonError::into_inner);
+    let selected: Arc<[T]> = compute(&input).into();
+    let mut plans = cache.lock().unwrap_or_else(PoisonError::into_inner);
     plans[1] = plans[0].take();
-    plans[0] = Some(DocumentPlan {
+    plans[0] = Some(Plan {
       decls: self.decls,
-      merged,
-      global,
+      input,
       selected: Arc::clone(&selected),
     });
     selected
+  }
+
+  fn document_values<'a>(&self, document: &'a Value, values: &mut Vec<(usize, &'a Value)>) {
+    let Value::Object(fields) = document else {
+      return;
+    };
+    for (key, value) in fields {
+      if value.is_null() || key.contains('.') {
+        continue;
+      }
+      if let Some(&at) = self.index.get(key.as_str()) {
+        values.push((at, value));
+      }
+      if !value.is_object() {
+        continue;
+      }
+      if let Some(paths) = self.nested.get(key.as_str()) {
+        for &(at, path) in paths {
+          if let Some(child) = document_path(value, path) {
+            values.push((at, child));
+          }
+        }
+      }
+    }
+    values.sort_unstable_by_key(|&(at, _)| at);
+  }
+
+  fn select_document(&self, merged: Vec<cl::Bind>, global: Vec<cl::Bind>) -> Arc<[cl::Bind]> {
+    static PLANS: Plans<(Vec<cl::Bind>, Vec<cl::Bind>), cl::Bind> = Mutex::new([None, None]);
+    self.select(&PLANS, (merged, global), |(merged, global)| {
+      cl::document(&self.model, merged, global)
+    })
   }
 }
 
 #[must_use]
 pub fn document_sets(registry: &Registry, merged: &Value, global_only: &Value) -> Sets {
   let mut refs = Refs::new(registry);
+  let mut values = Vec::new();
   let mut sets_of = |document| -> Vec<cl::Bind> {
-    registry
-      .decls
-      .iter()
-      .enumerate()
-      .filter_map(|(at, decl)| {
-        decl.in_document(document).map(|value| cl::Bind {
-          id: at as u64,
-          val: refs.value_of(at, value),
-        })
+    registry.document_values(document, &mut values);
+    values
+      .drain(..)
+      .map(|(at, value)| cl::Bind {
+        id: at as u64,
+        val: refs.value_of(at, value),
       })
       .collect()
   };

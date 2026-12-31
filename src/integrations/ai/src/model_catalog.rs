@@ -60,35 +60,55 @@ struct ModelHead<'a> {
   id: Cow<'a, str>,
 }
 
-fn flatten_model_catalog<T: DeserializeOwned>(
+fn flatten_model_catalog<T>(
   groups: &ModelGroups,
   model_type: ModelType,
+  decode: impl Fn(&str, ModelType) -> Option<(String, T)>,
 ) -> IndexMap<String, T> {
-  groups
+  let capacity = groups
     .values()
-    .flat_map(IndexMap::values)
-    .filter_map(|model| {
-      let head: ModelHead = serde_json::from_str(model.get()).ok()?;
-      (head.model_type == model_type).then(|| {
-        let parsed: T = serde_json::from_str(model.get()).unwrap_or_else(|error| {
-          panic!("generated catalog model {} is invalid: {error}", head.id)
-        });
-        (head.id.into_owned(), parsed)
-      })
+    .flat_map(IndexMap::keys)
+    .filter(|key| {
+      key
+        .split_once(':')
+        .is_some_and(|(kind, _)| kind == model_type.as_str())
     })
-    .collect()
+    .count();
+  let mut catalog = IndexMap::with_capacity(capacity);
+  catalog.extend(
+    groups
+      .values()
+      .flat_map(IndexMap::values)
+      .filter_map(|row| decode(row.get(), model_type)),
+  );
+  catalog
+}
+
+fn tagged_model<T: DeserializeOwned>(json: &str, kind: ModelType) -> Option<(String, T)> {
+  let head: ModelHead = serde_json::from_str(json).ok()?;
+  (head.model_type == kind).then(|| {
+    let parsed = serde_json::from_str(json)
+      .unwrap_or_else(|error| panic!("generated catalog model {} is invalid: {error}", head.id));
+    (head.id.into_owned(), parsed)
+  })
 }
 
 /// # Panics
 #[must_use]
 pub fn flatten_chat_model_catalog(_provider: &str, groups: &ModelGroups) -> ChatModelCatalog {
-  flatten_model_catalog(groups, ModelType::Chat)
+  flatten_model_catalog(groups, ModelType::Chat, |json, kind| {
+    if let Ok(model) = serde_json::from_str::<Model>(json) {
+      return (model.model_type.is_some() && json.starts_with('{'))
+        .then(|| (model.id.to_string(), model));
+    }
+    tagged_model(json, kind)
+  })
 }
 
 /// # Panics
 #[must_use]
 pub fn flatten_image_model_catalog(_provider: &str, groups: &ModelGroups) -> ImageModelCatalog {
-  flatten_model_catalog(groups, ModelType::Image)
+  flatten_model_catalog(groups, ModelType::Image, tagged_model)
 }
 
 /// # Panics
@@ -97,5 +117,5 @@ pub fn flatten_classifier_model_catalog(
   _provider: &str,
   groups: &ModelGroups,
 ) -> ClassifierModelCatalog {
-  flatten_model_catalog(groups, ModelType::Classifier)
+  flatten_model_catalog(groups, ModelType::Classifier, tagged_model)
 }

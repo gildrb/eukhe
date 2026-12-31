@@ -160,6 +160,103 @@ fn document_changes_recheck_type_and_boolean_value() {
 }
 
 #[test]
+fn document_paths_keep_overlapping_values_in_declaration_order() {
+  static PATHS: &[Decl] = &[
+    MODE,
+    LIMIT,
+    Decl {
+      id: "nested",
+      ty: CvarType::Json,
+      init: Init::Null,
+      ..FLAG
+    },
+    Decl {
+      id: "nested.more.enabled",
+      ..FLAG
+    },
+  ];
+  let registry = Registry::new(PATHS).expect("overlapping paths");
+  let nested = json!({"mode": "b", "more": {"enabled": true}});
+  let document = json!({"limit": 4, "nested": nested, "nested.mode": "a"});
+  assert_eq!(
+    document_sets(&registry, &document, &document),
+    Sets(vec![
+      set("nested.mode", json!("b")),
+      set("limit", json!(4)),
+      set("nested", nested),
+      set("nested.more.enabled", json!(true)),
+    ])
+  );
+  let literal = json!({"nested.mode": "b", "nested": null, "limit": 9});
+  assert_eq!(
+    document_sets(&registry, &literal, &json!([])),
+    Sets::default()
+  );
+}
+
+#[test]
+fn root_values_follow_current_references_types_and_flags() {
+  for (limit, mode, flag) in [(3, "a", true), (9, "b", true), (9, "b", false)] {
+    let config = Sets(vec![
+      set("limit", json!(limit)),
+      set("nested.mode", json!(mode)),
+      set("flag", json!(flag)),
+    ]);
+    let root = Cvars::new(&TEST_REGISTRY, config);
+    assert_eq!(root.layered(&LIMIT), Some(json!(limit)));
+    assert_eq!(root.layered(&MODE), Some(json!(mode)));
+    assert_eq!(root.layered(&FLAG), Some(json!(flag)));
+  }
+  let invalid = Sets(vec![
+    set("limit", json!("9")),
+    set("nested.mode", json!("c")),
+    set("flag", json!("false")),
+  ]);
+  let root = Cvars::new(&TEST_REGISTRY, invalid);
+  for decl in TEST_DECLS {
+    assert_eq!(root.layered(decl), None);
+    assert_eq!(root.value(decl), decl.init.value());
+  }
+}
+
+#[test]
+fn replacing_a_config_binding_does_not_carry_over_the_previous_id() {
+  let first = Cvars::new(&TEST_REGISTRY, Sets(vec![set("nested.mode", json!("b"))]));
+  assert_eq!(first.layered(&MODE), Some(json!("b")));
+  let second = Cvars::new(&TEST_REGISTRY, Sets(vec![set("limit", json!(5))]));
+  assert_eq!(second.layered(&MODE), None);
+  assert_eq!(second.layered(&LIMIT), Some(json!(5)));
+}
+
+#[test]
+fn root_selection_does_not_override_agent_layers_or_other_tables() {
+  static OTHER: LazyLock<Registry> = LazyLock::new(|| {
+    Registry::new(&[
+      Decl {
+        init: Init::Bool(true),
+        ..FLAG
+      },
+      LIMIT,
+      MODE,
+    ])
+    .expect("a registry with a different default")
+  });
+  let mut root = Cvars::new(&TEST_REGISTRY, Sets::default());
+  assert!(!root.bool(&FLAG));
+  assert!(Cvars::new(&OTHER, Sets::default()).bool(&FLAG));
+  root.set_family(vec![AgentLayer {
+    profile: Sets(vec![set("flag", json!(true))]),
+    sets: Sets(vec![set("limit", json!(42))]),
+  }]);
+  assert!(root.bool(&FLAG));
+  assert_eq!(root.nat(&LIMIT), 7);
+  let mut child = root.child();
+  assert!(child.bool(&FLAG));
+  assert_eq!(run(&mut child, Target::Sets, "set flag false"), []);
+  assert_eq!(child.layered(&FLAG), Some(json!(false)));
+}
+
+#[test]
 fn layers_resolve_default_config_profile_and_sets_in_order() {
   let config = document_sets(
     &TEST_REGISTRY,

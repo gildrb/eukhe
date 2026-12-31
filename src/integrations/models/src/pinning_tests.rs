@@ -226,9 +226,27 @@ fn duplicate_template_keys_keep_the_last_headers() {
     "last".to_owned(),
   )]));
 
-  assert_eq!(templates.exact["openai"]["duplicate"], expected);
+  assert_eq!(
+    Some(&templates.exact["openai"]["duplicate"]),
+    expected.as_ref()
+  );
   assert_eq!(
     templates.transports["openai"][source.api.as_str()][source.base_url.as_str()],
     expected
   );
+}
+
+#[test]
+fn a_later_empty_template_clears_an_earlier_exact_override() {
+  let mut first = crate::transports::compiled_models()[0].clone();
+  first.headers = Some(BTreeMap::from([("User-Agent".into(), "stale".into())]));
+  let mut last = first.clone();
+  last.headers = None;
+  let mut transport = last.clone();
+  transport.id = Arc::from("other");
+  transport.headers = Some(BTreeMap::from([("User-Agent".into(), "transport".into())]));
+  let expected = transport.headers.clone();
+  let templates = PinnedTemplates::from_models([first, last.clone(), transport]);
+  let pinned = pin_catalog_models(vec![last], &templates).expect("supported transport");
+  assert_eq!(pinned[0].headers, expected);
 }

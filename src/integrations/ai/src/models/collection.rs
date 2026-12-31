@@ -442,11 +442,16 @@ impl Models {
     extend: impl Fn(&mut Vec<T>, &Provider, Option<&Credential>, &[AnyModel]) + Send + 'static,
   ) -> Result<Vec<T>, Thrown> {
     let signal = operation_signal(options.signal);
-    let this = self.clone();
+    let mut this = self.clone();
     let provider_id = provider_id.map(str::to_owned);
     let available_signal = signal.clone();
     race_with_abort_signal(
       async move {
+        if provider_id.is_none() {
+          if let Some(credentials) = this.credentials.for_discovery() {
+            this.credentials = credentials;
+          }
+        }
         let providers = this
           .get_authenticated_providers(provider_id.as_deref(), &available_signal)
           .await?;

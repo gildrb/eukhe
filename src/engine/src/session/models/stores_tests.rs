@@ -177,6 +177,43 @@ async fn credential_store_round_trips_todays_auth_json() {
 }
 
 #[tokio::test]
+async fn discovery_reads_one_revision_without_pinning_the_next_login() -> Result<(), Thrown> {
+  let dir = tempfile::tempdir().map_err(eukhe_ai::utils::diagnostics::thrown)?;
+  let path = dir.path().join("auth.json");
+  write_json(&path, &todays_auth_json());
+  let store = store_at(&path);
+  let discover = || {
+    store
+      .for_discovery()
+      .ok_or_else(|| thrown("missing discovery store".to_owned()))
+  };
+  let current = discover()?;
+  let openai = current.read("openai", options()).await?;
+  assert_eq!(
+    openai,
+    Some(Credential::ApiKey(ApiKeyCredential::with_key("sk-openai")))
+  );
+  write_json(
+    &path,
+    &json!({"zai": {"type": "api_key", "key": "replacement"}}),
+  );
+  assert_eq!(
+    current.read("zai", options()).await?,
+    Some(Credential::ApiKey(ApiKeyCredential::with_key("zai-key")))
+  );
+  assert_eq!(store.read("openai", options()).await?, None);
+  let next = discover()?;
+  assert_eq!(next.read("openai", options()).await?, None);
+  assert_eq!(
+    next.read("zai", options()).await?,
+    Some(Credential::ApiKey(ApiKeyCredential::with_key(
+      "replacement"
+    )))
+  );
+  Ok(())
+}
+
+#[tokio::test]
 async fn credential_store_keeps_a_concurrent_writers_newer_credential() {
   let dir = tempfile::tempdir().unwrap();
   let path = dir.path().join("auth.json");

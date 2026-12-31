@@ -185,6 +185,10 @@ pub type ModifyFn = Box<
 >;
 
 pub trait CredentialStore: Send + Sync {
+  fn for_discovery(&self) -> Option<Arc<dyn CredentialStore>> {
+    None
+  }
+
   fn for_request(&self, _model: &Model) -> Option<Arc<dyn CredentialStore>> {
     None
   }

@@ -31,6 +31,46 @@ fn in_memory_loads_merges_and_saves() {
   );
 }
 
+#[test]
+fn project_overlay_tracks_first_write_global_changes_and_removal() {
+  let dir = tempfile::tempdir().expect("settings directory");
+  let cwd = dir.path().join("cwd");
+  let agent = dir.path().join("agent");
+  std::fs::create_dir_all(cwd.join(".eukhe")).expect("project");
+  std::fs::create_dir_all(&agent).expect("agent");
+  let mut manager = SettingsManager::create(&cwd, &agent);
+  manager
+    .set_document(SettingsScope::Project, &table::THEME, &Value::from("local"))
+    .expect("project write");
+  manager
+    .set_document(SettingsScope::Global, &table::THEME, &Value::from("global"))
+    .expect("global write");
+  manager
+    .set_factory_enabled(true)
+    .expect("factory write")
+    .applied()
+    .expect("applies");
+  assert_eq!(manager.settings().theme.as_deref(), Some("local"));
+  assert_eq!(manager.project_document().theme.as_deref(), Some("local"));
+  assert_eq!(
+    manager.config_scope(&table::THEME),
+    Some(SettingsScope::Project)
+  );
+  assert_eq!(
+    manager.settings().factory.as_ref().and_then(|f| f.enabled),
+    Some(true)
+  );
+  std::fs::remove_file(cwd.join(".eukhe/settings.json")).expect("remove project settings");
+  manager.reload().expect("reload");
+  assert_eq!(manager.settings().theme.as_deref(), Some("global"));
+  assert_eq!(manager.project_settings().theme, None);
+  assert_eq!(manager.project_document().theme, None);
+  assert_eq!(
+    manager.config_scope(&table::THEME),
+    Some(SettingsScope::Global)
+  );
+}
+
 /// `factory.enabled` reads the GLOBAL scope only (the agent-dir
 /// document the kernel's factory gate and `set_factory_enabled` use):
 /// a project-scope override can never flip the gate out from under the

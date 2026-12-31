@@ -82,7 +82,7 @@ impl ProjectTrust {
 pub(super) fn apply_project_trust(
   storage: &dyn SettingsStorage,
   trusted: &[String],
-  project_document: &Settings,
+  project_document: Value,
   errors: &mut Vec<SettingsError>,
 ) -> (Settings, ProjectTrust) {
   let mut trusted_roots = Vec::new();
@@ -138,9 +138,9 @@ pub(super) fn apply_project_trust(
   (project, trust)
 }
 
-pub(super) fn effective_project(document: &Settings, level: TrustLevel) -> (Settings, Vec<String>) {
+pub(super) fn effective_project(document: Value, level: TrustLevel) -> (Settings, Vec<String>) {
   let mut keys = Vec::new();
-  if let Ok(Value::Object(fields)) = serde_json::to_value(document) {
+  if let Value::Object(fields) = document {
     project_leaves(fields, &mut Vec::new(), &mut keys);
   }
   let trust = if level == TrustLevel::Trusted {

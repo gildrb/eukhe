@@ -117,10 +117,13 @@ enum Binding {
   },
 }
 
+type Discovery = tokio::sync::OnceCell<Result<Map<String, Value>, Thrown>>;
+
 #[derive(Clone)]
 pub(super) struct AuthJsonCredentialStore {
   shared: Arc<Shared>,
   binding: Option<Arc<Binding>>,
+  discovery: Option<Arc<Discovery>>,
 }
 
 struct Shared {
@@ -136,6 +139,7 @@ impl AuthJsonCredentialStore {
         chains: Mutex::new(HashMap::new()),
       }),
       binding: None,
+      discovery: None,
     }
   }
 
@@ -312,6 +316,13 @@ fn credential_entry(credential: &Credential) -> Result<Value, AuthJsonError> {
 }
 
 impl CredentialStore for AuthJsonCredentialStore {
+  fn for_discovery(&self) -> Option<Arc<dyn CredentialStore>> {
+    Some(Arc::new(Self {
+      discovery: Some(Arc::new(Discovery::new())),
+      ..self.clone()
+    }))
+  }
+
   fn for_request(&self, model: &Model) -> Option<Arc<dyn CredentialStore>> {
     if self.binding.is_some() || model.provider.as_str() != KnownProvider::OpenAICodex.as_str() {
       return None;
@@ -322,6 +333,7 @@ impl CredentialStore for AuthJsonCredentialStore {
         model: Arc::clone(&model.id),
         identity: OnceLock::new(),
       })),
+      discovery: None,
     }))
   }
 
@@ -339,7 +351,17 @@ impl CredentialStore for AuthJsonCredentialStore {
   ) -> BoxFuture<'a, Result<Option<Credential>, Thrown>> {
     Box::pin(async move {
       check_abort(options.signal.as_ref())?;
-      let document = self.document().await?;
+      let fresh;
+      let document = if let Some(snapshot) = &self.discovery {
+        snapshot
+          .get_or_init(|| self.document())
+          .await
+          .as_ref()
+          .map_err(Arc::clone)?
+      } else {
+        fresh = self.document().await?;
+        &fresh
+      };
       check_abort(options.signal.as_ref())?;
       let Some((_, entry)) = self.credential(provider_id, document.get(provider_id)) else {
         return Ok(None);

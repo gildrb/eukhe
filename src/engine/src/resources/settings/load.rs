@@ -10,6 +10,7 @@ use super::types::{document_value, Settings};
 #[derive(Debug, Clone)]
 pub(crate) struct Loaded {
   pub(crate) settings: Settings,
+  pub(super) normalized: Value,
   pub(crate) rejected: Vec<CvarError>,
 }
 
@@ -115,7 +116,11 @@ pub(crate) fn load_document(document: &Map<String, Value>) -> Loaded {
     })
     .cloned()
     .collect();
-  Loaded { settings, rejected }
+  Loaded {
+    settings,
+    normalized: round,
+    rejected,
+  }
 }
 
 static KNOWN_FIELDS: LazyLock<Value> =

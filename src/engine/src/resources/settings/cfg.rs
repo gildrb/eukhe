@@ -74,16 +74,13 @@ pub(super) fn run_script(
 
 fn document_layer(
   storage: &dyn SettingsStorage,
-  merged: &Settings,
-  global: &Settings,
+  merged: &Value,
+  global: &Value,
   aliases: &mut Aliases,
   errors: &mut Vec<SettingsError>,
 ) -> (Cvars, usize, Option<SettingsError>) {
   let registry = registry();
-  let mut cvars = Cvars::new(
-    registry,
-    document_sets(registry, &document_value(merged), &document_value(global)),
-  );
+  let mut cvars = Cvars::new(registry, document_sets(registry, merged, global));
   let document = cvars.config().0.len();
   let unreadable = match read_script(storage, SettingsScope::Global, CONFIG_CFG) {
     Ok(Some(text)) => {
@@ -108,7 +105,7 @@ fn document_layer(
 
 pub(super) fn global_list(
   storage: &dyn SettingsStorage,
-  global: &Settings,
+  global: &Value,
   decl: &Decl,
 ) -> Result<Vec<String>, SettingsError> {
   let (cvars, _, unreadable) = document_layer(
@@ -126,15 +123,22 @@ pub(super) fn global_list(
 
 pub(super) fn config_layer(
   storage: &dyn SettingsStorage,
-  global: &Settings,
-  merged: &Settings,
+  global: &Value,
+  merged: Option<&Settings>,
   trust: TrustLevel,
 ) -> ConfigLayer {
   let registry = registry();
   let mut aliases = Aliases::default();
   let mut errors = Vec::new();
   let mut withheld = Vec::new();
-  let (mut cvars, document, _) = document_layer(storage, merged, global, &mut aliases, &mut errors);
+  let merged = merged.map(document_value);
+  let (mut cvars, document, _) = document_layer(
+    storage,
+    merged.as_ref().unwrap_or(global),
+    global,
+    &mut aliases,
+    &mut errors,
+  );
   let read = |scope: SettingsScope, errors: &mut Vec<SettingsError>| {
     read_script(storage, scope, CONFIG_CFG).unwrap_or_else(|error| {
       errors.push(error);
@@ -215,8 +219,8 @@ fn project_set(set: &Set, trust: TrustLevel) -> ProjectSet {
     return ProjectSet::Global;
   }
   let document = single_setting(set.id.split('.'), &set.value);
-  let loaded = load_document(&document).settings;
-  let (kept, ignored) = effective_project(&loaded, trust);
+  let loaded = load_document(&document);
+  let (kept, ignored) = effective_project(loaded.normalized, trust);
   if let Some(key) = ignored.into_iter().next() {
     return ProjectSet::Withheld(key);
   }

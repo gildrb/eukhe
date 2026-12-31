@@ -11,16 +11,14 @@ use crate::Model;
 #[must_use]
 pub fn compiled_models() -> &'static [Model] {
   static COMPILED: LazyLock<Vec<Model>> = LazyLock::new(|| {
-    let mut models: Vec<Model> = MODELS
-      .values()
-      .flat_map(|catalog| catalog.values())
-      .map(|model| {
-        registry_model(model)
-          .unwrap_or_else(|error| panic!("the compiled pi-ai catalog converts: {error}"))
-      })
-      .collect();
+    let count = MODELS.values().map(|catalog| catalog.len()).sum();
+    let mut models = Vec::with_capacity(count);
+    for model in MODELS.values().flat_map(|catalog| catalog.values()) {
+      let entry = registry_model(model)
+        .unwrap_or_else(|error| panic!("the compiled pi-ai catalog converts: {error}"));
+      models.push(entry);
+    }
     metrics::attach_all(&mut models);
-    models.shrink_to_fit();
     models
   });
   &COMPILED
