@@ -95,14 +95,19 @@ pub fn get_current_tools<M: TranscriptMessage>(messages: &[M]) -> Vec<Tool> {
 
 #[must_use]
 pub fn get_current_system_message<M: TranscriptMessage>(messages: &[M]) -> Option<SystemMessage> {
+  fold_system(
+    messages
+      .iter()
+      .filter_map(TranscriptMessage::as_system_message),
+  )
+}
+
+fn fold_system<'a>(messages: impl Iterator<Item = &'a SystemMessage>) -> Option<SystemMessage> {
   let mut content = String::new();
   let mut sections: IndexMap<&str, &str> = IndexMap::new();
   let mut tools: IndexMap<&str, &Tool> = IndexMap::new();
   let mut timestamp: Option<u64> = None;
   for message in messages {
-    let Some(message) = message.as_system_message() else {
-      continue;
-    };
     timestamp.get_or_insert(message.timestamp);
     let text = message.content.content_text(DEFAULT_CONTENT_SEPARATOR);
     if !text.is_empty() {
@@ -148,12 +153,12 @@ fn is_agent_injection(message: &SystemMessage) -> bool {
   text.starts_with("<system-interrupt") || text.starts_with("<system-reminder")
 }
 
-fn system_as_user(message: SystemMessage) -> Message {
-  let blocks = match message.content {
-    SystemContent::Text(text) => vec![UserContentBlock::Text(TextContent::new(text))],
+fn system_as_user(message: &SystemMessage) -> Message {
+  let blocks = match &message.content {
+    SystemContent::Text(text) => vec![UserContentBlock::Text(TextContent::new(text.as_str()))],
     SystemContent::Blocks(blocks) => blocks
-      .into_iter()
-      .map(|block| UserContentBlock::Text(TextContent::new(block.text.to_string())))
+      .iter()
+      .map(|block| UserContentBlock::Text(TextContent::new(block.text.clone())))
       .collect(),
   };
   Message::User(UserMessage {
@@ -167,23 +172,26 @@ fn system_as_user(message: SystemMessage) -> Message {
 /// injections stay in place as user messages.
 #[must_use]
 pub fn collapse_system_messages(context: TranscriptContext) -> TranscriptContext {
-  let messages = context.into_messages();
-  let regular: Vec<Message> = messages
-    .iter()
-    .filter(|message| {
-      message
-        .as_system()
-        .is_some_and(|system| !is_agent_injection(system))
-    })
-    .cloned()
-    .collect();
-  let head = get_current_system_message(&regular).map(Message::System);
-  let rest = messages.into_iter().filter_map(|message| match message {
-    Message::System(system) if is_agent_injection(&system) => Some(system_as_user(system)),
+  let messages = context.messages();
+  let head = fold_system(
+    messages
+      .iter()
+      .filter_map(Message::as_system)
+      .filter(|system| !is_agent_injection(system)),
+  );
+  if head.as_ref() == get_initial_system_message(messages)
+    && !without_initial_system_message(messages)
+      .iter()
+      .any(|message| message.as_system().is_some())
+  {
+    return context;
+  }
+  let rest = messages.iter().filter_map(|message| match message {
+    Message::System(system) if is_agent_injection(system) => Some(system_as_user(system)),
     Message::System(_) => None,
-    other => Some(other),
+    other => Some(other.clone()),
   });
-  let messages = head.into_iter().chain(rest).collect();
+  let messages = head.into_iter().map(Message::System).chain(rest).collect();
   TranscriptContext::from_normalized_messages(messages)
 }
 

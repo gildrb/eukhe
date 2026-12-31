@@ -1,3 +1,5 @@
+use std::sync::Arc;
+
 use serde::{Deserialize, Serialize};
 
 use super::message::Message;
@@ -15,14 +17,16 @@ pub struct Context {
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct TranscriptContext {
-  messages: Vec<Message>,
+  messages: Arc<[Message]>,
 }
 
 impl TranscriptContext {
   #[doc(hidden)]
   #[must_use]
   pub fn from_normalized_messages(messages: Vec<Message>) -> Self {
-    Self { messages }
+    Self {
+      messages: messages.into(),
+    }
   }
 
   #[must_use]
@@ -32,6 +36,6 @@ impl TranscriptContext {
 
   #[must_use]
   pub fn into_messages(self) -> Vec<Message> {
-    self.messages
+    self.messages.to_vec()
   }
 }
