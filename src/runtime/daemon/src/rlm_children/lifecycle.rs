@@ -1,9 +1,10 @@
 use eukhe_core::orchestration::children as durable;
 
 use super::{
-  anyhow, json, now_ms, Context, DaemonCommand, DaemonSessionLifecycle, Duration, Map,
-  ParentIdentity, Path, PathBuf, Result, SupervisorChildSessionsInner, Value, CREATE_TIMEOUT_MS,
-  IDLE_WAIT_GRACE_MS, RUNTIME_METADATA_PROMPT_MAX, STATE_TIMEOUT_MS,
+  anyhow, json, now_ms, ChildReceipt, Context, DaemonCommand, DaemonSessionLifecycle, Duration,
+  Map, ParentIdentity, Path, PathBuf, Result, SupervisorChildSessionsInner, Value,
+  CREATE_TIMEOUT_MS, IDLE_WAIT_GRACE_MS, RLM_CONFIRM, RLM_SUBMISSION, RUNTIME_METADATA_PROMPT_MAX,
+  STATE_TIMEOUT_MS, WATCH_SETTLE_GRACE_MS,
 };
 
 pub(super) struct CreatedChild {
@@ -152,33 +153,78 @@ impl SupervisorChildSessionsInner {
     })
   }
 
-  pub(super) async fn child_outcome(
+  async fn child_outcome(
     &self,
     active_session_id: &str,
-  ) -> Result<durable::RlmChildOutcome> {
+    confirm: Option<&str>,
+  ) -> Result<(durable::RlmChildOutcome, Option<ChildReceipt>)> {
+    let mut rest = Map::new();
+    if let Some(session) = confirm {
+      rest.insert(RLM_CONFIRM.to_owned(), Value::from(session));
+    }
     let command = DaemonCommand::GetRunOutcome {
       id: None,
       active_session_id: active_session_id.to_string(),
-      rest: Map::default(),
+      rest,
     };
-    let outcome = self.command(&command, STATE_TIMEOUT_MS).await?;
-    serde_json::from_value(outcome)
-      .with_context(|| format!("read RLM child {active_session_id}'s run outcome"))
+    let mut outcome = self.command(&command, STATE_TIMEOUT_MS).await?;
+    let confirmed = outcome
+      .as_object_mut()
+      .and_then(|object| object.remove(RLM_SUBMISSION))
+      .and_then(|receipt| serde_json::from_value(receipt).ok());
+    let state = serde_json::from_value(outcome)
+      .with_context(|| format!("read RLM child {active_session_id}'s run outcome"))?;
+    Ok((state, confirmed))
   }
 
-  pub(super) async fn wait_for_child(&self, active_session_id: &str, budget: Duration) {
-    if budget.is_zero() {
-      return;
+  async fn wait_for_child(
+    &self,
+    active_session_id: &str,
+    timeout_ms: u64,
+    confirm: Option<&str>,
+  ) -> Option<ChildReceipt> {
+    if timeout_ms == 0 {
+      return None;
+    }
+    let mut rest = Map::from_iter([("waitForBackgroundJobs".to_owned(), json!(true))]);
+    if let Some(session) = confirm {
+      rest.insert(RLM_CONFIRM.to_owned(), Value::from(session));
     }
     let command = DaemonCommand::WaitForIdle {
       id: None,
       active_session_id: active_session_id.to_string(),
       wait_for_rlm_quiescence: Some(true),
-      rest: Map::from_iter([("waitForBackgroundJobs".to_owned(), json!(true))]),
+      rest,
     };
-    let _ = self
-      .command(&command, budget.as_millis() as u64 + IDLE_WAIT_GRACE_MS)
+    let data = self
+      .command(&command, timeout_ms.saturating_add(IDLE_WAIT_GRACE_MS))
+      .await
+      .ok()?;
+    serde_json::from_value(data).ok()
+  }
+
+  pub(super) async fn observe_child(
+    &self,
+    selector: &str,
+    request: &durable::RlmChildWaitRequest,
+    spawned: bool,
+  ) -> Result<durable::RlmChildOutcome> {
+    let session = spawned.then_some(request.session_id.as_str());
+    let waited = self
+      .wait_for_child(selector, request.timeout_ms, session)
       .await;
+    let (first, _) = self.child_outcome(selector, None).await?;
+    if matches!(first, durable::RlmChildOutcome::Running { .. }) {
+      return Ok(first);
+    }
+    if waited.is_some() && matches!(first, durable::RlmChildOutcome::Answered { .. }) {
+      let (second, confirmed) = self.child_outcome(selector, session).await?;
+      if confirmed == waited && first == second {
+        return Ok(second);
+      }
+    }
+    tokio::time::sleep(Duration::from_millis(WATCH_SETTLE_GRACE_MS)).await;
+    Ok(self.child_outcome(selector, None).await?.0)
   }
 }
 

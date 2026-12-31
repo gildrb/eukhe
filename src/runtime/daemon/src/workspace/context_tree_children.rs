@@ -1,4 +1,5 @@
 use crate::types::{compact_preview, content_parts, message_role, MessageRole};
+use std::cell::LazyCell;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
@@ -21,19 +22,19 @@ pub fn session_artifacts_dir(agent_dir: &Path) -> PathBuf {
   agent_dir.join(RLM_SESSION_ARTIFACTS_DIR)
 }
 
-pub(crate) struct ChildTree<'a> {
+pub(crate) struct ChildTree<'a, F> {
   root: &'a Path,
   session_id: &'a str,
-  registry: &'a ModelRegistry,
+  registry: &'a LazyCell<ModelRegistry, F>,
   tombstones: &'a TombstonedChildren,
-  parent: Option<&'a ChildTree<'a>>,
+  parent: Option<&'a ChildTree<'a, F>>,
 }
 
-impl<'a> ChildTree<'a> {
+impl<'a, F: FnOnce() -> ModelRegistry> ChildTree<'a, F> {
   pub(crate) fn root(
     root: &'a Path,
     session_id: &'a str,
-    registry: &'a ModelRegistry,
+    registry: &'a LazyCell<ModelRegistry, F>,
     tombstones: &'a TombstonedChildren,
   ) -> Self {
     Self {
@@ -112,7 +113,11 @@ fn paths_by_time<K: Ord + Copy>(
   paths.into_iter().map(|(_, path)| path)
 }
 
-fn child_node(store: &SessionFile, id: &str, registry: &ModelRegistry) -> Value {
+fn child_node(
+  store: &SessionFile,
+  id: &str,
+  registry: &LazyCell<ModelRegistry, impl FnOnce() -> ModelRegistry>,
+) -> Value {
   let branch = store.branch_bridged();
   let usage = crate::commands::state_getters::branch_usage(
     &branch,

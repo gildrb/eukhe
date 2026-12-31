@@ -197,12 +197,10 @@ impl EditorPermissions {
       request: request.clone(),
       rest: Map::default(),
     };
-    (serde_json::to_vec(&outbound)).map_or_else(
-      |error| {
-        tracing::error!(%error, "an editor permission frame does not serialize");
-      },
-      |payload| self.events.send(OutboundFrame::editor_permission(payload)),
-    );
+    match OutboundFrame::encode(outbound) {
+      Ok(frame) => self.events.send(frame),
+      Err(error) => tracing::error!(%error, "an editor permission frame does not serialize"),
+    }
   }
 }
 

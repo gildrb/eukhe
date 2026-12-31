@@ -219,6 +219,7 @@ struct PlacingEnd {
 #[derive(Debug)]
 pub struct EventTranslator {
   mirror: ConversationMirror,
+  pub(in crate::worker) answered: Option<(SubmissionId, EntryId)>,
   summary_history: std::sync::OnceLock<Arc<super::super::summary::SummaryHistory>>,
   mode: CoalesceMode,
   parked: Option<StreamUpdate>,
@@ -327,6 +328,7 @@ impl EventTranslator {
   pub fn new(snapshot: &SnapshotEvent, mode: CoalesceMode) -> Self {
     Self {
       mirror: ConversationMirror::from_snapshot(snapshot),
+      answered: None,
       summary_history: std::sync::OnceLock::new(),
       mode,
       parked: None,
@@ -496,6 +498,7 @@ impl EventTranslator {
       AgentEvent::RunStart { inputs } => {
         self.flush_into(out);
         self.mirror.run = Some(inputs.clone());
+        self.answered = None;
         self.placed_entries.clear();
         self.turn_from = 0;
         out.push(SessionEvent::AgentStart);
@@ -606,6 +609,9 @@ impl EventTranslator {
         self.compaction_end(*task_id, *reason, out);
       }
       AgentEvent::Submission { record } => {
+        if matches!(record.state, SubmissionState::Input(_)) {
+          self.answered = record.state.answer().map(|answer| (record.id, answer));
+        }
         self.summary_write(record, out);
         if let Some(entry) = record.state.entry() {
           self.placed_entries.push(entry);
@@ -821,6 +827,7 @@ impl EventTranslator {
 
   fn reset(&mut self, snapshot: &SnapshotEvent, out: &mut Vec<SessionEvent>) {
     self.mirror = ConversationMirror::from_snapshot(snapshot);
+    self.answered = None;
     let _ = self.summary_history.take();
     self.parked = None;
     self.ended_blocks.clear();

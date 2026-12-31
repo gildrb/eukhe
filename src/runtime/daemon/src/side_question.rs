@@ -555,8 +555,10 @@ fn emit_side_question_frame(events: &Arc<EventPump>, active_session_id: &str, ev
     event,
     rest: Map::default(),
   };
-  let payload = serde_json::to_vec(&outbound).unwrap_or_default();
-  events.send(OutboundFrame::side_question_event(payload));
+  match OutboundFrame::encode(outbound) {
+    Ok(frame) => events.send(frame),
+    Err(error) => tracing::error!(%error, "a side question frame does not serialize"),
+  }
 }
 
 #[cfg(test)]

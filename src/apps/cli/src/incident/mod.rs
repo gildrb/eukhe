@@ -77,10 +77,9 @@ pub(crate) fn resolve_incident_window(
     || Ok(now_ms - DEFAULT_WINDOW_MS),
     |since| time::parse_incident_time_bound(since, now_ms, "--since"),
   )?;
-  let until_ms = options.until.as_deref().map_or_else(
-    || Ok(now_ms),
-    |until| time::parse_incident_time_bound(until, now_ms, "--until"),
-  )?;
+  let until_ms = options.until.as_deref().map_or(Ok(now_ms), |until| {
+    time::parse_incident_time_bound(until, now_ms, "--until")
+  })?;
   if until_ms <= since_ms {
     return Err(IncidentUsageError(
       "--until must be after --since.".to_string(),

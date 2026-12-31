@@ -146,8 +146,10 @@ pub fn run_interactive_mode(options: &RunOptions) -> Result<i32> {
       eukhe_tui::prompt_stash::PromptStashStore::default(),
     )),
   )?;
-  let runtime =
-    crate::public_command::multi_thread_runtime().context("build the interactive runtime")?;
+  let runtime = eukhe_daemon::platform::control_runtime_builder()
+    .enable_all()
+    .build()
+    .context("build the interactive runtime")?;
   let relaunch = runtime.block_on(async {
     let (session, notice) = if should_open_agents_view(options) {
       let daemon_notice = ensure_daemon_running(

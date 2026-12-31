@@ -370,6 +370,15 @@ fn move_legacy_workspace(old: &Path, new: &Path) -> std::io::Result<()> {
 }
 
 pub(crate) const RLM_CANCEL: &str = "rlmCancel";
+pub(crate) const RLM_CONFIRM: &str = "rlmConfirmSession";
+pub(crate) const RLM_SUBMISSION: &str = "rlmConfirmedSubmission";
+
+#[derive(serde::Serialize, serde::Deserialize, PartialEq, Eq)]
+pub(crate) struct ChildReceipt {
+  pub(crate) generation: String,
+  pub(crate) submission: eukhe_durable::types::SubmissionId,
+  pub(crate) answer: eukhe_durable::types::EntryId,
+}
 
 mod durable_host;
 mod first_prompt;

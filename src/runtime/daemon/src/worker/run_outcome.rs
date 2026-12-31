@@ -1,4 +1,3 @@
-use eukhe_ai::utils::text::MessageContent;
 use eukhe_chord::context::BACKGROUND_CONTEXT;
 use eukhe_core::execution::rlm::{kernel_background_jobs, kernel_job_progress};
 use eukhe_core::orchestration::children::{
@@ -6,20 +5,61 @@ use eukhe_core::orchestration::children::{
   RLM_CHILD_ANSWER_MAX_BYTES,
 };
 use eukhe_core::orchestration::workflow::unsettled_runs;
+use eukhe_durable::types::SubmissionId;
 use eukhe_types::input_origin::ChildFailure;
 use eukhe_types::pi_ai::{
   AssistantMessage, ContentBlockText, DiagnosticKind, StopReason, StreamFailureKind,
 };
+use serde_json::Value;
 
 use super::session_core::SessionCore;
 use super::summary::{last_assistant, queued_inputs};
-use super::{lock_core, CommandResult, Worker};
+use super::{lock_core, CommandResult, HostedSession, Worker};
+use crate::rlm_children::{ChildReceipt, RLM_CONFIRM, RLM_SUBMISSION};
 
 const PROVIDER_STREAM_FAILURE: &str = "provider_stream_failure";
 
 impl Worker {
-  pub(crate) async fn handle_get_run_outcome(&self) -> CommandResult {
+  pub(super) fn confirmed_child(
+    &self,
+    hosted: &HostedSession,
+    id: SubmissionId,
+  ) -> Option<ChildReceipt> {
+    let _gate = self.replacement_gate.try_lock().ok()?;
+    if hosted.deps().jobs.pending_work()
+      || hosted.binding.wakes.in_flight() != 0
+      || hosted.deps().run_pause.view().paused
+    {
+      return None;
+    }
+    let core = lock_core(&self.core);
+    let view = core.view.as_ref()?;
+    let (answer, message) = last_assistant(&core)?;
+    let current = core.run_gate.child_submission() == Some(id)
+      && view.translator.answered == Some((id, answer))
+      && message.stop_reason == StopReason::Stop
+      && !core.shutdown_requested
+      && !core.run_gate.admitted()
+      && !core.is_busy()
+      && !core.is_compacting()
+      && queued_inputs(&core) == 0
+      && !self.prompt_admissions.has_other_than(id)
+      && self.agent_messages.deliveries.in_flight() == 0
+      && hosted.binding.current().is_some();
+    current.then(|| ChildReceipt {
+      generation: core.generation.clone(),
+      submission: id,
+      answer,
+    })
+  }
+
+  pub(crate) async fn handle_get_run_outcome(&self, payload: &Value) -> CommandResult {
     let hosted = self.ready_session()?;
+    let requested = payload
+      .get(RLM_CONFIRM)
+      .and_then(Value::as_str)
+      .filter(|session| *session == hosted.session_id())
+      .and_then(|_| lock_core(&self.core).run_gate.child_submission());
     let session = hosted.session()?;
     let main = session.main();
     let children = unsettled_children(hosted.harness(), main.id(), &BACKGROUND_CONTEXT).await?;
@@ -31,7 +71,7 @@ impl Worker {
       let mut core = lock_core(&self.core);
       let busy = core.is_busy() || core.is_compacting() || queued_inputs(&core) > 0;
       let work = work_progress(&mut core);
-      let last = last_assistant(&core);
+      let last = last_assistant(&core).map(|(_, message)| message);
       let state = run_outcome(busy, u32::try_from(pending_jobs).unwrap_or(u32::MAX), last);
       let answer = match &state {
         RlmChildRunState::Answered { .. } => last.and_then(full_answer),
@@ -86,7 +126,21 @@ impl Worker {
     } else {
       outcome
     };
-    Ok(Some(serde_json::to_value(&outcome)?))
+    let mut data = serde_json::to_value(&outcome)?;
+    if let (
+      Some(id),
+      RlmChildOutcome::Answered {
+        answer: Some(_),
+        paused: false,
+        ..
+      },
+    ) = (requested, &outcome)
+    {
+      if let Some(receipt) = self.confirmed_child(&hosted, id) {
+        data[RLM_SUBMISSION] = serde_json::to_value(receipt)?;
+      }
+    }
+    Ok(Some(data))
   }
 }
 
@@ -102,19 +156,50 @@ fn work_progress(core: &mut SessionCore) -> u64 {
   core.work_ledger.count()
 }
 
+fn text_blocks(message: &AssistantMessage) -> impl Iterator<Item = &str> + Clone {
+  message
+    .content
+    .iter()
+    .filter_map(ContentBlockText::text_block)
+}
+
+fn answer_preview(message: &AssistantMessage) -> Option<String> {
+  let mut blocks = text_blocks(message);
+  let first = blocks.next()?;
+  let Some(second) = blocks.next() else {
+    return (!first.is_empty()).then(|| crate::rlm_child_model::compact_rlm_text(first));
+  };
+  Some(crate::types::compact_preview(
+    [first, second].into_iter().chain(blocks),
+    crate::rlm_child_model::ANSWER_PREVIEW_MAX_CHARS,
+  ))
+}
+
 fn full_answer(message: &AssistantMessage) -> Option<String> {
-  let text = message.content.content_text("\n\n").into_owned();
-  if text.trim().is_empty() {
+  let mut blocks = text_blocks(message);
+  if !blocks.clone().any(|block| !block.trim_start().is_empty()) {
     return None;
   }
-  if text.len() <= RLM_CHILD_ANSWER_MAX_BYTES {
-    return Some(text);
+  let first = blocks.next()?;
+  let parts = std::iter::once(first).chain(blocks.flat_map(|block| ["\n\n", block]));
+  let mut capacity = 0;
+  for part in parts.clone() {
+    capacity += part.len();
+    if capacity >= RLM_CHILD_ANSWER_MAX_BYTES {
+      capacity = RLM_CHILD_ANSWER_MAX_BYTES;
+      break;
+    }
   }
-  let mut end = RLM_CHILD_ANSWER_MAX_BYTES;
-  while !text.is_char_boundary(end) {
-    end -= 1;
+  let mut answer = String::with_capacity(capacity);
+  for part in parts {
+    let remaining = capacity - answer.len();
+    if part.len() >= remaining {
+      answer.push_str(&part[..part.floor_char_boundary(remaining)]);
+      break;
+    }
+    answer.push_str(part);
   }
-  Some(text[..end].to_owned())
+  Some(answer)
 }
 
 fn run_outcome(busy: bool, pending_jobs: u32, last: Option<&AssistantMessage>) -> RlmChildRunState {
@@ -126,17 +211,7 @@ fn run_outcome(busy: bool, pending_jobs: u32, last: Option<&AssistantMessage>) -
       return RlmChildRunState::Idle { pending_jobs };
     }
     RlmChildRunState::Answered {
-      answer_preview: last
-        .map(|message| {
-          message
-            .content
-            .iter()
-            .filter_map(ContentBlockText::text_block)
-            .collect::<Vec<_>>()
-            .join(" ")
-        })
-        .filter(|text| !text.is_empty())
-        .map(|text| crate::rlm_child_model::compact_rlm_text(&text)),
+      answer_preview: last.and_then(answer_preview),
     }
   };
   let Some(message) = last else {

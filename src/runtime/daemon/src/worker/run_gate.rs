@@ -3,6 +3,7 @@ use std::time::Duration;
 
 use eukhe_chord::context::BACKGROUND_CONTEXT;
 use eukhe_core::session::pending::pending_work;
+use eukhe_durable::types::SubmissionId;
 use tokio::sync::Notify;
 
 use super::durable_host::bridge::inbox_previews;
@@ -11,10 +12,19 @@ use crate::hosting::work_gate::{QuiesceAnswer, Work, WorkGate};
 use crate::timeouts;
 
 #[derive(Default)]
+enum ChildSubmission {
+  #[default]
+  None,
+  Exclusive,
+  Admitted(SubmissionId),
+}
+
+#[derive(Default)]
 pub(crate) struct RunGate {
   gate: WorkGate,
   epoch: u64,
   admissions: u32,
+  child: ChildSubmission,
   opened: Arc<Notify>,
 }
 
@@ -27,6 +37,17 @@ impl RunGate {
 
   pub(crate) fn admitted(&self) -> bool {
     self.admissions > 0
+  }
+
+  pub(super) fn child_submission(&self) -> Option<SubmissionId> {
+    match self.child {
+      ChildSubmission::Admitted(id) => Some(id),
+      ChildSubmission::None | ChildSubmission::Exclusive => None,
+    }
+  }
+
+  pub(crate) fn clear_child_submission(&mut self) {
+    self.child = ChildSubmission::None;
   }
 }
 
@@ -54,14 +75,29 @@ impl RunAdmission {
 
   /// # Errors
   pub(crate) fn try_enter(core: &Arc<Mutex<SessionCore>>) -> Result<Self, Quiesced> {
-    let mut locked = lock_core(core);
-    if locked.run_gate.gate.admits() {
-      locked.run_gate.admissions += 1;
+    let mut core_guard = lock_core(core);
+    let run = &mut core_guard.run_gate;
+    if run.gate.admits() {
+      run.child = if run.admitted() {
+        ChildSubmission::None
+      } else {
+        ChildSubmission::Exclusive
+      };
+      run.admissions += 1;
       Ok(Self {
         core: Arc::clone(core),
       })
     } else {
       Err(Quiesced)
+    }
+  }
+
+  pub(super) fn record_child_submission(&self, submission: SubmissionId) {
+    let mut core = lock_core(&self.core);
+    if core.runtime_kind == super::RuntimeKind::Subagent
+      && matches!(core.run_gate.child, ChildSubmission::Exclusive)
+    {
+      core.run_gate.child = ChildSubmission::Admitted(submission);
     }
   }
 }

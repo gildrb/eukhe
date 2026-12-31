@@ -96,7 +96,11 @@ impl crate::mode::Runtime for PrintRuntime {
       }
       AppMode::Daemon => crate::daemon_mode::run_daemon_mode(options.daemon_socket.as_deref())
         .map_err(HeadlessModeError::Daemon),
-      AppMode::Acp => run_on_runtime(acp_mode_main(options)),
+      AppMode::Acp => eukhe_daemon::platform::control_runtime_builder()
+        .enable_all()
+        .build()
+        .map_err(HeadlessModeError::Runtime)
+        .and_then(|runtime| runtime.block_on(acp_mode_main(options))),
       AppMode::Rpc => run_on_runtime(rpc_mode_main(options)),
     };
     Ok(result.unwrap_or_else(crate::public_command::fail))

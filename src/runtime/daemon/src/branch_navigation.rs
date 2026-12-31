@@ -421,6 +421,7 @@ impl Worker {
       .await
       .map_err(|error| CommandFailure::plain(error.to_string()))?;
     let main = hosted.main()?;
+    lock_core(&self.core).run_gate.clear_child_submission();
     self.interrupt_main(&main, cx).await?;
     let prepared = if let Some(storage_dir) = hosted.storage_dir() {
       Some(self.fork_into_session(storage_dir, point, cx).await?)

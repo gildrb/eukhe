@@ -458,13 +458,11 @@ async fn assign_call(
     .unwrap_or(false);
   let harness = children.harness.require()?;
   let requested = optional_text(&params, "worker")?;
-  let target = requested.map_or_else(
-    || {
-      if fresh {
-        QueueTarget::Fresh
-      } else {
-        QueueTarget::Any
-      }
+  let target = requested.map_or(
+    if fresh {
+      QueueTarget::Fresh
+    } else {
+      QueueTarget::Any
     },
     |name| QueueTarget::Worker { name },
   );

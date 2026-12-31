@@ -10,9 +10,13 @@ fn main() -> Result<ExitCode> {
   eukhe_platform::subprocess::enter_requested_session().context("start a new session")?;
   eukhe_platform::subprocess::claim_startup_stderr();
   eukhe_daemon::platform::take_allocator_options();
-  let worker_process = std::env::args().nth(1).as_deref() == Some("worker");
-  let mut builder = tokio::runtime::Builder::new_multi_thread();
-  if worker_process {
+  let role = std::env::args().nth(1);
+  let mut builder = if role.as_deref() == Some("supervisor") {
+    eukhe_daemon::platform::control_runtime_builder()
+  } else {
+    tokio::runtime::Builder::new_multi_thread()
+  };
+  if role.as_deref() == Some("worker") {
     builder.worker_threads(eukhe_daemon::worker::WORKER_RUNTIME_THREADS);
   }
   builder

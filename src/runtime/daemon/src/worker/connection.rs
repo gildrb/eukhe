@@ -1,12 +1,11 @@
 use super::create::client_herdr_config;
 use super::{
-  active_session_id_of, anyhow, broadcast, create_daemon_replay_info, current_protocol_info,
-  default_client_capabilities, json, normalize_client_capabilities, peer_command_allowed,
-  response_failure, response_success, worker_peer_command_allowed, write_frame,
-  write_frame_segments, Arc, AtomicU64, ConnectionRole, Context, DaemonOutbound, DaemonResponse,
-  DaemonResumeCursor, Map, Ordering, Result, TransportStream, Value, Worker, WorkerRecoveryJournal,
-  DAEMON_APP_VERSION, DAEMON_SCHEMA_ID, DAEMON_SCHEMA_REVISION, DEFAULT_PRIVATE_FRAME_LIMITS,
-  PEER_COMMAND_NOT_ALLOWED,
+  anyhow, broadcast, create_daemon_replay_info, current_protocol_info, default_client_capabilities,
+  json, normalize_client_capabilities, peer_command_allowed, response_failure, response_success,
+  worker_peer_command_allowed, write_frame, write_frame_segments, Arc, AtomicU64, ConnectionRole,
+  Context, DaemonOutbound, DaemonResponse, DaemonResumeCursor, Map, Ordering, Result,
+  TransportStream, Value, Worker, WorkerRecoveryJournal, DAEMON_APP_VERSION, DAEMON_SCHEMA_ID,
+  DAEMON_SCHEMA_REVISION, DEFAULT_PRIVATE_FRAME_LIMITS, PEER_COMMAND_NOT_ALLOWED,
 };
 use std::collections::HashMap;
 use std::future::Future;
@@ -167,39 +166,72 @@ struct AttachSnapshot<'a> {
 
 pub(crate) struct OutboundFrame {
   pub(crate) payload: Vec<u8>,
+  active_session_id: String,
   pub(crate) outbound_type: OutboundType,
   pub(crate) seq: u64,
 }
 
 impl OutboundFrame {
-  fn new(payload: Vec<u8>, outbound_type: OutboundType) -> Self {
+  pub(crate) fn new(
+    payload: Vec<u8>,
+    outbound_type: OutboundType,
+    active_session_id: String,
+  ) -> Self {
     OutboundFrame {
       payload,
+      active_session_id,
       outbound_type,
       seq: 0,
     }
   }
 
-  pub(crate) fn session_event(payload: Vec<u8>) -> Self {
-    Self::new(payload, OutboundType::SessionEvent)
-  }
-
-  pub(crate) fn side_question_event(payload: Vec<u8>) -> Self {
-    Self::new(payload, OutboundType::SideQuestionEvent)
-  }
-
-  pub(crate) fn editor_permission(payload: Vec<u8>) -> Self {
-    Self::new(payload, OutboundType::EditorPermission)
-  }
-
-  pub(crate) fn state_tree_update(payload: Vec<u8>) -> Self {
-    Self::new(payload, OutboundType::StateTreeUpdate)
+  pub(crate) fn encode(outbound: DaemonOutbound) -> Result<Self> {
+    let payload = serde_json::to_vec(&outbound)?;
+    let (kind, id) = match outbound {
+      DaemonOutbound::SessionEvent {
+        active_session_id, ..
+      }
+      | DaemonOutbound::SessionClosed {
+        active_session_id, ..
+      }
+      | DaemonOutbound::SessionReplaced {
+        active_session_id, ..
+      } => (OutboundType::SessionEvent, active_session_id),
+      DaemonOutbound::SideQuestionEvent {
+        active_session_id, ..
+      } => (OutboundType::SideQuestionEvent, active_session_id),
+      DaemonOutbound::EditorPermission {
+        active_session_id, ..
+      } => (OutboundType::EditorPermission, active_session_id),
+      DaemonOutbound::StateTreeUpdate {
+        active_session_id, ..
+      } => (OutboundType::StateTreeUpdate, active_session_id),
+      DaemonOutbound::Response { .. }
+      | DaemonOutbound::SessionListProgress { .. }
+      | DaemonOutbound::SessionListItem { .. }
+      | DaemonOutbound::DaemonHello { .. }
+      | DaemonOutbound::DaemonClosing { .. }
+      | DaemonOutbound::HeartbeatsChanged { .. }
+      | DaemonOutbound::RosterUpdate { .. }
+      | DaemonOutbound::SessionResynced { .. }
+      | DaemonOutbound::SessionAttached { .. }
+      | DaemonOutbound::SessionSnapshotBegin { .. }
+      | DaemonOutbound::SessionSnapshotChunk { .. }
+      | DaemonOutbound::SessionSnapshotEnd { .. }
+      | DaemonOutbound::SessionSnapshotFailed { .. }
+      | DaemonOutbound::SessionDetached { .. }
+      | DaemonOutbound::SessionBinding { .. } => {
+        return Err(anyhow!("not a worker session broadcast"));
+      }
+    };
+    Ok(Self::new(payload, kind, id))
   }
 
   pub(crate) fn heartbeats_changed() -> Self {
     Self::new(
       br#"{"type":"heartbeats_changed"}"#.to_vec(),
       OutboundType::HeartbeatsChanged,
+      String::new(),
     )
   }
 
@@ -207,6 +239,7 @@ impl OutboundFrame {
     Self::new(
       br#"{"type":"cron_changed"}"#.to_vec(),
       OutboundType::CronChanged,
+      String::new(),
     )
   }
 }
@@ -596,11 +629,10 @@ impl Worker {
                               )
                           };
                           if streams {
-                              let active_session_id = active_session_id_of(&frame.payload);
                               let header = json!({
                                   "kind": "outbound",
                                   "outboundType": frame.outbound_type.as_str(),
-                                  "activeSessionId": active_session_id,
+                                  "activeSessionId": frame.active_session_id,
                               });
                               if worker
                                   .write_frame_segments(&writer, &header, &frame.payload)

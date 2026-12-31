@@ -278,11 +278,15 @@ impl Worker {
     } else {
       PromptReply::Acknowledge
     };
-    let disposition = PromptDisposition::classify(&prompt, custom_row.is_some(), behavior);
+    let custom = custom_row.is_some();
+    let disposition = PromptDisposition::classify(&prompt, custom, behavior);
     let mut committed = pending
       .map(PendingAdmission::commit)
       .transpose()
       .map_err(cancelled)?;
+    if !matches!(disposition, PromptDisposition::Input(_)) {
+      lock_core(&self.core).run_gate.clear_child_submission();
+    }
     let when_busy = match disposition {
       PromptDisposition::BudgetLimits(on) => {
         start_command(&mut committed).map_err(cancelled)?;
@@ -376,7 +380,12 @@ impl Worker {
               starting.held();
               None
             }
-            Placement::Admitted(ticket) => Some(starting.admitted(ticket)),
+            Placement::Admitted(ticket) => {
+              if custom {
+                admission.record_child_submission(ticket.submission());
+              }
+              Some(starting.admitted(ticket))
+            }
           });
           drop(admission);
           placed
@@ -441,6 +450,7 @@ impl Worker {
   pub(crate) async fn handle_worker_deliver_message(&self, payload: &Value) -> CommandResult {
     let hosted = self.ready_session()?;
     let message = AgentMessageDelivery::validated_message(payload)?;
+    let _delivery = crate::job_notices::Admitting::start(&self.agent_messages.deliveries);
     let prepare = || {
       let core = lock_core(&self.core);
       let mut target = json!({

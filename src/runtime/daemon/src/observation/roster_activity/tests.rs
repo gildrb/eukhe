@@ -1,5 +1,6 @@
 use super::*;
 use crate::supervisor_link::SupervisorLink;
+use crate::worker::OutboundType;
 use serde_json::json;
 use serde_json::Value;
 use std::sync::Mutex;
@@ -11,7 +12,11 @@ fn session_event_frame(event: &serde_json::Value) -> OutboundFrame {
       "activeSessionId": "session-1",
       "event": event,
   });
-  OutboundFrame::session_event(serde_json::to_vec(&payload).unwrap())
+  OutboundFrame::new(
+    serde_json::to_vec(&payload).unwrap(),
+    OutboundType::SessionEvent,
+    "session-1".into(),
+  )
 }
 
 /// Each frame kind maps to its trigger: the TS edge events and the
@@ -57,14 +62,18 @@ fn every_frame_kind_maps_to_its_trigger() {
   .unwrap();
   cases.push((
     "side_question_event".to_string(),
-    OutboundFrame::side_question_event(side_question_payload),
+    OutboundFrame::new(
+      side_question_payload,
+      OutboundType::SideQuestionEvent,
+      "s".into(),
+    ),
     RosterTrigger::Silent,
   ));
   for kind in ["session_closed", "session_replaced"] {
     let payload = serde_json::to_vec(&json!({ "type": kind, "activeSessionId": "s" })).unwrap();
     cases.push((
       kind.to_string(),
-      OutboundFrame::session_event(payload),
+      OutboundFrame::new(payload, OutboundType::SessionEvent, "s".into()),
       RosterTrigger::Edge,
     ));
   }

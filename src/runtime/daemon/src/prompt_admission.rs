@@ -457,6 +457,12 @@ impl WorkerAdmissions {
     Self::default()
   }
 
+  pub(crate) fn has_other_than(&self, id: SubmissionId) -> bool {
+    self.lock().values().any(|admission| {
+      !matches!(admission, WorkerAdmission::Admitted(ticket) if ticket.submission() == id)
+    })
+  }
+
   fn lock(&self) -> std::sync::MutexGuard<'_, HashMap<Arc<str>, WorkerAdmission>> {
     self
       .0

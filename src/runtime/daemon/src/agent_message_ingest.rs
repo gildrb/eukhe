@@ -20,12 +20,14 @@ use crate::worker::{CommandResult, Worker, WorkerInputs};
 
 pub(crate) struct AgentMessageIngest {
   paused: AtomicBool,
+  pub(crate) deliveries: std::sync::Arc<crate::job_notices::InFlight>,
 }
 
 impl AgentMessageIngest {
   pub(crate) fn new() -> Self {
     AgentMessageIngest {
       paused: AtomicBool::new(false),
+      deliveries: std::sync::Arc::default(),
     }
   }
 

@@ -39,7 +39,9 @@ pub fn run_daemon_mode(daemon_socket: Option<&str>) -> Result<i32> {
     socket_path,
     agent_dir,
   };
-  let runtime = crate::public_command::multi_thread_runtime()?;
+  let runtime = eukhe_daemon::platform::control_runtime_builder()
+    .enable_all()
+    .build()?;
   runtime.block_on(eukhe_daemon::supervisor::run_supervisor(options))?;
   Ok(0)
 }

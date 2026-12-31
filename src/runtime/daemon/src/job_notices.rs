@@ -61,10 +61,10 @@ impl InFlight {
   }
 }
 
-struct Admitting(Arc<InFlight>);
+pub(crate) struct Admitting(Arc<InFlight>);
 
 impl Admitting {
-  fn start(in_flight: &Arc<InFlight>) -> Self {
+  pub(crate) fn start(in_flight: &Arc<InFlight>) -> Self {
     in_flight.count.fetch_add(1, Ordering::SeqCst);
     Self(Arc::clone(in_flight))
   }

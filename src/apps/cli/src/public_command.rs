@@ -181,7 +181,7 @@ pub(crate) fn block_on<T>(future: impl std::future::Future<Output = T>) -> std::
 }
 
 pub(crate) fn multi_thread_runtime() -> std::io::Result<tokio::runtime::Runtime> {
-  tokio::runtime::Builder::new_multi_thread()
+  eukhe_daemon::platform::control_runtime_builder()
     .enable_all()
     .build()
 }

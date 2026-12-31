@@ -23,6 +23,7 @@ use eukhe_durable::entries::{ASSISTANT_ENTRY, COMPACTION_ENTRY, USER_ENTRY};
 use eukhe_durable::harness::types::ModelRef;
 use eukhe_durable::harness::usage::UsageState;
 use eukhe_durable::session::SessionResult;
+use eukhe_durable::types::EntryId;
 use eukhe_types::daemon::agent_tree::TreeStatus;
 use eukhe_types::daemon::{
   CurrentTool, QueuedItem, QuotaPark, RetryWait, SessionEvent, WaitingJob, WaitingJobKind,
@@ -409,7 +410,7 @@ impl Worker {
 
   pub(crate) fn emit_session_closed(
     &self,
-    active_session_id: &str,
+    active_session_id: String,
     reason: DaemonSessionClosedReason,
   ) -> Result<()> {
     let mut core = lock_core(&self.core);
@@ -422,13 +423,12 @@ impl Worker {
       Some(&core.generation),
     );
     let outbound = DaemonOutbound::SessionClosed {
-      active_session_id: active_session_id.to_string(),
+      active_session_id,
       reason,
       meta: Some(meta),
       rest: Map::default(),
     };
-    let payload = serde_json::to_vec(&outbound)?;
-    self.events.send(OutboundFrame::session_event(payload));
+    self.events.send(OutboundFrame::encode(outbound)?);
     Ok(())
   }
 }
@@ -448,10 +448,10 @@ pub(crate) fn emit_event_locked(core: &mut SessionCore, events: &EventPump, even
     meta: Some(meta),
     rest: Map::default(),
   };
-  (serde_json::to_vec(&outbound)).map_or_else(
-    |error| eprintln!("eukhe-daemon worker: session event serialization failed: {error}"),
-    |payload| events.send(OutboundFrame::session_event(payload)),
-  );
+  match OutboundFrame::encode(outbound) {
+    Ok(frame) => events.send(frame),
+    Err(error) => eprintln!("eukhe-daemon worker: session event serialization failed: {error}"),
+  }
 }
 
 pub(crate) fn emit_action_update_locked(core: &mut SessionCore, events: &EventPump) {
@@ -845,7 +845,7 @@ pub(crate) fn queued_inputs(core: &SessionCore) -> usize {
   core.view.as_ref().map_or(0, |view| view.inbox.len()) + core.suspended.len() + core.held.len()
 }
 
-pub(crate) fn last_assistant(core: &SessionCore) -> Option<&AssistantMessage> {
+pub(super) fn last_assistant(core: &SessionCore) -> Option<(EntryId, &AssistantMessage)> {
   core.view.as_ref().and_then(|view| {
     view
       .translator
@@ -860,6 +860,7 @@ pub(crate) fn last_assistant(core: &SessionCore) -> Option<&AssistantMessage> {
           .as_deref()
           .and_then(<[Message]>::first)
           .and_then(Message::as_assistant)
+          .map(|message| (entry.id, message))
       })
   })
 }
@@ -957,7 +958,7 @@ fn summary_snapshot(
     tree_status: core
       .tree
       .as_ref()
-      .map(|_| tree_status(active, last_assistant(core))),
+      .map(|_| tree_status(active, last_assistant(core).map(|(_, message)| message))),
     usage: view
       .and_then(|view| usage_summary(&view.translator.mirror().usage))
       .map(|usage| json!(usage)),

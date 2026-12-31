@@ -22,6 +22,67 @@ fn assistant(stop_reason: &str, extra: serde_json::Value) -> AssistantMessage {
   serde_json::from_value(message).expect("an assistant message")
 }
 
+#[test]
+fn empty_and_blank_answers_keep_distinct_previews() {
+  for (texts, preview) in [
+    (vec![], None),
+    (vec![""], None),
+    (vec!["", ""], Some("")),
+    (vec!["\t\u{2003}"], Some("")),
+  ] {
+    let content: Vec<_> = texts
+      .iter()
+      .map(|text| json!({"type": "text", "text": text}))
+      .collect();
+    let last = assistant("stop", json!({"content": content}));
+    assert_eq!(answer_preview(&last).as_deref(), preview);
+    assert_eq!(full_answer(&last), None);
+  }
+}
+
+#[test]
+fn answers_separate_only_text_blocks_including_empty_ones() {
+  let last = assistant(
+    "stop",
+    json!({"content": [
+      {"type": "text", "text": "a "},
+      {"type": "thinking", "thinking": "hidden"},
+      {"type": "text", "text": ""},
+      {"type": "text", "text": "\tb"}
+    ]}),
+  );
+  assert_eq!(answer_preview(&last).as_deref(), Some("a b"));
+  assert_eq!(full_answer(&last).as_deref(), Some("a \n\n\n\n\tb"));
+}
+
+#[test]
+fn an_answer_can_start_beyond_the_cap_mid_separator() {
+  let spaces = " ".repeat(RLM_CHILD_ANSWER_MAX_BYTES - 1);
+  let last = assistant(
+    "stop",
+    json!({"content": [
+      {"type": "text", "text": spaces},
+      {"type": "text", "text": "answer"}
+    ]}),
+  );
+  assert_eq!(answer_preview(&last).as_deref(), Some("answer"));
+  assert_eq!(full_answer(&last), Some(spaces + "\n"));
+}
+
+#[test]
+fn a_split_code_point_ends_the_answer_even_with_more_blocks() {
+  let prefix = "a".repeat(RLM_CHILD_ANSWER_MAX_BYTES - 3);
+  let last = assistant(
+    "stop",
+    json!({"content": [
+      {"type": "text", "text": prefix},
+      {"type": "text", "text": "é"},
+      {"type": "text", "text": "z"}
+    ]}),
+  );
+  assert_eq!(full_answer(&last), Some(prefix + "\n\n"));
+}
+
 /// Regression (stuck.md cause 3): a child that ended its turn while a
 /// background job it started still runs is idle with that job, not
 /// answered.

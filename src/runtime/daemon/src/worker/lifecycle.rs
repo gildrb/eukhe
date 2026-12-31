@@ -171,8 +171,23 @@ impl Worker {
   }
 
   pub(crate) async fn handle_wait_for_idle(&self, payload: &Value) -> CommandResult {
-    self.wait_until_idle(payload).await?;
-    Ok(None)
+    let expected = payload
+      .get(crate::rlm_children::RLM_CONFIRM)
+      .and_then(Value::as_str)
+      .filter(|_| {
+        payload["waitForRlmQuiescence"] == true && payload["waitForBackgroundJobs"] == true
+      })
+      .and_then(|session| {
+        let core = lock_core(&self.core);
+        if core.session_id == session {
+          core.run_gate.child_submission()
+        } else {
+          None
+        }
+      });
+    let hosted = self.wait_until_idle(payload).await?;
+    let confirmed = expected.and_then(|id| self.confirmed_child(&hosted, id));
+    Ok(confirmed.map(serde_json::to_value).transpose()?)
   }
 
   pub(crate) async fn handle_wait_for_headless_completion(&self, payload: &Value) -> CommandResult {

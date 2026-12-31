@@ -198,7 +198,8 @@ fn walk_children(
   snapshots: &[Value],
   session_file: Option<&Path>,
 ) -> (HashMap<String, Value>, Vec<Value>) {
-  let registry = crate::commands::state_getters::worker_model_registry(agent_dir);
+  let registry =
+    std::cell::LazyCell::new(|| crate::commands::state_getters::worker_model_registry(agent_dir));
   let artifacts_root = crate::workspace::context_tree_children::session_artifacts_dir(agent_dir);
   let mut tombstones = crate::workspace::context_tree_children::TombstonedChildren::new();
   let sessions_dir = agent_dir.join("sessions");

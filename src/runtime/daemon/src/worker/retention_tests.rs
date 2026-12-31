@@ -13,6 +13,33 @@ use eukhe_types::daemon::framing::DEFAULT_PRIVATE_FRAME_LIMITS;
 
 const DEADLINE: Duration = Duration::from_secs(20);
 
+#[test]
+fn queued_frames_route_by_envelope_even_when_the_payload_names_another_session() {
+  use super::{DaemonOutbound, OutboundFrame};
+  use crate::protocol::DaemonSessionClosedReason;
+
+  let closed = OutboundFrame::encode(DaemonOutbound::SessionClosed {
+    active_session_id: "before".into(),
+    reason: DaemonSessionClosedReason::Killed,
+    meta: None,
+    rest: serde_json::Map::default(),
+  })
+  .expect("close broadcast");
+  let question = OutboundFrame::encode(DaemonOutbound::SideQuestionEvent {
+    active_session_id: "after".into(),
+    event: json!({"activeSessionId":"before"}),
+    rest: serde_json::Map::default(),
+  })
+  .expect("side question");
+  assert_eq!(closed.outbound_type, OutboundType::SessionEvent);
+  assert_eq!(question.outbound_type, OutboundType::SideQuestionEvent);
+  for (id, frame) in [("before", closed), ("after", question)] {
+    let payload: Value = serde_json::from_slice(&frame.payload).expect("wire event");
+    assert_eq!(frame.active_session_id, id);
+    assert_eq!(payload["activeSessionId"], id);
+  }
+}
+
 fn worker(dir: &Path, script: Value) -> Arc<Worker> {
   std::fs::create_dir_all(dir.join("agent")).expect("agent dir");
   std::fs::create_dir_all(dir.join("work")).expect("cwd");

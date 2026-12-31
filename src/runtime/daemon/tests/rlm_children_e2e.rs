@@ -207,6 +207,70 @@ fn subagent_rows(client: &mut Client, id: &str) -> Vec<Value> {
 }
 
 #[tokio::test]
+async fn only_the_current_child_submission_can_confirm_its_answer() {
+  let dir = tempfile::tempdir().unwrap();
+  let socket = dir.path().join("daemon.sock");
+  let agent_dir = dir.path().join("agent");
+  std::fs::create_dir_all(&agent_dir).unwrap();
+  let _daemon = spawn_daemon(&socket, &agent_dir);
+  let (mut client, _) = Client::connect(&socket);
+  let script = dir.path().join("script.json");
+  std::fs::write(
+    &script,
+    json!({ "responses": ["first", "second", "third"] }).to_string(),
+  )
+  .unwrap();
+  let sessions = children(&socket, &agent_dir, &script, 0);
+  let child = sessions
+    .spawn(spawn_request("worker", "first"))
+    .await
+    .unwrap();
+  let mut call = |kind: &str, mut command: Value| {
+    command["type"] = json!(kind);
+    command["activeSessionId"] = json!(child.active_session_id);
+    client.send_command("request", &command);
+    let mut reply = client.read_response("request");
+    assert_eq!(reply["success"], true, "{reply}");
+    reply["data"].take()
+  };
+  let confirm = json!({ "rlmConfirmSession": CHILD_SESSION_ID });
+  let wait = json!({
+    "waitForRlmQuiescence": true,
+    "waitForBackgroundJobs": true,
+    "rlmConfirmSession": CHILD_SESSION_ID
+  });
+  let mut previous = None;
+  for answer in ["first", "second"] {
+    sessions
+      .prompt(RlmChildPromptRequest::task(
+        format!("rlm:{answer}:prompt"),
+        CHILD_SESSION_ID.to_owned(),
+        CHILD_ID.to_owned(),
+        answer.to_owned(),
+      ))
+      .await
+      .unwrap();
+    let receipt = call("wait_for_idle", wait.clone());
+    let submission = receipt["submission"].as_u64().unwrap();
+    assert_ne!(previous, Some(submission));
+    previous = Some(submission);
+    let outcome = call("get_run_outcome", confirm.clone());
+    assert_eq!(outcome["answer"], answer);
+    assert_eq!(outcome["rlmConfirmedSubmission"], receipt);
+    let ordinary = call("get_run_outcome", json!({}));
+    assert!(ordinary.get("rlmConfirmedSubmission").is_none());
+    assert!(call("wait_for_idle", confirm.clone()).is_null());
+    let other = call("get_run_outcome", json!({ "rlmConfirmSession": "other" }));
+    assert!(other.get("rlmConfirmedSubmission").is_none());
+  }
+  call("prompt_and_wait", json!({ "message": "unrelated" }));
+  assert!(call("wait_for_idle", wait).is_null());
+  let other = call("get_run_outcome", confirm);
+  assert_eq!(other["answer"], "third");
+  assert!(other.get("rlmConfirmedSubmission").is_none());
+}
+
+#[tokio::test]
 async fn rlm_children_spawn_prompt_settle_delete_end_to_end() {
   let dir = tempfile::TempDir::new().expect("temp dir");
   let socket = dir.path().join("daemon.sock");

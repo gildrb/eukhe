@@ -7,12 +7,8 @@ fn dir() -> std::path::PathBuf {
   dir
 }
 
-fn registry() -> ModelRegistry {
-  let root = dir();
-  eukhe_core::providers::models::ModelRegistry::create(
-    eukhe_core::providers::auth::AuthStorage::create(&root),
-    root.join("models.json"),
-  )
+fn registry() -> LazyCell<ModelRegistry> {
+  LazyCell::new(|| crate::commands::state_getters::worker_model_registry(&dir()))
 }
 
 /// Write one child session file with a user row and an assistant row

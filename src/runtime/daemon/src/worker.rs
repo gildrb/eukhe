@@ -33,7 +33,6 @@ pub(crate) use connection::{AuthOutcome, ConnectionSink, EventPump, OutboundFram
 mod create;
 mod interrupted_run;
 
-use create::active_session_id_of;
 pub(crate) use create::CreateParams;
 pub(crate) use summary::{
   emit_action_update_locked, emit_event_locked, emit_worker_event_with, model_identity,

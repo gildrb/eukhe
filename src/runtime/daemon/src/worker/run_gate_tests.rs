@@ -1,5 +1,6 @@
 use std::sync::{Arc, Mutex};
 
+use eukhe_durable::types::SubmissionId;
 use serde_json::json;
 
 use super::{lock_core, Quiesced, RunAdmission};
@@ -25,6 +26,45 @@ async fn a_run_start_waits_at_a_quiesced_gate_until_it_opens() {
   assert_eq!(lock_core(&core).run_gate.admissions, 1);
   drop(admission);
   assert_eq!(lock_core(&core).run_gate.admissions, 0);
+}
+
+#[test]
+fn a_new_admission_or_reset_invalidates_child_placement() -> Result<(), Quiesced> {
+  let core = Arc::new(Mutex::new(SessionCore::test_core(String::new())));
+  lock_core(&core).runtime_kind = crate::worker::RuntimeKind::Subagent;
+  let id = SubmissionId::from_number(1);
+  let prompt = RunAdmission::try_enter(&core)?;
+  prompt.record_child_submission(id);
+  drop(prompt);
+  assert_eq!(lock_core(&core).run_gate.child_submission(), Some(id));
+
+  let next = RunAdmission::try_enter(&core)?;
+  assert_eq!(lock_core(&core).run_gate.child_submission(), None);
+  lock_core(&core).run_gate.clear_child_submission();
+  next.record_child_submission(SubmissionId::from_number(2));
+  drop(next);
+  assert_eq!(lock_core(&core).run_gate.child_submission(), None);
+  Ok(())
+}
+
+#[test]
+fn neither_overlapping_admission_can_publish_after_the_other_drops() -> Result<(), Quiesced> {
+  let core = Arc::new(Mutex::new(SessionCore::test_core(String::new())));
+  lock_core(&core).runtime_kind = crate::worker::RuntimeKind::Subagent;
+  for first_drops in [true, false] {
+    let first = RunAdmission::try_enter(&core)?;
+    let second = RunAdmission::try_enter(&core)?;
+    let (finished, remaining) = if first_drops {
+      (first, second)
+    } else {
+      (second, first)
+    };
+    drop(finished);
+    remaining.record_child_submission(SubmissionId::from_number(1));
+    drop(remaining);
+    assert_eq!(lock_core(&core).run_gate.child_submission(), None);
+  }
+  Ok(())
 }
 
 /// A worker before its `create`: no session is open yet.

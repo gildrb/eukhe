@@ -141,10 +141,8 @@ async fn forward_state_tree(
                 update,
                 rest: serde_json::Map::default(),
               };
-              match serde_json::to_vec(&outbound) {
-                Ok(payload) => {
-                  events.send(OutboundFrame::state_tree_update(payload));
-                }
+              match OutboundFrame::encode(outbound) {
+                Ok(frame) => events.send(frame),
                 Err(error) => {
                   tracing::warn!(%error, "state tree frame serialization failed");
                 }

@@ -22,7 +22,6 @@ use super::{
   assert_thinking_supported, json, now_ms, resolve_child_model_from_settings, Arc, Context,
   Duration, Map, Path, Result, SupervisorChildSessions, SupervisorChildSessionsInner,
   UnpinnedChildModel, Value, PROMPT_TIMEOUT_MS, RENAME_TIMEOUT_MS, STATE_TIMEOUT_MS,
-  WATCH_SETTLE_GRACE_MS,
 };
 use crate::timeouts;
 
@@ -496,10 +495,13 @@ impl durable::RlmSubagentHost for SupervisorChildSessions {
         let identity = this.identity.lock().unwrap_or_else(PoisonError::into_inner);
         this.child_session_path(&request.rlm_child_id, &identity)
       };
-      let resumed = {
+      let (spawned, resumed) = {
         let calls = this.durable_calls();
-        !calls.spawned.contains_key(&request.session_id)
-          && !calls.seen_running.contains(&request.session_id)
+        let spawned = calls.spawned.contains_key(&request.session_id);
+        (
+          spawned,
+          !spawned && !calls.seen_running.contains(&request.session_id),
+        )
       };
       let interrupted = || durable::RlmChildOutcome::Failed {
         failure: ChildFailure::Interrupted,
@@ -525,16 +527,7 @@ impl durable::RlmSubagentHost for SupervisorChildSessions {
             Err(error) => return Err(error),
           }
         }
-        this
-          .wait_for_child(&selector, Duration::from_millis(request.timeout_ms))
-          .await;
-        let outcome = this.child_outcome(&selector).await?;
-        if matches!(&outcome, durable::RlmChildOutcome::Running { .. }) {
-          seen_running();
-          return Ok(observe(outcome).await);
-        }
-        tokio::time::sleep(Duration::from_millis(WATCH_SETTLE_GRACE_MS)).await;
-        let outcome = this.child_outcome(&selector).await?;
+        let outcome = this.observe_child(&selector, request, spawned).await?;
         let outcome = match outcome {
           state @ (durable::RlmChildOutcome::Running { .. }
           | durable::RlmChildOutcome::Idle { .. }) => {

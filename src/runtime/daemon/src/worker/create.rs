@@ -942,18 +942,6 @@ async fn enable_autonomous(
   Ok(())
 }
 
-pub(super) fn active_session_id_of(payload: &[u8]) -> String {
-  serde_json::from_slice::<Value>(payload)
-    .ok()
-    .and_then(|value| {
-      value
-        .get("activeSessionId")
-        .and_then(Value::as_str)
-        .map(str::to_string)
-    })
-    .unwrap_or_default()
-}
-
 fn create_payload_rlm_depth(
   payload: &Value,
 ) -> Result<(Option<u32>, Option<u32>), CreatePayloadError> {

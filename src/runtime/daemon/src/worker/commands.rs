@@ -130,7 +130,7 @@ impl Worker {
       "get_queue" => reply(self.handle_get_queue()),
       "clear_queue" => reply(self.handle_clear_queue().await),
       "get_last_assistant_text" => reply(self.handle_get_last_assistant_text()),
-      "get_run_outcome" => reply(self.handle_get_run_outcome().await),
+      "get_run_outcome" => reply(self.handle_get_run_outcome(payload).await),
       "get_unknown_effects" => reply(self.handle_get_unknown_effects().await),
       "get_ran_effects" => reply(self.handle_get_ran_effects().await),
       "relay_ran_effect" => reply(self.handle_relay_ran_effect(payload).await),
@@ -517,7 +517,7 @@ impl Worker {
     self.user_bash.abort();
     self.close_hosted_session().await;
     let active_session_id = lock_core(&self.core).active_session_id.clone();
-    let _ = self.emit_session_closed(&active_session_id, closed);
+    let _ = self.emit_session_closed(active_session_id, closed);
     let gate = self.events.current_seq();
     if tokio::time::timeout(KILL_NOTICE_BUDGET, self.events.delivered(gate))
       .await

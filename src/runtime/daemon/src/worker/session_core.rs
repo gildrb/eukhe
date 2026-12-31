@@ -118,6 +118,7 @@ impl SessionCore {
   }
 
   pub(super) fn reset_activity(&mut self) {
+    self.run_gate.clear_child_submission();
     self.progress_note = None;
     self.work_ledger = eukhe_core::orchestration::children::WorkLedger::default();
     self.model_admission = None;
