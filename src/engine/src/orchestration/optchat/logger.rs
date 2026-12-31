@@ -25,6 +25,7 @@ use crate::session::memory::{AppendKey, CLOSE_TIMEOUT, RETRY};
 const SCAN_PAGE_SIZE: usize = 256;
 
 enum Command {
+  OpenSession,
   Wake,
   Retry,
   Follow(ConversationId),
@@ -180,6 +181,9 @@ pub(super) async fn start(chat: Arc<OptChat>, harness: Harness) -> SessionResult
     commands,
     wake_pending: Arc::new(AtomicBool::new(false)),
   };
+  if chat.memory.is_session() {
+    let _ = link.commands.send(Command::OpenSession);
+  }
   let listener_link = link.clone();
   let commits = harness.subscribe_commits(Arc::new(
     move |publication: &CommitPublication, _cx: &Context| {
@@ -204,12 +208,15 @@ pub(super) async fn start(chat: Arc<OptChat>, harness: Harness) -> SessionResult
     chat: Arc::clone(&chat),
     harness,
     followed,
+    opening_cursor: None,
     dirty: false,
     cx,
   };
   let task = tokio::spawn(logger.run(receiver, Arc::clone(&link.wake_pending)));
   chat.set_link(Some(link.clone()));
-  link.wake();
+  if !chat.memory.is_session() {
+    link.wake();
+  }
   Ok(LoggerHandle {
     chat,
     link,
@@ -234,6 +241,7 @@ fn wakes(change: &CommitChange) -> bool {
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum PassMode {
+  Opening,
   Normal,
   Closing,
 }
@@ -242,6 +250,7 @@ struct Logger {
   chat: Arc<OptChat>,
   harness: Harness,
   followed: BTreeSet<ConversationId>,
+  opening_cursor: Option<(ConversationId, LoggedState)>,
   dirty: bool,
   cx: Context,
 }
@@ -266,9 +275,14 @@ impl Logger {
         break;
       };
       let mut waiter = None;
+      let mut mode = PassMode::Normal;
       let mut next = Some(first);
       while let Some(command) = next {
         match command {
+          Command::OpenSession => {
+            mode = PassMode::Opening;
+            break;
+          }
           Command::Wake => {
             wake_pending.store(false, Ordering::Release);
             break;
@@ -291,7 +305,7 @@ impl Logger {
         }
         next = receiver.try_recv().ok();
       }
-      let passed = self.pass(PassMode::Normal).await;
+      let passed = self.pass(mode).await;
       retry_at = match &passed {
         Ok(()) => None,
         Err(error) => {
@@ -323,6 +337,10 @@ impl Logger {
   }
 
   async fn pass(&mut self, mode: PassMode) -> SessionResult<()> {
+    if let Some((id, state)) = &self.opening_cursor {
+      commit_cursor(&self.harness, *id, state.clone(), &self.cx).await?;
+      self.opening_cursor = None;
+    }
     if self.chat.memory.is_session() {
       let main = crate::storage::main_conversation_id(&self.harness, &self.cx).await?;
       if !self.followed.contains(&main) {
@@ -334,7 +352,7 @@ impl Logger {
     let followed: Vec<ConversationId> = self.followed.iter().copied().collect();
     loop {
       for &conversation in &followed {
-        self.log_conversation(conversation).await?;
+        self.log_conversation(conversation, mode).await?;
       }
       if mode == PassMode::Closing {
         return Ok(());
@@ -363,7 +381,11 @@ impl Logger {
     }
   }
 
-  async fn log_conversation(&mut self, conversation: ConversationId) -> SessionResult<()> {
+  async fn log_conversation(
+    &mut self,
+    conversation: ConversationId,
+    mode: PassMode,
+  ) -> SessionResult<()> {
     let mut logged = self.cursor(conversation).await?;
     let Some(tail) = newest_entry(&self.harness, conversation, &self.cx).await? else {
       return Ok(());
@@ -431,7 +453,11 @@ impl Logger {
           through: Some(through),
           lines: logged.lines + line_count as u64,
         };
-        commit_cursor(&self.harness, conversation, logged.clone(), &self.cx).await?;
+        if mode == PassMode::Opening {
+          self.opening_cursor = Some((conversation, logged.clone()));
+        } else {
+          commit_cursor(&self.harness, conversation, logged.clone(), &self.cx).await?;
+        }
       }
       {
         let Some(next) = next else {
@@ -465,6 +491,11 @@ impl Logger {
   }
 
   async fn cursor(&self, conversation: ConversationId) -> SessionResult<LoggedState> {
+    if let Some((id, state)) = &self.opening_cursor {
+      if *id == conversation {
+        return Ok(state.clone());
+      }
+    }
     Ok(
       read_doc(&self.harness, &LOGGED_DOC, conversation, &self.cx)
         .await?

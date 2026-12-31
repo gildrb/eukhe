@@ -406,6 +406,45 @@ async fn held_back_suffixes_are_not_materialized_again_on_wake_or_flush() {
 }
 
 #[tokio::test]
+async fn closing_after_a_cold_open_checkpoints_the_entire_session_once() {
+  let setup = Setup::scoped();
+  let seed = setup.open(setup.jsonl().await, Logging::Off).await;
+  let root = seed.root.id();
+  seed
+    .root
+    .commit(
+      move |tx| async move {
+        for index in 0..257 {
+          tx.append_entry(
+            root,
+            EntryDraft {
+              model: Some(vec![Message::Assistant(answer(&format!("row {index}")))]),
+              ..EntryDraft::new("pi.assistant")
+            },
+          )
+          .await?;
+        }
+        Ok(())
+      },
+      cx(),
+    )
+    .await
+    .unwrap();
+  seed.close(&setup).await;
+  let opened = setup.open(setup.jsonl().await, Logging::On).await;
+  opened.close(&setup).await;
+  let resumed = setup.open(setup.jsonl().await, Logging::On).await;
+  assert_eq!(resumed.cursor().await.lines, 257);
+  setup.chat.flush(cx()).await.unwrap();
+  assert_eq!(setup.memory.status().await.unwrap().messages, 257);
+  assert_eq!(
+    setup.memory.zoom(256, 1).await.unwrap().text,
+    "256+0|eukhe: row 256"
+  );
+  resumed.close(&setup).await;
+}
+
+#[tokio::test]
 async fn parked_keyed_appends_survive_flush_cancellation_and_ordered_follow_flush_stop() {
   let dir = tempfile::tempdir().unwrap();
   let mut peer = memory_peer::MemoryPeer::open(&dir.path().join("chat")).await;
