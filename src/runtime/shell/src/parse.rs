@@ -534,7 +534,7 @@ fn lex(source: &str) -> Result<Vec<Token>, Unsupported> {
           ('<', _) => (FileMode::Read, 1),
           ('>', Some('>')) => (FileMode::Append, 2),
           ('>', Some('&')) => {
-            let Some(&to @ ('0' | '1' | '2')) = chars
+            let Some(&to @ '0'..='2') = chars
               .get(at + 2)
               .filter(|_| chars.get(at + 3).is_none_or(|&c| ends_word(c)))
             else {

@@ -1,4 +1,5 @@
 use std::fmt::Write as _;
+use std::future::Future;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::time::Duration;
@@ -157,12 +158,18 @@ async fn execute(
     .abort_signal()
     .map(|signal| KernelAbortSignal::from_token(signal.cancellation_token()));
   let boot_started = tokio::time::Instant::now();
-  let manager = match ensure_kernel(&kernel, &api, signal, cx).await {
+  let (manager, showed_stage) = match ensure_kernel(&kernel, &api, signal, cx).await {
     Ok(manager) => manager,
     Err(error) => return kernel_failure(cx, &error),
   };
-  deliver_boot_notices(&kernel, &api, cx).await?;
-  deadline += boot_started.elapsed();
+  let mut running = showed_stage.then(|| {
+    let details = JsonValue::from(json!({ "status": "running" }));
+    publish_details(&api, cx, details, "python running status not published").shared()
+  });
+  deliver_boot_notices(&kernel, &api, cx, &mut running).await?;
+  if let Some(error) = aborted(cx) {
+    return Err(error);
+  }
 
   let job_id = JobId::new(format!("cell-{}", uuid::Uuid::new_v4().simple()))
     .map_err(|error| SessionError::error(error.to_string()))?;
@@ -182,13 +189,18 @@ async fn execute(
     let failure = Arc::clone(&output_failure);
     let accounted_output = Arc::clone(&accounted_output);
     let detached_job = Arc::clone(&detached_job);
+    let running = running.clone();
     Arc::new(move |chunk: String, _stream: StreamName| {
       let api = Arc::clone(&api);
       let cell_output = Arc::clone(&cell_output);
       let failure = Arc::clone(&failure);
       let detached_job = Arc::clone(&detached_job);
       let accounted_output = Arc::clone(&accounted_output);
+      let pending = running.as_ref().filter(|ack| ack.peek().is_none()).cloned();
       Box::pin(async move {
+        if let Some(ack) = pending {
+          ack.await;
+        }
         cell_output.push(&chunk).await;
         let detached = {
           let mut written = accounted_output
@@ -227,6 +239,10 @@ async fn execute(
     };
     tokio::spawn(async move { manager.execute(&code, opts).await })
   };
+  if let Some(ack) = running {
+    ack.await;
+  }
+  deadline += boot_started.elapsed();
   let mut holds = manager.blocking_waits();
   let waited = loop {
     let waited = tokio::select! {
@@ -514,14 +530,17 @@ async fn serve_wait(
   }
 }
 
-async fn publish_details(
+fn publish_details(
   api: &Arc<dyn ToolExecutionApi>,
   cx: &Context,
   details: JsonValue,
   failure: &'static str,
-) {
-  if let Err(error) = api.details(details, cx).await {
-    tracing::debug!(%error, "{failure}");
+) -> impl Future<Output = ()> + Send + 'static {
+  let committed = api.details(details, cx);
+  async move {
+    if let Err(error) = committed.await {
+      tracing::debug!(%error, "{failure}");
+    }
   }
 }
 
@@ -530,7 +549,7 @@ async fn ensure_kernel(
   api: &Arc<dyn ToolExecutionApi>,
   signal: Option<KernelAbortSignal>,
   cx: &Context,
-) -> anyhow::Result<ReplKernelManager> {
+) -> anyhow::Result<(ReplKernelManager, bool)> {
   let (progress_tx, mut progress_rx) = tokio::sync::mpsc::unbounded_channel::<String>();
   let on_progress: KernelBootstrapProgressHandler = Arc::new(move |message: &str| {
     let _unobserved = progress_tx.send(message.to_owned());
@@ -561,21 +580,21 @@ async fn ensure_kernel(
         }
     }
   };
-  if showed_stage && manager.is_ok() {
-    let details = JsonValue::from(json!({ "status": "running" }));
-    publish_details(api, cx, details, "python running status not published").await;
-  }
-  manager
+  manager.map(|manager| (manager, showed_stage))
 }
 
 async fn deliver_boot_notices(
   kernel: &ConversationKernel,
   api: &Arc<dyn ToolExecutionApi>,
   cx: &Context,
+  running: &mut Option<impl Future<Output = ()>>,
 ) -> SessionResult<()> {
   let notices = kernel.take_notices();
   if notices.is_empty() {
     return Ok(());
+  }
+  if let Some(ack) = running.take() {
+    ack.await;
   }
   let conversation_id = api.conversation_id();
   let drafts = notices

@@ -213,7 +213,7 @@ where
 pub(crate) struct LiveOutput {
   _stream: AgentEventStream,
   text: Arc<Mutex<String>>,
-  details: Arc<Mutex<Vec<JsonValue>>>,
+  details: Arc<Mutex<Vec<(JsonValue, bool)>>>,
 }
 
 pub(crate) async fn live_output(session: &EukheSession) -> LiveOutput {
@@ -238,7 +238,7 @@ pub(crate) async fn live_output(session: &EukheSession) -> LiveOutput {
           details_sink
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
-            .push(details.clone());
+            .push((details.clone(), text.is_empty() && output.is_none()));
         }
         if let Some(output) = output {
           match output {
@@ -330,14 +330,15 @@ async fn a_call_that_showed_startup_stages_publishes_running_before_its_output()
     .lock()
     .unwrap_or_else(PoisonError::into_inner)
     .clone();
-  let (last, stages) = published.split_last().expect("published details");
+  let ((last, before_output), stages) = published.split_last().expect("published details");
+  assert!(before_output, "running must precede output: {published:?}");
   assert_eq!(
     last,
     &JsonValue::from(json!({ "status": "running" })),
     "{published:?}"
   );
   assert!(!stages.is_empty(), "no startup stage shown: {published:?}");
-  for stage in stages {
+  for (stage, _) in stages {
     assert_eq!(
       stage["status"],
       JsonValue::from(json!("starting")),

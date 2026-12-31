@@ -621,8 +621,8 @@ impl Inner {
 
     let inner = Arc::downgrade(self);
     tokio::spawn(async move {
-      let exit = child.wait().await.map_or_else(
-        |_| ExitInfo {
+      let exit = child.wait().await.map_or(
+        ExitInfo {
           code: None,
           signal: None,
         },

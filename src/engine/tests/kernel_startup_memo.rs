@@ -760,7 +760,7 @@ async fn a_kill_while_the_boot_waits_the_stop_gate_spawns_no_interpreter() {
   })
   .await
   .expect("the fixture interpreter spawned");
-  let mut stop = Box::pin(provisioner.stop_kernel(None));
+  let mut stop = std::pin::pin!(provisioner.stop_kernel(None));
   assert!(
     futures::future::poll_immediate(stop.as_mut())
       .await
@@ -768,7 +768,7 @@ async fn a_kill_while_the_boot_waits_the_stop_gate_spawns_no_interpreter() {
     "the stop armed and is waiting for the boot it targets"
   );
   provisioner.kill();
-  let mut boot_b = Box::pin(provisioner.ensure(None, None));
+  let mut boot_b = std::pin::pin!(provisioner.ensure(None, None));
   assert!(
     futures::future::poll_immediate(boot_b.as_mut())
       .await
