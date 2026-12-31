@@ -136,21 +136,16 @@ impl Store {
   async fn stage(&self) -> Result<BTreeSet<String>, UndoError> {
     self.ensure().await?;
     self.write_excludes()?;
-    let (candidates, ignored) =
-      tokio::join!(self.list_files("--others"), self.list_files("--ignored"));
-    let candidates = candidates?;
-    let ignored = ignored?;
-    if candidates.len() > MAX_FILES {
-      return Err(UndoError::TooLarge {
-        files: candidates.len(),
-      });
-    }
-    let sorted = sort_candidates(&self.workspace, candidates, &ignored);
+    let sorted = {
+      let (candidates, ignored) =
+        tokio::join!(self.list_files("--others"), self.list_files("--ignored"));
+      sort_candidates(&self.workspace, &candidates?, &ignored?)?
+    };
     if !sorted.drop.is_empty() {
       self
         .git(
           &["update-index", "-z", "--force-remove", "--stdin"],
-          Some(nul_join(&sorted.drop)),
+          Some(sorted.drop),
         )
         .await?;
     }
@@ -158,7 +153,7 @@ impl Store {
       self
         .git(
           &["update-index", "-z", "--add", "--remove", "--stdin"],
-          Some(nul_join(&sorted.keep)),
+          Some(sorted.keep),
         )
         .await?;
     }
@@ -175,8 +170,8 @@ impl Store {
     Ok(Taken { tree, held })
   }
 
-  async fn list_files(&self, selection: &str) -> Result<BTreeSet<String>, UndoError> {
-    let listed = self
+  async fn list_files(&self, selection: &str) -> Result<Vec<u8>, UndoError> {
+    self
       .git(
         &[
           "ls-files",
@@ -187,8 +182,7 @@ impl Store {
         ],
         None,
       )
-      .await?;
-    Ok(nul_split(&listed).collect())
+      .await
   }
 
   pub(crate) async fn keep(&self, turn: u64) -> Result<String, UndoError> {
@@ -330,7 +324,9 @@ impl Store {
     let held = self.blob(&held_oid).await?;
     Ok(Taken {
       tree,
-      held: nul_split(&held).collect(),
+      held: nul_split(&String::from_utf8_lossy(&held))
+        .map(str::to_owned)
+        .collect(),
     })
   }
 
@@ -364,7 +360,11 @@ impl Store {
       )
       .await;
     match out {
-      Ok(out) => Ok(nul_split(&out).collect()),
+      Ok(out) => Ok(
+        nul_split(&String::from_utf8_lossy(&out))
+          .map(str::to_owned)
+          .collect(),
+      ),
       Err(UndoError::Git {
         status: Some(1), ..
       }) => Ok(BTreeSet::new()),
@@ -402,44 +402,55 @@ impl Store {
 }
 
 struct Sorted {
-  keep: Vec<String>,
-  drop: Vec<String>,
+  keep: Vec<u8>,
+  drop: Vec<u8>,
   held: BTreeSet<String>,
 }
 
-fn sort_candidates(
-  workspace: &Path,
-  candidates: BTreeSet<String>,
-  ignored: &BTreeSet<String>,
-) -> Sorted {
+fn sort_candidates(workspace: &Path, listed: &[u8], ignored: &[u8]) -> Result<Sorted, UndoError> {
+  let names = String::from_utf8_lossy(listed);
+  let mut candidates: Vec<_> = nul_split(&names).collect();
+  candidates.sort_unstable();
+  candidates.dedup();
+  if candidates.len() > MAX_FILES {
+    return Err(UndoError::TooLarge {
+      files: candidates.len(),
+    });
+  }
+  let ignored = String::from_utf8_lossy(ignored);
+  let ignored: BTreeSet<_> = nul_split(&ignored).collect();
+  let mut file = workspace.to_path_buf();
   let mut sorted = Sorted {
-    keep: Vec::new(),
+    keep: Vec::with_capacity(listed.len()),
     drop: Vec::new(),
     held: BTreeSet::new(),
   };
   for path in candidates {
     if path.ends_with('/') {
-      sorted.held.insert(path);
+      sorted.held.insert(path.to_owned());
       continue;
     }
-    if ignored.contains(&path) {
-      sorted.drop.push(path);
+    if ignored.contains(path) {
+      push_path(&mut sorted.drop, path);
       continue;
     }
-    let Ok(meta) = std::fs::symlink_metadata(workspace.join(&path)) else {
-      sorted.drop.push(path);
+    file.clear();
+    file.push(workspace);
+    file.push(path);
+    let Ok(meta) = file.symlink_metadata() else {
+      push_path(&mut sorted.drop, path);
       continue;
     };
     if meta.is_file() && meta.len() > FILE_CAP_BYTES {
-      sorted.drop.push(path.clone());
-      sorted.held.insert(path);
+      push_path(&mut sorted.drop, path);
+      sorted.held.insert(path.to_owned());
     } else if meta.is_file() || meta.file_type().is_symlink() {
-      sorted.keep.push(path);
+      push_path(&mut sorted.keep, path);
     } else {
-      sorted.drop.push(path);
+      push_path(&mut sorted.drop, path);
     }
   }
-  sorted
+  Ok(sorted)
 }
 
 fn parse_diff_tree(out: &[u8]) -> Result<Vec<Change>, UndoError> {
@@ -474,17 +485,18 @@ fn parse_diff_tree(out: &[u8]) -> Result<Vec<Change>, UndoError> {
   Ok(changes)
 }
 
-fn nul_split(bytes: &[u8]) -> impl Iterator<Item = String> + '_ {
-  bytes
-    .split(|b| *b == 0)
-    .filter(|p| !p.is_empty())
-    .map(|p| String::from_utf8_lossy(p).into_owned())
+fn nul_split(paths: &str) -> impl Iterator<Item = &str> {
+  paths.split('\0').filter(|path| !path.is_empty())
+}
+
+fn push_path(out: &mut Vec<u8>, path: &str) {
+  out.extend_from_slice(path.as_bytes());
+  out.push(0);
 }
 
 fn nul_join<'a>(paths: impl IntoIterator<Item = &'a String>) -> Vec<u8> {
   paths.into_iter().fold(Vec::new(), |mut out, path| {
-    out.extend_from_slice(path.as_bytes());
-    out.push(0);
+    push_path(&mut out, path);
     out
   })
 }
