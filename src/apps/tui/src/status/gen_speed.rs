@@ -36,7 +36,11 @@ fn push_seconds(out: &mut String, span: Duration) {
 
 fn per_second(tokens: u64, span: Duration) -> Option<f64> {
   let seconds = span.as_secs_f64();
-  (seconds > 0.0).then(|| tokens as f64 / seconds)
+  if seconds > 0.0 {
+    Some(tokens as f64 / seconds)
+  } else {
+    None
+  }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

@@ -68,7 +68,8 @@ fn read_run(reader: &mut Reader<'_>) -> Result<(Vec<Phase>, usize), WireError> {
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct Ledger {
-  blocks: Vec<Phase>,
+  committed: usize,
+  pending: Vec<Phase>,
   width: usize,
 }
 
@@ -78,32 +79,57 @@ impl Ledger {
   }
 
   pub(crate) fn len(&self) -> usize {
-    self.blocks.len()
+    self.committed + self.pending.len()
   }
 
   pub(crate) fn committed(&self) -> usize {
-    self
-      .blocks
-      .iter()
-      .take_while(|phase| **phase == Phase::Committed)
-      .count()
+    self.committed
+  }
+
+  pub(super) fn flush_frame(&mut self, width: usize, len: usize, settled: usize) -> Range<usize> {
+    const BATCH: usize = 8;
+    let start = self.committed;
+    let mut events = Vec::new();
+    if self.width() != width {
+      events.push(Event::Resize(width));
+    }
+    let mut first = start;
+    loop {
+      let end = (self.len() + BATCH).min(settled);
+      let open_to = if end == settled { len } else { end };
+      events.extend((self.len()..open_to).map(|_| Event::Open));
+      events.extend((first..end).map(Event::Finish));
+      events.push(Event::Flush);
+      let committed = self.apply(&events);
+      if end == settled {
+        return start..committed.end;
+      }
+      first = end;
+      events.clear();
+    }
   }
 
   pub(crate) fn apply(&mut self, events: &[Event]) -> Range<usize> {
-    let start = self.committed();
+    let start = self.committed;
     let (phases, width) = eukhe_bend::decide(
       Entry::Screen,
-      |writer| write_run(writer, start, &self.blocks[start..], self.width, events),
+      |writer| write_run(writer, start, &self.pending, self.width, events),
       read_run,
     );
-    self.blocks.truncate(start);
-    self.blocks.extend(phases);
+    let count = phases
+      .iter()
+      .take_while(|phase| **phase == Phase::Committed)
+      .count();
+    self.committed += count;
+    self.pending.clear();
+    self.pending.extend_from_slice(&phases[count..]);
     self.width = width;
-    start..self.committed()
+    start..self.committed
   }
 
   pub(crate) fn truncate(&mut self, len: usize) {
-    self.blocks.truncate(len);
+    self.committed = self.committed.min(len);
+    self.pending.truncate(len - self.committed);
   }
 }
 

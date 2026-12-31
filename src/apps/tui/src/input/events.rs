@@ -200,7 +200,7 @@ fn decode_meta_escape(head: &Event, rest: &[Event]) -> Option<(usize, KeyEvent)>
 
 fn decode_legacy_meta_sequence(body: &[char]) -> Option<KeyEvent> {
   let (code, modifiers) = match body {
-    ['O', fin @ ('P' | 'Q' | 'R' | 'S')] => (
+    ['O', fin @ 'P'..='S'] => (
       crate::terminal::sequence_guard::final_key_code(*fin as u8)?,
       KeyModifiers::NONE,
     ),

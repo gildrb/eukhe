@@ -66,8 +66,8 @@ impl SessionUi {
           .filter(|name| !name.is_empty())
       })
       .or_else(|| self.session_name.as_deref().filter(|name| !name.is_empty()))
-      .map_or_else(
-        || std::borrow::Cow::Borrowed(self.active_session_id.as_str()),
+      .map_or(
+        std::borrow::Cow::Borrowed(self.active_session_id.as_str()),
         std::borrow::Cow::Borrowed,
       )
   }

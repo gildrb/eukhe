@@ -1,4 +1,4 @@
-use super::{ledger, AgentView};
+use super::AgentView;
 use crate::render::style::Modifier;
 use crate::terminal::inline_term::LiveCursor;
 use crate::Line;
@@ -92,20 +92,12 @@ impl AgentView {
       Scrollback::Written => (FrameStart::Continue, Vec::new()),
     };
     self.scrollback = Scrollback::Written;
-    let mut events = Vec::new();
-    if self.ledger.width() != width {
-      events.push(ledger::Event::Resize(width));
-    }
     self.advance_paces();
-    events.extend((self.ledger.len()..self.chat.len()).map(|_| ledger::Event::Open));
-    for index in self.ledger.committed()..self.chat.len() {
-      if !self.entry_settled(index) {
-        break;
-      }
-      events.push(ledger::Event::Finish(index));
-    }
-    events.push(ledger::Event::Flush);
-    for index in self.ledger.apply(&events) {
+    let len = self.chat.len();
+    let settled = (self.ledger.committed()..len)
+      .find(|&index| !self.entry_settled(index))
+      .unwrap_or(len);
+    for index in self.ledger.flush_frame(width, len, settled) {
       history.extend(self.render_entry_at(index, width));
       self.paces.remove(&index);
     }
