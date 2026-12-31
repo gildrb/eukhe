@@ -1,5 +1,5 @@
 use std::collections::HashMap;
-use std::sync::{LazyLock, OnceLock};
+use std::sync::{Arc, LazyLock, Mutex, OnceLock, PoisonError};
 
 use eukhe_bend::rules::cvar::expand;
 use eukhe_bend::rules::cvar_layers as cl;
@@ -944,6 +944,36 @@ fn document_key(id: &str) -> Result<(), CvarError> {
   Ok(())
 }
 
+struct DocumentPlan {
+  decls: &'static [Decl],
+  merged: Vec<cl::Bind>,
+  global: Vec<cl::Bind>,
+  selected: Arc<[cl::Bind]>,
+}
+
+impl Registry {
+  fn select_document(&self, merged: Vec<cl::Bind>, global: Vec<cl::Bind>) -> Arc<[cl::Bind]> {
+    static PLANS: Mutex<[Option<DocumentPlan>; 2]> = Mutex::new([None, None]);
+    let plans = PLANS.lock().unwrap_or_else(PoisonError::into_inner);
+    if let Some(plan) = plans.iter().flatten().find(|plan| {
+      std::ptr::eq(plan.decls, self.decls) && plan.merged == merged && plan.global == global
+    }) {
+      return Arc::clone(&plan.selected);
+    }
+    drop(plans);
+    let selected: Arc<[cl::Bind]> = cl::document(&self.model, &merged, &global).into();
+    let mut plans = PLANS.lock().unwrap_or_else(PoisonError::into_inner);
+    plans[1] = plans[0].take();
+    plans[0] = Some(DocumentPlan {
+      decls: self.decls,
+      merged,
+      global,
+      selected: Arc::clone(&selected),
+    });
+    selected
+  }
+}
+
 #[must_use]
 pub fn document_sets(registry: &Registry, merged: &Value, global_only: &Value) -> Sets {
   let mut refs = Refs::new(registry);
@@ -963,9 +993,10 @@ pub fn document_sets(registry: &Registry, merged: &Value, global_only: &Value) -
   let merged = sets_of(merged);
   let global = sets_of(global_only);
   Sets(
-    cl::document(&registry.model, &merged, &global)
-      .into_iter()
-      .map(|bind| refs.set(bind))
+    registry
+      .select_document(merged, global)
+      .iter()
+      .map(|&bind| refs.set(bind))
       .collect(),
   )
 }

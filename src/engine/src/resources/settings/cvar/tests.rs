@@ -119,6 +119,47 @@ fn a_choice_list_admits_only_its_options() {
 }
 
 #[test]
+fn document_selection_uses_current_values_and_scope() {
+  static LOCAL: &[Decl] = &[Decl {
+    scope: CvarScope::Local,
+    ..LIMIT
+  }];
+  let local = Registry::new(LOCAL).expect("a local limit");
+  let global = Registry::new(&[LIMIT]).expect("a global limit");
+  for (project, user) in [(9, 3), (10, 4)] {
+    let merged = json!({"limit": project});
+    let settings = json!({"limit": user});
+    assert_eq!(
+      document_sets(&local, &merged, &settings),
+      Sets(vec![set("limit", json!(project))])
+    );
+    assert_eq!(
+      document_sets(&global, &merged, &settings),
+      Sets(vec![set("limit", json!(user))])
+    );
+  }
+}
+
+#[test]
+fn document_changes_recheck_type_and_boolean_value() {
+  for flag in [true, false] {
+    let valid = json!({"flag": flag, "nested": {"mode": "b"}});
+    assert_eq!(
+      document_sets(&TEST_REGISTRY, &valid, &Value::Null),
+      Sets(vec![
+        set("flag", json!(flag)),
+        set("nested.mode", json!("b"))
+      ])
+    );
+    let invalid = json!({"flag": flag, "nested": {"mode": "c"}});
+    assert_eq!(
+      document_sets(&TEST_REGISTRY, &invalid, &Value::Null),
+      Sets(vec![set("flag", json!(flag))])
+    );
+  }
+}
+
+#[test]
 fn layers_resolve_default_config_profile_and_sets_in_order() {
   let config = document_sets(
     &TEST_REGISTRY,
