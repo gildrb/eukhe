@@ -15,7 +15,7 @@ use crate::types::{
   SubmissionRecord, TaskId, TaskQuery,
 };
 use eukhe_chord::context::Context;
-use eukhe_chord::json::{from_json, to_json, JsonObject, JsonValue};
+use eukhe_chord::json::{from_json, to_json, write_json, JsonObject, JsonValue};
 use futures::future::{try_join_all, BoxFuture};
 use futures::lock::Mutex as AsyncMutex;
 use indexmap::{IndexMap, IndexSet};
@@ -253,8 +253,9 @@ fn is_current_only(record: &JsonValue) -> bool {
 
 type RecordIndex<'a> = HashMap<(Sidecar, i64, i64), Option<&'a SidecarRecord>>;
 
-fn json_line(value: &JsonValue) -> String {
-  format!("{value}\n")
+fn append_json_line(out: &mut String, value: &JsonValue) {
+  write_json(out, value);
+  out.push('\n');
 }
 
 fn object<const N: usize>(entries: [(&str, JsonValue); N]) -> JsonValue {
@@ -919,10 +920,7 @@ impl JsonlStorage {
         ("ordinal", number(ordinal)),
         ("payload", payload),
       ]);
-      sidecars
-        .entry(file)
-        .or_default()
-        .push_str(&json_line(&record));
+      append_json_line(sidecars.entry(file).or_default(), &record);
       ordinal
     };
 
@@ -980,9 +978,11 @@ impl JsonlStorage {
       ("seq", number(seq)),
       ("writes", JsonValue::Array(Arc::new(main_writes))),
     ]);
+    let mut line = String::new();
+    append_json_line(&mut line, &marker);
     Ok((
       EncodedCommit {
-        marker: json_line(&marker),
+        marker: line,
         sidecars,
       },
       changes,
@@ -1353,10 +1353,10 @@ impl JsonlStorage {
         Some(Sidecar::Task(_)) | None => continue,
       };
       if first > 0 || committed.is_empty() {
-        let content = committed[first..]
-          .iter()
-          .map(|line| json_line(&line.value.raw))
-          .collect();
+        let mut content = String::new();
+        for line in &committed[first..] {
+          append_json_line(&mut content, &line.value.raw);
+        }
         reclamations.insert((*file).to_owned(), content);
       }
     }

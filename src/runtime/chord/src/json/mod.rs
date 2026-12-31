@@ -7,6 +7,7 @@ mod utf16;
 use std::fmt;
 use std::sync::Arc;
 
+pub use display::{write_json, write_json_string};
 pub use number::{JsonNumber, MAX_SAFE_INTEGER};
 pub use object::{canonical_array_index, JsonObject};
 pub use serialization::{from_json, to_json};
@@ -15,7 +16,7 @@ pub use utf16::{
   utf16_slice, utf16_suffix,
 };
 
-pub(crate) use display::{js_string, write_json};
+pub(crate) use display::js_string;
 pub(crate) use number::write_js_number;
 pub(crate) use utf16::utf16_units;
 

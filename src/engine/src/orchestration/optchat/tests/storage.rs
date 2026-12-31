@@ -479,7 +479,7 @@ async fn parked_keyed_appends_survive_flush_cancellation_and_ordered_follow_flus
   let mut flush = Box::pin(setup.chat.flush(cx()));
   assert!(futures::poll!(flush.as_mut()).is_pending());
   let (cancelled_cx, cancel) = with_cancel(cx());
-  let mut cancelled = Box::pin(setup.chat.flush(&cancelled_cx));
+  let mut cancelled = std::pin::pin!(setup.chat.flush(&cancelled_cx));
   assert!(futures::poll!(cancelled.as_mut()).is_pending());
   cancel.cancel(None);
   assert!(

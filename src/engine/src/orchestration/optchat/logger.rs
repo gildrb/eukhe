@@ -101,10 +101,11 @@ async fn bind_session(
     .map(std::fs::canonicalize)
     .transpose()
     .map_err(SessionError::other)?;
-  let identity = storage.as_deref().map_or_else(
-    || chat.session_id.as_bytes(),
-    |dir| dir.as_os_str().as_encoded_bytes(),
-  );
+  let identity = storage
+    .as_deref()
+    .map_or(chat.session_id.as_bytes(), |dir| {
+      dir.as_os_str().as_encoded_bytes()
+    });
   let owner = format!("{:x}/{conversation}/", sha2::Sha256::digest(identity));
   let logged = read_doc(harness, &LOGGED_DOC, conversation, cx).await?;
   // A fork can carry a cursor from its parent, but never its parent's chat projection.

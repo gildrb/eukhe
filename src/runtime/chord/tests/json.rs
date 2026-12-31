@@ -1,8 +1,8 @@
 use std::sync::Arc;
 
 use eukhe_chord::json::{
-  copy_json, from_json, is_json_value, to_json, utf16_len, utf16_skip, JsonError, JsonObject,
-  JsonValue,
+  copy_json, from_json, is_json_value, to_json, utf16_len, utf16_skip, write_json, JsonError,
+  JsonObject, JsonValue,
 };
 use serde::{Deserialize, Serialize};
 
@@ -137,6 +137,33 @@ fn displays_like_json_stringify() {
         value.to_string(),
         "{\"s\":\"q\\\"\\\\\\b\\f\\n\\r\\t\\u0001\\u001fé😀\u{2028}\",\"n\":[0,1e+21,1e-7,0.000001,1.5,-2e-308]}"
     );
+}
+
+#[test]
+fn appending_records_preserves_utf8_and_escapes_all_controls_in_keys_and_values() {
+  let controls = (0..32).map(char::from).collect::<String>();
+  let key = format!("界{controls}λ");
+  let text = format!("\"π\\{controls}終/\u{2029}");
+  let value = JsonValue::from(JsonObject::from_iter([(key.as_str(), text.as_str())]));
+  let expected = serde_json::to_string(&serde_json::json!({(key): text})).unwrap();
+  let mut out = String::from("null\n");
+  write_json(&mut out, &value);
+  out.push('\n');
+  write_json(&mut out, &JsonValue::from(""));
+  assert_eq!(out, format!("null\n{expected}\n\"\""));
+}
+
+#[test]
+fn escapes_across_utf8_and_block_boundaries() {
+  for prefix in 0..32 {
+    let mut text = "a".repeat(prefix);
+    text.push_str("界\"\\λ\n\nb\t");
+    text.extend((0..32).map(char::from));
+    text.push('𐀀');
+    let value = JsonValue::from(JsonObject::from_iter([(text.as_str(), text.as_str())]));
+    let expected = serde_json::json!({(text.as_str()): text});
+    assert_eq!(value.to_string(), expected.to_string());
+  }
 }
 
 #[test]
