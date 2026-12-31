@@ -228,6 +228,44 @@ fn a_delta_that_is_not_an_append_replaces_the_text() {
   }
 }
 
+#[test]
+fn live_reads_and_a_reader_replacement_do_not_change_streamed_output() {
+  use eukhe_types::pi_ai::{AssistantContentBlock, TextContent};
+
+  let stream = AssistantMessageEventStream::new();
+  let mut output = message(1, None);
+  let writer = stream.streaming_partial(&output);
+  let partial = writer.partial();
+  assert!(partial.content_is_empty());
+  output
+    .content
+    .push(AssistantContentBlock::Text(TextContent::new("")));
+  let append = |delta: &str| {
+    writer.publish(
+      &output,
+      &AssistantMessageEvent::TextDelta {
+        content_index: 0,
+        delta: delta.to_owned(),
+        partial: partial.clone(),
+      },
+    );
+  };
+  append("one");
+  let first = partial.snapshot();
+  append(" two");
+  let expected = vec![AssistantContentBlock::Text(TextContent::new("one two"))];
+  assert_eq!(partial.snapshot().content, expected);
+  assert_eq!(
+    first.content,
+    [AssistantContentBlock::Text(TextContent::new("one"))]
+  );
+  stream.publish_partial(&message(2, None));
+  assert!(partial.content_is_empty());
+  writer.flush(&mut output);
+  assert_eq!(output.content, expected);
+  assert_eq!(partial.snapshot(), message(2, None));
+}
+
 fn done(message: AssistantMessage) -> AssistantMessageEvent {
   AssistantMessageEvent::Done {
     reason: eukhe_types::pi_ai::DoneReason::Stop,

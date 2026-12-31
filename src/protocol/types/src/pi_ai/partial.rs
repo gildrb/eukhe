@@ -8,20 +8,121 @@ use super::event::AssistantMessageEvent;
 use super::message::AssistantMessage;
 
 #[derive(Clone)]
-pub struct Partial(Arc<Mutex<AssistantMessage>>);
+pub struct Partial(Arc<Mutex<Live>>);
+
+struct Live {
+  message: AssistantMessage,
+  growing: Vec<(usize, String)>,
+  streaming: bool,
+}
+
+pub struct StreamingPartial(Partial);
+
+fn block_text(message: &mut AssistantMessage, index: usize) -> Option<&mut Arc<str>> {
+  match message.content.get_mut(index)? {
+    AssistantContentBlock::Text(text) => Some(&mut text.text),
+    AssistantContentBlock::Thinking(thinking) => Some(&mut thinking.thinking),
+    AssistantContentBlock::ToolCall(_) => None,
+  }
+}
+
+impl Live {
+  fn materialize(&mut self) {
+    if self.streaming {
+      for (index, bytes) in &self.growing {
+        let Some(text) = block_text(&mut self.message, *index) else {
+          continue;
+        };
+        if text.len() != bytes.len() {
+          *text = Arc::from(bytes.as_str());
+        }
+      }
+    }
+  }
+}
+
+impl StreamingPartial {
+  #[must_use]
+  pub fn new(partial: Partial) -> Self {
+    Self(partial)
+  }
+
+  #[must_use]
+  pub fn partial(&self) -> Partial {
+    self.0.clone()
+  }
+
+  pub fn publish(&self, output: &AssistantMessage, event: &AssistantMessageEvent) {
+    let mut live = self.0.lock();
+    if !live.streaming || !update_block(&mut live.message, output, event) {
+      live.message.clone_from(output);
+    }
+    live.streaming = true;
+    if let AssistantMessageEvent::TextDelta {
+      content_index,
+      delta,
+      ..
+    }
+    | AssistantMessageEvent::ThinkingDelta {
+      content_index,
+      delta,
+      ..
+    } = event
+    {
+      if let Some((_, text)) = live.growing.iter_mut().find(|(i, _)| i == content_index) {
+        text.push_str(delta);
+      } else if let Some(prefix) = block_text(&mut live.message, *content_index) {
+        let mut text = String::with_capacity(prefix.len() + delta.len());
+        text.push_str(prefix);
+        text.push_str(delta);
+        live.growing.push((*content_index, text));
+      }
+    }
+  }
+
+  pub fn flush(&self, output: &mut AssistantMessage) {
+    let mut live = self.0.lock();
+    live.materialize();
+    let Live {
+      growing,
+      message,
+      streaming,
+    } = &mut *live;
+    for (index, bytes) in growing.drain(..) {
+      if let Some(target) = block_text(output, index) {
+        *target = if *streaming {
+          block_text(message, index).map_or_else(|| bytes.into(), |text| Arc::clone(text))
+        } else {
+          bytes.into()
+        };
+      }
+    }
+  }
+}
 
 impl Partial {
   #[must_use]
   pub fn new(message: AssistantMessage) -> Self {
-    Self(Arc::new(Mutex::new(message)))
+    Self(Arc::new(Mutex::new(Live {
+      message,
+      growing: Vec::new(),
+      streaming: false,
+    })))
   }
 
-  fn lock(&self) -> MutexGuard<'_, AssistantMessage> {
+  fn lock(&self) -> MutexGuard<'_, Live> {
     self.0.lock().unwrap_or_else(PoisonError::into_inner)
   }
 
   pub fn read<R>(&self, read: impl FnOnce(&AssistantMessage) -> R) -> R {
-    read(&self.lock())
+    let mut live = self.lock();
+    live.materialize();
+    read(&live.message)
+  }
+
+  #[must_use]
+  pub fn content_is_empty(&self) -> bool {
+    self.lock().message.content.is_empty()
   }
 
   #[must_use]
@@ -30,36 +131,47 @@ impl Partial {
   }
 
   pub fn replace(&self, output: &AssistantMessage) {
-    self.lock().clone_from(output);
+    let mut live = self.lock();
+    live.streaming = false;
+    live.message.clone_from(output);
   }
 
   pub fn publish(&self, output: &AssistantMessage, event: &AssistantMessageEvent) {
-    let mut shared = self.lock();
-    let grown = match event {
-      AssistantMessageEvent::TextDelta { content_index, .. }
-      | AssistantMessageEvent::ThinkingDelta { content_index, .. }
-      | AssistantMessageEvent::ToolCallDelta { content_index, .. } => {
-        grow(&mut shared, output, *content_index)
-      }
-      AssistantMessageEvent::Start { .. }
-      | AssistantMessageEvent::PromptProgress { .. }
-      | AssistantMessageEvent::TextStart { .. }
-      | AssistantMessageEvent::TextEnd { .. }
-      | AssistantMessageEvent::ThinkingStart { .. }
-      | AssistantMessageEvent::ThinkingEnd { .. }
-      | AssistantMessageEvent::ToolCallStart { .. }
-      | AssistantMessageEvent::ToolCallEnd { .. }
-      | AssistantMessageEvent::Done { .. }
-      | AssistantMessageEvent::Error { .. } => false,
-    };
-    if !grown {
-      shared.clone_from(output);
+    let mut live = self.lock();
+    live.materialize();
+    live.streaming = false;
+    if !update_block(&mut live.message, output, event) {
+      live.message.clone_from(output);
     }
     debug_assert!(
-      *shared == *output,
+      live.message == *output,
       "a {} event changed the partial outside its block",
       event.type_name()
     );
+  }
+}
+
+fn update_block(
+  shared: &mut AssistantMessage,
+  output: &AssistantMessage,
+  event: &AssistantMessageEvent,
+) -> bool {
+  match event {
+    AssistantMessageEvent::TextDelta { content_index, .. }
+    | AssistantMessageEvent::ThinkingDelta { content_index, .. }
+    | AssistantMessageEvent::ToolCallDelta { content_index, .. } => {
+      grow(shared, output, *content_index)
+    }
+    AssistantMessageEvent::Start { .. }
+    | AssistantMessageEvent::PromptProgress { .. }
+    | AssistantMessageEvent::TextStart { .. }
+    | AssistantMessageEvent::TextEnd { .. }
+    | AssistantMessageEvent::ThinkingStart { .. }
+    | AssistantMessageEvent::ThinkingEnd { .. }
+    | AssistantMessageEvent::ToolCallStart { .. }
+    | AssistantMessageEvent::ToolCallEnd { .. }
+    | AssistantMessageEvent::Done { .. }
+    | AssistantMessageEvent::Error { .. } => false,
   }
 }
 

@@ -176,6 +176,7 @@ async fn run(
   .await;
   let result = result
     .map_err(|error| {
+      state.flush_text();
       state.apply_streamed_reasoning_details();
       classify_failure(options, &state.output, &error)
     })

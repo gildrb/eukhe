@@ -266,7 +266,7 @@ pub(super) async fn stream_response(
         break;
       }
     }
-    if partial.read(|partial| partial.content.is_empty()) {
+    if partial.content_is_empty() {
       continue;
     }
     let mut state = throttle.lock();

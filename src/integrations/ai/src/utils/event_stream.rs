@@ -10,7 +10,9 @@ use futures::Stream;
 use tokio::sync::Notify;
 use tokio_util::sync::CancellationToken;
 
-use eukhe_types::pi_ai::{AssistantMessage, AssistantMessageEvent, Partial, ResponseTiming};
+use eukhe_types::pi_ai::{
+  AssistantMessage, AssistantMessageEvent, Partial, ResponseTiming, StreamingPartial,
+};
 
 type Completion<T, R> = Box<dyn Fn(&T) -> Option<R> + Send + Sync>;
 
@@ -461,6 +463,11 @@ impl AssistantMessageEventStream {
       | AssistantMessageEvent::ThinkingEnd { .. }
       | AssistantMessageEvent::ToolCallEnd { .. } => {}
     }
+  }
+
+  pub(crate) fn streaming_partial(&self, output: &AssistantMessage) -> StreamingPartial {
+    let partial = self.partial.get_or_init(|| Partial::new(output.clone()));
+    StreamingPartial::new(partial.clone())
   }
 
   pub fn push_partial(

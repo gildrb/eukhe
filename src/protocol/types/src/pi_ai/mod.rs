@@ -55,7 +55,7 @@ pub use model::{
   AnyModel, ChatModelType, ClassifierModel, ImageModel, Modality, Model, ModelCost, ModelCostRates,
   ModelCostTier, ModelImageInputLimits, ModelImageResizeOptions, ModelInputLimits, ModelType,
 };
-pub use partial::Partial;
+pub use partial::{Partial, StreamingPartial};
 pub use routing::{
   DataCollection, OpenRouterMaxPrice, OpenRouterPercentiles, OpenRouterRouting, OpenRouterSort,
   OpenRouterSortOptions, OpenRouterThreshold, PriceValue, VercelGatewayRouting,

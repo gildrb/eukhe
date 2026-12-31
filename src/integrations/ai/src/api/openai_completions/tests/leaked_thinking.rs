@@ -82,6 +82,21 @@ async fn a_think_section_in_the_content_is_thinking() {
 }
 
 #[tokio::test]
+async fn an_unmatched_close_after_whitespace_keeps_the_prefix() {
+  let streamed = stream(
+    &local_model(),
+    &[content("  </think>"), content("ok")],
+    "stop",
+  )
+  .await;
+  assert_eq!(
+    streamed.settled,
+    json!([{ "type": "text", "text": "  ok" }])
+  );
+  assert_eq!(streamed.replayed, streamed.settled);
+}
+
+#[tokio::test]
 async fn a_bare_close_makes_the_leading_text_thinking() {
   let streamed = stream(
     &local_model(),

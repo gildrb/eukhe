@@ -12,7 +12,8 @@ use crate::api::constrained_sampling::{GrammarInputClose, GrammarToolInputJson};
 use crate::models::calculate_cost;
 use crate::types::{
   AssistantContentBlock, AssistantMessage, AssistantMessageEvent, JsonValue, Model, Partial,
-  PromptProgress, StopReason, TextContent, ThinkingContent, ToolCall, Usage, UsageCost,
+  PromptProgress, StopReason, StreamingPartial, TextContent, ThinkingContent, ToolCall, Usage,
+  UsageCost,
 };
 use crate::utils::diagnostics::{thrown, Thrown};
 use crate::utils::event_stream::AssistantMessageEventStream;
@@ -191,6 +192,7 @@ pub(crate) fn parse_prompt_progress(raw: &JsonValue) -> Option<PromptProgress> {
 pub(crate) struct StreamState<'a> {
   pub(crate) output: AssistantMessage,
   stream: &'a AssistantMessageEventStream,
+  writer: StreamingPartial,
   model: &'a Model,
   grammar_tool_input_properties: &'a IndexMap<String, String>,
   text_block: Option<usize>,
@@ -213,6 +215,7 @@ impl<'a> StreamState<'a> {
     grammar_tool_input_properties: &'a IndexMap<String, String>,
   ) -> Self {
     Self {
+      writer: stream.streaming_partial(&output),
       output,
       stream,
       model,
@@ -235,7 +238,13 @@ impl<'a> StreamState<'a> {
   }
 
   fn emit(&self, event: impl FnOnce(Partial) -> AssistantMessageEvent) {
-    self.stream.push_partial(&self.output, event);
+    let event = event(self.writer.partial());
+    self.writer.publish(&self.output, &event);
+    self.stream.push(event);
+  }
+
+  pub(super) fn flush_text(&mut self) {
+    self.writer.flush(&mut self.output);
   }
 
   pub(crate) fn apply_streamed_reasoning_details(&mut self) {
@@ -301,9 +310,6 @@ impl<'a> StreamState<'a> {
 
   fn append_text(&mut self, delta: &str) {
     let index = self.ensure_text_block();
-    if let AssistantContentBlock::Text(text) = &mut self.output.content[index] {
-      text.text = format!("{}{delta}", text.text).into();
-    }
     self.emit(|partial| AssistantMessageEvent::TextDelta {
       content_index: index,
       delta: delta.to_owned(),
@@ -313,9 +319,6 @@ impl<'a> StreamState<'a> {
 
   fn append_thinking(&mut self, thinking_signature: Option<&str>, delta: &str) {
     let index = self.ensure_thinking_block(thinking_signature);
-    if let AssistantContentBlock::Thinking(thinking) = &mut self.output.content[index] {
-      thinking.thinking = format!("{}{delta}", thinking.thinking).into();
-    }
     self.emit(|partial| AssistantMessageEvent::ThinkingDelta {
       content_index: index,
       delta: delta.to_owned(),
@@ -330,6 +333,7 @@ impl<'a> StreamState<'a> {
         Scanned::Thinking(_) if self.has_reasoning_field => {}
         Scanned::Thinking(thinking) => self.append_thinking(None, &thinking),
         Scanned::ImpliedClose => {
+          self.flush_text();
           let [AssistantContentBlock::Text(text)] = self.output.content.as_mut_slice() else {
             continue;
           };
@@ -548,6 +552,7 @@ impl<'a> StreamState<'a> {
       let pieces = scanner.flush();
       self.append_scanned(pieces);
     }
+    self.flush_text();
     let first_block = usize::from(self.reprojected_leading_text);
     for index in first_block..self.output.content.len() {
       match &self.output.content[index] {

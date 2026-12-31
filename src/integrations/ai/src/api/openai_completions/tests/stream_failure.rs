@@ -85,6 +85,38 @@ async fn a_stream_without_finish_reason_ends_with_a_stream_drop_failure() {
 }
 
 #[tokio::test]
+async fn a_provider_callback_failure_keeps_interleaved_text_and_reasoning() {
+  let mut options = OpenAICompletionsOptions::default();
+  options.stream.on_provider_stream_event = Some(std::sync::Arc::new(|chunk, _| {
+    Box::pin(async move {
+      if chunk["choices"][0]["finish_reason"] == "stop" {
+        return Err(super::super::error_message("interrupted"));
+      }
+      Ok(())
+    })
+  }));
+  let (_, events, message) = run_with_chunks(
+    &test_model(json!({ "reasoning": true })),
+    &user_context("hi"),
+    options,
+    vec![
+      json!({"choices":[{"delta":{"content":"a", "reasoning_content":"think "}}]}),
+      json!({"choices":[{"delta":{"content":"β", "reasoning_content":"more"}}]}),
+      json!({"choices":[{"delta":{}, "finish_reason":"stop"}]}),
+    ],
+  )
+  .await;
+  assert_eq!(message.stop_reason, StopReason::Error);
+  let content = json!(message.content);
+  assert_eq!(content[0]["text"], "aβ");
+  assert_eq!(content[1]["thinking"], "think more");
+  let first = events
+    .first()
+    .and_then(crate::types::AssistantMessageEvent::partial);
+  assert_eq!(first.map(|p| p.snapshot().content), Some(message.content));
+}
+
+#[tokio::test]
 async fn a_successful_stream_records_no_diagnostic() {
   let (_, _, message) = run_with_chunks(
     &test_model(json!({})),
