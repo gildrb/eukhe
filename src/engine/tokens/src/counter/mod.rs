@@ -48,13 +48,28 @@ struct FragmentCache {
   previous: HashMap<(u64, usize), u32>,
 }
 
-impl FragmentCache {
-  fn key(text: &str) -> (u64, usize) {
+struct KeyedFragment<'a> {
+  digest: u64,
+  text: &'a str,
+}
+
+impl<'a> KeyedFragment<'a> {
+  #[inline]
+  fn new(text: &'a str) -> Self {
     let mut hasher = DefaultHasher::new();
     text.hash(&mut hasher);
-    (hasher.finish(), text.len())
+    Self {
+      digest: hasher.finish(),
+      text,
+    }
   }
 
+  fn key(&self) -> (u64, usize) {
+    (self.digest, self.text.len())
+  }
+}
+
+impl FragmentCache {
   fn get(&mut self, key: (u64, usize)) -> Option<u32> {
     if let Some(tokens) = self.current.get(&key) {
       return Some(*tokens);
@@ -142,22 +157,42 @@ impl Tokenizer {
 
   #[must_use]
   pub fn count_text(&self, text: &str) -> u64 {
-    self.count_fragments(&[text])
+    if text.is_empty() {
+      return 0;
+    }
+    let key = KeyedFragment::new(text).key();
+    let cached = self
+      .cache
+      .lock()
+      .unwrap_or_else(PoisonError::into_inner)
+      .get(key);
+    if let Some(tokens) = cached {
+      return u64::from(tokens);
+    }
+    let tokens = self.encoding.count(text);
+    self
+      .cache
+      .lock()
+      .unwrap_or_else(PoisonError::into_inner)
+      .insert(key, tokens);
+    u64::from(tokens)
   }
 
   #[must_use]
   pub fn count_fragments<S: AsRef<str>>(&self, fragments: &[S]) -> u64 {
-    let mut misses: Vec<((u64, usize), &str)> = fragments
-      .iter()
-      .map(AsRef::as_ref)
-      .filter(|text| !text.is_empty())
-      .map(|text| (FragmentCache::key(text), text))
-      .collect();
+    let mut measure = Measure::default();
+    for fragment in fragments {
+      measure.text(fragment.as_ref());
+    }
+    measure.total(self)
+  }
+
+  fn count_batch(&self, mut misses: Vec<KeyedFragment<'_>>) -> u64 {
     let mut total = 0;
     {
       let mut cache = self.cache.lock().unwrap_or_else(PoisonError::into_inner);
-      misses.retain(|(key, _)| {
-        if let Some(tokens) = cache.get(*key) {
+      misses.retain(|fragment| {
+        if let Some(tokens) = cache.get(fragment.key()) {
           total += u64::from(tokens);
           return false;
         }
@@ -170,17 +205,17 @@ impl Tokenizer {
     let counted: Vec<u32> = if misses.len() >= PARALLEL_BATCH_MIN {
       misses
         .par_iter()
-        .map(|(_, text)| self.encoding.count(text))
+        .map(|fragment| self.encoding.count(fragment.text))
         .collect()
     } else {
       misses
         .iter()
-        .map(|(_, text)| self.encoding.count(text))
+        .map(|fragment| self.encoding.count(fragment.text))
         .collect()
     };
     let mut cache = self.cache.lock().unwrap_or_else(PoisonError::into_inner);
-    for ((key, _), tokens) in misses.iter().zip(&counted) {
-      cache.insert(*key, *tokens);
+    for (fragment, tokens) in misses.iter().zip(&counted) {
+      cache.insert(fragment.key(), *tokens);
       total += u64::from(*tokens);
     }
     total
@@ -311,15 +346,32 @@ fn is_reasoning_item(signature: &str) -> bool {
 }
 
 #[derive(Default)]
+enum Fragments<'a> {
+  #[default]
+  Empty,
+  One(&'a str),
+  Batch(Vec<KeyedFragment<'a>>),
+}
+
+#[derive(Default)]
 struct Measure<'a> {
-  fragments: Vec<&'a str>,
+  fragments: Fragments<'a>,
   extra: u64,
 }
 
 impl<'a> Measure<'a> {
+  #[inline]
   fn text(&mut self, text: &'a str) {
-    if !text.is_empty() {
-      self.fragments.push(text);
+    if text.is_empty() {
+      return;
+    }
+    match &mut self.fragments {
+      Fragments::Empty => self.fragments = Fragments::One(text),
+      Fragments::One(first) => {
+        self.fragments =
+          Fragments::Batch(vec![KeyedFragment::new(first), KeyedFragment::new(text)]);
+      }
+      Fragments::Batch(batch) => batch.push(KeyedFragment::new(text)),
     }
   }
 
@@ -334,8 +386,14 @@ impl<'a> Measure<'a> {
     }
   }
 
-  fn total(&self, tokenizer: &Tokenizer) -> u64 {
-    self.extra + tokenizer.count_fragments(&self.fragments)
+  #[inline]
+  fn total(self, tokenizer: &Tokenizer) -> u64 {
+    self.extra
+      + match self.fragments {
+        Fragments::Empty => 0,
+        Fragments::One(text) => tokenizer.count_text(text),
+        Fragments::Batch(batch) => tokenizer.count_batch(batch),
+      }
   }
 }
 

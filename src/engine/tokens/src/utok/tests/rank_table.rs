@@ -42,6 +42,41 @@ fn parses_empty_slots_duplicate_entries_and_short_long_boundaries() {
 }
 
 #[test]
+fn overlapping_equal_rank_pairs_leave_the_last_byte_unmerged() {
+  let bytes = encode_tokens(&[b"a".to_vec(), b"aa".to_vec()]);
+  let table = RankTable::parse(&bytes);
+  for len in [47, 127, 129, 131, 255, 257, 259] {
+    let piece = &[b'a'; 259][..len];
+    let mut ids = Vec::new();
+    table.encode_piece(piece, &mut ids);
+    let mut expected = vec![1; len / 2];
+    expected.push(0);
+    assert_eq!(ids, expected);
+    assert_eq!(table.merge_count(piece) as usize, expected.len());
+  }
+}
+
+#[test]
+fn newly_available_pairs_outrank_their_neighbors_on_both_sides() {
+  let bytes = encode_tokens(&[
+    b"abcd".to_vec(),
+    b"abc".to_vec(),
+    b"bc".to_vec(),
+    b"da".to_vec(),
+    b"a".to_vec(),
+    b"d".to_vec(),
+  ]);
+  let table = RankTable::parse(&bytes);
+  for n in [32, 33, 64, 65] {
+    let piece = b"abcd".repeat(n);
+    let mut ids = Vec::new();
+    table.encode_piece(&piece, &mut ids);
+    assert_eq!(ids, vec![0; n]);
+    assert_eq!(table.merge_count(&piece) as usize, n);
+  }
+}
+
+#[test]
 fn piece_memo_keeps_tables_apart() {
   let bytes: Vec<Vec<u8>> = (0..=255).map(|byte| vec![byte]).collect();
   let mut with_ab = bytes.clone();

@@ -1,7 +1,5 @@
 use std::{
   cell::RefCell,
-  cmp::Reverse,
-  collections::BinaryHeap,
   sync::atomic::{AtomicU32, Ordering},
 };
 
@@ -276,10 +274,24 @@ impl<'a> RankTable<'a> {
       let len = parts.len() - 1;
       parts = &mut parts[..len];
 
+      let pairs = &parts[..len - 2];
       min_rank = (u32::MAX, usize::MAX);
-      for (k, &(_, rank)) in parts[..parts.len() - 1].iter().enumerate() {
-        if rank < min_rank.0 {
-          min_rank = (rank, k);
+      if pairs.len() <= 24 {
+        for (k, &(_, rank)) in pairs.iter().enumerate() {
+          if rank < min_rank.0 {
+            min_rank = (rank, k);
+          }
+        }
+      } else {
+        const {
+          assert!(RANK_BITS + u8::BITS < u32::BITS && Self::LONG_PIECE <= u8::MAX as usize);
+        }
+        let mut priority = u32::MAX;
+        for (&(_, rank), k) in pairs.iter().zip(0_u32..) {
+          priority = priority.min((rank << u8::BITS) | k);
+        }
+        if priority < u32::MAX << u8::BITS {
+          min_rank = (priority >> u8::BITS, usize::from(priority.to_le_bytes()[0]));
         }
       }
     }
@@ -289,52 +301,60 @@ impl<'a> RankTable<'a> {
   }
 
   fn merge_long(piece: &[u8], rank_of: impl Fn(&[u8]) -> u32, mut emit: impl FnMut(usize, usize)) {
-    const NONE: usize = usize::MAX;
-    let len = piece.len();
-    let mut next: Vec<usize> = (1..=len).collect();
-    let mut prev: Vec<usize> = (0..len).map(|s| s.checked_sub(1).unwrap_or(NONE)).collect();
-    let mut rank = vec![u32::MAX; len];
-    let mut heap = BinaryHeap::with_capacity(len);
-    for ((s, pair), slot) in piece.array_windows::<2>().enumerate().zip(&mut rank) {
+    const { assert!(index::LENGTH_BITS < u16::BITS) }
+    let pairs = piece.len() - 1;
+    let base = pairs.next_power_of_two();
+    let mut ranks = vec![u32::MAX; base + pairs.next_multiple_of(2)];
+    for (slot, pair) in ranks[base..].iter_mut().zip(piece.array_windows::<2>()) {
       *slot = rank_of(pair);
-      if *slot != u32::MAX {
-        heap.push(Reverse((*slot, s)));
-      }
     }
-    let pair_rank = |next: &[usize], s: usize| -> u32 {
-      let successor = next[s];
-      if successor >= len {
-        return u32::MAX;
+    for i in (1..ranks.len() / 2).rev() {
+      ranks[i] = ranks[i * 2].min(ranks[i * 2 + 1]);
+    }
+    let replace = |ranks: &mut [u32], start: usize, mut rank: u32| {
+      let mut node = base + start;
+      while ranks[node] != rank {
+        ranks[node] = rank;
+        if node == 1 {
+          break;
+        }
+        rank = rank.min(ranks[node ^ 1]);
+        node /= 2;
       }
-      rank_of(&piece[s..next[successor]])
     };
 
-    while let Some(Reverse((pair, s))) = heap.pop() {
-      if rank[s] != pair {
-        continue;
+    let mut widths = vec![1_u16; piece.len()];
+    while ranks[1] != u32::MAX {
+      let mut node = 1;
+      while node < base {
+        let left = node * 2;
+        node = left + usize::from(ranks[left] != ranks[1]);
       }
-      let absorbed = next[s];
-      next[s] = next[absorbed];
-      if next[s] < len {
-        prev[next[s]] = s;
+      let start = node - base;
+      let right = start + usize::from(widths[start]);
+      let width = widths[start] + widths[right];
+      let end = start + usize::from(width);
+      widths[start] = width;
+      widths[end - 1] = width;
+      if right < pairs {
+        replace(&mut ranks, right, u32::MAX);
       }
-      rank[absorbed] = u32::MAX;
-      rank[s] = pair_rank(&next, s);
-      if rank[s] != u32::MAX {
-        heap.push(Reverse((rank[s], s)));
-      }
-      let before = prev[s];
-      if before != NONE {
-        rank[before] = pair_rank(&next, before);
-        if rank[before] != u32::MAX {
-          heap.push(Reverse((rank[before], before)));
-        }
+      let next = if end < piece.len() {
+        rank_of(&piece[start..end + usize::from(widths[end])])
+      } else {
+        u32::MAX
+      };
+      replace(&mut ranks, start, next);
+      if start > 0 {
+        let before = start - usize::from(widths[start - 1]);
+        replace(&mut ranks, before, rank_of(&piece[before..end]));
       }
     }
-    let mut s = 0;
-    while s < len {
-      emit(s, next[s]);
-      s = next[s];
+    let mut start = 0;
+    while start < piece.len() {
+      let end = start + usize::from(widths[start]);
+      emit(start, end);
+      start = end;
     }
   }
 }

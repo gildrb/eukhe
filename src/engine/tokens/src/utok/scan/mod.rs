@@ -168,6 +168,15 @@ fn cased_word_end<U: Unit>(
     }
     start += len;
   }
+  if let Some(byte) = units.get(start).and_then(|unit| unit.ascii()) {
+    let c = char::from(byte);
+    if lower(c) {
+      return Some(contraction_end(units, run_end(units, start + 1, lower)));
+    }
+    if !upper(c) {
+      return None;
+    }
+  }
   let mut upper_end = start;
   let mut last_shared_end = None;
   while let Some((c, len)) = decode_at(units, upper_end) {

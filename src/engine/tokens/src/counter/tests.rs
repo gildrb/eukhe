@@ -73,6 +73,28 @@ fn fragments_sum_independent_counts() {
 }
 
 #[test]
+fn sparse_parts_count_each_occurrence_alongside_images() {
+  let tokenizer = Tokenizer::for_model(GPT);
+  let text = "read";
+  let tokens = u64::from(Encoding::O200kBase.count(text));
+  let parts = [
+    Part::Text(""),
+    Part::Image(""),
+    Part::Text(text),
+    Part::Text(""),
+    Part::ToolCall {
+      name: text,
+      arguments: Cow::Borrowed(text),
+    },
+  ];
+  let image = tokenizer.image_tokens("");
+  assert_eq!(tokenizer.count_parts(&parts[..2]), image);
+  assert_eq!(tokenizer.count_parts(&parts[..4]), image + tokens);
+  assert_eq!(tokenizer.count_parts(&parts), image + 3 * tokens);
+  assert_eq!(tokenizer.count_fragments(&["", text, ""]), tokens);
+}
+
+#[test]
 fn budget_checks_bytes_first() {
   let tokenizer = Tokenizer::for_model(GPT);
   assert_eq!(
