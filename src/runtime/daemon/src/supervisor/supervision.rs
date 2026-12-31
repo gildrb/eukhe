@@ -880,10 +880,10 @@ impl Supervisor {
         {
           let mut pending = reader_resident.pending.lock().await;
           if reader_resident.connection_is_current(connection_epoch) {
+            reader_resident.note_connection_lost(connection_epoch);
             pending.clear();
           }
         }
-        reader_resident.note_connection_lost(connection_epoch);
         if reader_resident.connection_is_current(connection_epoch) {
           reader_supervisor
             .declare_compaction_terminal(&reader_resident, || {

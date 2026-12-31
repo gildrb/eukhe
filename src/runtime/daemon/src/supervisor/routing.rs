@@ -337,8 +337,14 @@ impl Supervisor {
         )
         .await
       {
-        Err(error) if error.to_string() == WORKER_NOT_CONNECTED => {
-          if tokio::time::Instant::now() >= deadline
+        Err(error) => {
+          let retry = match error.to_string().as_str() {
+            WORKER_NOT_CONNECTED => true,
+            WORKER_SOCKET_CLOSED => command_type == "get_state",
+            _ => false,
+          };
+          if !retry
+            || tokio::time::Instant::now() >= deadline
             || resident.route_state().is_retired()
             || self.is_stopping(resident)
           {

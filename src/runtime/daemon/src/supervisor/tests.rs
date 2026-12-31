@@ -815,6 +815,62 @@ async fn first_signal_drains_a_settling_turn_and_rejects_new_work() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_lost_state_read_waits_for_the_replacement_session() {
+  let dir = tempfile::TempDir::new().unwrap();
+  let supervisor = Arc::new(
+    Supervisor::new(SupervisorOptions {
+      socket_path: dir.path().join("daemon.sock"),
+      agent_dir: dir.path().join("agent"),
+    })
+    .unwrap(),
+  );
+  let resident = adopted_watch_resident(dir.path(), 0);
+  let epoch = resident.note_connection_live();
+  let (tx, mut old) = mpsc::channel(1);
+  resident.install_command_channel(epoch, tx).await;
+  resident.note_session_ready();
+  let route = supervisor.route_command_ready_typed(
+    &resident,
+    "get_state",
+    json!({"activeSessionId": "w-adopted-watch"}),
+    30_000,
+    crate::transport::backpressure::RouteAdmission::Control,
+  );
+  let restart = async {
+    let first = old.recv().await.unwrap();
+    resident.note_connection_lost(epoch);
+    resident.pending.lock().await.clear();
+    let next = resident.note_connection_live();
+    let (tx, mut replacement) = mpsc::channel(1);
+    resident.install_command_channel(next, tx).await;
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    assert!(replacement.is_empty());
+    resident.note_session_ready();
+    let read = replacement.recv().await.unwrap();
+    assert_ne!(first.request_id, read.request_id);
+    assert_eq!(read.command_type, "get_state");
+    assert_eq!(read.payload, first.payload);
+    let reply = resident
+      .pending
+      .lock()
+      .await
+      .remove(&read.request_id)
+      .unwrap();
+    let _ = reply.send(WorkerReply::Typed(crate::protocol::response_success(
+      None,
+      "get_state",
+      Some(json!({"pid": 42})),
+    )));
+  };
+  let (state, ()) = tokio::time::timeout(Duration::from_secs(2), async {
+    tokio::join!(route, restart)
+  })
+  .await
+  .unwrap();
+  assert_eq!(state.unwrap().data, Some(json!({"pid": 42})));
+}
+
+#[tokio::test(start_paused = true)]
 async fn a_prompt_and_wait_route_outlives_the_old_ten_minute_cap() {
   let dir = tempfile::TempDir::new().unwrap();
   let options = SupervisorOptions {
