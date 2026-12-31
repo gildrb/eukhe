@@ -596,12 +596,13 @@ impl From<&serde_json::Value> for JsonValue {
       serde_json::Value::Array(items) => {
         Self::Array(Arc::new(items.iter().map(Self::from).collect()))
       }
-      serde_json::Value::Object(map) => Self::Object(Arc::new(
-        map
-          .iter()
-          .map(|(key, value)| (key.as_str(), Self::from(value)))
-          .collect(),
-      )),
+      serde_json::Value::Object(map) => {
+        let mut object = JsonObject::with_capacity(map.len());
+        for (key, value) in map {
+          object.insert(key.as_str(), Self::from(value));
+        }
+        Self::Object(Arc::new(object))
+      }
     }
   }
 }

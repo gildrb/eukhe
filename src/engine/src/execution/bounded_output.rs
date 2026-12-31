@@ -135,7 +135,7 @@ pub struct BoundedOutput {
 }
 
 fn newlines(text: &str) -> u64 {
-  text.bytes().filter(|&byte| byte == b'\n').count() as u64
+  memchr::memchr_iter(b'\n', text.as_bytes()).count() as u64
 }
 
 fn half(bound: OutputLimits, retain: OutputRetain) -> OutputLimits {

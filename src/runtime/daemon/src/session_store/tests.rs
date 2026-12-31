@@ -367,6 +367,26 @@ fn a_cyclic_parent_chain_terminates_the_branch_walk() {
 }
 
 #[test]
+fn jumps_can_reenter_the_leaf_run_or_a_previously_visited_block() {
+  let mut session = SessionFile::create("/repo", None, 0);
+  let ids: Vec<_> = (0..132)
+    .map(|_| session.append_session_state("active"))
+    .collect();
+  session.entries[130].parent_id = Some(ids[65].clone());
+  session.entries[64].parent_id = Some(ids[2].clone());
+  for repeated in [131, 130, 65, 64, 2] {
+    session.entries[1].parent_id = Some(ids[repeated].clone());
+    assert_eq!(session.branch_bridged_positions(), [1, 2, 64, 65, 130, 131]);
+  }
+  session.entries[1].parent_id = Some(ids[129].clone());
+  session.entries[129].parent_id = Some(ids[64].clone());
+  assert_eq!(
+    session.branch_bridged_positions(),
+    [129, 1, 2, 64, 65, 130, 131]
+  );
+}
+
+#[test]
 fn scan_keeps_the_latest_persisted_thinking_level() {
   let dir = temp_dir();
   let mut session = SessionFile::create("/tmp", None, 0);

@@ -38,6 +38,22 @@ fn copy_json_copies_strict_json_without_retaining_aliases() {
 }
 
 #[test]
+fn copied_numeric_keys_stay_ordered_after_mutation() {
+  let original = parse(r#"{"label":1,"9":2,"1":3,"01":4}"#);
+  let mut copy = copy_json(&original);
+  let object = copy.as_object_mut().expect("copied object");
+  assert_eq!(object.remove("1"), Some(JsonValue::from(3)));
+  object.insert("12", JsonValue::from(5));
+  assert_eq!(
+    object.insert("9", JsonValue::from(6)),
+    Some(JsonValue::from(2))
+  );
+  object.insert("3", JsonValue::from(7));
+  assert_eq!(copy.to_string(), r#"{"3":7,"9":6,"12":5,"label":1,"01":4}"#);
+  assert_eq!(original.to_string(), r#"{"1":3,"9":2,"label":1,"01":4}"#);
+}
+
+#[test]
 fn optionally_omits_undefined_object_properties_without_normalizing_arrays() {
   #[derive(Serialize)]
   struct Nested {

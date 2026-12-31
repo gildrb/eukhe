@@ -189,11 +189,22 @@ fn normalize_tool_call_id(model: &Model, id: &str) -> String {
   id.to_owned()
 }
 
+fn message_with_content(role: &str, content: JsonValue) -> JsonObject {
+  let mut message = JsonObject::with_capacity(3);
+  message.insert("role".into(), role.into());
+  message.insert("content".into(), content);
+  message
+}
+
 fn image_url(mime_type: &str, data: &str) -> JsonValue {
-  json!({
-      "type": "image_url",
-      "image_url": { "url": format!("data:{mime_type};base64,{data}") },
-  })
+  let mut url = String::with_capacity("data:;base64,".len() + mime_type.len() + data.len());
+  url.push_str("data:");
+  url.push_str(mime_type);
+  url.push_str(";base64,");
+  url.push_str(data);
+  let mut image = json!({ "type": "image_url", "image_url": {} });
+  image["image_url"]["url"] = JsonValue::String(url);
+  image
 }
 
 fn text_part(text: &TextContent, cache_control: Option<&JsonValue>) -> JsonValue {
@@ -316,7 +327,10 @@ pub(super) fn convert_transcript(
           if parts.is_empty() {
             continue;
           }
-          params.push(json!({ "role": "user", "content": parts }));
+          params.push(JsonValue::Object(message_with_content(
+            "user",
+            JsonValue::Array(parts),
+          )));
         }
       },
       Message::Assistant(assistant) => {
@@ -329,21 +343,21 @@ pub(super) fn convert_transcript(
         let text_result = tool_msg.content.content_text("\n");
         let mut images = images(&tool_msg.content).peekable();
         let tool_result_text = if !text_result.is_empty() {
-          text_result.as_ref()
+          let mut text = text_result.into_owned();
+          // Don't retain the join buffer's spare capacity across the whole request.
+          text.shrink_to_fit();
+          text
         } else if images.peek().is_some() {
-          "(see attached image)"
+          "(see attached image)".to_owned()
         } else {
-          "(no tool output)"
+          "(no tool output)".to_owned()
         };
-        let mut tool_result_msg = json!({
-            "role": "tool",
-            "content": tool_result_text,
-            "tool_call_id": tool_msg.tool_call_id,
-        });
+        let mut tool_result_msg = message_with_content("tool", JsonValue::String(tool_result_text));
+        tool_result_msg.insert("tool_call_id".into(), json!(tool_msg.tool_call_id));
         if compat.requires_tool_result_name && !tool_msg.tool_name.is_empty() {
-          tool_result_msg["name"] = json!(tool_msg.tool_name);
+          tool_result_msg.insert("name".into(), json!(tool_msg.tool_name));
         }
-        params.push(tool_result_msg);
+        params.push(JsonValue::Object(tool_result_msg));
 
         image_blocks.extend(images.map(|image| image_url(&image.mime_type, &image.data)));
 
@@ -361,7 +375,10 @@ pub(super) fn convert_transcript(
               "text": "Attached image(s) from tool result:",
           })];
           parts.append(&mut image_blocks);
-          params.push(json!({ "role": "user", "content": parts }));
+          params.push(JsonValue::Object(message_with_content(
+            "user",
+            JsonValue::Array(parts),
+          )));
           previous = None;
           continue;
         }

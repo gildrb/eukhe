@@ -1,3 +1,5 @@
+use std::sync::Arc;
+
 use eukhe_core::session::context::compaction::compaction_summary_text;
 use eukhe_core::session::context::messages::JOB_SETTLED_CUSTOM_TYPE;
 use eukhe_core::storage::{
@@ -7,8 +9,9 @@ use eukhe_core::storage::{
 use eukhe_durable::entries::UserData;
 use eukhe_durable::entries::{ASSISTANT_ENTRY, COMPACTION_ENTRY, TOOL_RESULT_ENTRY, USER_ENTRY};
 use eukhe_durable::types::{EntryData as _, EntryRecord};
+use eukhe_types::ai;
 use eukhe_types::input_origin::{InputOrigin, Report};
-use eukhe_types::pi_ai::{AssistantMessage, Message};
+use eukhe_types::pi_ai::{self, AssistantContentBlock, AssistantMessage, Message};
 use eukhe_types::session::AgentMessage;
 use serde::de::DeserializeOwned;
 use serde::Serialize;
@@ -58,6 +61,41 @@ pub fn assistant_wire_message(message: &AssistantMessage) -> Option<AgentMessage
     },
     Some,
   )
+}
+
+pub(super) fn partial_wire_message(message: &mut AssistantMessage) -> Option<AgentMessage> {
+  let content = std::mem::take(&mut message.content);
+  let mut frame = assistant_wire_message(message);
+  message.content = content;
+  if let Some(AgentMessage::Assistant(wire)) = &mut frame {
+    wire.content.reserve_exact(message.content.len());
+    for block in &message.content {
+      wire.content.push(match block {
+        AssistantContentBlock::Text(pi_ai::TextContent {
+          text,
+          text_signature,
+          cache_breakpoint,
+        }) => ai::AssistantContentBlock::Text(ai::TextContent {
+          text: Arc::clone(text),
+          text_signature: text_signature.clone(),
+          cache_breakpoint: *cache_breakpoint,
+          rest: Map::new(),
+        }),
+        AssistantContentBlock::Thinking(pi_ai::ThinkingContent {
+          thinking,
+          thinking_signature,
+          redacted,
+        }) => ai::AssistantContentBlock::Thinking(ai::ThinkingContent {
+          thinking: Arc::clone(thinking),
+          thinking_signature: thinking_signature.clone(),
+          redacted: *redacted,
+          rest: Map::new(),
+        }),
+        AssistantContentBlock::ToolCall(_) => to_wire(block)?,
+      });
+    }
+  }
+  frame
 }
 
 pub(crate) fn to_wire<T: Serialize, U: DeserializeOwned>(value: &T) -> Option<U> {

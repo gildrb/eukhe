@@ -3,6 +3,17 @@ use crate::session_store::EntryType;
 use crate::types::MessageRole;
 use std::io::Write;
 
+#[test]
+fn search_text_truncates_at_scalar_boundaries_after_the_separator() {
+  let used = SESSION_LIST_SEARCH_TEXT_MAX_CHARS - 3;
+  for (text, suffix) in [("界", " 界"), ("界𐍈z", " 界𐍈")] {
+    let mut corpus = "a".repeat(used);
+    let count = append_capped_search_text(&mut corpus, text, used);
+    assert_eq!(&corpus[used..], suffix);
+    assert_eq!(count, used + suffix.chars().count());
+  }
+}
+
 fn legacy_read_session_info(path: &Path) -> Option<SessionInfo> {
   let content = fs::read_to_string(path).ok()?;
   let mut header: Option<SessionHeader> = None;

@@ -31,23 +31,28 @@ struct ReverseLines {
 
 impl ReverseLines {
   fn next(&mut self) -> io::Result<Option<Vec<u8>>> {
-    let mut pieces = Vec::new();
+    let mut pieces: Vec<Vec<u8>> = Vec::new();
     loop {
       if let Some(index) = memchr::memrchr(b'\n', &self.pending) {
-        let mut line = self.pending.split_off(index + 1);
-        self.pending.pop();
-        self.line_start = self.position + self.pending.len() as u64 + 1;
-        line.extend(pieces.into_iter().rev().flatten());
+        let prefix = &self.pending[index + 1..];
+        let mut line =
+          Vec::with_capacity(prefix.len() + pieces.iter().map(Vec::len).sum::<usize>());
+        line.extend_from_slice(prefix);
+        for piece in pieces.drain(..).rev() {
+          line.extend_from_slice(&piece);
+        }
+        self.pending.truncate(index);
+        self.line_start = self.position + index as u64 + 1;
         if !line.is_empty() {
           return Ok(Some(line));
         }
-        pieces = Vec::new();
         continue;
       }
       pieces.push(std::mem::take(&mut self.pending));
       if self.position == 0 {
         self.line_start = 0;
-        let line: Vec<u8> = pieces.into_iter().rev().flatten().collect();
+        pieces.reverse();
+        let line = pieces.concat();
         return Ok((!line.is_empty()).then_some(line));
       }
       let count = self.position.min(CHUNK_BYTES as u64) as usize;

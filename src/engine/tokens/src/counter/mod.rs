@@ -1,5 +1,6 @@
 mod view;
 
+use std::borrow::Cow;
 use std::collections::HashMap;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::sync::{Arc, LazyLock, Mutex, PoisonError};
@@ -8,28 +9,28 @@ use rayon::prelude::*;
 
 use crate::{
   Encoding, ImageTokenization, ModelRef, ModelTokenizer, ThinkingReplayTokens, base64_image_size,
-  batch::PARALLEL_BATCH_MIN, billed_image_tokens, policy::pricing, resolve_model_tokenizer,
+  batch::parallel_batch, billed_image_tokens, policy::pricing, resolve_model_tokenizer,
 };
 
 pub use view::{AssistantTurn, MessageParts, Part, ai_assistant, ai_blocks};
 
 const CACHE_GENERATION: usize = 65_536;
 
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
-struct Reader {
-  api: String,
-  provider: String,
-  id: String,
+#[derive(Debug, PartialEq, Eq, Hash)]
+struct Reader<'a> {
+  api: Cow<'a, str>,
+  provider: Cow<'a, str>,
+  id: Cow<'a, str>,
 }
 
-impl Reader {
+impl Reader<'_> {
   fn reads_natively(&self, turn: &AssistantTurn<'_>) -> bool {
     turn.api == self.api && turn.provider == self.provider && turn.model == self.id
   }
 
   fn replays_responses_items(&self) -> bool {
     matches!(
-      self.api.as_str(),
+      self.api.as_ref(),
       "openai-responses" | "openai-codex-responses" | "azure-openai-responses"
     )
   }
@@ -91,7 +92,7 @@ pub struct Tokenizer {
   encoding: Encoding,
   image_rule: Option<ImageTokenization>,
   thinking_replay: ThinkingReplayTokens,
-  reader: Option<Reader>,
+  reader: Option<Arc<Reader<'static>>>,
   cache: Mutex<FragmentCache>,
 }
 
@@ -107,21 +108,27 @@ impl std::fmt::Debug for Tokenizer {
   }
 }
 
-static TOKENIZERS: LazyLock<Mutex<HashMap<Reader, Arc<Tokenizer>>>> =
-  LazyLock::new(|| Mutex::new(HashMap::new()));
+type Readers = HashMap<Arc<Reader<'static>>, Arc<Tokenizer>>;
+
+static TOKENIZERS: LazyLock<Mutex<Readers>> = LazyLock::new(|| Mutex::new(HashMap::new()));
 
 impl Tokenizer {
   #[must_use]
   pub fn for_model(model: ModelRef<'_>) -> Arc<Tokenizer> {
     let reader = Reader {
-      api: model.api.to_owned(),
-      provider: model.provider.to_owned(),
-      id: model.id.to_owned(),
+      api: Cow::Borrowed(model.api),
+      provider: Cow::Borrowed(model.provider),
+      id: Cow::Borrowed(model.id),
     };
     let mut tokenizers = TOKENIZERS.lock().unwrap_or_else(PoisonError::into_inner);
     if let Some(tokenizer) = tokenizers.get(&reader) {
       return Arc::clone(tokenizer);
     }
+    let reader = Arc::new(Reader {
+      api: Cow::Owned(model.api.to_owned()),
+      provider: Cow::Owned(model.provider.to_owned()),
+      id: Cow::Owned(model.id.to_owned()),
+    });
     let encoding = resolve_model_tokenizer(model.id, model.provider)
       .map_or(Encoding::O200kBase, ModelTokenizer::encoding);
     let (image_rule, thinking_replay) = pricing(model);
@@ -129,7 +136,7 @@ impl Tokenizer {
       encoding,
       image_rule,
       thinking_replay,
-      reader: Some(reader.clone()),
+      reader: Some(Arc::clone(&reader)),
       cache: Mutex::new(FragmentCache::default()),
     });
     tokenizers.insert(reader, Arc::clone(&tokenizer));
@@ -202,7 +209,8 @@ impl Tokenizer {
     if misses.is_empty() {
       return total;
     }
-    let counted: Vec<u32> = if misses.len() >= PARALLEL_BATCH_MIN {
+    let lengths = misses.iter().map(|fragment| fragment.text.len());
+    let counted: Vec<u32> = if parallel_batch(self.encoding, lengths) {
       misses
         .par_iter()
         .map(|fragment| self.encoding.count(fragment.text))
@@ -278,7 +286,7 @@ impl Tokenizer {
       .is_none_or(|reader| reader.reads_natively(turn));
     let responses_items = self
       .reader
-      .as_ref()
+      .as_deref()
       .is_some_and(Reader::replays_responses_items);
     let signatures_priced = self.thinking_replay == ThinkingReplayTokens::Signature;
     let mut measure = Measure::default();

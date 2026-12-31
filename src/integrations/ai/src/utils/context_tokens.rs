@@ -3,8 +3,8 @@ use std::sync::Arc;
 use eukhe_tokens::{MessageParts, ModelRef, Tokenizer};
 use eukhe_types::pi_ai::{Message, Model, StopReason, Usage};
 
-use super::js::json_stringify;
-use super::text::get_system_message_text;
+use super::js::stringify_tools;
+use super::text::system_message_text;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ContextTokens {
@@ -32,11 +32,12 @@ pub fn calculate_context_tokens(usage: &Usage) -> u64 {
   }
 }
 
-fn stringify<T: serde::Serialize>(value: &T) -> String {
-  serde_json::to_value(value).map_or_else(
-    |_| "[unserializable]".to_owned(),
-    |value| json_stringify(&value),
-  )
+fn fragment(value: Option<&Result<String, serde_json::Error>>) -> &str {
+  match value {
+    Some(Ok(text)) => text,
+    Some(Err(_)) => "[unserializable]",
+    None => "",
+  }
 }
 
 #[must_use]
@@ -44,16 +45,14 @@ pub fn message_tokens(tokenizer: &Tokenizer, message: &Message) -> u64 {
   let Message::System(system) = message else {
     return MessageParts::from_pi_ai(message).map_or(0, |parts| tokenizer.count_message(&parts));
   };
-  let mut fragments = vec![get_system_message_text(system)];
-  fragments.extend(
-    [
-      system.tools_added.as_ref().map(stringify),
-      system.tools_removed.as_ref().map(stringify),
-    ]
-    .into_iter()
-    .flatten(),
-  );
-  tokenizer.count_fragments(&fragments)
+  let text = system_message_text(system);
+  let added = system.tools_added.as_deref().map(stringify_tools);
+  let removed = system.tools_removed.as_ref().map(serde_json::to_string);
+  tokenizer.count_fragments(&[
+    text.as_ref(),
+    fragment(added.as_ref()),
+    fragment(removed.as_ref()),
+  ])
 }
 
 fn get_last_assistant_usage_info(messages: &[Message]) -> Option<(usize, u64)> {

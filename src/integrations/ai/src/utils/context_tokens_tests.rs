@@ -189,3 +189,33 @@ fn the_output_cap_prompt_pads_only_the_locally_counted_messages() {
     1_005 + 101 + 16
   );
 }
+
+#[test]
+fn system_tools_match_js_wire_fragments() -> Result<(), serde_json::Error> {
+  let system: eukhe_types::pi_ai::SystemMessage = serde_json::from_value(serde_json::json!({
+    "role": "system",
+    "timestamp": 1,
+    "content": "Core",
+    "sections": {"gone": null, "empty": "", "current": "例"},
+    "toolsAdded": [
+      {
+        "name": "a\"\\",
+        "description": "λ\n\u{0001}",
+        "parameters": {"x": null, "10": true, "2": false, "01": ["null", 1.0, 1e-8]},
+        "constrainedSampling": false,
+        "priority": 2
+      },
+      {"name": "b", "description": "", "parameters": null}
+    ],
+    "toolsRemoved": [{"name": "old\t\"例"}]
+  }))?;
+  let tools = system.tools_added.as_deref().unwrap_or_default();
+  let added = super::super::js::json_stringify(&serde_json::to_value(tools)?);
+  let removed = super::super::js::json_stringify(&serde_json::to_value(&system.tools_removed)?);
+  assert_eq!(stringify_tools(tools)?, added);
+  assert_eq!(
+    message_tokens(&Tokenizer::for_model(MODEL), &Message::System(system)),
+    o200k("Core\n\n例") + o200k(&added) + o200k(&removed)
+  );
+  Ok(())
+}

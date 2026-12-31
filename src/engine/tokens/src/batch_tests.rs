@@ -5,17 +5,21 @@ use crate::utok::Encoding;
 #[test]
 fn batch_sums_independent_fragment_counts() {
   let fragments = ["hello world", "fn main() {}", "中文文本", "", "  \n\t"];
+  let code = "fn main() {}".repeat(64);
   for encoding in [Encoding::O200kBase, Encoding::ClaudeV5Sonnet, Encoding::Jev] {
     let serial: Vec<&str> = fragments.to_vec();
-    let parallel: Vec<&str> = fragments
+    let small: Vec<&str> = fragments
       .iter()
       .copied()
       .cycle()
       .take(PARALLEL_BATCH_MIN * 2)
       .collect();
-    for texts in [serial, parallel] {
+    let mut skewed = small.clone();
+    skewed.push(code.as_str());
+    let parallel = [code.as_str(); PARALLEL_BATCH_MIN];
+    for texts in [&serial[..], &small, &skewed, &parallel] {
       let want: u64 = texts.iter().map(|t| u64::from(encoding.count(t))).sum();
-      assert_eq!(count_batch(encoding, &texts), want, "{encoding:?}");
+      assert_eq!(count_batch(encoding, texts), want, "{encoding:?}");
     }
   }
 }

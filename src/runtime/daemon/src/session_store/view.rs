@@ -89,8 +89,10 @@ impl SessionFile {
     &'a self,
     missing_parent: impl Fn(usize) -> Option<usize> + 'a,
   ) -> impl Iterator<Item = usize> + 'a {
-    let mut seen = std::collections::HashSet::new();
+    let mut seen = std::collections::HashMap::new();
     let leaf = self.leaf_id().and_then(|id| self.by_id.get(id).copied());
+    let end = leaf.map_or(0, |position| position + 1);
+    let mut contiguous = end..end;
     std::iter::successors(leaf, move |&position| {
       let parent = self.entries[position].parent_id.as_ref()?;
       self
@@ -99,7 +101,20 @@ impl SessionFile {
         .copied()
         .or_else(|| missing_parent(position))
     })
-    .take_while(move |&position| seen.insert(position))
+    .take_while(move |&position| {
+      if seen.is_empty() && position + 1 == contiguous.start {
+        contiguous.start = position;
+        return true;
+      }
+      if contiguous.contains(&position) {
+        return false;
+      }
+      let word = seen.entry(position / 64).or_insert(0_u64);
+      let bit = 1_u64 << (position % 64);
+      let fresh = *word & bit == 0;
+      *word |= bit;
+      fresh
+    })
   }
 
   pub(crate) fn window_boundary_model(&self) -> Option<&(String, String)> {

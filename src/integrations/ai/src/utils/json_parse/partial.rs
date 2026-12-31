@@ -94,18 +94,31 @@ impl Parser<'_> {
 
   fn parse_str(&mut self) -> Result<JsonValue, PartialParseError> {
     let start = self.index;
-    let mut escape = false;
     self.index += 1;
-    while self.index < self.bytes.len()
-      && (self.bytes[self.index] != b'"' || (escape && self.bytes[self.index - 1] == b'\\'))
-    {
-      escape = self.bytes[self.index] == b'\\' && !escape;
+    let mut plain = self.bytes[start] == b'"';
+    let mut escape_offset = 0;
+    while let Some(byte) = self.byte() {
+      if byte == b'"' {
+        break;
+      }
+      plain &= byte >= 0x20 && byte != b'\\';
+      if byte == b'\\' {
+        self.index += 1;
+        if self.index == self.bytes.len() {
+          escape_offset = 1;
+          break;
+        }
+      }
       self.index += 1;
     }
-    let escape_offset = usize::from(escape);
+    if plain {
+      let value = self.text[start + 1..self.index].to_owned();
+      self.index += usize::from(self.index < self.bytes.len());
+      return Ok(JsonValue::String(value));
+    }
     if self.byte() == Some(b'"') {
       self.index += 1;
-      return json_parse(substring(self.text, start, self.index - escape_offset))
+      return json_parse(substring(self.text, start, self.index))
         .map_err(|error| self.malformed(&format!("SyntaxError: {error}")));
     }
     let closed = format!(

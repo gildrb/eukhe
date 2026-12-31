@@ -362,12 +362,7 @@ impl<T: Into<JsonValue>> FromIterator<T> for JsonValue {
 pub fn copy_json(value: &JsonValue) -> JsonValue {
   match value {
     JsonValue::Array(items) => JsonValue::Array(Arc::new(items.iter().map(copy_json).collect())),
-    JsonValue::Object(object) => JsonValue::Object(Arc::new(
-      object
-        .shared_iter()
-        .map(|(key, value)| (Arc::clone(key), copy_json(value)))
-        .collect(),
-    )),
+    JsonValue::Object(object) => JsonValue::Object(Arc::new(object.copy_values())),
     primitive => primitive.clone(),
   }
 }

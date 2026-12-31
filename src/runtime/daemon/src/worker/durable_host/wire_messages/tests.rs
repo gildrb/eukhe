@@ -77,6 +77,28 @@ fn assistant_stop_reasons_the_tui_does_not_know_show_as_stop() {
 }
 
 #[test]
+fn partial_frames_preserve_signed_blocks_across_updates() {
+  let mut source = assistant(17, "pending");
+  source["content"] = json!([
+    { "type": "thinking", "thinking": "draft", "redacted": true, "thinkingSignature": "sig" },
+    { "type": "toolCall", "id": "t1", "name": "read", "arguments": { "paths": ["a", "b"] },
+      "namespace": "files", "thoughtSignature": "tool-sig" },
+    { "type": "text", "text": "first", "textSignature": "final", "cacheBreakpoint": "ephemeral" }
+  ]);
+  let mut message: AssistantMessage = serde_json::from_value(source.clone()).unwrap();
+  let first = partial_wire_message(&mut message).unwrap();
+  assert_eq!(serde_json::to_value(&message).unwrap(), source);
+  if let Some(AssistantContentBlock::Text(text)) = message.content.last_mut() {
+    text.text = "second".into();
+  }
+  let second = partial_wire_message(&mut message).unwrap();
+  source["stopReason"] = json!("stop");
+  assert_eq!(serde_json::to_value(first).unwrap(), source);
+  source["content"][2]["text"] = json!("second");
+  assert_eq!(serde_json::to_value(second).unwrap(), source);
+}
+
+#[test]
 fn eukhe_rows_rebuild_their_roles() {
   let bash = record(
     "eukhe.bash",

@@ -1,5 +1,5 @@
 use eukhe_chord::json::write_json_string;
-use eukhe_types::pi_ai::{JsonObject, JsonValue};
+use eukhe_types::pi_ai::{JsonObject, JsonValue, Tool};
 
 use crate::utils::text::join_with;
 
@@ -222,6 +222,39 @@ pub(crate) fn js_object_entries(map: &JsonObject) -> impl Iterator<Item = (&Stri
     js_order(entries.by_ref())
   };
   entries.chain(sorted)
+}
+
+pub(super) fn stringify_tools(tools: &[Tool]) -> Result<String, serde_json::Error> {
+  let mut out = String::from("[");
+  for (index, tool) in tools.iter().enumerate() {
+    let Tool {
+      name,
+      description,
+      parameters,
+      constrained_sampling,
+      priority,
+    } = tool;
+    if index != 0 {
+      out.push(',');
+    }
+    out.push_str(r#"{"name":"#);
+    write_json_string(&mut out, name);
+    out.push_str(r#","description":"#);
+    write_json_string(&mut out, description);
+    out.push_str(r#","parameters":"#);
+    write_json(parameters.json(), None, 0, &mut out);
+    if let Some(config) = constrained_sampling {
+      out.push_str(r#","constrainedSampling":"#);
+      write_json(&serde_json::to_value(config)?, None, 0, &mut out);
+    }
+    if *priority != 0 {
+      out.push_str(r#","priority":"#);
+      out.push_str(&priority.to_string());
+    }
+    out.push('}');
+  }
+  out.push(']');
+  Ok(out)
 }
 
 #[must_use]

@@ -39,9 +39,14 @@ pub(super) fn append_capped_search_text(current: &mut String, text: &str, used: 
     count += 1;
   }
   let remaining = SESSION_LIST_SEARCH_TEXT_MAX_CHARS - count;
-  let mut taken = 0;
-  current.extend(text.chars().take(remaining).inspect(|_| taken += 1));
-  count + taken
+  if text.len() > remaining {
+    if let Some((end, _)) = text.char_indices().nth(remaining) {
+      current.push_str(&text[..end]);
+      return SESSION_LIST_SEARCH_TEXT_MAX_CHARS;
+    }
+  }
+  current.push_str(text);
+  count + text.chars().count()
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]

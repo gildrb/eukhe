@@ -36,7 +36,8 @@ use serde::Deserialize as _;
 use serde_json::{Map, Value};
 
 use super::wire_messages::{
-  assistant_context_tokens, assistant_wire_message, entry_data, entry_wire_message, to_wire,
+  assistant_context_tokens, assistant_wire_message, entry_data, entry_wire_message,
+  partial_wire_message, to_wire,
 };
 
 const NO_RESULT_TEXT: &str = "Tool execution ended without a result";
@@ -798,7 +799,7 @@ impl EventTranslator {
   }
 
   fn update_frame(&mut self, update: StreamUpdate) -> Option<SessionEvent> {
-    let partial = self.mirror.partial.as_ref()?;
+    let partial = self.mirror.partial.as_mut()?;
     let due = self
       .counted
       .is_none_or(|(at, tokens)| tokens == 0 || at.elapsed() >= self.count_interval);
@@ -808,7 +809,7 @@ impl EventTranslator {
       tokens
     });
     Some(SessionEvent::MessageUpdate {
-      message: assistant_wire_message(partial)?,
+      message: partial_wire_message(partial)?,
       assistant_message_event: update,
       output_tokens,
     })

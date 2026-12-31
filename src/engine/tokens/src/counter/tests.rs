@@ -60,9 +60,9 @@ fn counts_in_the_readers_tokenizer() {
 #[test]
 fn fragments_sum_independent_counts() {
   let tokenizer = Tokenizer::for_model(GPT);
-  for len in [3, 40] {
+  for (len, repeats) in [(3, 1), (40, 1), (40, 64)] {
     let fragments: Vec<String> = (0..len)
-      .map(|index| format!("fragment {index} ✓"))
+      .map(|index| format!("fragment {index} ✓").repeat(repeats))
       .collect();
     let expected: u64 = fragments
       .iter()

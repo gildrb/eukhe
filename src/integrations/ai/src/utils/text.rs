@@ -85,8 +85,17 @@ pub fn content_text<'a, C: MessageContent + ?Sized>(
 
 #[must_use]
 pub fn get_system_message_text(message: &SystemMessage) -> String {
+  system_message_text(message).into_owned()
+}
+
+pub(super) fn system_message_text(message: &SystemMessage) -> Cow<'_, str> {
   let content = message.content.content_text(DEFAULT_CONTENT_SEPARATOR);
-  join_prompt_parts(std::iter::once(content.as_ref()).chain(section_texts(message, ..)))
+  if message.sections.is_none() {
+    return content;
+  }
+  Cow::Owned(join_prompt_parts(
+    std::iter::once(content.as_ref()).chain(section_texts(message, ..)),
+  ))
 }
 
 #[must_use]

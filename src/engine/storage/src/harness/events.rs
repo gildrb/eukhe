@@ -846,11 +846,8 @@ fn translate(
         message: decode(partial),
       });
     } else if !same(Some(partial), partial_before) {
-      let message: AssistantMessage = decode(partial);
-      events.push(AgentEvent::MessageUpdate {
-        usage: message.usage,
-        changes: message_changes(view_ops, &message),
-      });
+      let (usage, changes) = message_changes(view_ops, partial);
+      events.push(AgentEvent::MessageUpdate { usage, changes });
     }
   }
   let model_updates = slots
@@ -1069,11 +1066,10 @@ fn is_key(segment: Option<&Seg>, key: &str) -> bool {
   matches!(segment, Some(Seg::Key(other)) if &**other == key)
 }
 
-fn message_changes(view_ops: &[Op], message: &AssistantMessage) -> Vec<MessageChange> {
+fn message_changes(view_ops: &[Op], partial: &JsonValue) -> (Usage, Vec<MessageChange>) {
   let whole_message = || {
-    vec![MessageChange::Message {
-      message: message.clone(),
-    }]
+    let message: AssistantMessage = decode(partial);
+    (message.usage, vec![MessageChange::Message { message }])
   };
   let partial_path = partial_path();
   let mut changes = Vec::new();
@@ -1155,17 +1151,17 @@ fn message_changes(view_ops: &[Op], message: &AssistantMessage) -> Vec<MessageCh
       | Op::Splice(..)
       | Op::Move(..) => {
         whole.insert(content_index);
-        let Some(block) = message.content.get(content_index) else {
+        let Some(block) = partial["content"].get_index(content_index) else {
           return whole_message();
         };
         changes.push(MessageChange::Block {
           content_index,
-          block: block.clone(),
+          block: decode(block),
         });
       }
     }
   }
-  changes
+  (decode(&partial["usage"]), changes)
 }
 
 fn nested_by_task(list: &[JsonValue]) -> IndexMap<TaskId, &JsonValue> {

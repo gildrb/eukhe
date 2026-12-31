@@ -2,11 +2,29 @@ use rayon::prelude::*;
 
 use crate::utok::Encoding;
 
-pub(crate) const PARALLEL_BATCH_MIN: usize = 16;
+const PARALLEL_BATCH_MIN: usize = 16;
+
+pub(crate) fn parallel_batch(
+  encoding: Encoding,
+  mut lengths: impl ExactSizeIterator<Item = usize>,
+) -> bool {
+  if lengths.len() < PARALLEL_BATCH_MIN {
+    return false;
+  }
+  let minimum = match encoding {
+    Encoding::O200kBase | Encoding::Cl100kBase => 2048,
+    _ => 384,
+  };
+  let mut work = 0;
+  lengths.any(|len| {
+    work += len.min(minimum / 2);
+    work >= minimum
+  })
+}
 
 #[must_use]
 pub fn count_batch(encoding: Encoding, texts: &[&str]) -> u64 {
-  if texts.len() >= PARALLEL_BATCH_MIN {
+  if parallel_batch(encoding, texts.iter().map(|text| text.len())) {
     texts
       .par_iter()
       .map(|text| u64::from(encoding.count(text)))

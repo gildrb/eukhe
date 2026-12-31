@@ -77,19 +77,19 @@ impl JsonObject {
 
   pub fn insert(&mut self, key: impl Into<Arc<str>>, value: JsonValue) -> Option<JsonValue> {
     let key = key.into();
-    if let Some(slot) = self.entries.get_mut(&*key) {
-      return Some(std::mem::replace(slot, value));
-    }
     if let Some(index) = canonical_array_index(&key) {
+      if let Some(slot) = self.entries.get_mut(&*key) {
+        return Some(std::mem::replace(slot, value));
+      }
       let position = self.entries.as_slice()[..self.index_keys].partition_point(|existing, _| {
         canonical_array_index(existing).is_some_and(|other| other < index)
       });
       self.entries.shift_insert(position, key, value);
       self.index_keys += 1;
+      None
     } else {
-      self.entries.insert(key, value);
+      self.entries.insert(key, value)
     }
-    None
   }
 
   pub fn remove(&mut self, key: &str) -> Option<JsonValue> {
@@ -117,6 +117,18 @@ impl JsonObject {
 
   pub(crate) fn shared_iter(&self) -> impl ExactSizeIterator<Item = (&Arc<str>, &JsonValue)> + '_ {
     self.entries.iter()
+  }
+
+  pub(super) fn copy_values(&self) -> Self {
+    let entries = self
+      .entries
+      .iter()
+      .map(|(key, value)| (Arc::clone(key), super::copy_json(value)))
+      .collect();
+    Self {
+      entries,
+      index_keys: self.index_keys,
+    }
   }
 }
 
