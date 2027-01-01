@@ -111,8 +111,8 @@ pub fn render(
   render_sent_agent_messages(&mut rows, &cell.details, expanded, theme, width);
   if expanded {
     output.render(&cell, &mut rows, show_images);
-    rows.extend(images(card.result(), show_images, theme));
   }
+  rows.extend(images(card.result(), show_images, theme));
   element::render(&Element::Column(rows), theme, width, Tick(frame))
 }
 

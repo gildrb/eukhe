@@ -28,6 +28,8 @@ serde_json = { workspace = true, features = ["raw_value"] }
 anyhow = "1"
 thiserror = { workspace = true }
 base64 = "0.22"
+png = "0.18.1"
+zune-jpeg = { version = "0.5.15", default-features = false, features = ["std"] }
 clap = { version = "4", features = ["derive"] }
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time", "fs", "io-util", "net", "process"] }
 tempfile = "3"

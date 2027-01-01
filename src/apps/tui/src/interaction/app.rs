@@ -61,6 +61,7 @@ fn run_app_surface(
 
   let theme = options.theme.clone();
   let mut view = AgentView::new(theme);
+  view.previews.enable();
   let mut running = true;
   let start = std::time::Instant::now();
   let mut stream_ended = false;

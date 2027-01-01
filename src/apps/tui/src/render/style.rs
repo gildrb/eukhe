@@ -13,6 +13,8 @@ impl Modifier {
   pub const UNDERLINED: Self = Self(1 << 3);
   pub const REVERSED: Self = Self(1 << 4);
   pub const CROSSED_OUT: Self = Self(1 << 5);
+  pub(crate) const IMAGE: Self = Self(1 << 6);
+  pub(crate) const IMAGE_START: Self = Self(1 << 7);
 
   const NAMES: [(Self, &'static str); 6] = [
     (Self::BOLD, "bold"),

@@ -93,12 +93,21 @@ pub(super) enum Renderer {
 struct TerminalHandoff<'a> {
   term: &'a mut crate::terminal::inline_term::InlineTerminal,
   shown: &'a mut Option<ScreenMode>,
+  view: &'a mut AgentView,
 }
 
 fn enable_raw_input() -> Result<()> {
   terminal::enable_raw_mode()?;
   eukhe_platform::terminal::restart_output();
   Ok(())
+}
+
+fn session_terminal(view: &mut AgentView) -> Result<crate::terminal::inline_term::InlineTerminal> {
+  let (width, height) = terminal::size()?;
+  view.set_terminal_rows(height);
+  Ok(crate::terminal::inline_term::InlineTerminal::new(
+    width, height,
+  ))
 }
 
 impl crate::terminal::suspend::SuspendTerminal for TerminalHandoff<'_> {
@@ -116,8 +125,7 @@ impl crate::terminal::suspend::SuspendTerminal for TerminalHandoff<'_> {
   fn resume(&mut self) -> Result<()> {
     enable_raw_input()?;
     crate::terminal::enhanced_keys::enable(&mut std::io::stdout())?;
-    let (width, height) = terminal::size()?;
-    *self.term = crate::terminal::inline_term::InlineTerminal::new(width, height);
+    *self.term = session_terminal(self.view)?;
     Ok(())
   }
 }
@@ -140,13 +148,13 @@ pub(super) async fn hand_terminal_to_requests(
     let _ = session.take_external_editor_request();
     return;
   };
-  let mut handoff = TerminalHandoff { term, shown };
+  let mut handoff = TerminalHandoff { term, shown, view };
   if suspend {
     if let Err(error) = crate::terminal::suspend::suspend_cycle(
       &mut crate::terminal::suspend::ProcessSignals,
       &mut handoff,
     ) {
-      session.error_row(&format!("{error:#}"), view);
+      session.error_row(&format!("{error:#}"), handoff.view);
       let _ = handoff.resume();
     }
   }
@@ -158,7 +166,9 @@ pub(super) async fn hand_terminal_to_requests(
   let mut signals = crate::terminal::suspend::ProcessSignals;
   let stopped = signals.ignore_sigint().and_then(|()| handoff.stop());
   let outcome = match stopped {
-    Ok(()) => crate::input::external_editor::edit(&command, &view.editor.get_expanded_text()).await,
+    Ok(()) => {
+      crate::input::external_editor::edit(&command, &handoff.view.editor.get_expanded_text()).await
+    }
     Err(error) => Err(error),
   };
   let _ = signals.restore_sigint();
@@ -193,22 +203,24 @@ impl Renderer {
     ui_tx: mpsc::UnboundedSender<UiInput>,
     exit_guard: ExitGuard,
     surface_mounted: &std::sync::Arc<std::sync::atomic::AtomicBool>,
+    view: &mut AgentView,
   ) -> Result<Renderer> {
     match ui {
       UiMode::Terminal => {
         enable_raw_input()?;
+        view.previews.enable();
         surface_mounted.store(true, std::sync::atomic::Ordering::SeqCst);
         crate::terminal::enhanced_keys::enable(&mut std::io::stdout())?;
         spawn_session_reader(ui_tx.clone(), exit_guard.clone());
-        let (width, height) = terminal::size()?;
         Ok(Renderer::Terminal {
-          term: crate::terminal::inline_term::InlineTerminal::new(width, height),
+          term: session_terminal(view)?,
           shown: None,
           ui_tx,
           exit_guard,
         })
       }
       UiMode::Headless(plan) => {
+        view.set_terminal_rows(plan.height);
         let steps = plan.steps;
         let frame_gate = steps
           .iter()

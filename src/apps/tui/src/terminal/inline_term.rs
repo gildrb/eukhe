@@ -77,6 +77,7 @@ const EXCERPT_CHARS: usize = 40;
 struct Row {
   text: String,
   joins_above: bool,
+  untrusted_graphics: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -486,7 +487,16 @@ impl InlineTerminal {
   ) -> Candidate {
     let mut screen = self.shadow.clone();
     screen.feed(&bytes);
-    let failure = self.check_screen(&screen, old, history, cursor).err();
+    let failure = if self
+      .live
+      .iter()
+      .chain(history)
+      .any(|row| row.untrusted_graphics)
+    {
+      Some("unexpected graphics in a text row".to_owned())
+    } else {
+      self.check_screen(&screen, old, history, cursor).err()
+    };
     Candidate {
       bytes,
       screen,
@@ -689,19 +699,50 @@ impl InlineTerminal {
 
 fn encode_rows(rows: &[Line]) -> Vec<Row> {
   let mut in_block = false;
+  let mut image_start = None;
   rows
     .iter()
-    .map(|row| {
+    .enumerate()
+    .map(|(index, row)| {
       use crate::render::soft_wrap::RowWrap;
+      use crate::render::style::Modifier;
+      if let [span] = row.as_slice() {
+        let flags = span.style.add_modifier;
+        if flags.contains(Modifier::IMAGE) {
+          in_block = false;
+          if flags.contains(Modifier::IMAGE_START) {
+            image_start = Some(index);
+          }
+          if !span.content.is_empty() {
+            if let Some(first) = image_start.take() {
+              let up = index - first;
+              let text = if up == 0 {
+                span.content.clone()
+              } else {
+                format!("\x1b[{up}A{}\x1b[{up}B", span.content)
+              };
+              return Row {
+                text,
+                ..Row::default()
+              };
+            }
+          }
+          return Row::default();
+        }
+      }
+      image_start = None;
       let (joins_above, continues) = match crate::render::soft_wrap::row_wrap(row) {
         RowWrap::Single => (false, false),
         RowWrap::Head => (false, true),
         RowWrap::Continuation => (in_block, true),
       };
       in_block = continues;
+      let text = encode_row(crate::render::soft_wrap::content(row));
+      let untrusted_graphics = crate::terminal::terminal_image::is_image_line(&text);
       Row {
-        text: encode_row(crate::render::soft_wrap::content(row)),
+        text,
         joins_above,
+        untrusted_graphics,
       }
     })
     .collect()

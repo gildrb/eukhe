@@ -67,6 +67,7 @@ pub struct AgentView {
   pub info_panel: Option<crate::panels::info_panel::InfoPanel>,
   pub memory_tree: Option<crate::panels::memory_tree::MemoryTreeView>,
   pub show_images: bool,
+  pub(crate) previews: crate::terminal::terminal_image::Previews,
   pub show_hardware_cursor: bool,
   pub show_speed: bool,
   pub splash_suppressed: bool,
@@ -242,6 +243,7 @@ impl AgentView {
       info_panel: None,
       memory_tree: None,
       show_images: true,
+      previews: crate::terminal::terminal_image::Previews::default(),
       show_hardware_cursor: false,
       show_speed: true,
       splash_suppressed: false,
@@ -433,6 +435,7 @@ impl AgentView {
     self.paces.clear();
     self.viewport.replace(why);
     self.md_caches.borrow_mut().clear();
+    self.previews.clear();
     self.pending_bash.clear();
   }
 

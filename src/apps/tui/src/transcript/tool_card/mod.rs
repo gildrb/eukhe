@@ -166,6 +166,10 @@ impl ToolCallCard {
     }
   }
 
+  pub(crate) fn attachments(&self, show_images: bool) -> impl Iterator<Item = &Value> {
+    eligible_image_blocks(self.final_result(), show_images)
+  }
+
   fn final_result(&self) -> Option<&ToolResultView> {
     match &self.run {
       ToolRun::Settled { result, .. } | ToolRun::Aborted { result, .. } => Some(result),

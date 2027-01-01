@@ -19,7 +19,7 @@ enum Paint {
 impl Color {
   const RESET: Color = Color(Paint::Reset);
 
-  const fn rgb(rgb: Rgb) -> Color {
+  pub(crate) const fn rgb(rgb: Rgb) -> Color {
     Color(Paint::Rgb(rgb.r, rgb.g, rgb.b))
   }
 

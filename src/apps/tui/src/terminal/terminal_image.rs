@@ -1,3 +1,6 @@
+mod preview;
+pub(crate) use preview::Previews;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ImageDimensions {
   pub width_px: u32,

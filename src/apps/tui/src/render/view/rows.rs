@@ -130,6 +130,12 @@ impl AgentView {
             &self.theme,
           ),
         });
+        self.previews.append(
+          &mut rows,
+          card.attachments(self.show_images),
+          width,
+          self.terminal_rows,
+        );
         rows
       }
       ChatEntry::BashExecution(card) => {

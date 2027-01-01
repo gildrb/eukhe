@@ -69,3 +69,22 @@ fn replayed_images_hidden_setting_swaps_the_placeholder_form() {
   assert!(flat.contains("[Image: [image/png]]"), "got: {flat}");
   assert!(!flat.contains("`- [image/png"), "got: {flat}");
 }
+
+#[test]
+fn collapsed_python_exposes_attachments_but_never_interprets_a_saved_path() {
+  let session = session_with_image(&tiny_png_base64(), true)
+    .replace("\"vision\"", "\"python\"")
+    .replace(
+      "\"arguments\":{}",
+      r#""arguments":{"code":"frame.save('compare-night.jpg')"}"#,
+    );
+  let shown = frame_text(&session, 100, 30, true).join("\n");
+  assert!(shown.contains("[image/png - 64x32]"), "{shown}");
+  assert!(!shown.contains("\x1b_G"));
+  let hidden = frame_text(&session, 100, 30, false).join("\n");
+  assert!(!hidden.contains("64x32"));
+  let save = session.replace("\"type\":\"image\"", "\"type\":\"text\"");
+  assert!(!frame_text(&save, 100, 30, true)
+    .join("\n")
+    .contains("64x32"));
+}
