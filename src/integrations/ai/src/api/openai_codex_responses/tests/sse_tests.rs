@@ -26,6 +26,24 @@ use crate::utils::pi_user_agent::get_pi_user_agent;
 
 const CODEX_URL: &str = "https://chatgpt.com/backend-api/codex/responses";
 
+#[tokio::test]
+async fn bounded_sse_returns_prior_event_then_rejects_an_oversized_frame() {
+  let mut chunk = b"data: 1\n\ndata: ".to_vec();
+  chunk.resize(crate::utils::response_body::MAX_EVENT_BYTES + 32, b'x');
+  let body = futures::stream::iter([Ok(Bytes::from(chunk))]);
+  let mut stream = super::super::events::parse_sse(body, None);
+  assert_eq!(
+    stream.next().await.expect("event").expect("valid"),
+    json!(1)
+  );
+  let error = stream
+    .next()
+    .await
+    .expect("failure")
+    .expect_err("oversized");
+  assert!(error.to_string().contains("exceeds"));
+}
+
 fn sse_options(fetch: FetchFunction) -> StreamOptions {
   let mut options = StreamOptions {
     transport: Some(Transport::Sse),

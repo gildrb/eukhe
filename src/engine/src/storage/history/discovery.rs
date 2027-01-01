@@ -1,6 +1,24 @@
 use std::path::{Path, PathBuf};
 
-use super::manager::read_session_header;
+use super::manager::read_session_header_checked;
+
+pub(crate) type ListingResult<T> = Result<T, SessionSelectorError>;
+
+pub(crate) struct ListingBudget(usize);
+
+impl ListingBudget {
+  pub(crate) fn new() -> Self {
+    Self(32 * 1024 * 1024)
+  }
+
+  pub(crate) fn charge(&mut self, bytes: usize) -> ListingResult<()> {
+    self.0 = self
+      .0
+      .checked_sub(bytes)
+      .ok_or(SessionSelectorError::CatalogLimit)?;
+    Ok(())
+  }
+}
 
 const SUGGESTION_MIN_LENGTH: usize = 4;
 
@@ -20,6 +38,8 @@ pub enum ResolvedSession {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SessionSelectorError {
+  CatalogLimit,
+  HeaderLimit(PathBuf),
   NotFound {
     selector: String,
     suggestion: Option<String>,
@@ -34,6 +54,8 @@ impl SessionSelectorError {
   #[must_use]
   pub fn message(&self) -> String {
     match self {
+      Self::CatalogLimit => "Saved session metadata exceeds 32 MiB; use an explicit session path or move older sessions to another directory".to_owned(),
+      Self::HeaderLimit(path) => format!("Session header exceeds 16 MiB: {}; move the file out of the listing directory", path.display()),
       SessionSelectorError::NotFound { selector, .. } => {
         format!("No session found matching '{selector}'")
       }
@@ -94,18 +116,21 @@ pub(crate) fn session_cwd_matches(session_cwd: &str, cwd: &Path) -> bool {
   !session_cwd.is_empty() && normalize_cwd(Path::new(session_cwd)) == normalize_cwd(cwd)
 }
 
-#[must_use]
-pub fn scan_session_headers(session_dir: &Path) -> Vec<SessionHeaderInfo> {
+pub(crate) fn scan_session_headers(session_dir: &Path) -> ListingResult<Vec<SessionHeaderInfo>> {
+  let mut budget = ListingBudget::new();
   let mut headers = Vec::new();
   let Ok(entries) = std::fs::read_dir(session_dir) else {
-    return headers;
+    return Ok(headers);
   };
   for entry in entries.flatten() {
     let path = entry.path();
     if path.extension().and_then(|ext| ext.to_str()) != Some("jsonl") {
       continue;
     }
-    if let Some(header) = read_session_header(&path).filter(|header| !header.cwd.is_empty()) {
+    if let Some(header) =
+      read_session_header_checked(&path)?.filter(|header| !header.cwd.is_empty())
+    {
+      budget.charge(512 + path.capacity() + header.id.len() + header.cwd.capacity())?;
       headers.push(SessionHeaderInfo {
         path,
         id: header.id.to_string(),
@@ -113,7 +138,7 @@ pub fn scan_session_headers(session_dir: &Path) -> Vec<SessionHeaderInfo> {
       });
     }
   }
-  headers
+  Ok(headers)
 }
 
 fn matches_saved_session_selector(candidate: &str, selector: &str) -> bool {
@@ -205,7 +230,7 @@ pub fn resolve_session_path(
   if looks_like_session_path(selector) {
     return Ok(ResolvedSession::Path(PathBuf::from(selector)));
   }
-  let headers = scan_session_headers(session_dir);
+  let headers = scan_session_headers(session_dir)?;
   let matched = match_saved_session(
     selector,
     &headers,

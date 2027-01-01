@@ -391,9 +391,10 @@ async fn long_cell_output_keeps_its_end_and_spills_the_whole_to_an_artifact() {
 async fn a_huge_result_value_reaches_the_artifact_whole() {
   let _kernel = kernel_test_lock().await;
   let fixture = Fixture::new();
-  fixture
-    .faux
-    .set_responses(vec![python("c1", "'a' * 1_500_000 + 'z'"), text("done")]);
+  fixture.faux.set_responses(vec![
+    python("c1", "print('prefix', end='')\n'a' * 1_500_000 + 'z'"),
+    text("done"),
+  ]);
   let session = fixture.open().await;
   let id = submit(&session, "go").await;
   assert_eq!(settle(&session, id).await, SubmissionStatus::Done);
@@ -409,7 +410,7 @@ async fn a_huge_result_value_reaches_the_artifact_whole() {
     .and_then(|rest| rest.lines().next())
     .expect("the diagnostic names the artifact");
   let saved = std::fs::read_to_string(artifact).expect("the artifact");
-  assert_eq!(saved, format!("'{}z'", "a".repeat(1_500_000)));
+  assert_eq!(saved, format!("prefix\n'{}z'", "a".repeat(1_500_000)));
   session.close(cx()).await.expect("close");
 }
 

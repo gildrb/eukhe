@@ -10,7 +10,8 @@ use super::{Applied, Journal, NodeId, RewindEffect, SessionTree, TreeOp, TreeRec
 use crate::storage::jsonl::HistoryCommit;
 use crate::types::{
   AnyTaskRecord, CommitChange, CommitPublication, ConversationRecord, DocumentCommitChange,
-  DocumentRecordScope, EntryRecord, Seq, StorageWrite, SubmissionRecord,
+  DocumentCreate, DocumentId, DocumentRecordScope, EntryRecord, Seq, StorageWrite,
+  SubmissionRecord,
 };
 
 pub use eukhe_types::daemon::StateTreeKind as StateKind;
@@ -123,6 +124,71 @@ enum Planned {
   },
 }
 
+enum TreeWrite {
+  Record(Planned),
+  Create(DocumentCreate),
+  Change(DocumentId),
+}
+
+impl TreeWrite {
+  fn project(write: &StorageWrite) -> Self {
+    Self::Record(match write {
+      StorageWrite::Conversation { value } => conversation_put(value),
+      StorageWrite::Entry { value } => entry_put(value),
+      StorageWrite::Task { value } => task_put(value),
+      StorageWrite::Submission { value } => submission_put(value),
+      StorageWrite::DocumentCreate { record, .. } | StorageWrite::DocumentCopy { record, .. } => {
+        return Self::Create(record.clone());
+      }
+      StorageWrite::DocumentChange { id, .. } => return Self::Change(*id),
+      StorageWrite::DocumentRetire { id } => Planned::Del {
+        key: StateKey::Document(id.to_string()),
+      },
+    })
+  }
+}
+
+#[derive(Default)]
+pub struct TreeHistory {
+  commits: Vec<(Seq, Vec<TreeWrite>)>,
+  task_conversations: HashMap<String, String>,
+}
+
+impl TreeHistory {
+  pub(crate) fn push(&mut self, seq: Seq, writes: &[StorageWrite]) {
+    self.commits.push((
+      seq,
+      writes
+        .iter()
+        .map(|write| {
+          if let StorageWrite::Task { value } = write {
+            self
+              .task_conversations
+              .insert(value.id.to_string(), value.conversation_id.to_string());
+          }
+          TreeWrite::project(write)
+        })
+        .collect(),
+    ));
+  }
+
+  #[must_use]
+  pub fn commit_count(&self) -> usize {
+    self.commits.len()
+  }
+
+  pub fn build(self, mut report: impl FnMut(Vec<Result<Applied, StateError>>)) -> StateTree {
+    let mut tree = StateTree {
+      task_conversations: self.task_conversations,
+      ..StateTree::new()
+    };
+    for (seq, writes) in self.commits {
+      report(tree.record_projected(seq, writes.into_iter()));
+    }
+    tree
+  }
+}
+
 #[derive(Debug, Default)]
 pub struct StateTree {
   journal: Journal<StateNode>,
@@ -148,7 +214,12 @@ impl StateTree {
       planned.push(match change {
         CommitChange::Conversation(record) => conversation_put(record),
         CommitChange::Entry(record) => entry_put(record),
-        CommitChange::Task(record) => self.task_put(record),
+        CommitChange::Task(record) => {
+          self
+            .task_conversations
+            .insert(record.id.to_string(), record.conversation_id.to_string());
+          task_put(record)
+        }
         CommitChange::Submission(record) => submission_put(record),
         CommitChange::Document(DocumentCommitChange::Document {
           record,
@@ -210,6 +281,14 @@ impl StateTree {
     seq: Seq,
     writes: &[StorageWrite],
   ) -> Vec<Result<Applied, StateError>> {
+    self.record_projected(seq, writes.iter().map(TreeWrite::project))
+  }
+
+  fn record_projected(
+    &mut self,
+    seq: Seq,
+    writes: impl ExactSizeIterator<Item = TreeWrite>,
+  ) -> Vec<Result<Applied, StateError>> {
     if self.seq.is_some_and(|last| seq <= last) {
       return Vec::new();
     }
@@ -217,37 +296,44 @@ impl StateTree {
     let mut unknown = Vec::new();
     for write in writes {
       planned.push(match write {
-        StorageWrite::Conversation { value } => conversation_put(value),
-        StorageWrite::Entry { value } => entry_put(value),
-        StorageWrite::Task { value } => self.task_put(value),
-        StorageWrite::Submission { value } => submission_put(value),
-        StorageWrite::DocumentCreate { record, .. } | StorageWrite::DocumentCopy { record, .. } => {
-          document_put(
-            StateKey::Document(record.id.to_string()),
-            match record.scope {
-              DocumentRecordScope::Session => None,
-              DocumentRecordScope::Conversation {
-                conversation_id, ..
-              } => Some(StateKey::Conversation(conversation_id.to_string())),
-              DocumentRecordScope::Task { task_id } => {
-                let task = task_id.to_string();
-                Some(
-                  if let Some(conversation) = self.task_conversations.get(&task) {
-                    StateKey::Conversation(conversation.clone())
-                  } else {
-                    StateKey::Task(task)
-                  },
-                )
-              }
-            },
-            &record.kind,
-            record.key.as_deref(),
-            record.scope,
-            seq,
-            seq,
-          )
+        TreeWrite::Record(plan) => {
+          if let Planned::Put {
+            key: StateKey::Task(task),
+            parent: Some(StateKey::Conversation(conversation)),
+            ..
+          } = &plan
+          {
+            self
+              .task_conversations
+              .insert(task.clone(), conversation.clone());
+          }
+          plan
         }
-        StorageWrite::DocumentChange { id, .. } => {
+        TreeWrite::Create(record) => document_put(
+          StateKey::Document(record.id.to_string()),
+          match record.scope {
+            DocumentRecordScope::Session => None,
+            DocumentRecordScope::Conversation {
+              conversation_id, ..
+            } => Some(StateKey::Conversation(conversation_id.to_string())),
+            DocumentRecordScope::Task { task_id } => {
+              let task = task_id.to_string();
+              Some(
+                if let Some(conversation) = self.task_conversations.get(&task) {
+                  StateKey::Conversation(conversation.clone())
+                } else {
+                  StateKey::Task(task)
+                },
+              )
+            }
+          },
+          &record.kind,
+          record.key.as_deref(),
+          record.scope,
+          seq,
+          seq,
+        ),
+        TreeWrite::Change(id) => {
           let key = StateKey::Document(id.to_string());
           let earlier = planned.iter().rev().find_map(|plan| match plan {
             Planned::Put {
@@ -280,9 +366,6 @@ impl StateTree {
             },
           }
         }
-        StorageWrite::DocumentRetire { id } => Planned::Del {
-          key: StateKey::Document(id.to_string()),
-        },
       });
     }
     let mut results = self.apply_commit(seq, planned);
@@ -414,17 +497,13 @@ impl StateTree {
       current: self.cursor(),
     }
   }
+}
 
-  fn task_put(&mut self, record: &AnyTaskRecord) -> Planned {
-    let conversation = record.conversation_id.to_string();
-    self
-      .task_conversations
-      .insert(record.id.to_string(), conversation.clone());
-    Planned::Put {
-      key: StateKey::Task(record.id.to_string()),
-      parent: Some(StateKey::Conversation(conversation)),
-      node: record_node(StateKind::Task, record),
-    }
+fn task_put(record: &AnyTaskRecord) -> Planned {
+  Planned::Put {
+    key: StateKey::Task(record.id.to_string()),
+    parent: Some(StateKey::Conversation(record.conversation_id.to_string())),
+    node: record_node(StateKind::Task, record),
   }
 }
 

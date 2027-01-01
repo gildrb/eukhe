@@ -59,7 +59,7 @@ fn slugs_make_valid_branch_names() {
 #[test]
 fn status_lists_both_names_of_a_rename() {
   assert_eq!(
-    parse_status(" M src/a.rs\0R  new.rs\0old.rs\0?? bench/x\0"),
+    parse_status(" M src/a.rs\0R  new.rs\0old.rs\0?? bench/x\0?? old.rs\0").unwrap(),
     vec!["src/a.rs", "new.rs", "old.rs", "bench/x"]
   );
 }

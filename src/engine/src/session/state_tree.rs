@@ -3,8 +3,7 @@ use std::time::Instant;
 
 use eukhe_durable::harness::Harness;
 use eukhe_durable::session::{CommitListener, SessionResult, Unsubscribe};
-use eukhe_durable::storage::jsonl::HistoryCommit;
-use eukhe_durable::tree::{Applied, StateError, StateTree};
+use eukhe_durable::tree::{Applied, StateError, StateTree, TreeHistory};
 use eukhe_durable::types::CommitPublication;
 use tokio::sync::{mpsc, watch};
 use tokio::task::JoinHandle;
@@ -78,7 +77,7 @@ impl LiveStateTree {
   /// # Errors
   pub(crate) fn start(
     harness: &Harness,
-    take_history: impl FnOnce() -> Vec<HistoryCommit>,
+    take_history: impl FnOnce() -> TreeHistory,
   ) -> SessionResult<Self> {
     let (queue, commits) = mpsc::unbounded_channel::<CommitPublication>();
     let listener: CommitListener = Arc::new(move |publication, _| {
@@ -132,14 +131,14 @@ impl Drop for LiveStateTree {
 
 #[tracing::instrument(skip_all)]
 async fn record_commits(
-  history: Vec<HistoryCommit>,
+  history: TreeHistory,
   mut commits: mpsc::UnboundedReceiver<CommitPublication>,
   guard: FailOnPanic,
 ) {
   let started = Instant::now();
-  let commit_count = history.len();
-  let built = tokio::task::spawn_blocking(move || StateTree::from_history(&history)).await;
-  let (tree, results) = match built {
+  let commit_count = history.commit_count();
+  let built = tokio::task::spawn_blocking(move || history.build(report)).await;
+  let tree = match built {
     Ok(built) => built,
     Err(error) => {
       tracing::error!(%error, "state tree build failed");
@@ -147,7 +146,6 @@ async fn record_commits(
       return;
     }
   };
-  report(results);
   tracing::debug!(
     commits = commit_count,
     records = tree.cursor(),

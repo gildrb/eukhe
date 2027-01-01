@@ -447,14 +447,6 @@ impl BodyReader {
       .ok_or_else(body_aborted)?
       .map_err(|_| body_aborted())
   }
-
-  async fn text(&mut self) -> Result<String, SdkError> {
-    let mut bytes = Vec::new();
-    while let Some(chunk) = self.chunk().await? {
-      bytes.extend_from_slice(&chunk);
-    }
-    Ok(String::from_utf8_lossy(&bytes).into_owned())
-  }
 }
 
 pub(super) struct ConverseStream {
@@ -616,7 +608,7 @@ impl StreamReader {
         self.chunker.finish().map_err(plain_from_error)?;
         return Ok(None);
       };
-      self.chunker.append(&chunk);
+      self.chunker.append(chunk).map_err(plain_from_error)?;
     }
   }
 }
@@ -768,13 +760,13 @@ async fn attempt(
     .await?;
   }
   let signed = matches!(auth, Auth::SigV4(_));
-  let mut body = BodyReader {
+  let body = BodyReader {
     response,
     signal: request.signal.cloned(),
   };
 
   if !(200..300).contains(&status) {
-    let mut error = deserialize_http_error(status, &headers, &mut body).await;
+    let mut error = deserialize_http_error(status, &headers, body).await;
     if signed && clock.update(&headers) {
       if let Some(metadata) = error.metadata.as_mut() {
         metadata.clock_skew_corrected = true;
@@ -823,12 +815,26 @@ fn with_deserialization_context(
 async fn deserialize_http_error(
   status: u16,
   headers: &[(String, String)],
-  body: &mut BodyReader,
+  body: BodyReader,
 ) -> SdkError {
   let request_id = metadata_request_id(headers);
-  let text = match body.text().await {
-    Ok(text) => text,
-    Err(error) => return error,
+  let text = match race_abort(
+    crate::utils::response_body::text(body.response),
+    body.signal.as_ref(),
+  )
+  .await
+  {
+    Some(Ok(text)) => text,
+    Some(Err(error @ crate::utils::response_body::BodyError::TooLarge(_))) => {
+      return with_deserialization_context(
+        SdkError::plain("RangeError", error.to_string()),
+        status,
+        headers,
+      )
+    }
+    Some(Err(crate::utils::response_body::BodyError::Transport(_))) | None => {
+      return body_aborted()
+    }
   };
   // The deserializer middleware decorates the `SyntaxError`.
   let data = match parse_body(text.as_bytes()) {

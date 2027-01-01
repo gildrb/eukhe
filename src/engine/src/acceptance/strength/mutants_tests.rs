@@ -75,19 +75,19 @@ fn a_sample_takes_one_break_of_each_line_in_turn() {
     text: String::new(),
     change: change.to_owned(),
   };
-  let all = vec![
-    line(1, "a"),
-    line(1, "b"),
-    line(2, "c"),
-    line(3, "d"),
-    line(3, "e"),
-  ];
+  let sample = |seed| {
+    let mut sample = Sample::default();
+    sample.add(vec![line(1, "a"), line(1, "b")], seed);
+    sample.add(vec![line(2, "c")], seed);
+    sample.add(vec![line(3, "d"), line(3, "e")], seed);
+    sample.finish()
+  };
   assert_eq!(
-    sample(all.clone(), 4, 0),
+    &sample(0)[..4],
     vec![line(1, "a"), line(2, "c"), line(3, "d"), line(1, "b")]
   );
   assert_eq!(
-    sample(all, 3, 1),
+    &sample(1)[..3],
     vec![line(1, "b"), line(2, "c"), line(3, "e")]
   );
 }

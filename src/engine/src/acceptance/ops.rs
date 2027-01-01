@@ -264,7 +264,7 @@ pub(crate) async fn assign(
   let checks = prepare(specs, cwd)?;
   let conversation = conversation_of(harness, conversation_id, cx).await?;
   let workspace = cwd.to_path_buf();
-  let baseline = super::strength::baseline(cwd).await;
+  let baseline = super::strength::baseline(cwd).await?;
   let doc = conversation
     .commit(
       move |tx| async move {

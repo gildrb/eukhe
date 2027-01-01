@@ -1,13 +1,13 @@
-use std::collections::{BTreeMap, BTreeSet};
+use std::cmp::Ordering;
+use std::collections::BTreeSet;
 use std::fs;
-use std::io;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
 use super::files::{self, Listing};
-use super::{ChildWorkspace, MAX_WORKSPACE_FILES};
+use super::ChildWorkspace;
 
 const NAMED_PATHS: usize = 8;
 
@@ -36,7 +36,7 @@ impl Stat {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum TreeStamp {
-  Taken(BTreeMap<PathBuf, Option<Stat>>),
+  Taken(Vec<(PathBuf, Stat)>),
   Missing(String),
 }
 
@@ -46,50 +46,32 @@ impl TreeStamp {
     let git = if ChildWorkspace::copy_at(dir).is_some() {
       None
     } else {
-      files::git_paths(dir).await
-    };
-    let listed = if let Some(paths) = git {
-      Ok(paths)
-    } else {
-      let dir = dir.to_path_buf();
-      tokio::task::spawn_blocking(move || bounded_walk(&dir))
-        .await
-        .unwrap_or_else(|error| Err(format!("the walk's task failed: {error}")))
-    };
-    let paths = match listed {
-      Ok(paths) => paths,
-      Err(reason) => return Self::Missing(reason),
+      match files::git_paths(dir, &[]).await {
+        Ok(paths) => paths,
+        Err(error) => return Self::Missing(format!("{} cannot be listed: {error}", dir.display())),
+      }
     };
     let dir = dir.to_path_buf();
-    tokio::task::spawn_blocking(move || stats(&dir, paths))
-      .await
-      .unwrap_or_else(|error| Self::Missing(format!("the stat task failed: {error}")))
+    tokio::task::spawn_blocking(move || {
+      let paths = match git {
+        Some(paths) => paths,
+        None => match files::walk(&dir, Listing::NotIgnored, Vec::new()) {
+          Ok(paths) => paths,
+          Err(error) => {
+            return Self::Missing(format!("{} cannot be listed: {error}", dir.display()))
+          }
+        },
+      };
+      stats(&dir, paths)
+    })
+    .await
+    .unwrap_or_else(|error| Self::Missing(format!("the stat task failed: {error}")))
   }
 
   #[must_use]
   pub(crate) fn drift(&self, after: &Self) -> WorkspaceDrift {
     match (self, after) {
-      (Self::Taken(before), Self::Taken(after)) => {
-        let changed: BTreeSet<&PathBuf> = before
-          .keys()
-          .chain(after.keys())
-          .filter(|path| {
-            before.get(*path).copied().flatten() != after.get(*path).copied().flatten()
-          })
-          .collect();
-        if changed.is_empty() {
-          WorkspaceDrift::Held
-        } else {
-          WorkspaceDrift::Changed {
-            count: changed.len() as u64,
-            paths: changed
-              .iter()
-              .take(NAMED_PATHS)
-              .map(|path| path.to_string_lossy().into_owned())
-              .collect(),
-          }
-        }
-      }
+      (Self::Taken(before), Self::Taken(after)) => compare(before, after),
       (Self::Missing(reason), _) | (Self::Taken(_), Self::Missing(reason)) => {
         WorkspaceDrift::Unknown {
           reason: reason.clone(),
@@ -99,33 +81,64 @@ impl TreeStamp {
   }
 }
 
-fn bounded_walk(dir: &Path) -> Result<BTreeSet<PathBuf>, String> {
-  let paths = files::walked(dir, Listing::NotIgnored, Vec::new())
-    .take(MAX_WORKSPACE_FILES + 1)
-    .collect::<io::Result<BTreeSet<PathBuf>>>()
-    .map_err(|error| format!("{} cannot be listed: {error}", dir.display()))?;
-  if paths.len() > MAX_WORKSPACE_FILES {
-    return Err(format!(
-      "{} holds more than {MAX_WORKSPACE_FILES} files",
-      dir.display()
-    ));
+fn compare(mut before: &[(PathBuf, Stat)], mut after: &[(PathBuf, Stat)]) -> WorkspaceDrift {
+  let mut count = 0;
+  let mut paths = Vec::new();
+  loop {
+    let path = match (before.first(), after.first()) {
+      (None, None) => break,
+      (Some((path, _)), None) => {
+        before = &before[1..];
+        path
+      }
+      (None, Some((path, _))) => {
+        after = &after[1..];
+        path
+      }
+      (Some((a, old)), Some((b, new))) => match a.cmp(b) {
+        Ordering::Less => {
+          before = &before[1..];
+          a
+        }
+        Ordering::Greater => {
+          after = &after[1..];
+          b
+        }
+        Ordering::Equal => {
+          before = &before[1..];
+          after = &after[1..];
+          if old == new {
+            continue;
+          }
+          a
+        }
+      },
+    };
+    count += 1;
+    if paths.len() < NAMED_PATHS {
+      paths.push(path.to_string_lossy().into_owned());
+    }
   }
-  Ok(paths)
+  if count == 0 {
+    WorkspaceDrift::Held
+  } else {
+    WorkspaceDrift::Changed { count, paths }
+  }
 }
 
 fn stats(dir: &Path, paths: BTreeSet<PathBuf>) -> TreeStamp {
-  let mut stamp = BTreeMap::new();
+  let mut stamp = Vec::with_capacity(paths.len());
   for path in paths {
     if path.starts_with(EUKHE_DIR) {
       continue;
     }
-    let stat = match files::listed(fs::symlink_metadata(dir.join(&path))) {
-      Ok(meta) => meta.as_ref().map(Stat::of),
+    match files::listed(fs::symlink_metadata(dir.join(&path))) {
+      Ok(Some(meta)) => stamp.push((path, Stat::of(&meta))),
+      Ok(None) => {}
       Err(error) => {
         return TreeStamp::Missing(format!("{} cannot be read: {error}", path.display()))
       }
-    };
-    stamp.insert(path, stat);
+    }
   }
   TreeStamp::Taken(stamp)
 }

@@ -243,7 +243,7 @@ impl ReadReply {
 enum ReadReplyContent {
   File {
     tag: Option<String>,
-    text: String,
+    text: Option<String>,
     total_lines: usize,
     shown: Vec<[usize; 2]>,
   },
@@ -392,6 +392,7 @@ pub(super) fn read_rejection(error: &ReadError) -> &'static str {
     ReadError::Selector(_) => "selector",
     ReadError::Binary { .. } => "binary",
     ReadError::NotUtf8 { .. } => "encoding",
+    ReadError::TooLarge { .. } => "too_large",
     ReadError::Io { .. } => "io",
     ReadError::Url(error) => url_rejection(error),
     ReadError::Refused { .. } => "refused",

@@ -559,11 +559,12 @@ fn continue_startup_selection(options: &RunOptions) -> Result<Option<SessionSele
   {
     return Ok(None);
   }
-  let listing = crate::public_command::block_on(eukhe_core::storage::most_recent_session_for_cwd(
-    &crate::headless_session::sessions_dir(options),
-    &options.config.cwd,
-    &eukhe_chord::context::BACKGROUND_CONTEXT,
-  ))?;
+  let listing =
+    crate::public_command::block_on(eukhe_core::storage::most_recent_session_for_cwd(
+      &crate::headless_session::sessions_dir(options),
+      &options.config.cwd,
+      &eukhe_chord::context::BACKGROUND_CONTEXT,
+    ))??;
   listing
     .map(|listing| {
       std::path::absolute(listing.location.path())

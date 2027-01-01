@@ -1,3 +1,7 @@
+use bytes::{Buf, Bytes};
+
+use crate::utils::response_body::{BodyError, StreamBudget, MAX_EVENT_BYTES};
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Dialect {
   Anthropic,
@@ -8,7 +12,7 @@ pub(super) enum Dialect {
 pub(super) struct ServerSentEvent {
   pub(super) event: Option<String>,
   pub(super) data: String,
-  pub(super) raw: Vec<String>,
+  pub(super) raw: String,
 }
 
 impl ServerSentEvent {
@@ -25,12 +29,16 @@ impl ServerSentEvent {
       self.data.push('\n');
     }
     if dialect == Dialect::Anthropic {
-      self.raw.push(line.into_owned());
+      if !self.raw.is_empty() {
+        self.raw.push_str("\\n");
+      }
+      self.raw.push_str(&line);
     }
   }
 
   fn take(&mut self) -> Option<Self> {
     if self.event.as_deref().is_none_or(str::is_empty) && self.data.is_empty() {
+      *self = Self::default();
       return None;
     }
     self.data.pop();
@@ -40,9 +48,11 @@ impl ServerSentEvent {
 
 pub(super) struct Decoder {
   dialect: Dialect,
-  buffer: Vec<u8>,
-  start: usize,
-  searched: usize,
+  chunk: Bytes,
+  line: Vec<u8>,
+  skip_lf: bool,
+  event_bytes: usize,
+  budget: StreamBudget,
   event: ServerSentEvent,
 }
 
@@ -50,54 +60,58 @@ impl Decoder {
   pub(super) fn new(dialect: Dialect) -> Self {
     Self {
       dialect,
-      buffer: Vec::new(),
-      start: 0,
-      searched: 0,
+      chunk: Bytes::new(),
+      line: Vec::new(),
+      skip_lf: false,
+      event_bytes: 0,
+      budget: StreamBudget::default(),
       event: ServerSentEvent::default(),
     }
   }
 
-  pub(super) fn append(&mut self, chunk: &[u8]) {
-    self.buffer.drain(..self.start);
-    self.searched -= self.start;
-    self.start = 0;
-    self.buffer.extend_from_slice(chunk);
+  pub(super) fn append(&mut self, chunk: Bytes) -> Result<(), BodyError> {
+    self.budget.charge(chunk.len())?;
+    self.chunk = chunk;
+    Ok(())
   }
 
-  pub(super) fn next(&mut self) -> Option<ServerSentEvent> {
-    while let Some(offset) = self.buffer[self.searched..]
-      .iter()
-      .position(|byte| matches!(byte, b'\r' | b'\n'))
-    {
-      let end = self.searched + offset;
-      let next = match (self.buffer[end], self.buffer.get(end + 1)) {
-        (b'\r', Some(b'\n')) => end + 2,
-        (b'\r', None) if self.dialect == Dialect::OpenAi => {
-          self.searched = end;
-          return None;
-        }
-        _ => end + 1,
-      };
-      let line = &self.buffer[self.start..end];
-      self.start = next;
-      self.searched = next;
-      if line.is_empty() {
+  pub(super) fn next(&mut self) -> Result<Option<ServerSentEvent>, BodyError> {
+    while !self.chunk.is_empty() {
+      if std::mem::take(&mut self.skip_lf) && self.chunk.first() == Some(&b'\n') {
+        self.chunk.advance(1);
+        continue;
+      }
+      let end = self
+        .chunk
+        .iter()
+        .position(|byte| matches!(byte, b'\r' | b'\n'))
+        .unwrap_or(self.chunk.len());
+      let delimiter = self.chunk.get(end).copied();
+      let count = end + usize::from(delimiter.is_some());
+      if count > MAX_EVENT_BYTES - self.event_bytes {
+        return Err(BodyError::TooLarge(MAX_EVENT_BYTES));
+      }
+      self.event_bytes += count;
+      self.line.extend_from_slice(&self.chunk[..end]);
+      self.chunk.advance(count);
+      let Some(delimiter) = delimiter else { break };
+      self.skip_lf = delimiter == b'\r';
+      if self.line.is_empty() {
+        self.event_bytes = 0;
         if let Some(event) = self.event.take() {
-          return Some(event);
+          return Ok(Some(event));
         }
       } else {
-        self.event.record(line, self.dialect);
+        self.event.record(&self.line, self.dialect);
+        self.line.clear();
       }
     }
-    self.searched = self.buffer.len();
-    None
+    Ok(None)
   }
 
   pub(super) fn finish(mut self) -> Option<ServerSentEvent> {
-    let tail = &self.buffer[self.start..];
-    let line = tail.strip_suffix(b"\r").unwrap_or(tail);
-    if !line.is_empty() {
-      self.event.record(line, self.dialect);
+    if !self.line.is_empty() {
+      self.event.record(&self.line, self.dialect);
     }
     self.event.take()
   }

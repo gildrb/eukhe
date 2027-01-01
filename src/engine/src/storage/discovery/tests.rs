@@ -201,7 +201,7 @@ async fn lists_durable_and_legacy_sessions_newest_first() {
   touch(&legacy, at(10));
 
   assert_eq!(
-    list_sessions(&fixture.sessions, cx()).await,
+    list_sessions(&fixture.sessions, cx()).await.unwrap(),
     vec![
       SessionListing {
         id: "durable-1".to_owned(),
@@ -220,11 +220,31 @@ async fn lists_durable_and_legacy_sessions_newest_first() {
 }
 
 #[tokio::test]
+async fn oversized_header_fails_selection_without_hiding_older_matches() {
+  let fixture = fixture();
+  let cwd = fixture.project("workspace");
+  fixture.legacy("older", &cwd);
+  let path = fixture.sessions.join("oversized.jsonl");
+  std::fs::File::create(&path)
+    .unwrap()
+    .set_len(16 * 1024 * 1024 + 1)
+    .unwrap();
+  assert_eq!(
+    most_recent_session_for_cwd(&fixture.sessions, &cwd, cx()).await,
+    Err(SessionSelectorError::HeaderLimit(path.clone()))
+  );
+  assert!(matches!(
+    resolve_session(path.to_str().unwrap(), &cwd, &fixture.sessions, cx()).await,
+    Ok(ResolvedListing::Path(_))
+  ));
+}
+
+#[tokio::test]
 async fn a_legacy_file_is_listed_as_its_storage_once_imported() {
   let fixture = fixture();
   let beta = fixture.project("beta");
   let legacy = fixture.legacy("legacy-1", &beta);
-  let listed = list_sessions(&fixture.sessions, cx()).await;
+  let listed = list_sessions(&fixture.sessions, cx()).await.unwrap();
   assert_eq!(listed.len(), 1);
   assert_eq!(
     listed[0].location.storage_dir(),
@@ -244,7 +264,7 @@ async fn a_legacy_file_is_listed_as_its_storage_once_imported() {
     modified: at(30),
   };
   assert_eq!(
-    list_sessions(&fixture.sessions, cx()).await,
+    list_sessions(&fixture.sessions, cx()).await.unwrap(),
     vec![imported.clone()]
   );
   assert_eq!(
@@ -278,7 +298,7 @@ async fn listing_reads_without_writing_the_storage() {
   std::fs::write(&sidecar, &torn).expect("torn tail");
   let before: Vec<(PathBuf, Vec<u8>)> = snapshot_files(&dir);
 
-  let listed = list_sessions(&fixture.sessions, cx()).await;
+  let listed = list_sessions(&fixture.sessions, cx()).await.unwrap();
   assert_eq!(listed.len(), 1);
   assert_eq!(listed[0].cwd, cwd_string(&alpha));
   assert_eq!(snapshot_files(&dir), before);
@@ -350,7 +370,10 @@ async fn damaged_import_does_not_resurrect_a_stale_legacy_twin() {
     Err(DiscoveryError::Storage(_))
   ));
   assert_eq!(read_session_cwd(&location, cx()).await, None);
-  assert_eq!(list_sessions(&fixture.sessions, cx()).await.len(), 0);
+  assert_eq!(
+    list_sessions(&fixture.sessions, cx()).await.unwrap().len(),
+    0
+  );
   assert_eq!(std::fs::read(&main).expect("unmodified"), b"broken\n");
   std::fs::write(main, valid).expect("restore");
   let transcript = read_main_transcript(&location, cx())
@@ -378,6 +401,7 @@ async fn most_recent_session_for_cwd_prefers_the_newest_of_that_cwd() {
 
   let newest = most_recent_session_for_cwd(&fixture.sessions, &alpha, cx())
     .await
+    .expect("list sessions")
     .expect("a session");
   assert_eq!(
     newest,
@@ -390,7 +414,9 @@ async fn most_recent_session_for_cwd_prefers_the_newest_of_that_cwd() {
   );
   let gamma = fixture.project("gamma");
   assert_eq!(
-    most_recent_session_for_cwd(&fixture.sessions, &gamma, cx()).await,
+    most_recent_session_for_cwd(&fixture.sessions, &gamma, cx())
+      .await
+      .unwrap(),
     None
   );
 }

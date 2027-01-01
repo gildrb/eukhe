@@ -26,7 +26,7 @@ use crate::utils::js::{js_number_value, js_trim, js_truthy, json_stringify, utf1
 use crate::utils::json_parse::{json_parse, parse_streaming_json_object};
 use crate::utils::now_ms;
 use crate::utils::provider_env::get_provider_env_value;
-use crate::utils::utf8_stream::Utf8StreamDecoder;
+use crate::utils::utf8_stream::FrameReader;
 
 static CLIENT: LazyLock<reqwest::Client> = LazyLock::new(reqwest::Client::new);
 
@@ -512,47 +512,50 @@ async fn abortable<T, E>(
 }
 
 struct PiMessagesEventReader {
-  response: reqwest::Response,
-  signal: Option<eukhe_chord::context::AbortSignal>,
-  decoder: Utf8StreamDecoder,
-  buffer: String,
-  body_done: bool,
+  frames: FrameReader<reqwest::Response>,
+}
+
+fn pi_event_boundary(buffer: &str, searched: usize) -> Option<std::ops::Range<usize>> {
+  let start = searched.saturating_sub(2);
+  buffer.as_bytes()[start..]
+    .iter()
+    .enumerate()
+    .find_map(|(offset, byte)| {
+      if *byte != b'\n' {
+        return None;
+      }
+      let at = start + offset;
+      let tail = &buffer[at + 1..];
+      if tail.starts_with('\n') {
+        Some(at..at + 2)
+      } else if tail.starts_with("\r\n") {
+        Some(at..at + 3)
+      } else {
+        None
+      }
+    })
+}
+
+async fn read_pi_chunk(
+  response: &mut reqwest::Response,
+  signal: Option<&eukhe_chord::context::AbortSignal>,
+) -> Result<Option<bytes::Bytes>, Thrown> {
+  abortable(
+    signal,
+    async { response.chunk().await.map_err(terminated) },
+    |reason| reason,
+  )
+  .await?
 }
 
 impl PiMessagesEventReader {
   async fn next_event(&mut self) -> Result<Option<JsonValue>, Thrown> {
-    loop {
-      while let Some(split) = self.buffer.find("\n\n") {
-        let raw = self.buffer[..split].to_owned();
-        self.buffer.drain(..split + 2);
-        if let Some(event) = parse_pi_messages_event(&raw)? {
-          return Ok(Some(event));
-        }
+    while let Some(raw) = self.frames.next(pi_event_boundary, read_pi_chunk).await? {
+      if let Some(event) = parse_pi_messages_event(raw)? {
+        return Ok(Some(event));
       }
-      if self.body_done {
-        if js_trim(&self.buffer).is_empty() {
-          return Ok(None);
-        }
-        let raw = std::mem::take(&mut self.buffer);
-        return parse_pi_messages_event(&raw);
-      }
-      let Self {
-        response, signal, ..
-      } = self;
-      let chunk = abortable(
-        signal.as_ref(),
-        async { response.chunk().await.map_err(terminated) },
-        |reason| reason,
-      )
-      .await??;
-      if let Some(bytes) = chunk {
-        self.decoder.decode_into(&bytes, &mut self.buffer);
-      } else {
-        self.decoder.finish_into(&mut self.buffer);
-        self.body_done = true;
-      }
-      self.buffer = self.buffer.replace("\r\n", "\n");
     }
+    Ok(None)
   }
 }
 
@@ -740,7 +743,13 @@ async fn run_stream(
 
   let status = response.status();
   if !status.is_success() {
-    let body = response.text().await.map_err(terminated)?;
+    let body = abortable(
+      signal.as_ref(),
+      crate::utils::response_body::error_text(response),
+      PiMessagesFailure::from,
+    )
+    .await?
+    .map_err(terminated)?;
     return Err(create_pi_messages_response_error(
       model,
       &url,
@@ -751,11 +760,7 @@ async fn run_stream(
   }
 
   let mut reader = PiMessagesEventReader {
-    response,
-    signal,
-    decoder: Utf8StreamDecoder::default(),
-    buffer: String::new(),
-    body_done: false,
+    frames: FrameReader::new(response, signal),
   };
   while let Some(raw_event) = reader.next_event().await? {
     if let Some(observer) = &options.stream.on_provider_stream_event {

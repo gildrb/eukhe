@@ -14,6 +14,34 @@ pub(crate) struct Io<'a> {
   pub cancelled: &'a dyn Fn() -> bool,
 }
 
+#[derive(Clone, Copy)]
+struct DirectoryBudget {
+  entries: usize,
+  bytes: usize,
+}
+
+impl Default for DirectoryBudget {
+  fn default() -> Self {
+    Self {
+      entries: 131_072,
+      bytes: 16 * 1024 * 1024,
+    }
+  }
+}
+
+impl DirectoryBudget {
+  fn reserve(&mut self, bytes: usize) -> std::io::Result<()> {
+    if self.entries == 0 || bytes > self.bytes {
+      return Err(std::io::Error::other(
+        "too many directory entries to sort (131072 entries or 16 MiB); select a smaller directory",
+      ));
+    }
+    self.entries -= 1;
+    self.bytes -= bytes;
+    Ok(())
+  }
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct Output {
   pub stdout: Vec<u8>,
@@ -124,8 +152,7 @@ fn options(args: &[String], syntax: Syntax) -> Option<Options<'_>> {
 
 type FileCommand = fn(Options<'_>, &Path) -> Output;
 
-const FILE_COMMANDS: [(&str, &str, FileCommand); 7] = [
-  ("ls", "1aA", files::ls),
+const FILE_COMMANDS: [(&str, &str, FileCommand); 6] = [
   ("mkdir", "p", files::mkdir),
   ("rm", "rRf", files::rm),
   ("rmdir", "", files::rmdir),
@@ -149,6 +176,7 @@ pub(crate) fn run(words: &[String], cwd: &Path, io: &mut Io) -> Option<i32> {
       stdout: format!("{}\n", cwd.display()).into_bytes(),
       ..Output::default()
     }),
+    "ls" => return Some(files::ls(options(args, Syntax::Short("1aA"))?, cwd, io)),
     "cat" => return text::cat(args, cwd, io),
     "head" | "tail" => return text::head_tail(name, args, cwd, io),
     "wc" => return text::wc(args, cwd, io),
@@ -273,4 +301,29 @@ fn head_preserves_binary_lines_and_stops_at_the_requested_newline() {
     assert_eq!(result.stderr, b"");
     assert_eq!(result.stdout, expected);
   }
+}
+
+#[test]
+fn tail_cancellation_stops_mid_record() {
+  let (reader, mut writer) = std::io::pipe().unwrap();
+  writer.write_all(b"partial").unwrap();
+  drop(writer);
+  let mut rest = std::io::repeat(0).take(128 * 1024);
+  let mut stdin = reader.chain(&mut rest);
+  let seen = std::cell::Cell::new(false);
+  let mut stdout = Vec::new();
+  let mut stderr = Vec::new();
+  let status = run(
+    &["tail".into(), "-n1".into()],
+    Path::new("."),
+    &mut Io {
+      stdin: &mut stdin,
+      stdout: &mut stdout,
+      stderr: &mut stderr,
+      cancelled: &|| seen.replace(true),
+    },
+  );
+  assert_eq!(status, Some(130));
+  assert_eq!(rest.limit(), 128 * 1024);
+  assert!(stdout.is_empty() && stderr.is_empty());
 }

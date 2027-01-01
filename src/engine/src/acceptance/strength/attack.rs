@@ -100,26 +100,34 @@ pub(crate) fn read_attack(reply: &str) -> Result<Attack, String> {
   Ok(attack)
 }
 
-fn attack_evidence(probe: &AttackProbe, files: &[(String, String)]) -> String {
-  let mut parts = vec![format!("<checks>\n{}\n</checks>", probe.checks.join("\n"))];
-  for (path, text) in files {
-    parts.push(format!("<file path=\"{path}\">\n{text}\n</file>"));
+fn attack_files(probe: &AttackProbe) -> Result<(Vec<String>, String), String> {
+  let mut files = Vec::new();
+  let mut evidence = super::super::workspace::Preview::new(MAX_CODE_CHARS);
+  evidence.append("<checks>\n");
+  for (index, check) in probe.checks.iter().enumerate() {
+    if index > 0 {
+      evidence.append("\n");
+    }
+    evidence.append(check);
   }
-  cut(&parts.join("\n\n"), MAX_CODE_CHARS)
-}
-
-fn attack_files(probe: &AttackProbe) -> Result<Vec<(String, String)>, String> {
-  let files: Vec<_> = super::changed_code(
+  evidence.append("\n</checks>");
+  for item in super::changed_code(
     &probe.workspace,
     probe.baseline.as_deref(),
     &probe.protected,
-  )?
-  .map(|(file, text)| (file.path, text))
-  .collect();
+  )? {
+    let (file, text) = item?;
+    evidence.append("\n\n<file path=\"");
+    evidence.append(&file.path);
+    evidence.append("\">\n");
+    evidence.append(&text);
+    evidence.append("\n</file>");
+    files.push(file.path);
+  }
   if files.is_empty() {
     return Err("the task changed no file of code under test to attack".to_owned());
   }
-  Ok(files)
+  Ok((files, evidence.finish()))
 }
 
 fn mark(
@@ -178,7 +186,7 @@ async fn attack(
   let files = tokio::task::spawn_blocking(move || attack_files(&scan))
     .await
     .map_err(SessionError::other)?;
-  let files = match files {
+  let (files, evidence) = match files {
     Ok(files) => files,
     Err(note) => return Ok(unrun(&probe, None, note)),
   };
@@ -187,7 +195,7 @@ async fn attack(
     JudgeRequest {
       conversation_id: probe.conversation_id,
       question: JudgeQuestion::Attack(probe.messages.clone()),
-      evidence: attack_evidence(&probe, &files),
+      evidence,
       model: None,
     },
     cx,
@@ -203,7 +211,7 @@ async fn attack(
       ))
     }
   };
-  if !files.iter().any(|(path, _)| *path == found.path) {
+  if !files.contains(&found.path) {
     return Ok(unrun(
       &probe,
       Some(&found),

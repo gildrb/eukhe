@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 
 pub use journal::Journal;
-pub use state::{CursorAhead, StateError, StateKey, StateKind, StateNode, StateTree};
+pub use state::{CursorAhead, StateError, StateKey, StateKind, StateNode, StateTree, TreeHistory};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(transparent)]

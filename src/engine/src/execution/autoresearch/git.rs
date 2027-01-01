@@ -1,9 +1,12 @@
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
-use std::process::Output;
+use std::process::{Output, Stdio};
 
 use anyhow::{bail, Context as _};
 use unicode_normalization::char::is_combining_mark;
 use unicode_normalization::UnicodeNormalization;
+
+use crate::storage::workspace_snapshot::{git::read_pipe_capped, SnapshotLimits};
 
 pub(crate) const BRANCH_PREFIX: &str = "autoresearch/";
 
@@ -249,20 +252,22 @@ impl Repo {
     let out = self
       .run(&["status", "--porcelain=v1", "-z", "--untracked-files=all"])
       .await?;
-    Ok(parse_status(&String::from_utf8_lossy(&out.stdout)))
+    parse_status(&String::from_utf8_lossy(&out.stdout))
   }
 
   pub(super) async fn protected_dirty_paths(&self) -> anyhow::Result<Vec<String>> {
-    let out = unfiltered_command(&self.root)
-      .await?
-      .args(["status", "--porcelain=v1", "-z", "--untracked-files=all"])
-      .output()
-      .await?;
+    let out = capture(unfiltered_command(&self.root).await?.args([
+      "status",
+      "--porcelain=v1",
+      "-z",
+      "--untracked-files=all",
+    ]))
+    .await?;
     anyhow::ensure!(
       out.status.success(),
       "could not read protected work tree status"
     );
-    Ok(parse_status(std::str::from_utf8(&out.stdout)?))
+    parse_status(std::str::from_utf8(&out.stdout)?)
   }
 
   /// # Errors
@@ -300,28 +305,29 @@ impl Repo {
   }
 }
 
-fn parse_status(listing: &str) -> Vec<String> {
-  let mut paths: Vec<String> = Vec::new();
+fn parse_status(listing: &str) -> anyhow::Result<Vec<String>> {
+  let limit = SnapshotLimits::default().max_baseline_entries;
+  let mut seen = HashSet::new();
+  let mut paths = Vec::new();
   let mut fields = listing.split('\0');
   while let Some(entry) = fields.next() {
     if entry.len() < 4 {
       continue;
     }
     let (code, path) = entry.split_at(3);
-    push_unique(&mut paths, path);
-    if code.starts_with('R') || code.starts_with('C') {
-      if let Some(source) = fields.next() {
-        push_unique(&mut paths, source);
+    let source = if code.starts_with(['R', 'C']) {
+      fields.next()
+    } else {
+      None
+    };
+    for path in std::iter::once(path).chain(source) {
+      if !path.is_empty() && seen.insert(path) {
+        anyhow::ensure!(paths.len() < limit, "Git status exceeds {limit} paths");
+        paths.push(path.to_owned());
       }
     }
   }
-  paths
-}
-
-fn push_unique(paths: &mut Vec<String>, path: &str) {
-  if !path.is_empty() && !paths.iter().any(|seen| seen == path) {
-    paths.push(path.to_owned());
-  }
+  Ok(paths)
 }
 
 fn normalize(spec: &str) -> String {
@@ -360,11 +366,28 @@ pub(crate) fn deviations(
 }
 
 async fn git_in(dir: &Path, args: &[&str]) -> anyhow::Result<Output> {
-  git_command(dir)
-    .args(args)
-    .output()
+  capture(git_command(dir).args(args))
     .await
     .with_context(|| format!("could not run git {}", args.join(" ")))
+}
+
+pub(super) async fn capture(command: &mut tokio::process::Command) -> anyhow::Result<Output> {
+  let mut child = command
+    .stdout(Stdio::piped())
+    .stderr(Stdio::piped())
+    .spawn()?;
+  let stdout = read_pipe_capped(child.stdout.take(), 16 << 20);
+  let stderr = read_pipe_capped(child.stderr.take(), 64 << 10);
+  let (status, (stdout, out_cut), (stderr, err_cut)) = tokio::join!(child.wait(), stdout, stderr);
+  anyhow::ensure!(
+    !out_cut && !err_cut,
+    "incomplete autoresearch command output"
+  );
+  Ok(Output {
+    status: status?,
+    stdout,
+    stderr,
+  })
 }
 
 pub(super) fn git_command(dir: &Path) -> tokio::process::Command {

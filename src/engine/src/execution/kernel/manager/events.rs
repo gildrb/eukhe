@@ -5,6 +5,51 @@ use super::{
   BASH_COMMAND_DISPLAY_MIME, MAX_ATTACHMENT_DATA_CHARS, MAX_BACKGROUND_OUTPUT_CHARS,
 };
 
+const CELL_OUTPUT_LIMIT: usize = 32 * 1024 * 1024;
+
+impl super::ExecBuffers {
+  fn output_limit(&mut self, kind: &str) {
+    self.status = ExecuteStatus::Error;
+    self.error.get_or_insert_with(|| {
+      let message =
+        format!("{kind} exceeds 32 MiB per cell; return a smaller value or save it to a file");
+      KernelError {
+        ename: "OutputLimitError".to_owned(),
+        traceback: vec![message.clone()],
+        evalue: message,
+      }
+    });
+  }
+
+  fn accept_result(&mut self, text: &str) -> bool {
+    if self.error.is_some() {
+      return false;
+    }
+    if text.len() > CELL_OUTPUT_LIMIT - self.result_bytes {
+      self.result = None;
+      self.output_limit("Expression result");
+      return false;
+    }
+    self.result_bytes += text.len();
+    true
+  }
+
+  fn accept_attachment(&mut self, payload: &Value) -> bool {
+    let bytes = ["mime_type", "path", "data"]
+      .into_iter()
+      .filter_map(|field| payload.get(field)?.as_str())
+      .map(str::len)
+      .sum::<usize>()
+      + std::mem::size_of::<super::KernelAttachment>();
+    if bytes > CELL_OUTPUT_LIMIT - self.attachment_bytes {
+      self.output_limit("Attachment output");
+      return false;
+    }
+    self.attachment_bytes += bytes;
+    true
+  }
+}
+
 pub(super) enum PreparedEvent {
   Event(Event),
   HostRequest(super::host_requests::PreparedHostRequestTask),
@@ -91,10 +136,22 @@ impl Inner {
       }
       Event::Result { id, text } => {
         if let Some(execution) = self.execution_for(Some(&id)) {
-          lock(&execution.buffers)
-            .result
-            .get_or_insert_with(String::new)
-            .push_str(&text);
+          let (on_result, first) = {
+            let mut buffers = lock(&execution.buffers);
+            let first = buffers.result_bytes == 0;
+            if !buffers.accept_result(&text) {
+              return;
+            }
+            let Some(on_result) = &execution.opts.on_result else {
+              match &mut buffers.result {
+                Some(result) => result.push_str(&text),
+                None => buffers.result = Some(text),
+              }
+              return;
+            };
+            (on_result, first)
+          };
+          on_result(text, first).await;
         }
       }
       Event::Error {
@@ -177,6 +234,7 @@ impl Inner {
     }
     let attachment = match data
       .get(ATTACHMENT_DISPLAY_MIME)
+      .filter(|payload| lock(&execution.buffers).accept_attachment(payload))
       .and_then(parse_attachment_display)
     {
       Some(Err(_)) => {
@@ -239,6 +297,13 @@ impl ActiveExecution {
     match &self.opts.output {
       OutputSink::Retain => {
         let mut buffers = lock(&self.buffers);
+        if buffers.error.is_some() {
+          return;
+        }
+        if text.len() > CELL_OUTPUT_LIMIT - buffers.stdout.len() - buffers.stderr.len() {
+          buffers.output_limit("Retained console output");
+          return;
+        }
         match stream {
           StreamName::Stdout => buffers.stdout.push_str(&text),
           StreamName::Stderr => buffers.stderr.push_str(&text),

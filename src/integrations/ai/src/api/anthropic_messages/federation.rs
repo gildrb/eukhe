@@ -270,7 +270,9 @@ async fn exchange_token(
     .and_then(|value| value.to_str().ok())
     .map(str::to_owned);
   if !response.status().is_success() {
-    let text = response.text().await.unwrap_or_default();
+    let text = crate::utils::response_body::error_text(response)
+      .await
+      .unwrap_or_default();
     let redacted = redact_text(&text);
     let hint = if status == 401 {
       let middle = if config
@@ -319,18 +321,16 @@ async fn exchange_token(
 }
 
 async fn parse_token_response(
-  mut response: reqwest::Response,
+  response: reqwest::Response,
   status: u16,
 ) -> Result<JsonValue, Thrown> {
-  let mut bytes: Vec<u8> = Vec::new();
-  while let Ok(Some(chunk)) = response.chunk().await {
-    if bytes.len() + chunk.len() > MAX_TOKEN_RESPONSE_BYTES {
-      let remaining = MAX_TOKEN_RESPONSE_BYTES - bytes.len();
-      bytes.extend_from_slice(&chunk[..remaining]);
-      break;
-    }
-    bytes.extend_from_slice(&chunk);
-  }
+  let bytes = crate::utils::response_body::bytes_with_limit(response, MAX_TOKEN_RESPONSE_BYTES)
+    .await
+    .map_err(|error| {
+      identity_error(format!(
+        "Token endpoint response failed (status {status}): {error}"
+      ))
+    })?;
   let text = String::from_utf8_lossy(&bytes);
   let Ok(data) = serde_json::from_str::<JsonValue>(&text) else {
     return Err(identity_error(format!(

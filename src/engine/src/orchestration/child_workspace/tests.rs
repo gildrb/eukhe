@@ -18,7 +18,7 @@ use eukhe_types::daemon::agent_tree::CheckPhase;
 fn unheard(_report: CheckReport) {}
 
 fn snapshot(dir: &Path) -> BTreeMap<String, String> {
-  files::walk(dir, Listing::All)
+  files::walk(dir, Listing::All, Vec::new())
     .unwrap()
     .into_iter()
     .map(|path| {
@@ -189,6 +189,35 @@ async fn a_workspace_never_copies_eukhes_state_inside_its_parent() {
       [snapshot(&one.tree()), snapshot(&two.tree())],
       [expected.clone(), expected],
       "git tree: {git_tree}"
+    );
+  }
+}
+
+#[tokio::test]
+async fn stamps_count_additions_changes_and_removals_in_path_order() {
+  for git_tree in [false, true] {
+    let dir = tempfile::tempdir().unwrap();
+    let tree = dir.path();
+    for name in ["b", "c", "d", "g", "i", "j", "unchanged"] {
+      write(tree, name, "old");
+    }
+    if git_tree {
+      git(tree, &["init", "-q"]);
+      git(tree, &["add", "."]);
+    }
+    let before = TreeStamp::take(tree).await;
+    for name in ["b", "g", "j"] {
+      fs::remove_file(tree.join(name)).unwrap();
+    }
+    for name in ["a", "c", "d", "e", "f", "h", "i", ".eukhe/state"] {
+      write(tree, name, "changed");
+    }
+    assert_eq!(
+      before.drift(&TreeStamp::take(tree).await),
+      WorkspaceDrift::Changed {
+        count: 10,
+        paths: "abcdefgh".chars().map(|name| name.to_string()).collect(),
+      }
     );
   }
 }

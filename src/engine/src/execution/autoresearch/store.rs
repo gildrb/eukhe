@@ -1,5 +1,5 @@
 use std::fs::{self, File, OpenOptions};
-use std::io::Write as _;
+use std::io::{BufRead as _, BufReader, Read as _, Write as _};
 use std::path::{Path, PathBuf};
 
 use anyhow::{bail, Context as _};
@@ -7,6 +7,7 @@ use eukhe_bend::rules::autoresearch::{Event, Lab};
 
 use super::git::Workspace;
 const EVENTS: &str = "events.jsonl";
+const MAX_EVENT_BYTES: u64 = 64 << 20;
 
 const NOTES: &str = "notes.md";
 
@@ -38,40 +39,68 @@ impl Store {
   pub(crate) fn open(dir: PathBuf) -> anyhow::Result<(Store, Lab)> {
     fs::create_dir_all(&dir).with_context(|| format!("could not create {}", dir.display()))?;
     let path = dir.join(EVENTS);
-    let text = eukhe_platform::fs::missing(fs::read(&path))
-      .with_context(|| format!("could not read {}", path.display()))?
-      .unwrap_or_default();
-    let whole = text
-      .iter()
-      .rposition(|byte| *byte == b'\n')
-      .map_or(0, |end| end + 1);
+    let file = eukhe_platform::fs::missing(File::open(&path))
+      .with_context(|| format!("could not read {}", path.display()))?;
     let mut lab = Lab::open()?;
-    let body = std::str::from_utf8(&text[..whole])
-      .with_context(|| format!("{} is not UTF-8", path.display()))?;
-    for (index, line) in body.lines().enumerate() {
-      let event: Event = serde_json::from_str(line)
-        .with_context(|| format!("{} line {}", path.display(), index + 1))?;
-      if let Err(refusal) = lab.step(&event)? {
-        bail!(
-          "{} line {}: the Lab refuses the logged event: {}",
-          path.display(),
-          index + 1,
-          refusal.text
+    let mut whole = 0;
+    let mut index = 0_u64;
+    let mut line = Vec::new();
+    if let Some(file) = file {
+      let mut reader = BufReader::new(file);
+      loop {
+        line.clear();
+        let n = reader
+          .by_ref()
+          .take(MAX_EVENT_BYTES + 1)
+          .read_until(b'\n', &mut line)
+          .with_context(|| format!("could not read {}", path.display()))?;
+        if n == 0 {
+          break;
+        }
+        index += 1;
+        if !line.ends_with(b"\n") {
+          loop {
+            let chunk = reader.fill_buf()?;
+            if chunk.is_empty() {
+              break;
+            }
+            anyhow::ensure!(
+              !chunk.contains(&b'\n'),
+              "{} line {index} exceeds {MAX_EVENT_BYTES} bytes",
+              path.display()
+            );
+            let len = chunk.len();
+            reader.consume(len);
+          }
+          let output = OpenOptions::new()
+            .write(true)
+            .open(&path)
+            .with_context(|| format!("could not open {}", path.display()))?;
+          output.set_len(whole)?;
+          output.sync_all()?;
+          break;
+        }
+        anyhow::ensure!(
+          n as u64 <= MAX_EVENT_BYTES,
+          "{} line {index} exceeds {MAX_EVENT_BYTES} bytes",
+          path.display()
         );
+        let event: Event = serde_json::from_slice(&line)
+          .with_context(|| format!("{} line {index}", path.display()))?;
+        if let Err(refusal) = lab.step(&event)? {
+          bail!(
+            "{} line {index}: the Lab refuses the logged event: {}",
+            path.display(),
+            refusal.text
+          );
+        }
+        whole += n as u64;
       }
-    }
-    if whole < text.len() {
-      let file = OpenOptions::new()
-        .write(true)
-        .open(&path)
-        .with_context(|| format!("could not open {}", path.display()))?;
-      file.set_len(whole as u64)?;
-      file.sync_all()?;
     }
     let store = Store {
       dir,
       log: None,
-      seen: whole as u64,
+      seen: whole,
     };
     Ok((store, lab))
   }
@@ -88,6 +117,10 @@ impl Store {
   pub(crate) fn append(&mut self, event: &Event, durability: Durability) -> anyhow::Result<()> {
     let mut line = serde_json::to_string(event)?;
     line.push('\n');
+    anyhow::ensure!(
+      line.len() as u64 <= MAX_EVENT_BYTES,
+      "autoresearch event exceeds {MAX_EVENT_BYTES} bytes"
+    );
     let path = self.dir.join(EVENTS);
     let log = if let Some(log) = &mut self.log {
       log

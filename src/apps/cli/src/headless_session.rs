@@ -350,7 +350,10 @@ pub(crate) async fn select(
     };
   }
   if options.session.continue_recent {
-    if let Some(listing) = most_recent_session_for_cwd(&sessions_dir, cwd, cx).await {
+    if let Some(listing) = most_recent_session_for_cwd(&sessions_dir, cwd, cx)
+      .await
+      .map_err(HeadlessSessionError::Selector)?
+    {
       return reopen(listing.location);
     }
   }

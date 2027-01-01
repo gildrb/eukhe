@@ -29,6 +29,7 @@ pub use ids::{format_iso, format_iso_now, get_session_file_path};
 
 mod header;
 pub use header::read_session_header;
+pub(crate) use header::read_session_header_checked;
 use header::{is_valid_rlm_depth, root_rlm_depth_from_env};
 
 mod git;

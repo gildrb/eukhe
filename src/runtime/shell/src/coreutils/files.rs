@@ -1,9 +1,9 @@
 use std::io::Write as _;
 use std::path::Path;
 
-use super::{operands_or, reason, Options, Output};
+use super::{broken, operands_or, reason, DirectoryBudget, Io, Options, Output};
 
-pub(super) fn ls(options: Options<'_>, cwd: &Path) -> Output {
+pub(super) fn ls(options: Options<'_>, cwd: &Path, io: &mut Io) -> i32 {
   let Options {
     set, mut operands, ..
   } = options;
@@ -11,6 +11,9 @@ pub(super) fn ls(options: Options<'_>, cwd: &Path) -> Output {
   let mut out = Output::default();
   let (mut files, mut dirs) = (Vec::new(), Vec::new());
   for &operand in operands_or(&operands, &["."]) {
+    if (io.cancelled)() {
+      return 130;
+    }
     match std::fs::metadata(cwd.join(operand)) {
       Ok(meta) if meta.is_dir() => dirs.push(operand),
       Ok(_) => files.push(operand),
@@ -22,24 +25,40 @@ pub(super) fn ls(options: Options<'_>, cwd: &Path) -> Output {
     }
   }
   let headers = files.len() + dirs.len() > 1;
+  let mut separated = !files.is_empty();
   for file in files {
     let _ = writeln!(out.stdout, "{file}");
   }
   let hidden = set.contains(['a', 'A']);
-  for dir in dirs {
+  'dirs: for dir in dirs {
+    if (io.cancelled)() {
+      return 130;
+    }
     match std::fs::read_dir(cwd.join(dir)) {
       Ok(entries) => {
-        let mut names: Vec<String> = entries
-          .filter_map(Result::ok)
-          .map(|entry| entry.file_name().to_string_lossy().into_owned())
-          .filter(|name| hidden || !name.starts_with('.'))
-          .collect();
-        names.sort();
+        let mut budget = DirectoryBudget::default();
+        let mut names = Vec::new();
+        for entry in entries.flatten() {
+          if (io.cancelled)() {
+            return 130;
+          }
+          let name = entry.file_name();
+          let name = name.to_string_lossy();
+          if hidden || !name.starts_with('.') {
+            if let Err(error) = budget.reserve(name.len()) {
+              out.fail("ls", &format!("{dir}: {error}"), 2);
+              continue 'dirs;
+            }
+            names.push(name.into_owned());
+          }
+        }
+        names.sort_unstable();
         if headers {
-          if !out.stdout.is_empty() {
+          if separated {
             out.stdout.push(b'\n');
           }
           let _ = writeln!(out.stdout, "{dir}:");
+          separated = true;
         }
         if set.contains('a') {
           out.stdout.extend_from_slice(b".\n..\n");
@@ -47,6 +66,10 @@ pub(super) fn ls(options: Options<'_>, cwd: &Path) -> Output {
         for name in names {
           let _ = writeln!(out.stdout, "{name}");
         }
+        if let Err(error) = io.stdout.write_all(&out.stdout) {
+          return broken("ls", &error, io.stderr);
+        }
+        out.stdout.clear();
       }
       Err(error) => out.fail(
         "ls",
@@ -55,7 +78,7 @@ pub(super) fn ls(options: Options<'_>, cwd: &Path) -> Output {
       ),
     }
   }
-  out
+  out.deliver("ls", io)
 }
 
 fn change(

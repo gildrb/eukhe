@@ -645,6 +645,25 @@ fn zero_usage_states_are_capped_by_count_not_only_the_usage_budget() {
 }
 
 #[test]
+fn large_prompts_evict_cold_cache_rows_even_without_usage() {
+  let dir = test_dir();
+  let generation = SessionInfoGeneration::from_metadata(&fs::metadata(dir.path()).unwrap());
+  let mut cache = SessionInfoScanCache::default();
+  let first = dir.path().join("first");
+  let second = dir.path().join("second");
+  for path in [&first, &second] {
+    let mut state = SessionScanState::fresh(generation);
+    state.acc.first_message = String::with_capacity(super::info::SESSION_SCAN_CACHE_BYTES / 2);
+    cache.store_state(path, state);
+  }
+  assert!(!cache.states.contains_key(&first));
+  assert!(cache.states.contains_key(&second));
+  cache.store_state(&second, SessionScanState::fresh(generation));
+  cache.store_state(&first, SessionScanState::fresh(generation));
+  assert_eq!(cache.states.len(), 2);
+}
+
+#[test]
 fn scan_cache_recency_tracks_updates_and_removals_without_growth() {
   let dir = test_dir();
   let paths: Vec<PathBuf> = (0..3)

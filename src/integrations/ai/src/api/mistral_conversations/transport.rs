@@ -92,10 +92,13 @@ pub(super) async fn request_mistral_stream(
         )
       })
       .collect();
-    let body = response
-      .text()
-      .await
-      .map_err(|error| MistralFailure::Thrown(type_error(format!("terminated: {error}"))))?;
+    let body = crate::utils::abort::with_abort_priority(
+      crate::utils::response_body::error_text(response),
+      signal.as_ref(),
+    )
+    .await
+    .map_err(MistralFailure::Thrown)?
+    .map_err(|error| MistralFailure::Thrown(type_error(format!("terminated: {error}"))))?;
     return Err(MistralFailure::Http {
       status: status.as_u16(),
       body,

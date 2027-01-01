@@ -170,8 +170,8 @@ async fn http_attempt(
     }
     let response = request.send().await?;
     let status = response.status().as_u16();
-    let body = response.bytes().await?;
-    Ok::<_, reqwest::Error>((status, String::from_utf8_lossy(&body).into_owned()))
+    let body = crate::utils::response_body::text(response).await?;
+    Ok::<_, crate::utils::response_body::BodyError>((status, body))
   };
   let (status, body) = resolution
     .abortable(exchange)

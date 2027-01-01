@@ -349,7 +349,7 @@ fn run_list(
     client.data(scoped_list_command(Some(all), session_dir))?
   } else {
     let dir = eukhe_daemon::paths::sessions_dir(&eukhe_daemon::paths::agent_dir()?)?;
-    eukhe_daemon::supervisor::saved_root_session_list(&std::path::absolute(dir)?)
+    eukhe_daemon::supervisor::saved_root_session_list(&std::path::absolute(dir)?)?
   };
   if parsed.json {
     if command == "list" {

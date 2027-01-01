@@ -1,6 +1,5 @@
 use std::collections::HashMap;
 use std::fs::File;
-use std::future::{ready, Future};
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -10,6 +9,8 @@ use anyhow::Context as _;
 use eukhe_shell::{End, Shell, Sink, Steps, Stream};
 use eukhe_types::path_policy::PathPolicy;
 use tokio::sync::mpsc;
+
+const MAX_LINE_BYTES: usize = 64 * 1024;
 
 #[derive(Clone, Copy)]
 pub(super) struct Harness {
@@ -52,17 +53,18 @@ pub(crate) enum RunEnd {
 
 struct Lines {
   log: Mutex<File>,
-  write_failed: Mutex<Option<std::io::Error>>,
-  partial: Mutex<HashMap<Stream, Vec<u8>>>,
-  sender: mpsc::UnboundedSender<String>,
+  partial: tokio::sync::Mutex<HashMap<Stream, Vec<u8>>>,
+  sender: mpsc::Sender<anyhow::Result<String>>,
 }
 
 impl Lines {
-  fn send(&self, bytes: &[u8]) {
+  async fn send(&self, bytes: &[u8]) -> bool {
     let bytes = bytes.strip_suffix(b"\r").unwrap_or(bytes);
-    let _ = self
+    self
       .sender
-      .send(String::from_utf8_lossy(bytes).into_owned());
+      .send(Ok(String::from_utf8_lossy(bytes).into_owned()))
+      .await
+      .is_ok()
   }
 }
 
@@ -73,27 +75,45 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 impl Sink for Lines {
   async fn begin(&self, _step: u64, _command: &str) {}
 
-  fn output(&self, _step: u64, stream: Stream, bytes: &[u8]) -> impl Future<Output = ()> + Send {
-    if let Err(error) = lock(&self.log).write_all(bytes) {
-      lock(&self.write_failed).get_or_insert(error);
+  async fn output(&self, _step: u64, stream: Stream, bytes: &[u8]) {
+    let written = lock(&self.log).write_all(bytes);
+    if let Err(error) = written {
+      let _ = self.sender.send(Err(error.into())).await;
+      return;
     }
-    let mut partial = lock(&self.partial);
+    let mut partial = self.partial.lock().await;
     let buffer = partial.entry(stream).or_default();
-    buffer.extend_from_slice(bytes);
-    while let Some(end) = buffer.iter().position(|byte| *byte == b'\n') {
-      let line: Vec<u8> = buffer.drain(..=end).collect();
-      self.send(&line[..end]);
-    }
-    ready(())
-  }
-
-  fn end(&self, _step: u64, _status: i32) -> impl Future<Output = ()> + Send {
-    for (_, rest) in lock(&self.partial).drain() {
-      if !rest.is_empty() {
-        self.send(&rest);
+    for piece in bytes.split_inclusive(|byte| *byte == b'\n') {
+      let complete = piece.strip_suffix(b"\n");
+      let data = complete.unwrap_or(piece);
+      if data.len() > MAX_LINE_BYTES - buffer.len() {
+        let _ = self.sender.send(Err(anyhow::anyhow!(
+          "benchmark output line exceeds {MAX_LINE_BYTES} bytes; split the output into shorter lines"
+        ))).await;
+        return;
+      }
+      if complete.is_some() && buffer.is_empty() {
+        if !self.send(data).await {
+          return;
+        }
+        continue;
+      }
+      buffer.extend_from_slice(data);
+      if complete.is_some() {
+        if !self.send(buffer).await {
+          return;
+        }
+        buffer.clear();
       }
     }
-    ready(())
+  }
+
+  async fn end(&self, _step: u64, _status: i32) {
+    for (_, rest) in self.partial.lock().await.drain() {
+      if !rest.is_empty() && !self.send(&rest).await {
+        return;
+      }
+    }
   }
 }
 
@@ -108,11 +128,10 @@ pub(super) async fn run(
   mut on_line: impl FnMut(String) -> anyhow::Result<()>,
 ) -> anyhow::Result<RunEnd> {
   let file = File::create(log).with_context(|| format!("could not create {}", log.display()))?;
-  let (sender, mut receiver) = mpsc::unbounded_channel();
+  let (sender, mut receiver) = mpsc::channel(16);
   let lines = Arc::new(Lines {
     log: Mutex::new(file),
-    write_failed: Mutex::new(None),
-    partial: Mutex::new(HashMap::new()),
+    partial: tokio::sync::Mutex::default(),
     sender,
   });
   let task = {
@@ -131,7 +150,7 @@ pub(super) async fn run(
     tokio::select! {
         line = receiver.recv() => {
             if let Some(line) = line {
-                on_line(line)?;
+                on_line(line?)?;
             }
         }
         ran = &mut task => break Some(ran),
@@ -140,10 +159,7 @@ pub(super) async fn run(
   };
   drop(abort);
   while let Ok(line) = receiver.try_recv() {
-    on_line(line)?;
-  }
-  if let Some(error) = lock(&lines.write_failed).take() {
-    return Err(error).with_context(|| format!("could not write {}", log.display()));
+    on_line(line?)?;
   }
   lock(&lines.log)
     .sync_data()

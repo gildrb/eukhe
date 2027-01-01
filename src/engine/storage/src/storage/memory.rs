@@ -505,7 +505,7 @@ impl State {
         | StorageWrite::DocumentRetire { .. } => {}
       }
     }
-    self.apply_document_actions(document_actions, seq);
+    self.apply_document_actions(document_actions, seq, false);
     self.next_seq = seq.get() + 1;
   }
 
@@ -552,7 +552,7 @@ impl State {
     }
   }
 
-  fn apply_document_actions(&mut self, actions: &DocumentActions, seq: Seq) {
+  fn apply_document_actions(&mut self, actions: &DocumentActions, seq: Seq, snapshot: bool) {
     for (id, action) in actions {
       let id = id.get();
       if let Some(create) = &action.create {
@@ -584,7 +584,9 @@ impl State {
           content: content.clone(),
           seq,
         };
-        if matches!(content, DocumentContent::Base(_)) && is_current_only(stored.record.scope) {
+        if matches!(content, DocumentContent::Base(_))
+          && (snapshot || is_current_only(stored.record.scope))
+        {
           stored.revisions = vec![revision];
         } else {
           stored.revisions.push(revision);
@@ -594,7 +596,7 @@ impl State {
       if action.retire {
         let stored = self.documents.get_mut(&id).expect("checked document");
         stored.record.retired_at = Some(seq);
-        if is_current_only(stored.record.scope) {
+        if snapshot || is_current_only(stored.record.scope) {
           stored.revisions.clear();
         }
         let key = record_address(&stored.record);
@@ -700,6 +702,28 @@ impl PreparedMemoryCommit {
       lock_state(&self.state).apply_prepared_commit(self.writes, &self.document_actions, self.seq);
     }
     self.seq
+  }
+
+  pub(super) fn apply_snapshot(self) {
+    let mut state = lock_state(&self.state);
+    for write in self.writes {
+      match write {
+        StorageWrite::Conversation { value } => {
+          state.register_record(value.id.get(), TableName::Conversation);
+        }
+        StorageWrite::Entry { value } => state.register_record(value.id.get(), TableName::Entry),
+        StorageWrite::Task { value } => state.register_record(value.id.get(), TableName::Task),
+        StorageWrite::Submission { value } => {
+          state.register_record(value.id.get(), TableName::Submission);
+        }
+        StorageWrite::DocumentCreate { .. }
+        | StorageWrite::DocumentChange { .. }
+        | StorageWrite::DocumentCopy { .. }
+        | StorageWrite::DocumentRetire { .. } => {}
+      }
+    }
+    state.apply_document_actions(&self.document_actions, self.seq, true);
+    state.next_seq = self.seq.get() + 1;
   }
 }
 

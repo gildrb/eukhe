@@ -636,7 +636,7 @@ impl Supervisor {
               Ok(WorkerReply::Typed(response))
             })
             .await
-            .unwrap_or_else(|error| Err(anyhow!(error))),
+            .unwrap_or_else(Err),
           Err(error) => Err(anyhow!(error)),
         }
       }

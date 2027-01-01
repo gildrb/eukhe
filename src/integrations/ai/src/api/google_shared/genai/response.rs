@@ -76,6 +76,7 @@ pub(super) async fn stream_api_call(
       response,
       signal: signal.cloned(),
       decoder: Utf8StreamDecoder::default(),
+      chunks: crate::utils::utf8_stream::FrameChunks::default(),
       buffer: String::new(),
       start: 0,
       done: false,
@@ -102,8 +103,10 @@ async fn throw_error_if_not_ok(
   } else {
     status.canonical_reason().unwrap_or_default()
   };
-  let Ok(text) = abortable(response.text(), signal).await? else {
-    return Err(::core::convert::Into::into(terminated()));
+  let text = match abortable(crate::utils::response_body::text(response), signal).await? {
+    Ok(text) => text,
+    Err(crate::utils::response_body::BodyError::Transport(_)) => return Err(terminated()),
+    Err(error) => return Err(api_error(error.to_string(), status.as_u16())),
   };
   let error_body = if is_json {
     parse_response(&text)?
@@ -122,6 +125,7 @@ struct HttpSource {
   sdk_http_response: JsonValue,
   signal: Option<AbortSignal>,
   decoder: Utf8StreamDecoder,
+  chunks: crate::utils::utf8_stream::FrameChunks,
   buffer: String,
   start: usize,
   done: bool,
@@ -206,6 +210,12 @@ impl HttpSource {
       self.buffer.drain(..self.start);
       self.start = 0;
       searched = self.buffer.len();
+      if self.chunks.decode(&mut self.decoder, &mut self.buffer)? {
+        if let Some(error) = chunk_error(&self.buffer[searched..]) {
+          return Err(error);
+        }
+        continue;
+      }
       let Ok(chunk) = abortable(self.response.chunk(), self.signal.as_ref()).await? else {
         return Err(::core::convert::Into::into(terminated()));
       };
@@ -215,10 +225,7 @@ impl HttpSource {
         }
         return Ok(None);
       };
-      self.decoder.decode_into(&bytes, &mut self.buffer);
-      if let Some(error) = chunk_error(&self.buffer[searched..]) {
-        return Err(error);
-      }
+      self.chunks.feed(bytes)?;
     }
   }
 }

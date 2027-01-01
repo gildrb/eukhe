@@ -5,7 +5,11 @@ use std::io;
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
+use std::process::Stdio;
 
+use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncReadExt, BufReader};
+
+use super::MAX_WORKSPACE_FILES;
 use crate::storage::workspace_snapshot::git::git_command;
 
 pub(super) const STAGED_SUFFIX: &str = ".eukhe-handback";
@@ -175,8 +179,41 @@ pub(super) enum Listing {
   NotIgnored,
 }
 
-pub(super) fn walk(dir: &Path, listing: Listing) -> io::Result<BTreeSet<PathBuf>> {
-  walked(dir, listing, Vec::new()).collect()
+const MAX_PATH_BYTES: usize = 16 * 1024 * 1024;
+const MAX_GIT_RECORD: u64 = 64 * 1024;
+
+#[derive(Default)]
+struct Paths {
+  names: BTreeSet<PathBuf>,
+  bytes: usize,
+}
+
+impl Paths {
+  fn insert(&mut self, path: PathBuf) -> io::Result<()> {
+    let bytes = path.as_os_str().len();
+    if self.names.insert(path) {
+      self.bytes += bytes;
+      if self.names.len() > MAX_WORKSPACE_FILES || self.bytes > MAX_PATH_BYTES {
+        return Err(io::Error::other(format!(
+          "workspace exceeds {MAX_WORKSPACE_FILES} files or {MAX_PATH_BYTES} bytes of file names; \
+           narrow the workspace or spawn the child with workspace=\"shared\""
+        )));
+      }
+    }
+    Ok(())
+  }
+}
+
+pub(super) fn walk(
+  dir: &Path,
+  listing: Listing,
+  left_out: Vec<PathBuf>,
+) -> io::Result<BTreeSet<PathBuf>> {
+  let mut paths = Paths::default();
+  for path in walked(dir, listing, left_out) {
+    paths.insert(path?)?;
+  }
+  Ok(paths.names)
 }
 
 pub(super) fn walked(
@@ -216,21 +253,18 @@ pub(super) async fn parent_paths(
   dir: &Path,
   left_out: Vec<PathBuf>,
 ) -> anyhow::Result<BTreeSet<PathBuf>> {
-  if let Some(mut paths) = git_paths(dir).await {
-    paths.retain(|path| !left_out.iter().any(|out| path.starts_with(out)));
+  if let Some(paths) = git_paths(dir, &left_out).await? {
     return Ok(paths);
   }
   let dir = dir.to_path_buf();
-  Ok(
-    tokio::task::spawn_blocking(move || {
-      walked(&dir, Listing::NotIgnored, left_out).collect::<io::Result<_>>()
-    })
-    .await??,
-  )
+  Ok(tokio::task::spawn_blocking(move || walk(&dir, Listing::NotIgnored, left_out)).await??)
 }
 
-pub(super) async fn git_paths(dir: &Path) -> Option<BTreeSet<PathBuf>> {
-  let output = git_command(
+pub(super) async fn git_paths(
+  dir: &Path,
+  left_out: &[PathBuf],
+) -> io::Result<Option<BTreeSet<PathBuf>>> {
+  let child = git_command(
     &[
       "ls-files",
       "-z",
@@ -240,16 +274,95 @@ pub(super) async fn git_paths(dir: &Path) -> Option<BTreeSet<PathBuf>> {
     ],
     dir,
   )
-  .stdin(std::process::Stdio::null())
-  .output()
-  .await
-  .ok()?;
-  output.status.success().then(|| {
-    output
-      .stdout
-      .split(|&b| b == 0)
-      .filter(|path| !path.is_empty())
-      .map(|path| PathBuf::from(OsStr::from_bytes(path)))
-      .collect()
-  })
+  .stdin(Stdio::null())
+  .stdout(Stdio::piped())
+  .stderr(Stdio::null())
+  .kill_on_drop(true)
+  .spawn();
+  let mut child = match child {
+    Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+    other => other?,
+  };
+  let stdout = child
+    .stdout
+    .take()
+    .ok_or_else(|| io::Error::other("missing git ls-files pipe"))?;
+  let paths = read_git_paths(stdout, left_out).await?;
+  Ok(child.wait().await?.success().then_some(paths))
+}
+
+async fn read_git_paths(
+  stdout: impl AsyncRead + Unpin,
+  left_out: &[PathBuf],
+) -> io::Result<BTreeSet<PathBuf>> {
+  let mut reader = BufReader::new(stdout);
+  let mut record = Vec::new();
+  let mut paths = Paths::default();
+  while (&mut reader)
+    .take(MAX_GIT_RECORD)
+    .read_until(0, &mut record)
+    .await?
+    != 0
+  {
+    if record.pop() != Some(0) {
+      return Err(io::Error::new(
+        io::ErrorKind::InvalidData,
+        format!(
+          "git ls-files returned an unterminated path or one exceeding {MAX_GIT_RECORD} bytes"
+        ),
+      ));
+    }
+    let path = Path::new(OsStr::from_bytes(&record));
+    if !record.is_empty() && !left_out.iter().any(|out| path.starts_with(out)) {
+      paths.insert(path.to_path_buf())?;
+    }
+    record.clear();
+  }
+  Ok(paths.names)
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  #[tokio::test]
+  async fn git_rejects_an_oversized_or_partial_record() {
+    let long = vec![b'x'; MAX_GIT_RECORD.try_into().unwrap()];
+    for data in [long.as_slice(), b"ok\0partial"] {
+      assert_eq!(
+        read_git_paths(data, &[]).await.unwrap_err().kind(),
+        io::ErrorKind::InvalidData
+      );
+    }
+  }
+
+  #[tokio::test]
+  async fn git_excludes_state_and_deduplicates_before_counting_files() {
+    use std::io::Write;
+    let mut listing = b"state/hidden\0a\0a\0".to_vec();
+    for n in 1..MAX_WORKSPACE_FILES {
+      write!(listing, "{n}\0").unwrap();
+    }
+    let excluded = [PathBuf::from("state")];
+    assert_eq!(
+      read_git_paths(listing.as_slice(), &excluded)
+        .await
+        .unwrap()
+        .len(),
+      MAX_WORKSPACE_FILES
+    );
+    listing.extend_from_slice(b"overflow\0");
+    assert!(read_git_paths(listing.as_slice(), &excluded).await.is_err());
+  }
+
+  #[test]
+  fn workspace_path_bytes_are_bounded_independently_of_count() {
+    let mut paths = Paths {
+      bytes: MAX_PATH_BYTES - 1,
+      ..Paths::default()
+    };
+    paths.insert("a".into()).unwrap();
+    paths.insert("a".into()).unwrap();
+    assert!(paths.insert("b".into()).is_err());
+  }
 }

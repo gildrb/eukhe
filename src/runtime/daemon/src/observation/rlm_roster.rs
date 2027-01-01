@@ -5,10 +5,12 @@ use serde_json::{json, Value};
 
 use crate::lease::canonical_session_path;
 use crate::rlm_ledger::{
-  read_legacy_registry, read_rlm_subagent_display, LegacyRlmSubagentEntry, RlmLedgerEdge,
+  read_legacy_registry, read_rlm_subagent_display_checked, LegacyRlmSubagentEntry, RlmLedgerEdge,
   RlmSpawnLedger,
 };
-use crate::session_store::{read_session_info, storage_session_path, SessionInfo};
+#[cfg(test)]
+use crate::session_store::read_session_info;
+use crate::session_store::{storage_session_path, SessionInfo};
 
 #[derive(Debug, Clone, Default)]
 pub struct RlmChildMetadata {
@@ -31,16 +33,24 @@ pub struct PassiveRlmChild {
   pub parent_active_session_id: Option<String>,
 }
 
+#[cfg(test)]
 pub fn walk_passive_rlm_children(
   ledger: &RlmSpawnLedger,
   roots: &[RosterWalkRoot],
 ) -> anyhow::Result<Vec<PassiveRlmChild>> {
-  walk_passive_rlm_children_with(ledger, roots, || true, read_session_info)
+  walk_passive_rlm_children_with(
+    ledger,
+    roots,
+    crate::workspace::session_scan::CatalogBudget::new(),
+    || true,
+    read_session_info,
+  )
 }
 
 pub(crate) fn walk_passive_rlm_children_with(
   ledger: &RlmSpawnLedger,
   roots: &[RosterWalkRoot],
+  mut budget: crate::workspace::session_scan::CatalogBudget,
   mut keep_reading: impl FnMut() -> bool,
   mut read_info: impl FnMut(&Path) -> Option<SessionInfo>,
 ) -> anyhow::Result<Vec<PassiveRlmChild>> {
@@ -72,13 +82,12 @@ pub(crate) fn walk_passive_rlm_children_with(
     .iter()
     .map(|root| session_family_key(&root.session_file))
     .collect();
-  let mut registry_cache: HashMap<PathBuf, HashMap<String, LegacyRlmSubagentEntry>> =
-    HashMap::new();
   let mut walked = Vec::new();
   while let Some(parent) = queue.pop() {
     let Some(edges) = children_by_parent.get(&parent) else {
       continue;
     };
+    let mut registry_cache = None;
     for edge in edges.iter().copied() {
       if !keep_reading() {
         return Ok(walked);
@@ -97,7 +106,22 @@ pub(crate) fn walk_passive_rlm_children_with(
       if !keep_reading() {
         return Ok(walked);
       }
-      let metadata = rlm_child_metadata(edge, &mut registry_cache);
+      budget.charge(&info)?;
+      let metadata = rlm_child_metadata(edge, &mut registry_cache)?;
+      budget.charge_bytes(
+        edge.parent.len()
+          + edge.child.len()
+          + edge.child_id.len()
+          + metadata.spawn_code.as_ref().map_or(0, String::capacity)
+          + metadata
+            .parent_session_id
+            .as_ref()
+            .map_or(0, String::capacity)
+          + metadata
+            .rlm_parent_node_id
+            .as_ref()
+            .map_or(0, String::capacity),
+      )?;
       let parent_active_session_id = resident_paths
         .get(&session_family_key(Path::new(&edge.parent)))
         .cloned();
@@ -148,34 +172,39 @@ pub(crate) fn inactive_lifecycle(info: &SessionInfo) -> &'static str {
   }
 }
 
-pub(crate) fn rlm_child_metadata(
+fn rlm_child_metadata(
   edge: &RlmLedgerEdge,
-  registry_cache: &mut HashMap<PathBuf, HashMap<String, LegacyRlmSubagentEntry>>,
-) -> RlmChildMetadata {
+  registry_cache: &mut Option<(PathBuf, HashMap<String, LegacyRlmSubagentEntry>)>,
+) -> anyhow::Result<RlmChildMetadata> {
   if let Some(child_dir) = Path::new(&edge.child).parent() {
-    if let Some(display) = read_rlm_subagent_display(child_dir) {
+    if let Some(display) = read_rlm_subagent_display_checked(child_dir)? {
       if display.child_id == edge.child_id {
-        return RlmChildMetadata {
+        return Ok(RlmChildMetadata {
           spawn_code: display.spawn_code,
           rlm_parent_node_id: display.rlm_parent_node_id,
           parent_session_id: None,
-        };
+        });
       }
     }
   }
-  let parent = Path::new(&edge.parent).to_path_buf();
-  let registry = registry_cache
-    .entry(parent)
-    .or_insert_with(|| read_legacy_registry(Path::new(&edge.parent)));
+  let parent = Path::new(&edge.parent);
+  let registry = match registry_cache {
+    Some((cached, registry)) if cached == parent => registry,
+    _ => {
+      &mut registry_cache
+        .insert((parent.to_owned(), read_legacy_registry(parent)?))
+        .1
+    }
+  };
   if let Some(entry) = registry.get(&edge.child_id) {
-    RlmChildMetadata {
+    Ok(RlmChildMetadata {
       spawn_code: entry.spawn_code.clone(),
       rlm_parent_node_id: entry.rlm_parent_node_id.clone(),
       parent_session_id: (!entry.parent_session_id.is_empty())
         .then(|| entry.parent_session_id.clone()),
-    }
+    })
   } else {
-    RlmChildMetadata::default()
+    Ok(RlmChildMetadata::default())
   }
 }
 

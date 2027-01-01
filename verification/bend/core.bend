@@ -39,6 +39,7 @@ import ./ffi_director.bend as ffi_director
 import ./ffi_doc_commit.bend as ffi_doc_commit
 import ./ffi_doc_glob.bend as ffi_doc_glob
 import ./ffi_doc_lines.bend as ffi_doc_lines
+import ./ffi_doc_page.bend as ffi_doc_page
 import ./ffi_doc_plan.bend as ffi_doc_plan
 import ./ffi_doc_publish.bend as ffi_doc_publish
 import ./ffi_doc_rows.bend as ffi_doc_rows
@@ -417,6 +418,8 @@ def ffi.go(+entry: U32, input: String) -> String:
       ffi_workflow_admission.ffi(input)
     case 483:
       ffi_verify_defaults.ffi(input)
+    case 484:
+      ffi_doc_page.ffi(input)
     case _:
       W.err("unknown entry")
 

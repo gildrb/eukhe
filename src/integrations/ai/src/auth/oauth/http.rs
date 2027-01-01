@@ -180,7 +180,14 @@ async fn send(request: FetchRequest) -> Result<FetchResponse, Thrown> {
       )
     })
     .collect();
-  let body = response.text().await.map_err(network_error)?;
+  let body = match crate::utils::response_body::text(response).await {
+    Ok(body) => body,
+    Err(crate::utils::response_body::BodyError::Transport(error)) => {
+      return Err(network_error(error))
+    }
+    Err(error) if !status.is_success() => error.to_string(),
+    Err(error) => return Err(named_error("TypeError", error.to_string())),
+  };
   Ok(FetchResponse {
     status: status.as_u16(),
     status_text: status.canonical_reason().unwrap_or_default().to_owned(),

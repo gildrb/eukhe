@@ -33,6 +33,18 @@ use serde_json::{json, Value};
 use crate::execution::kernel::shared::{host_handler, HostRequestHandlers};
 use crate::providers::auth::manager::AuthStorage;
 
+async fn response_body(mut response: reqwest::Response, limit: usize) -> anyhow::Result<Vec<u8>> {
+  let mut body = Vec::new();
+  while let Some(chunk) = response.chunk().await? {
+    anyhow::ensure!(
+      chunk.len() <= limit - body.len(),
+      "MCP response exceeds {limit} bytes"
+    );
+    body.extend_from_slice(&chunk);
+  }
+  Ok(body)
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct McpCatalogEntry {

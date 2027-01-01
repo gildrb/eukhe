@@ -10,16 +10,15 @@ use eukhe_chord::context::Context;
 use eukhe_chord::json::{from_json, JsonValue};
 
 use super::native::native_env;
-use super::storage::{is_sidecar_file_name, JsonlStorage, MAIN_FILE};
+use super::storage::{is_sidecar_file_name, JsonlStorage, SnapshotEntries, Target, MAIN_FILE};
 use crate::documents::{materialize_document, DocToken};
 use crate::env::FileSystem;
 use crate::errors::StorageError;
 use crate::session::{SessionError, SessionResult};
 use crate::storage::MemoryStorage;
-use crate::types::{ConversationId, DocumentPoint, EntryQuery, EntryRecord, ScanOrder, Storage};
+use crate::types::{ConversationId, DocumentPoint, EntryRecord, Storage};
 
 const SNAPSHOT_ATTEMPTS: usize = 8;
-const ENTRY_PAGE_SIZE: usize = 256;
 
 #[must_use]
 pub fn has_regular_marker(dir: &Path) -> bool {
@@ -99,6 +98,15 @@ pub struct JsonlGeneration {
 }
 
 impl JsonlGeneration {
+  #[must_use]
+  pub fn retained_bytes(&self) -> usize {
+    let bytes = std::mem::size_of::<Self>()
+      + self.sidecars.capacity() * std::mem::size_of::<(OsString, FileStamp)>();
+    self.sidecars.iter().fold(bytes, |total, (name, _)| {
+      total.saturating_add(name.capacity())
+    })
+  }
+
   /// Returns the current generation, or `None` if there is no commit log file.
   ///
   /// # Errors
@@ -144,11 +152,27 @@ impl JsonlGeneration {
 pub struct JsonlSnapshot {
   memory: MemoryStorage,
   generation: JsonlGeneration,
+  entries: Option<SnapshotEntries>,
 }
 
 impl JsonlSnapshot {
   /// # Errors
   pub async fn open(directory: &str, cx: &Context) -> Result<Option<Self>, StorageError> {
+    Self::read_snapshot(directory, true, cx).await
+  }
+
+  pub fn open_documents<'a>(
+    directory: &'a str,
+    cx: &'a Context,
+  ) -> impl Future<Output = Result<Option<Self>, StorageError>> + Send + 'a {
+    Self::read_snapshot(directory, false, cx)
+  }
+
+  async fn read_snapshot(
+    directory: &str,
+    entries: bool,
+    cx: &Context,
+  ) -> Result<Option<Self>, StorageError> {
     let fs = native_env()?;
     let absolute = fs
       .absolute_path(directory, cx)
@@ -164,13 +188,24 @@ impl JsonlSnapshot {
       .map_err(StorageError::failed)?;
     for _ in 0..SNAPSHOT_ATTEMPTS {
       let memory = MemoryStorage::new();
-      let replay = JsonlStorage::recover(&fs, &absolute, &main, &memory, None, cx).await;
+      let replay = JsonlStorage::recover(
+        &fs,
+        &absolute,
+        &main,
+        &memory,
+        Target::Snapshot { entries },
+        cx,
+      )
+      .await;
       let Some(observed) = JsonlGeneration::current(dir).await? else {
         return Ok(None);
       };
       if observed == generation {
-        replay?;
-        return Ok(Some(Self { memory, generation }));
+        return Ok(Some(Self {
+          memory,
+          generation,
+          entries: replay?,
+        }));
       }
       generation = observed;
     }
@@ -223,33 +258,23 @@ impl JsonlSnapshot {
     }
   }
 
-  /// Reads all conversation entries in ascending order.
-  ///
+  fn transcript(&self) -> Result<&SnapshotEntries, StorageError> {
+    self
+      .entries
+      .as_ref()
+      .ok_or_else(|| StorageError::request("A document-only snapshot cannot read entries"))
+  }
+
   /// # Errors
   ///
   /// Returns a storage error if scanning any page fails.
-  pub fn entries<'a>(
-    &'a self,
+  pub async fn visit_entries(
+    &self,
     conversation: ConversationId,
-    cx: &'a Context,
-  ) -> impl Future<Output = Result<Vec<EntryRecord>, StorageError>> + Send + 'a {
-    let storage = &self.memory;
-    async move {
-      let mut query = EntryQuery::new(conversation);
-      query.order = Some(ScanOrder::Ascending);
-      let mut entries = Vec::new();
-      let mut cursor = None;
-      loop {
-        let page = storage
-          .scan_entries(&query, ENTRY_PAGE_SIZE, cursor.as_ref(), cx)
-          .await?;
-        entries.extend(page.items);
-        let Some(next) = page.next else {
-          return Ok(entries);
-        };
-        cursor = Some(next);
-      }
-    }
+    cx: &Context,
+    visit: impl FnMut(EntryRecord) -> bool + Send,
+  ) -> Result<(), StorageError> {
+    self.transcript()?.read(conversation, cx, visit).await
   }
 }
 

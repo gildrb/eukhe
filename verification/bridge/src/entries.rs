@@ -294,6 +294,8 @@ pub enum Entry {
   WorkflowAdmission = 482,
   /// `bend/ffi_verify_defaults.bend`: a call.
   VerifyDefaults = 483,
+  /// `bend/ffi_doc_page.bend`: a call.
+  DocPage = 484,
 }
 
 impl Entry {
@@ -443,6 +445,7 @@ impl Entry {
     Entry::Account,
     Entry::WorkflowAdmission,
     Entry::VerifyDefaults,
+    Entry::DocPage,
   ];
 
   /// The id `bend/core.bend` dispatches on.

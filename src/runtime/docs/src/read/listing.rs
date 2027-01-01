@@ -6,6 +6,9 @@ use crate::notice::{Notice, NoticeKind, Omitted, Unit};
 
 const MAX_DEPTH: usize = 2;
 const CHILD_LIMIT: usize = 12;
+const MAX_ENTRIES: usize = 16_384;
+const MAX_PATH_BYTES: usize = 1 << 20;
+const MAX_NAME_CHARS: usize = 512;
 const SKIPPED_NAMES: [&str; 2] = [".git", "node_modules"];
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -17,51 +20,81 @@ pub struct DirEntry {
 }
 
 pub(super) fn list(directory: &Path) -> std::io::Result<Vec<DirEntry>> {
-  let mut entries = Vec::new();
-  walk(directory, "", 1, &mut entries)?;
-  Ok(entries)
+  let mut listing = Listing {
+    entries: Vec::new(),
+    remaining_entries: MAX_ENTRIES,
+    remaining_bytes: MAX_PATH_BYTES,
+  };
+  listing.walk(directory, "", 1)?;
+  Ok(listing.entries)
 }
 
-fn walk(
-  directory: &Path,
-  prefix: &str,
-  depth: usize,
-  out: &mut Vec<DirEntry>,
-) -> std::io::Result<()> {
-  let mut children = Vec::new();
-  for entry in std::fs::read_dir(directory)? {
-    let entry = entry?;
-    let name = entry.file_name().to_string_lossy().into_owned();
-    if SKIPPED_NAMES.contains(&name.as_str()) {
-      continue;
+struct Listing {
+  entries: Vec<DirEntry>,
+  remaining_entries: usize,
+  remaining_bytes: usize,
+}
+
+impl Listing {
+  fn walk(&mut self, directory: &Path, prefix: &str, depth: usize) -> std::io::Result<()> {
+    let mut children = Vec::new();
+    for entry in std::fs::read_dir(directory)? {
+      let entry = entry?;
+      let file_name = entry.file_name();
+      let name = file_name.to_string_lossy();
+      if SKIPPED_NAMES.contains(&name.as_ref()) {
+        continue;
+      }
+      let bytes = prefix.len() + usize::from(!prefix.is_empty()) + name.len();
+      if self.remaining_entries == 0
+        || bytes > self.remaining_bytes
+        || name.chars().count() > MAX_NAME_CHARS
+      {
+        return Err(std::io::Error::other(format!(
+        "Directory listing exceeds {MAX_ENTRIES} entries, {MAX_PATH_BYTES} path bytes or {MAX_NAME_CHARS} characters per name; use a narrower path or glob."
+      )));
+      }
+      self.remaining_entries -= 1;
+      self.remaining_bytes -= bytes;
+      children.push((name.into_owned(), entry));
     }
-    children.push((name, entry));
-  }
-  children.sort_by(|(a, _), (b, _)| a.cmp(b));
-  for (name, entry) in children {
-    let metadata = entry.metadata()?;
-    let is_dir = metadata.is_dir();
-    let relative_path = if prefix.is_empty() {
-      name
-    } else {
-      format!("{prefix}/{name}")
-    };
-    let modified_ms = metadata
-      .modified()
-      .ok()
-      .and_then(|time| time.duration_since(UNIX_EPOCH).ok())
-      .and_then(|elapsed| u64::try_from(elapsed.as_millis()).ok());
-    out.push(DirEntry {
-      relative_path: relative_path.clone(),
-      is_dir,
-      size: (!is_dir).then_some(metadata.len()),
-      modified_ms,
-    });
-    if is_dir && depth < MAX_DEPTH {
-      walk(&entry.path(), &relative_path, depth + 1, out)?;
+    children.sort_by(|(a, _), (b, _)| a.cmp(b));
+    if depth < MAX_DEPTH && children.windows(2).any(|pair| pair[0].0 == pair[1].0) {
+      return Err(std::io::Error::other(
+        "Directory names collide after UTF-8 conversion; use a narrower path.",
+      ));
     }
+    for (name, entry) in children {
+      let metadata = entry.metadata()?;
+      let is_dir = metadata.is_dir();
+      let relative_path = if prefix.is_empty() {
+        name
+      } else {
+        format!("{prefix}/{name}")
+      };
+      let modified_ms = metadata
+        .modified()
+        .ok()
+        .and_then(|time| time.duration_since(UNIX_EPOCH).ok())
+        .and_then(|elapsed| u64::try_from(elapsed.as_millis()).ok());
+      let mut entry_data = DirEntry {
+        relative_path,
+        is_dir,
+        size: (!is_dir).then_some(metadata.len()),
+        modified_ms,
+      };
+      if is_dir && depth < MAX_DEPTH {
+        let index = self.entries.len();
+        let parent = std::mem::take(&mut entry_data.relative_path);
+        self.entries.push(entry_data);
+        self.walk(&entry.path(), &parent, depth + 1)?;
+        self.entries[index].relative_path = parent;
+      } else {
+        self.entries.push(entry_data);
+      }
+    }
+    Ok(())
   }
-  Ok(())
 }
 
 pub(super) fn now_ms() -> u64 {
@@ -124,16 +157,14 @@ pub(super) fn render(
   }];
   let mut diags = Vec::new();
   render_children("", 0, &by_parent, now_ms, &mut rows, &mut diags);
-  let base = if rows.len() <= 1 {
-    "(empty directory)".to_owned()
-  } else {
-    format_rows(&rows)
-  };
-  if offset.is_none() && limit.is_none() {
-    return Rendered { text: base, diags };
+  if rows.len() == 1 {
+    "(empty directory)".clone_into(&mut rows[0].label);
   }
-  let all_lines: Vec<&str> = base.split('\n').collect();
-  let total_lines = all_lines.len();
+  let total_lines = rows.len()
+    + rows
+      .iter()
+      .map(|row| row.label.matches('\n').count())
+      .sum::<usize>();
   let start = offset.unwrap_or(1).saturating_sub(1);
   if start >= total_lines {
     diags.push(super::beyond("listing", total_lines, start + 1));
@@ -145,7 +176,7 @@ pub(super) fn render(
   let end = limit.map_or(total_lines, |count| {
     start.saturating_add(count).min(total_lines)
   });
-  let text = all_lines[start..end].join("\n");
+  let text = format_rows(&rows, &(start..end));
   if end < total_lines {
     let count = u64::try_from(total_lines - end).unwrap_or(u64::MAX);
     diags.push(super::remaining("listing", count, end + 1));
@@ -208,15 +239,27 @@ fn render_entry(
   render_children(child_path, node.depth, by_parent, now_ms, rows, diags);
 }
 
-fn format_rows(rows: &[Row]) -> String {
+fn format_rows(rows: &[Row], page: &std::ops::Range<usize>) -> String {
   let width = |label: &str| label.chars().count();
   let max_label = rows.iter().map(|row| width(&row.label)).max().unwrap_or(0);
   let mut out = String::new();
-  for (index, row) in rows.iter().enumerate() {
-    if index > 0 {
-      out.push('\n');
+  let mut index = 0;
+  for row in rows {
+    if index >= page.end {
+      break;
     }
-    out.push_str(&row.label);
+    for part in row.label.split('\n') {
+      if page.contains(&index) {
+        if index > page.start {
+          out.push('\n');
+        }
+        out.push_str(part);
+      }
+      index += 1;
+    }
+    if !page.contains(&(index - 1)) {
+      continue;
+    }
     let Some(age) = &row.age else {
       continue;
     };

@@ -10,6 +10,7 @@ pub const PROBE_ERROR_INVALID_RESPONSE: &str = "invalid-response";
 pub type ProbeOutcome = Result<usize, &'static str>;
 
 const DEFAULT_TIMEOUT_MS: u64 = 15_000;
+const MAX_HANDSHAKE_BYTES: usize = 4 << 20;
 
 pub trait McpEndpointProbeImpl: Send + Sync {
   fn probe_dyn(&self, url: &str, token: &str) -> futures::future::BoxFuture<'static, ProbeOutcome>;
@@ -104,30 +105,30 @@ async fn post_json_rpc(
     }
   })?;
   let status = response.status().as_u16();
+  if !response.status().is_success() {
+    return Ok((status, None, None));
+  }
   let session_id = response
     .headers()
     .get("mcp-session-id")
     .and_then(|value| value.to_str().ok())
     .map(str::to_string);
-  let content_type = response
+  let is_sse = response
     .headers()
     .get(reqwest::header::CONTENT_TYPE)
     .and_then(|value| value.to_str().ok())
-    .unwrap_or_default()
-    .to_string();
-  let Ok(bytes) = response.bytes().await else {
-    return Err(::core::convert::Into::into(PROBE_ERROR_INVALID_RESPONSE));
-  };
-  let payload = parse_rpc_response(status, &content_type, &bytes)?;
+    .is_some_and(|value| value.contains("text/event-stream"));
+  let bytes = super::response_body(response, MAX_HANDSHAKE_BYTES)
+    .await
+    .map_err(|_| PROBE_ERROR_INVALID_RESPONSE)?;
+  let payload = parse_rpc_response(is_sse, &bytes)?;
   Ok((status, session_id, payload))
 }
 
 fn parse_rpc_response(
-  status: u16,
-  content_type: &str,
+  is_sse: bool,
   body: &[u8],
 ) -> Result<Option<serde_json::Value>, &'static str> {
-  let is_sse = content_type.contains("text/event-stream");
   let value = if is_sse {
     let Ok(text) = std::str::from_utf8(body) else {
       return Err(::core::convert::Into::into(PROBE_ERROR_INVALID_RESPONSE));
@@ -144,7 +145,6 @@ fn parse_rpc_response(
   } else {
     serde_json::from_slice::<serde_json::Value>(body).ok()
   };
-  let _ = status;
   Ok(value)
 }
 

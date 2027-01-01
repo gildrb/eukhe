@@ -1,11 +1,12 @@
 use std::fmt::Write as _;
+use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 
 use eukhe_chord::context::Context;
 use eukhe_durable::entries::{TOOL_RESULT_ENTRY, USER_ENTRY};
 use eukhe_durable::harness::{Conversation, ConversationEntryQuery};
-use eukhe_durable::session::SessionResult;
+use eukhe_durable::session::{SessionError, SessionResult};
 use eukhe_durable::types::{EntryRecord, ScanOrder};
 use eukhe_types::input_origin::InputOrigin;
 use eukhe_types::pi_ai::{Message, UserContent, UserContentBlock};
@@ -16,7 +17,10 @@ use crate::storage::entries::{CustomEntryData, BASH_ENTRY, CUSTOM_ENTRY};
 
 const PAGE: usize = 64;
 const MAX_HASHED_FILE: u64 = 4 << 20;
-const MAX_FILES: usize = 20_000;
+pub(super) const MAX_FILES: usize = 20_000;
+const MAX_GIT_BYTES: u64 = 8 << 20;
+const MAX_ENTRIES: usize = 2 * MAX_FILES;
+const MAX_COMMITTED_CHARS: usize = 24_000;
 const MAX_STATE: u64 = 99_999_999_999_999;
 const SKIPPED_DIRS: &[&str] = &[
   ".git",
@@ -112,7 +116,6 @@ impl StateParts {
   }
 }
 
-/// # Errors
 pub(crate) async fn state_parts(
   conversation: &Conversation,
   workspace: Option<&Path>,
@@ -120,18 +123,19 @@ pub(crate) async fn state_parts(
 ) -> SessionResult<StateParts> {
   let marks = marks(conversation, cx).await?;
   let print = if let Some(cwd) = workspace {
-    Some(fingerprint(cwd).await)
+    Some(fingerprint(cwd).await?)
   } else {
     None
   };
   Ok(StateParts { marks, print })
 }
 
-pub(crate) async fn fingerprint(cwd: &Path) -> [u8; 32] {
+async fn fingerprint(cwd: &Path) -> SessionResult<[u8; 32]> {
   let cwd = cwd.to_path_buf();
   tokio::task::spawn_blocking(move || fingerprint_blocking(&cwd))
     .await
-    .unwrap_or([0; 32])
+    .map_err(SessionError::other)?
+    .map_err(SessionError::error)
 }
 
 fn may_have_repository(dir: &Path) -> bool {
@@ -155,36 +159,64 @@ fn may_have_repository(dir: &Path) -> bool {
   }
 }
 
-pub(crate) fn git(dir: &Path, args: &[&str]) -> Option<Vec<u8>> {
+pub(super) fn git_output(dir: &Path, args: &[&str]) -> io::Result<Option<Vec<u8>>> {
   if !may_have_repository(dir) {
-    return None;
+    return Ok(None);
   }
-  let output = crate::storage::workspace_snapshot::git::git_command(args, dir)
+  let mut child = crate::storage::workspace_snapshot::git::git_command(args, dir)
     .into_std()
     .env("GIT_OPTIONAL_LOCKS", "0")
     .stdin(Stdio::null())
     .stderr(Stdio::null())
-    .output()
-    .ok()?;
-  output.status.success().then_some(output.stdout)
+    .stdout(Stdio::piped())
+    .spawn()?;
+  let mut bytes = Vec::new();
+  let result = child
+    .stdout
+    .take()
+    .ok_or_else(|| io::Error::other("missing git stdout"))
+    .and_then(|stdout| stdout.take(MAX_GIT_BYTES + 1).read_to_end(&mut bytes));
+  if result.is_err() || bytes.len() as u64 > MAX_GIT_BYTES {
+    drop(child.kill());
+    drop(child.wait());
+    result?;
+    return Err(io::Error::other(format!(
+      "git {} exceeds {MAX_GIT_BYTES} bytes; reduce workspace changes before verification",
+      args[0]
+    )));
+  }
+  Ok(child.wait()?.success().then_some(bytes))
 }
 
-fn git_toplevel(dir: &Path) -> Option<PathBuf> {
-  git(dir, &["rev-parse", "--show-toplevel"])
-    .map(|top| PathBuf::from(String::from_utf8_lossy(&top).trim_end_matches('\n')))
+pub(super) fn git(dir: &Path, args: &[&str]) -> io::Result<Vec<u8>> {
+  git_output(dir, args)?
+    .ok_or_else(|| io::Error::other(format!("git {} failed during verification", args[0])))
+}
+
+pub(super) fn git_toplevel(dir: &Path) -> io::Result<Option<PathBuf>> {
+  Ok(
+    git_output(dir, &["rev-parse", "--show-toplevel"])?
+      .map(|top| join_git_path(Path::new(""), top.strip_suffix(b"\n").unwrap_or(&top))),
+  )
 }
 
 pub(crate) const EMPTY_TREE: &str = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
 
-pub(crate) async fn committed_work(cwd: &Path, baseline: Option<String>) -> Option<String> {
+pub(super) async fn committed_work(
+  cwd: &Path,
+  baseline: Option<String>,
+) -> SessionResult<Option<String>> {
   let cwd = cwd.to_path_buf();
   tokio::task::spawn_blocking(move || committed_blocking(&cwd, baseline.as_deref()))
     .await
-    .ok()
-    .flatten()
+    .map_err(SessionError::other)?
+    .map_err(SessionError::other)
 }
 
-fn committed_blocking(cwd: &Path, baseline: Option<&str>) -> Option<String> {
+fn committed_blocking(cwd: &Path, baseline: Option<&str>) -> io::Result<Option<String>> {
+  if git_output(cwd, &["rev-parse", "--verify", "--quiet", "HEAD"])?.is_none() {
+    return Ok(None);
+  }
   let range = baseline.map_or_else(|| "HEAD".to_owned(), |base| format!("{base}..HEAD"));
   let log = git(
     cwd,
@@ -198,32 +230,38 @@ fn committed_blocking(cwd: &Path, baseline: Option<&str>) -> Option<String> {
     ],
   )?;
   if log.is_empty() {
-    return None;
+    return Ok(None);
+  }
+  let mut evidence = Preview::new(MAX_COMMITTED_CHARS);
+  evidence.append("Commits since the checks were set (`git log --stat`):\n");
+  evidence.append(String::from_utf8_lossy(&log).trim_end());
+  drop(log);
+  evidence
+    .append("\n\nTheir changes (`git diff` from the commit the checks were set on to `HEAD`):\n");
+  if evidence.remaining.is_none() {
+    return Ok(Some(evidence.finish()));
   }
   let base = baseline.unwrap_or(EMPTY_TREE);
   let diff = git(
     cwd,
     &["diff", "--no-color", "--no-ext-diff", base, "HEAD", "--"],
   )?;
-  Some(format!(
-        "Commits since the checks were set (`git log --stat`):\n{}\n\nTheir changes (`git diff` from the commit the checks were set on to `HEAD`):\n{}",
-        String::from_utf8_lossy(&log).trim_end(),
-        String::from_utf8_lossy(&diff).trim_end()
-    ))
+  evidence.append(String::from_utf8_lossy(&diff).trim_end());
+  Ok(Some(evidence.finish()))
 }
 
-fn fingerprint_blocking(cwd: &Path) -> [u8; 32] {
+fn fingerprint_blocking(cwd: &Path) -> Result<[u8; 32], String> {
   let mut hasher = Sha256::new();
-  if let Some(top) = git_toplevel(cwd) {
+  if let Some(top) = git_toplevel(cwd).map_err(|error| error.to_string())? {
     hasher.update(b"git\0");
-    hash_git(&top, &mut hasher);
+    hash_git(&top, &mut hasher).map_err(|error| error.to_string())?;
   } else {
     hasher.update(b"dir\0");
-    hash_dir(cwd, &mut hasher);
+    hash_dir(cwd, &mut hasher).map_err(|error| error.to_string())?;
   }
   let mut print = [0_u8; 32];
   print.copy_from_slice(&hasher.finalize());
-  print
+  Ok(print)
 }
 
 fn field(hasher: &mut Sha256, bytes: &[u8]) {
@@ -231,9 +269,10 @@ fn field(hasher: &mut Sha256, bytes: &[u8]) {
   hasher.update(bytes);
 }
 
-fn hash_git(top: &Path, hasher: &mut Sha256) {
+fn hash_git(top: &Path, hasher: &mut Sha256) -> io::Result<()> {
+  let head = git_output(top, &["rev-parse", "--verify", "--quiet", "HEAD"])?;
+  field(hasher, head.as_deref().unwrap_or_default());
   for args in [
-    &["rev-parse", "--verify", "--quiet", "HEAD"][..],
     &[
       "diff",
       "--cached",
@@ -243,10 +282,9 @@ fn hash_git(top: &Path, hasher: &mut Sha256) {
     ][..],
     &["diff", "--binary", "--no-ext-diff", "--no-color"][..],
   ] {
-    field(hasher, &git(top, args).unwrap_or_default());
+    field(hasher, &git(top, args)?);
   }
-  let untracked =
-    git(top, &["ls-files", "--others", "--exclude-standard", "-z"]).unwrap_or_default();
+  let untracked = git(top, &["ls-files", "--others", "--exclude-standard", "-z"])?;
   let mut count = 0_usize;
   for path in untracked
     .split(|byte| *byte == 0)
@@ -254,12 +292,13 @@ fn hash_git(top: &Path, hasher: &mut Sha256) {
   {
     count += 1;
     if count > MAX_FILES {
-      break;
+      return Err(too_many_files());
     }
     field(hasher, path);
     hash_file(&join_git_path(top, path), hasher);
   }
   hasher.update(count.to_le_bytes());
+  Ok(())
 }
 
 fn join_git_path(top: &Path, raw: &[u8]) -> PathBuf {
@@ -324,7 +363,7 @@ fn source(path: &str) -> bool {
   )
 }
 
-pub(super) fn sources(cwd: &Path, baseline: Option<&str>) -> Sources {
+pub(super) fn sources(cwd: &Path, baseline: Option<&str>) -> io::Result<Sources> {
   let mut files = Sources::new();
   let mut observe = |path: &Path, relative: &Path| {
     let Some(name) = relative.to_str().filter(|name| source(name)) else {
@@ -334,53 +373,47 @@ pub(super) fn sources(cwd: &Path, baseline: Option<&str>) -> Sources {
     hash_file(path, &mut digest);
     files.insert(name.to_owned(), format!("{:x}", digest.finalize()));
   };
-  let tracked = git(
-    cwd,
-    &[
-      "diff",
-      "--relative",
-      "--no-ext-diff",
-      "--no-renames",
-      "--name-only",
-      "-z",
-      baseline.unwrap_or(EMPTY_TREE),
-      "--",
-    ],
-  );
-  if let Some(paths) = tracked {
-    let untracked =
-      git(cwd, &["ls-files", "--others", "--exclude-standard", "-z"]).unwrap_or_default();
-    for path in [paths, untracked]
+  if git_toplevel(cwd)?.is_some() {
+    let paths = git(
+      cwd,
+      &[
+        "diff",
+        "--relative",
+        "--no-ext-diff",
+        "--no-renames",
+        "--name-only",
+        "-z",
+        baseline.unwrap_or(EMPTY_TREE),
+        "--",
+      ],
+    )?;
+    let untracked = git(cwd, &["ls-files", "--others", "--exclude-standard", "-z"])?;
+    for (index, path) in [paths, untracked]
       .iter()
       .flat_map(|out| out.split(|byte| *byte == 0))
       .filter(|path| !path.is_empty())
-      .take(MAX_FILES)
+      .enumerate()
     {
+      if index >= MAX_FILES {
+        return Err(too_many_files());
+      }
       let relative = join_git_path(Path::new(""), path);
       observe(&cwd.join(&relative), &relative);
     }
   } else {
-    let mut count = 0;
-    visit_files(cwd, |path, relative| {
-      count += 1;
-      if count > MAX_FILES {
-        return std::ops::ControlFlow::Break(());
-      }
-      observe(path, relative);
-      std::ops::ControlFlow::Continue(())
-    });
+    visit_files(cwd, &mut observe)?;
   }
-  files
+  Ok(files)
 }
 
 pub(super) fn source_changes(
   cwd: &Path,
   before: &Sources,
   baseline: Option<&str>,
-) -> Option<String> {
-  let after = sources(cwd, baseline);
+) -> io::Result<Option<String>> {
+  let after = sources(cwd, baseline)?;
   if &after == before {
-    return None;
+    return Ok(None);
   }
   let mut changes = String::from("Files changed during this task, as they are now:");
   let removed = before.keys().filter(|path| !after.contains_key(*path));
@@ -400,8 +433,8 @@ pub(super) fn source_changes(
           && meta.len() <= MAX_HASHED_FILE
           && file.canonicalize().is_ok_and(|real| real.starts_with(cwd)) =>
       {
-        match std::fs::read_to_string(file) {
-          Ok(content) => changes.push_str(&super::evidence::cut(&content, left)),
+        match preview(&file, left) {
+          Ok(content) => changes.push_str(&content),
           Err(_) => changes.push_str("[unreadable]"),
         }
       }
@@ -409,128 +442,197 @@ pub(super) fn source_changes(
       _ => changes.push_str("[not shown]"),
     }
   }
-  Some(changes)
+  Ok(Some(changes))
 }
 
-fn hash_dir(root: &Path, hasher: &mut Sha256) {
-  let mut count = 0_usize;
-  visit_files(root, |path, relative| {
-    count += 1;
-    if count > MAX_FILES {
-      return std::ops::ControlFlow::Break(());
-    }
+fn too_many_files() -> io::Error {
+  io::Error::other(format!(
+    "verification exceeds {MAX_FILES} files; exclude generated files or narrow the workspace"
+  ))
+}
+
+fn hash_dir(root: &Path, hasher: &mut Sha256) -> io::Result<()> {
+  let count = visit_files(root, |path, relative| {
     field_path(hasher, relative);
     hash_file(path, hasher);
-    std::ops::ControlFlow::Continue(())
-  });
+  })?;
   hasher.update(count.to_le_bytes());
+  Ok(())
 }
 
-fn visit_files(root: &Path, mut visit: impl FnMut(&Path, &Path) -> std::ops::ControlFlow<()>) {
+fn visit_files(root: &Path, mut visit: impl FnMut(&Path, &Path)) -> io::Result<usize> {
   let mut stack = vec![root.to_path_buf()];
+  let mut entries = 0;
+  let mut files = 0;
+  let mut bytes = 0;
   while let Some(dir) = stack.pop() {
-    let Ok(read) = std::fs::read_dir(&dir) else {
-      continue;
-    };
-    let mut children: Vec<_> = read.filter_map(Result::ok).collect();
-    children.sort_by_key(std::fs::DirEntry::file_name);
-    for child in children.into_iter().rev() {
-      let Ok(meta) = child.metadata() else {
-        continue;
-      };
-      let path = child.path();
-      if meta.is_dir() {
-        if !SKIPPED_DIRS.iter().any(|skip| child.file_name() == *skip) {
+    let mut children = Vec::new();
+    for entry in std::fs::read_dir(&dir)? {
+      let entry = entry?;
+      entries += 1;
+      let path = entry.path();
+      bytes += path.as_os_str().len() as u64;
+      if entries > MAX_ENTRIES || bytes > MAX_GIT_BYTES {
+        return Err(io::Error::other(format!("verification workspace exceeds {MAX_ENTRIES} entries or {MAX_GIT_BYTES} path bytes; narrow the workspace")));
+      }
+      children.push(path);
+    }
+    children.sort_unstable();
+    for path in children.into_iter().rev() {
+      if path.symlink_metadata()?.is_dir() {
+        if !path
+          .file_name()
+          .is_some_and(|name| SKIPPED_DIRS.iter().any(|skip| name == *skip))
+        {
           stack.push(path);
         }
-        continue;
-      }
-      if visit(&path, path.strip_prefix(root).unwrap_or(&path)).is_break() {
-        return;
+      } else {
+        files += 1;
+        if files > MAX_FILES {
+          return Err(too_many_files());
+        }
+        visit(&path, path.strip_prefix(root).unwrap_or(&path));
       }
     }
   }
+  Ok(files)
 }
 
-pub(crate) async fn workspace_files(cwd: &Path, max_chars: usize) -> Option<String> {
+pub(super) fn regular_file(path: &Path) -> io::Result<std::fs::File> {
+  let invalid = || io::Error::other(format!("{} is not a regular file", path.display()));
+  if !path.symlink_metadata()?.is_file() {
+    return Err(invalid());
+  }
+  let mut options = std::fs::File::options();
+  options.read(true);
+  #[cfg(unix)]
+  {
+    use std::os::unix::fs::OpenOptionsExt;
+    options.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
+  }
+  let file = options.open(path)?;
+  if !file.metadata()?.is_file() {
+    return Err(invalid());
+  }
+  Ok(file)
+}
+
+fn preview(path: &Path, left: usize) -> io::Result<String> {
+  let file = regular_file(path)?;
+  let size = file.metadata()?.len();
+  let mut bytes = Vec::new();
+  file.take(4 * left as u64 + 1).read_to_end(&mut bytes)?;
+  if bytes.contains(&0) {
+    return Ok(format!("(binary, {size} bytes)"));
+  }
+  Ok(super::evidence::cut(&String::from_utf8_lossy(&bytes), left))
+}
+
+pub(crate) async fn workspace_files(cwd: &Path, max_chars: usize) -> SessionResult<String> {
   let cwd = cwd.to_path_buf();
   tokio::task::spawn_blocking(move || files_blocking(&cwd, max_chars))
     .await
-    .ok()
-    .flatten()
+    .map_err(SessionError::other)?
+    .map_err(SessionError::other)
 }
 
-fn files_blocking(cwd: &Path, max_chars: usize) -> Option<String> {
-  let (title, root, paths) = if let Some(top) = git_toplevel(cwd) {
+fn files_blocking(cwd: &Path, max_chars: usize) -> io::Result<String> {
+  let (title, root, paths) = if let Some(top) = git_toplevel(cwd)? {
     let listed = git(&top, &["ls-files", "--others", "--exclude-standard", "-z"])?;
-    let paths: Vec<String> = listed
+    let paths: Vec<_> = listed
       .split(|byte| *byte == 0)
       .filter(|path| !path.is_empty())
-      .take(MAX_FILES)
-      .map(|path| String::from_utf8_lossy(path).into_owned())
+      .take(MAX_FILES + 1)
+      .map(|path| join_git_path(Path::new(""), path))
       .collect();
+    if paths.len() > MAX_FILES {
+      return Err(too_many_files());
+    }
     ("Files git does not track yet", top, paths)
   } else {
-    std::fs::read_dir(cwd).ok()?;
-    ("Files of the workspace", cwd.to_path_buf(), list_dir(cwd))
+    let mut paths = Vec::new();
+    visit_files(cwd, |_, relative| paths.push(relative.to_path_buf()))?;
+    paths.sort_unstable_by(|a, b| a.as_os_str().cmp(b.as_os_str()));
+    ("Files of the workspace", cwd.to_path_buf(), paths)
   };
   if paths.is_empty() {
-    return Some(format!("{title}: none."));
+    return Ok(format!("{title}: none."));
   }
   let mut text = format!("{title}:");
   for path in paths {
-    if text.chars().count() >= max_chars {
+    let left = max_chars.saturating_sub(text.chars().count());
+    if left == 0 {
       text.push_str("\n... [more files not shown]");
       break;
     }
-    let bytes = std::fs::read(root.join(&path)).unwrap_or_default();
-    if bytes.contains(&0) {
-      let _ = write!(text, "\n\n--- {path} (binary, {} bytes)", bytes.len());
-      continue;
-    }
-    let body = String::from_utf8_lossy(&bytes);
-    let left = max_chars.saturating_sub(text.chars().count());
-    let shown = super::evidence::cut(&body, left);
-    let _ = write!(text, "\n\n--- {path}\n{shown}");
+    let shown = preview(&root.join(&path), left).unwrap_or_else(|_| "[not shown]".to_owned());
+    let _ = write!(text, "\n\n--- {}\n{shown}", path.display());
   }
-  Some(text)
+  Ok(text)
 }
 
-fn list_dir(root: &Path) -> Vec<String> {
-  let mut found = Vec::new();
-  visit_files(root, |_, relative| {
-    if found.len() < MAX_FILES {
-      found.push(relative.to_string_lossy().into_owned());
+pub(super) struct Preview {
+  text: String,
+  remaining: Option<usize>,
+}
+
+impl Preview {
+  pub(super) fn new(max: usize) -> Self {
+    Self {
+      text: String::new(),
+      remaining: Some(max),
     }
-    std::ops::ControlFlow::Continue(())
-  });
-  found.sort();
-  found
+  }
+
+  pub(super) fn append(&mut self, text: &str) {
+    let Some(left) = self.remaining else {
+      return;
+    };
+    if let Some((end, _)) = text.char_indices().nth(left) {
+      self.text.push_str(&text[..end]);
+      self.text.push_str("\n... [truncated]");
+      self.remaining = None;
+    } else {
+      self.text.push_str(text);
+      self.remaining = Some(left - text.chars().count());
+    }
+  }
+
+  pub(super) fn finish(self) -> String {
+    self.text
+  }
 }
 
-fn user_text(content: &UserContent) -> String {
+fn user_text(content: &UserContent, max_chars: usize) -> String {
+  let mut text = Preview::new(max_chars);
   match content {
-    UserContent::Text(text) => text.clone(),
-    UserContent::Blocks(blocks) => blocks
-      .iter()
-      .map(|block| {
-        if let UserContentBlock::Text(text) = block {
-          text.text.to_string()
-        } else {
-          "[image]".to_owned()
+    UserContent::Text(body) => text.append(body),
+    UserContent::Blocks(blocks) => {
+      for (index, block) in blocks.iter().enumerate() {
+        if index > 0 {
+          text.append("\n");
         }
-      })
-      .collect::<Vec<_>>()
-      .join("\n"),
+        text.append(if let UserContentBlock::Text(text) = block {
+          &text.text
+        } else {
+          "[image]"
+        });
+        if text.remaining.is_none() {
+          break;
+        }
+      }
+    }
   }
+  text.finish()
 }
 
-/// # Errors
 pub(crate) async fn user_messages(
   conversation: &Conversation,
   max_chars: usize,
   cx: &Context,
 ) -> SessionResult<Vec<String>> {
+  const MAX_MESSAGE_BYTES: usize = 4 << 20;
+  let mut remaining = MAX_MESSAGE_BYTES;
   let mut messages = Vec::new();
   let mut pages = conversation.entry_pages(
     ConversationEntryQuery {
@@ -546,13 +648,10 @@ pub(crate) async fn user_messages(
       else {
         continue;
       };
-      let text = user_text(&message.content);
-      messages.push(if text.chars().count() > max_chars {
-        let prefix: String = text.chars().take(max_chars).collect();
-        format!("{prefix}\n... [truncated]")
-      } else {
-        text
-      });
+      let text = user_text(&message.content, max_chars);
+      remaining = remaining.checked_sub(text.len() + std::mem::size_of::<String>()).ok_or_else(||
+        SessionError::error(format!("user messages exceed {MAX_MESSAGE_BYTES} bytes for verification; start a new conversation")))?;
+      messages.push(text);
     }
   }
   Ok(messages)

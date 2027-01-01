@@ -75,7 +75,10 @@ impl AnthropicEvents {
 
   async fn next_sse(&mut self) -> Result<Option<ServerSentEvent>, StreamFailure> {
     while let Some(decoder) = &mut self.decoder {
-      if let Some(event) = decoder.next() {
+      if let Some(event) = decoder
+        .next()
+        .map_err(|error| StreamFailure::message(error.to_string()))?
+      {
         return Ok(Some(event));
       }
       if self.signal.as_ref().is_some_and(AbortSignal::aborted) {
@@ -89,7 +92,9 @@ impl AnthropicEvents {
       else {
         return Ok(self.decoder.take().and_then(Decoder::finish));
       };
-      decoder.append(&bytes);
+      decoder
+        .append(bytes)
+        .map_err(|error| StreamFailure::message(error.to_string()))?;
     }
     Ok(None)
   }
@@ -110,7 +115,7 @@ impl AnthropicEvents {
           "Could not parse Anthropic SSE event {}: {error}; data={}; raw={}",
           sse.event.as_deref().unwrap_or("null"),
           sse.data,
-          sse.raw.join("\\n"),
+          sse.raw,
         ))
       })?;
       return Ok(Some(event));

@@ -125,8 +125,7 @@ async fn fetch_config(gateway: &str, api_key: Option<&str>) -> Result<RadiusGate
     .map_err(|error| type_error(error.to_string()))?;
   let status = response.status();
   if !status.is_success() {
-    let body = response
-      .text()
+    let body = crate::utils::response_body::error_text(response)
       .await
       .map_err(|error| type_error(error.to_string()))?;
     return Err(error(format!(
@@ -135,9 +134,10 @@ async fn fetch_config(gateway: &str, api_key: Option<&str>) -> Result<RadiusGate
       truncate_http_body(&body)
     )));
   }
-  let body: JsonValue = response
-    .json()
+  let bytes = crate::utils::response_body::bytes(response)
     .await
+    .map_err(|error| type_error(error.to_string()))?;
+  let body: JsonValue = serde_json::from_slice(&bytes)
     .map_err(|error| ErrorObject::named("SyntaxError", error.to_string()).thrown())?;
   sanitize_radius_gateway_config(Some(&body))
     .ok_or_else(|| error(format!("Invalid Radius config from {gateway}")))

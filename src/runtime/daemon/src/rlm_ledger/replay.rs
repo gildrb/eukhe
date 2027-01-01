@@ -1,3 +1,4 @@
+use crate::workspace::session_scan::CatalogBudget;
 use anyhow::Context as _;
 use eukhe_core::storage::{session_candidates, SessionLocation};
 
@@ -174,6 +175,7 @@ pub(super) struct LivePathResolver {
   sessions_dir: PathBuf,
   resolved: HashMap<String, Option<PathBuf>>,
   artifact_index: Option<HashMap<String, PathBuf>>,
+  budget: CatalogBudget,
 }
 
 impl LivePathResolver {
@@ -183,57 +185,71 @@ impl LivePathResolver {
       sessions_dir,
       resolved: HashMap::new(),
       artifact_index: None,
+      budget: CatalogBudget::new(),
     }
   }
 
-  pub(super) fn resolve(&mut self, recorded: &str) -> Option<PathBuf> {
+  pub(super) fn resolve(&mut self, recorded: &str) -> Result<Option<PathBuf>> {
     if let Some(hit) = self.resolved.get(recorded) {
-      return hit.clone();
+      return Ok(hit.clone());
     }
-    let live = self.resolve_uncached(recorded);
+    let live = self.resolve_uncached(recorded)?;
+    self
+      .budget
+      .charge_bytes(recorded.len() + live.as_ref().map_or(0, PathBuf::capacity))?;
     self.resolved.insert(recorded.to_string(), live.clone());
-    live
+    Ok(live)
   }
 
-  fn resolve_uncached(&mut self, recorded: &str) -> Option<PathBuf> {
+  fn resolve_uncached(&mut self, recorded: &str) -> Result<Option<PathBuf>> {
     let location = SessionLocation::from_path(PathBuf::from(recorded));
-    if let Some(saved) = location.saved().ok()? {
-      return Some(saved.into_path());
+    let Ok(saved) = location.saved() else {
+      return Ok(None);
+    };
+    if let Some(saved) = saved {
+      return Ok(Some(saved.into_path()));
     }
     let id = location.session_id();
     if id.is_empty() {
-      return None;
+      return Ok(None);
     }
-    if let Some(saved) = SessionLocation::Durable(self.sessions_dir.join(&id))
-      .saved()
-      .ok()?
-    {
-      return Some(saved.into_path());
+    let Ok(saved) = SessionLocation::Durable(self.sessions_dir.join(&id)).saved() else {
+      return Ok(None);
+    };
+    if let Some(saved) = saved {
+      return Ok(Some(saved.into_path()));
     }
-    let index = self
-      .artifact_index
-      .get_or_insert_with(|| artifact_session_index(&self.agent_dir));
-    index.get(&id).cloned()
+    let index = match self.artifact_index.as_ref() {
+      Some(index) => index,
+      None => self
+        .artifact_index
+        .insert(artifact_session_index(&self.agent_dir)?),
+    };
+    Ok(index.get(&id).cloned())
   }
 }
 
-fn artifact_session_index(agent_dir: &Path) -> HashMap<String, PathBuf> {
+fn artifact_session_index(agent_dir: &Path) -> Result<HashMap<String, PathBuf>> {
+  let mut budget = CatalogBudget::new();
   let mut index = HashMap::new();
   let root = agent_dir.join(crate::workspace::context_tree_children::RLM_SESSION_ARTIFACTS_DIR);
   let Ok(parents) = std::fs::read_dir(&root) else {
-    return index;
+    return Ok(index);
   };
   for parent in parents.flatten() {
     let Ok(subs) = std::fs::read_dir(parent.path()) else {
       continue;
     };
     for sub in subs.flatten() {
-      for session in session_candidates(&sub.path()) {
-        index.insert(session.session_id(), session.into_path());
+      for session in session_candidates(&sub.path())? {
+        let id = session.session_id();
+        let path = session.into_path();
+        budget.charge_bytes(128 + id.capacity() + path.capacity())?;
+        index.insert(id, path);
       }
     }
   }
-  index
+  Ok(index)
 }
 
 #[derive(Debug)]

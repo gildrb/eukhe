@@ -350,9 +350,12 @@ async fn send_buffered(
       return Err(::core::convert::Into::into(type_error("fetch failed")));
     };
     let status = response.status().as_u16();
-    let Ok(text) = response.text().await else {
-      return Err(::core::convert::Into::into(type_error("terminated")));
-    };
+    let text = crate::utils::response_body::text(response)
+      .await
+      .map_err(|error| match error {
+        crate::utils::response_body::BodyError::Transport(_) => type_error("terminated"),
+        crate::utils::response_body::BodyError::TooLarge(_) => type_error(error.to_string()),
+      })?;
     Ok((status, text))
   };
   with_abort_priority(exchange, signal).await?

@@ -28,6 +28,7 @@ enum Failure {
   Open(std::io::Error),
   Read(std::io::Error),
   Write(std::io::Error),
+  Cancelled,
 }
 
 fn stream(
@@ -48,6 +49,7 @@ fn stream(
     };
     let text = match result {
       Ok(()) => continue,
+      Err(Failure::Cancelled) => return 130,
       Err(Failure::Write(error)) => return broken(name, &error, io.stderr),
       Err(Failure::Open(error)) if matches!(name, "head" | "tail") => {
         format!("cannot open '{operand}' for reading: {}", reason(&error))
@@ -112,6 +114,87 @@ fn head(input: &mut dyn Read, output: &mut dyn Write, mut remaining: usize) -> R
   Ok(())
 }
 
+const TAIL_BYTES: usize = 16 * 1024 * 1024;
+
+fn tail(
+  input: &mut dyn Read,
+  output: &mut dyn Write,
+  count: usize,
+  cancelled: &dyn Fn() -> bool,
+  limit: usize,
+) -> Result<(), Failure> {
+  let mut kept = VecDeque::<u8>::new();
+  let mut boundary = true;
+  let mut buffer = [0; 16 * 1024];
+  let block = buffer.len().min(limit);
+  loop {
+    if cancelled() {
+      return Err(Failure::Cancelled);
+    }
+    let read = match input.read(&mut buffer[..block]) {
+      Ok(0) => break,
+      Ok(n) => n,
+      Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
+      Err(error) => return Err(Failure::Read(error)),
+    };
+    if count == 0 {
+      continue;
+    }
+    let excess = (kept.len() + read).saturating_sub(limit);
+    if excess > 0 {
+      boundary = kept[excess - 1] == b'\n';
+      kept.drain(..excess);
+    }
+    kept.extend(&buffer[..read]);
+  }
+  let mut remaining = count;
+  for index in (0..kept.len().saturating_sub(1)).rev() {
+    if kept[index] == b'\n' {
+      remaining -= 1;
+      if remaining == 0 {
+        kept.drain(..=index);
+        boundary = true;
+        break;
+      }
+    }
+  }
+  if !boundary {
+    return Err(Failure::Read(std::io::Error::other(format!(
+      "requested tail exceeds {limit} bytes; request fewer or shorter lines"
+    ))));
+  }
+  let (front, back) = kept.as_slices();
+  for chunk in front.chunks(buffer.len()).chain(back.chunks(buffer.len())) {
+    if cancelled() {
+      return Err(Failure::Cancelled);
+    }
+    output.write_all(chunk).map_err(Failure::Write)?;
+  }
+  Ok(())
+}
+
+#[test]
+fn tail_requires_the_complete_suffix_not_a_complete_prefix() {
+  for (mut input, count, expected) in [
+    (&b"oversized\n\xff\n\n"[..], 2, &b"\xff\n\n"[..]),
+    (b"oversized\nlast", 1, b"last"),
+    (b"a\nb\n", usize::MAX, b"a\nb\n"),
+    (b"oversized", 0, b""),
+  ] {
+    let mut output = Vec::new();
+    assert!(tail(&mut input, &mut output, count, &|| false, 4).is_ok());
+    assert_eq!(output, expected);
+  }
+  for (mut input, count) in [(&b"abcde"[..], 1), (b"a\nb\nc", usize::MAX)] {
+    let mut output = Vec::new();
+    assert!(matches!(
+      tail(&mut input, &mut output, count, &|| false, 4),
+      Err(Failure::Read(error)) if error.to_string().contains("exceeds 4 bytes")
+    ));
+    assert_eq!(output, b"");
+  }
+}
+
 pub(super) fn head_tail(name: &str, args: &[String], cwd: &Path, io: &mut Io) -> Option<i32> {
   let mut count = 10usize;
   let mut operand = None;
@@ -128,6 +211,7 @@ pub(super) fn head_tail(name: &str, args: &[String], cwd: &Path, io: &mut Io) ->
       return None;
     }
   }
+  let cancelled = io.cancelled;
   Some(stream(
     name,
     operand.as_slice(),
@@ -137,22 +221,7 @@ pub(super) fn head_tail(name: &str, args: &[String], cwd: &Path, io: &mut Io) ->
       if name == "head" {
         return head(input, output, count);
       }
-      let mut lines = BufReader::new(input);
-      let mut kept = VecDeque::new();
-      let mut line = Vec::new();
-      while lines.read_until(b'\n', &mut line).map_err(Failure::Read)? != 0 {
-        kept.push_back(line);
-        line = if kept.len() > count {
-          kept.pop_front().unwrap_or_default()
-        } else {
-          Vec::new()
-        };
-        line.clear();
-      }
-      for line in kept {
-        output.write_all(&line).map_err(Failure::Write)?;
-      }
-      Ok(())
+      tail(input, output, count, cancelled, TAIL_BYTES)
     },
   ))
 }

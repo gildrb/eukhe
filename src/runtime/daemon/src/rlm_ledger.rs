@@ -2,7 +2,6 @@ use std::collections::{HashMap, HashSet};
 use std::fs::{self, File, OpenOptions};
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use anyhow::{bail, Context, Result};
@@ -12,6 +11,7 @@ use serde_json::{json, Value};
 use crate::lease::canonical_session_path;
 use crate::session_usage::SessionUsageSummary;
 use crate::util::now_iso;
+use crate::workspace::session_scan::{CatalogBudget, CatalogLimit};
 
 mod replay;
 
@@ -22,9 +22,9 @@ use replay::{
 
 mod legacy_registry;
 
-pub(crate) use legacy_registry::read_legacy_registry;
 #[cfg(test)]
 use legacy_registry::{legacy_registry_path, LEGACY_REGISTRY_HEADER_READ_MAX_BYTES};
+pub(crate) use legacy_registry::{read_legacy_registry, read_rlm_subagent_display_checked};
 pub use legacy_registry::{
   read_rlm_subagent_display, write_rlm_subagent_display, DisplayStatus, DisplayTag,
   LegacyRlmSubagentEntry, RlmSubagentDisplayEntry,
@@ -33,6 +33,36 @@ pub use legacy_registry::{
 pub const RLM_LEDGER_DIR: &str = "rlm-ledger";
 pub const RLM_LEDGER_MAX_BYTES: u64 = 32 * 1024 * 1024;
 pub const RLM_LEDGER_MAX_RECORDS: usize = 100_000;
+
+fn read_ledger_bytes(path: &Path) -> Result<Option<Vec<u8>>> {
+  let Ok(file) = File::open(path) else {
+    return Ok(None);
+  };
+  let too_large = || {
+    anyhow::Error::new(CatalogLimit).context(format!(
+      "RLM ledger {} exceeds {RLM_LEDGER_MAX_BYTES} bytes; refusing to read",
+      path.display()
+    ))
+  };
+  if file
+    .metadata()
+    .is_ok_and(|metadata| metadata.len() > RLM_LEDGER_MAX_BYTES)
+  {
+    return Err(too_large());
+  }
+  let mut bytes = Vec::new();
+  if file
+    .take(RLM_LEDGER_MAX_BYTES + 1)
+    .read_to_end(&mut bytes)
+    .is_err()
+  {
+    return Ok(None);
+  }
+  if bytes.len() as u64 > RLM_LEDGER_MAX_BYTES {
+    return Err(too_large());
+  }
+  Ok(Some(bytes))
+}
 
 const ZERO_USAGE: SessionUsageSummary = SessionUsageSummary {
   input_tokens: 0,
@@ -81,7 +111,7 @@ pub struct RlmSpawnLedger {
   path: PathBuf,
   agent_dir: PathBuf,
   canonical_sessions_dir: PathBuf,
-  seed_attempted: AtomicBool,
+  seed_attempted: Mutex<bool>,
   cache: Mutex<Option<ReplaySnapshot>>,
   log: Box<dyn Fn(&str) + Send + Sync>,
 }
@@ -107,7 +137,7 @@ impl RlmSpawnLedger {
       path: rlm_ledger_path(agent_dir, sessions_dir),
       agent_dir: canonicalize_dir(agent_dir),
       canonical_sessions_dir: canonicalize_dir(sessions_dir),
-      seed_attempted: AtomicBool::new(false),
+      seed_attempted: Mutex::new(false),
       cache: Mutex::new(None),
       log: Box::new(log),
     }
@@ -271,18 +301,20 @@ impl RlmSpawnLedger {
     if !keep_reading() {
       bail!("the saved-session scan was cancelled");
     }
-    self.seed_once();
+    self.seed_once()?;
     let edges = self.replay_cached()?;
     let canonical = |path: &str| {
       canonical_session_path(Path::new(path))
         .to_string_lossy()
         .to_string()
     };
-    let live_paths: HashSet<String> = edges
-      .iter()
-      .filter(|edge| edge.deleted.is_none())
-      .map(|edge| canonical(&edge.child))
-      .collect();
+    let mut budget = CatalogBudget::new();
+    let mut live_paths = HashSet::new();
+    for edge in edges.iter().filter(|edge| edge.deleted.is_none()) {
+      let child = canonical(&edge.child);
+      budget.charge_bytes(child.capacity())?;
+      live_paths.insert(child);
+    }
     let mut children_by_parent: HashMap<String, Vec<String>> = HashMap::new();
     let mut snapshot_by_path: HashMap<String, Option<&SessionUsageSummary>> = HashMap::new();
     for edge in edges.iter().filter(|edge| edge.deleted.is_some()) {
@@ -300,6 +332,7 @@ impl RlmSpawnLedger {
         continue;
       }
       let parent = canonical(&edge.parent);
+      budget.charge_bytes(parent.capacity() + 2 * child.capacity())?;
       snapshot_by_path.insert(child.clone(), edge.deleted_usage.as_ref());
       children_by_parent.entry(parent).or_default().push(child);
     }
@@ -366,7 +399,7 @@ impl RlmSpawnLedger {
 
   /// # Errors
   pub fn edges(&self, include_deleted: bool) -> Result<Vec<RlmLedgerEdge>> {
-    self.seed_once();
+    self.seed_once()?;
     let state = self.replay_cached()?;
     Ok(
       state
@@ -379,24 +412,28 @@ impl RlmSpawnLedger {
 
   /// # Errors
   pub fn live_edges(&self) -> Result<Vec<RlmLedgerEdge>> {
-    self.seed_once();
+    self.seed_once()?;
     let state = self.replay_cached()?;
     let mut resolver =
       LivePathResolver::new(self.agent_dir.clone(), self.canonical_sessions_dir.clone());
     let mut edges = Vec::with_capacity(state.len());
+    let mut budget = CatalogBudget::new();
     for edge in state.iter() {
       if edge.deleted.is_some() {
         continue;
       }
       let (Some(child), Some(parent)) = (
-        resolver.resolve(&edge.child),
-        resolver.resolve(&edge.parent),
+        resolver.resolve(&edge.child)?,
+        resolver.resolve(&edge.parent)?,
       ) else {
         continue;
       };
+      let parent = parent.to_string_lossy().into_owned();
+      let child = child.to_string_lossy().into_owned();
+      budget.charge_bytes(parent.capacity() + child.capacity())?;
       edges.push(RlmLedgerEdge {
-        parent: parent.to_string_lossy().to_string(),
-        child: child.to_string_lossy().to_string(),
+        parent,
+        child,
         ..edge.clone()
       });
     }
@@ -405,7 +442,9 @@ impl RlmSpawnLedger {
 
   pub fn edge_is_live(&self, child_id: &str, child: &str) -> bool {
     let child = canonical_session_path(Path::new(child));
-    self.seed_once();
+    if self.seed_once().is_err() {
+      return false;
+    }
     self.replay_cached().is_ok_and(|state| {
       state.iter().any(|edge| {
         edge.child_id == child_id
@@ -416,13 +455,21 @@ impl RlmSpawnLedger {
     })
   }
 
-  fn seed_once(&self) {
-    if self.seed_attempted.swap(true, Ordering::SeqCst) {
-      return;
+  fn seed_once(&self) -> Result<()> {
+    let mut attempted = self
+      .seed_attempted
+      .lock()
+      .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if !*attempted {
+      if let Err(error) = self.seed() {
+        self.log(&format!("RLM ledger seeding failed: {error:#}"));
+        if error.is::<CatalogLimit>() {
+          return Err(error);
+        }
+      }
+      *attempted = true;
     }
-    if let Err(error) = self.seed() {
-      self.log(&format!("RLM ledger seeding failed: {error:#}"));
-    }
+    Ok(())
   }
 
   fn replay_cached(&self) -> Result<Arc<[RlmLedgerEdge]>> {
@@ -444,15 +491,10 @@ impl RlmSpawnLedger {
   }
 
   fn replay(&self) -> Result<Vec<RlmLedgerEdge>> {
-    let Ok(bytes) = fs::read(&self.path) else {
+    let Some(bytes) = read_ledger_bytes(&self.path)? else {
       return Ok(Vec::new());
     };
-    if bytes.len() as u64 > RLM_LEDGER_MAX_BYTES {
-      bail!(
-        "RLM ledger {} exceeds {RLM_LEDGER_MAX_BYTES} bytes; refusing to read",
-        self.path.display()
-      );
-    }
+    let mut budget = CatalogBudget::new();
     let content = String::from_utf8_lossy(&bytes);
     let mut state = ReplayState::default();
     let mut records = 0usize;
@@ -462,10 +504,10 @@ impl RlmSpawnLedger {
       }
       records += 1;
       if records > RLM_LEDGER_MAX_RECORDS {
-        bail!(
+        return Err(anyhow::Error::new(CatalogLimit).context(format!(
           "RLM ledger {} exceeds {RLM_LEDGER_MAX_RECORDS} records; refusing to read",
           self.path.display()
-        );
+        )));
       }
       let record = match parse_ledger_line(line, index) {
         Ok(Some(record)) => record,
@@ -505,6 +547,7 @@ impl RlmSpawnLedger {
           if let Some(&at) = state.index.get(&key) {
             state.edges[at] = edge;
           } else {
+            budget.charge_bytes(key.capacity())?;
             state.index.insert(key, state.edges.len());
             state.edges.push(edge);
           }
@@ -548,7 +591,7 @@ impl RlmSpawnLedger {
   }
 
   fn append_record(&self, record: &Value) -> Result<()> {
-    self.seed_once();
+    self.seed_once()?;
     if let Some(parent) = self.path.parent() {
       crate::paths::ensure_dir(parent)?;
     }
@@ -583,34 +626,38 @@ impl RlmSpawnLedger {
     let Ok(root_entries) = fs::read_dir(&self.canonical_sessions_dir) else {
       return Ok(());
     };
-    let mut queue: Vec<(PathBuf, u32)> = root_entries
-      .flatten()
-      .map(|entry| entry.path())
-      .filter(|path| path.extension().and_then(|e| e.to_str()) == Some("jsonl"))
-      .map(|path| (path, 0))
-      .collect();
+    let mut budget = CatalogBudget::new();
+    let mut queue = Vec::new();
+    let mut visited = HashSet::new();
+    for entry in root_entries.flatten() {
+      let path = entry.path();
+      if path.extension().is_some_and(|ext| ext == "jsonl") {
+        let canonical = canonical_session_path(&path);
+        budget.charge_bytes(128 + path.capacity() + canonical.capacity())?;
+        visited.insert(canonical);
+        queue.push((path, 0));
+      }
+    }
     queue.sort();
-    let mut visited: HashSet<PathBuf> = queue
-      .iter()
-      .map(|(path, _)| canonical_session_path(path))
-      .collect();
-    let mut records = String::new();
+    let mut payload = self.meta_line()?;
     let mut record_count = 0usize;
     while let Some((session_file, depth)) = queue.pop() {
-      for entry in read_legacy_registry(&session_file).into_values() {
+      for entry in read_legacy_registry(&session_file)?.into_values() {
         if entry.status == "deleted" {
           continue;
         }
         let child_path = canonical_session_path(Path::new(&entry.session_file));
-        if !visited.insert(child_path.clone()) {
+        if visited.contains(&child_path) {
           continue;
         }
+        budget.charge_bytes(128 + child_path.capacity() + entry.session_file.capacity())?;
+        visited.insert(child_path.clone());
         let child_depth = if entry.rlm_depth >= 1 {
           entry.rlm_depth
         } else {
           depth + 1
         };
-        records.push_str(&serde_json::to_string(&json!({
+        let record = serde_json::to_string(&json!({
             "v": 1,
             "op": "spawn",
             "at": now_iso(),
@@ -619,24 +666,21 @@ impl RlmSpawnLedger {
             "child": child_path.to_string_lossy(),
             "depth": child_depth,
             "name": entry.session_name,
-        }))?);
-        records.push('\n');
+        }))?;
+        if (payload.len() + record.len() + 1) as u64 > RLM_LEDGER_MAX_BYTES
+          || record_count + 2 > RLM_LEDGER_MAX_RECORDS
+        {
+          return Err(anyhow::Error::new(CatalogLimit).context("RLM ledger seed exceeds 32 MiB or 100000 records; refusing to publish a partial ledger"));
+        }
+        payload.push_str(&record);
+        payload.push('\n');
         record_count += 1;
-        queue.push((PathBuf::from(&entry.session_file), child_depth));
+        queue.push((PathBuf::from(entry.session_file), child_depth));
       }
     }
-    if records.is_empty() {
+    if record_count == 0 {
       return Ok(());
     }
-    if records.len() as u64 > RLM_LEDGER_MAX_BYTES || record_count + 1 > RLM_LEDGER_MAX_RECORDS {
-      self.log(&format!(
-        "RLM ledger: seed exceeds read bounds ({record_count} records, {} bytes); skipping seeding",
-        records.len()
-      ));
-      return Ok(());
-    }
-    let mut payload = self.meta_line()?;
-    payload.push_str(&records);
     let dir = self.path.parent().unwrap_or_else(|| Path::new("."));
     fs::create_dir_all(dir)?;
     let temp_path = self.path.with_extension(format!(

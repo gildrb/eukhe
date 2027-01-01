@@ -128,11 +128,14 @@ pub(crate) async fn metadata_request(
   if !(200..300).contains(&status) {
     return Err(MetadataError::Status(status));
   }
-  let body = response
-    .bytes()
+  crate::utils::response_body::text(response)
     .await
-    .map_err(|error| request_error(&error))?;
-  Ok(String::from_utf8_lossy(&body).into_owned())
+    .map_err(|error| match error {
+      crate::utils::response_body::BodyError::Transport(error) => request_error(&error),
+      crate::utils::response_body::BodyError::TooLarge(_) => {
+        MetadataError::Client(error.to_string())
+      }
+    })
 }
 
 /// # Errors

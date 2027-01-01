@@ -369,7 +369,9 @@ pub async fn open_session(config: SessionConfig, cx: &Context) -> Result<EukheSe
   options.lost_request_cost = Some(Arc::new(move |key: &str| budget.lost_request_cost(key)));
   let harness = Harness::open(storage, options, cx).await?;
   let state_tree = match LiveStateTree::start(&harness, || {
-    jsonl.as_deref().map_or_default(JsonlStorage::take_history)
+    jsonl
+      .as_deref()
+      .map_or_default(JsonlStorage::take_tree_history)
   }) {
     Ok(state_tree) => Arc::new(state_tree),
     Err(error) => {
@@ -583,7 +585,7 @@ async fn open_storage(config: &SessionConfig, cx: &Context) -> Result<OpenedStor
     cx,
     JsonlStorageOptions {
       fsync,
-      history: CommitHistory::Keep,
+      history: CommitHistory::StateTree,
     },
     if let Some(project) = project {
       Some(Box::new(move |reader| {

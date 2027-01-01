@@ -164,6 +164,67 @@ fn legacy_events_replay_and_append_in_the_same_format() -> anyhow::Result<()> {
   Ok(())
 }
 
+#[test]
+fn malformed_complete_event_prevents_tail_repair() -> anyhow::Result<()> {
+  let dir = tempfile::tempdir()?;
+  let path = dir.path().join("events.jsonl");
+  let bytes = b"{broken}\n{\"event\":\"mode\"";
+  std::fs::write(&path, bytes)?;
+  let Err(error) = Store::open(dir.path().to_owned()) else {
+    anyhow::bail!("accepted malformed benchmark history");
+  };
+  assert!(error.to_string().contains("events.jsonl line 1"));
+  assert_eq!(std::fs::read(path)?, bytes);
+  Ok(())
+}
+
+#[tokio::test]
+async fn benchmark_backpressure_preserves_stdout_and_rejects_an_oversized_line(
+) -> anyhow::Result<()> {
+  let dir = tempfile::tempdir()?;
+  let root = dir.path().canonicalize()?;
+  let harness = root.join("autoresearch.sh");
+  let log = root.join("benchmark.log");
+  let gate = || RunGate {
+    env: std::env::vars().collect(),
+    paths: resolve_policy(vec![root.clone()], Vec::new(), Vec::new(), Vec::new()),
+  };
+  std::fs::write(&harness, "printf '%s\\r\\n' {1..2048}; printf 'last'")?;
+  let mut got = Vec::new();
+  let end = super::runner::run(
+    gate(),
+    Arc::new(Unasked),
+    root.clone(),
+    super::runner::ROOT,
+    &log,
+    Duration::from_secs(10),
+    |text| {
+      got.push(text);
+      Ok(())
+    },
+  )
+  .await?;
+  assert_eq!(end, super::runner::RunEnd::Exited(0));
+  let expected = (1..=2048).map(|n| n.to_string()).chain(["last".to_owned()]);
+  assert!(got.into_iter().eq(expected));
+  std::fs::write(&harness, "printf '%065537d' 1")?;
+  let result = super::runner::run(
+    gate(),
+    Arc::new(Unasked),
+    root.clone(),
+    super::runner::ROOT,
+    &log,
+    Duration::from_secs(10),
+    |_| anyhow::bail!("partial line reached the lab"),
+  )
+  .await;
+  assert!(result
+    .unwrap_err()
+    .to_string()
+    .contains("benchmark output line exceeds"));
+  Ok(())
+}
+
 #[tokio::test]
 async fn the_loop_runs_end_to_end_on_a_real_repository() {
   let home = tempfile::tempdir().unwrap();

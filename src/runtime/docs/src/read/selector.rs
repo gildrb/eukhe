@@ -111,6 +111,11 @@ fn parse_u64(input: &str) -> Result<u64, SelectorError> {
 fn parse_line_ranges(input: &str) -> Result<Option<Vec<LineRange>>, SelectorError> {
   let mut ranges = Vec::new();
   for chunk in input.split(',') {
+    if ranges.len() == 256 {
+      return Err(SelectorError(
+        "Too many line ranges. Request at most 256 ranges at a time.".to_owned(),
+      ));
+    }
     let Some(range) = parse_line_range_chunk(chunk)? else {
       return Ok(None);
     };

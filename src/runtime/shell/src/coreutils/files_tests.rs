@@ -61,3 +61,28 @@ fn file_commands_change_the_tree_and_list_it() {
     Some(stdout(".\n..\na\nc\n"))
   );
 }
+
+#[test]
+fn ls_cancels_during_directory_collection() {
+  let dir = tempfile::tempdir().unwrap();
+  for name in ["a", "b", "c"] {
+    std::fs::write(dir.path().join(name), "").unwrap();
+  }
+  let calls = std::cell::Cell::new(0);
+  let mut stdout = Vec::new();
+  let status = super::super::run(
+    &argv(&["ls"]),
+    dir.path(),
+    &mut Io {
+      stdin: &mut std::io::empty(),
+      stdout: &mut stdout,
+      stderr: &mut Vec::new(),
+      cancelled: &|| {
+        calls.set(calls.get() + 1);
+        calls.get() >= 4
+      },
+    },
+  );
+  assert_eq!(status, Some(130));
+  assert_eq!(stdout, b"");
+}

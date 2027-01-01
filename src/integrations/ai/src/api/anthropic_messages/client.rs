@@ -272,10 +272,13 @@ impl SdkClient {
       }
     }
     let response_headers = response.headers().clone();
-    let text = response
-      .text()
-      .await
-      .unwrap_or_else(|error| error.to_string());
+    let text = operation_or_abort(
+      crate::utils::response_body::error_text(response),
+      options.signal.as_ref(),
+    )
+    .await
+    .ok_or_else(|| RequestFailure::boxed(statusless_error(USER_ABORT_MESSAGE)))?
+    .unwrap_or_else(|error| error.to_string());
     Err(Box::new(RequestFailure {
       thrown: status_error(status, &text, response_headers.clone()),
       http: Some((status, text, response_headers)),

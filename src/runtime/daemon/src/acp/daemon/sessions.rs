@@ -601,12 +601,18 @@ async fn saved_sessions(
   link: &DaemonLink,
   connection: &Connection,
   cwd: Option<&str>,
+  root_id: Option<&str>,
 ) -> Result<Vec<SavedRow>, DaemonCommandError> {
   let pinned = connection.options.cwd_from_flag;
   if pinned
     && cwd.is_some_and(|path| !crate::acp::same_cwd(Path::new(path), &connection.options.cwd))
   {
     return Ok(Vec::new());
+  }
+  let mut rest = Map::default();
+  rest.insert("rootsOnly".to_owned(), Value::Bool(true));
+  if let Some(id) = root_id {
+    rest.insert("rootId".to_owned(), Value::from(id));
   }
   let data = link
     .request_data(DaemonCommand::ListSavedSessions {
@@ -627,7 +633,7 @@ async fn saved_sessions(
       } else {
         Value::Null
       },
-      rest: Map::default(),
+      rest,
     })
     .await?;
   SavedList::deserialize(data)
@@ -651,7 +657,10 @@ async fn saved_by_id(
   connection: &Connection,
   session_id: &str,
 ) -> Result<Option<SavedRow>, DaemonCommandError> {
-  unique_root(saved_sessions(link, connection, None).await?, session_id)
+  unique_root(
+    saved_sessions(link, connection, None, Some(session_id)).await?,
+    session_id,
+  )
 }
 
 pub(super) async fn handle_session_list(
@@ -669,7 +678,7 @@ pub(super) async fn handle_session_list(
       return;
     }
   };
-  let reply = (saved_sessions(link, connection, cwd).await).map_or_else(
+  let reply = (saved_sessions(link, connection, cwd, None).await).map_or_else(
     |error| crate::acp::internal_error(&id, &error.to_string()),
     |rows| {
       jsonrpc::response(

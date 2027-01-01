@@ -2,34 +2,35 @@ use std::path::Path;
 
 use anyhow::{anyhow, Context, Result};
 
-use crate::session_store::{list_sessions, SessionInfo};
+use crate::session_store::SessionInfo;
 use crate::workspace::session_archive::restore_session;
+use crate::workspace::session_scan::scan_sessions;
 
-fn catalog_session_match<'a>(
-  sessions: impl IntoIterator<Item = &'a SessionInfo>,
-  selector: &str,
-) -> Result<Option<&'a SessionInfo>> {
-  let matches: Vec<&SessionInfo> = sessions
-    .into_iter()
-    .filter(|info| info.id.starts_with(selector) || info.name.as_deref() == Some(selector))
-    .collect();
-  match matches.len() {
-    0 => Ok(None),
-    1 => Ok(Some(matches[0])),
-    _ => Err(anyhow!("Ambiguous session selector \"{selector}\"")),
+fn catalog_session_in_scope(dir: &Path, selector: &str, cwd: &str) -> Result<Option<SessionInfo>> {
+  let mut found: Option<SessionInfo> = None;
+  let mut ambiguous = false;
+  scan_sessions(dir, None, None, |_, _, info| {
+    if !info.id.starts_with(selector) && info.name.as_deref() != Some(selector) {
+      return Ok(true);
+    }
+    let local = info.cwd == cwd;
+    if let Some(previous) = &found {
+      if (previous.cwd == cwd) == local {
+        ambiguous = true;
+        return Ok(!local);
+      }
+      if !local {
+        return Ok(true);
+      }
+    }
+    found = Some(info);
+    ambiguous = false;
+    Ok(true)
+  })?;
+  if ambiguous {
+    return Err(anyhow!("Ambiguous session selector \"{selector}\""));
   }
-}
-
-fn catalog_session_in_scope<'a>(
-  sessions: &'a [SessionInfo],
-  selector: &str,
-  cwd: &str,
-) -> Result<Option<&'a SessionInfo>> {
-  let local = catalog_session_match(sessions.iter().filter(|info| info.cwd == cwd), selector)?;
-  if let Some(info) = local {
-    return Ok(Some(info));
-  }
-  catalog_session_match(sessions.iter(), selector)
+  Ok(found)
 }
 
 pub(crate) fn resolve_saved_session(
@@ -38,16 +39,13 @@ pub(crate) fn resolve_saved_session(
   selector: &str,
   cwd: &str,
 ) -> Result<Option<SessionInfo>> {
-  let all = list_sessions(sessions_dir);
-  if let Some(info) = catalog_session_in_scope(&all, selector, cwd)? {
-    return Ok(Some(info.clone()));
+  if let Some(info) = catalog_session_in_scope(sessions_dir, selector, cwd)? {
+    return Ok(Some(info));
   }
-  let archived = list_sessions(archive_dir);
-  match catalog_session_in_scope(&archived, selector, cwd)? {
-    Some(info) => {
+  match catalog_session_in_scope(archive_dir, selector, cwd)? {
+    Some(mut info) => {
       let restored = restore_session(archive_dir, sessions_dir, &info.id)
         .with_context(|| format!("restore archived session {}", info.id))?;
-      let mut info = info.clone();
       info.path = restored;
       Ok(Some(info))
     }

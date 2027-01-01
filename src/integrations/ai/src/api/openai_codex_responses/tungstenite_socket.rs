@@ -169,6 +169,12 @@ async fn tunnel(proxy: &Url, host: &str, port: u16) -> std::io::Result<TcpStream
   let mut response = Vec::new();
   let mut byte = [0u8; 1];
   while !response.ends_with(b"\r\n\r\n") {
+    if response.len() >= crate::utils::response_body::MAX_ERROR_BYTES {
+      return Err(std::io::Error::new(
+        std::io::ErrorKind::InvalidData,
+        "Proxy CONNECT response headers too large",
+      ));
+    }
     if stream.read(&mut byte).await? == 0 {
       return Err(std::io::ErrorKind::UnexpectedEof.into());
     }
@@ -196,7 +202,12 @@ async fn open(request: Request, proxy: Option<&Url>) -> Result<Socket, WsError> 
   } else {
     TcpStream::connect((host, port)).await?
   };
-  let (socket, _response) = tokio_tungstenite::client_async_tls(request, stream).await?;
+  let limit = Some(crate::utils::response_body::MAX_EVENT_BYTES);
+  let config = tokio_tungstenite::tungstenite::protocol::WebSocketConfig::default()
+    .max_message_size(limit)
+    .max_frame_size(limit);
+  let (socket, _response) =
+    tokio_tungstenite::client_async_tls_with_config(request, stream, Some(config), None).await?;
   Ok(socket)
 }
 
@@ -229,7 +240,9 @@ fn connect_failure_message(url: &str, error: &WsError) -> String {
 
 fn read_failure_close(error: &WsError) -> (u16, String) {
   match error {
-    WsError::Capacity(CapacityError::MessageTooLong { .. }) => (CLOSE_CODE_TOO_BIG, String::new()),
+    WsError::Capacity(CapacityError::MessageTooLong { .. }) => {
+      (CLOSE_CODE_TOO_BIG, error.to_string())
+    }
     WsError::Protocol(ProtocolError::ResetWithoutClosingHandshake)
     | WsError::Io(_)
     | WsError::ConnectionClosed

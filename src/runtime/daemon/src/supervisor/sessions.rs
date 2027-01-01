@@ -5,7 +5,9 @@ use super::{
   DaemonSessionLifecycle, NameScope, NameUnavailable, Outbound, Path, PathBuf, ResidentWorker,
   Result, RouteAdmission, Supervisor, Value, ROUTE_TIMEOUT_MS, SUMMARY_TIMEOUT_MS,
 };
-use crate::workspace::session_scan::list_sessions_with;
+use crate::workspace::session_scan::{
+  list_sessions_with, scan_sessions, CatalogBudget, CatalogLimit,
+};
 
 struct SavedScanCancellation(Arc<std::sync::atomic::AtomicBool>);
 
@@ -48,10 +50,17 @@ fn list_data(rows: Vec<Value>) -> Value {
   )
 }
 
-#[must_use]
-pub fn saved_root_session_list(dir: &Path) -> Value {
-  let sessions = crate::session_store::list_sessions(dir);
-  list_data(sessions.iter().map(saved_session_summary).collect())
+/// # Errors
+pub fn saved_root_session_list(dir: &Path) -> Result<Value> {
+  let mut summaries = Vec::new();
+  let mut budget = CatalogBudget::new();
+  scan_sessions(dir, None, None, |_, _, mut info| {
+    info.all_messages_text = String::new();
+    budget.charge(&info)?;
+    summaries.push(saved_session_summary(&info));
+    Ok(true)
+  })?;
+  Ok(list_data(summaries))
 }
 
 async fn run_scan<T: Send + 'static>(scan: impl FnOnce() -> T + Send + 'static) -> Result<T> {
@@ -149,6 +158,48 @@ impl Supervisor {
     }
   }
 
+  pub(super) async fn handle_saved_roots(
+    &self,
+    session_dir: Option<&str>,
+    cwd: Option<&str>,
+    id: Option<&str>,
+  ) -> Result<Vec<Value>> {
+    let dir = self.list_directory(session_dir)?;
+    let cwd = cwd.map(str::to_owned);
+    let id = id.map(str::to_owned);
+    let cancellation = SavedScanCancellation(Arc::default());
+    let cancelled = Arc::clone(&cancellation.0);
+    run_scan(move || {
+      let mut rows = Vec::new();
+      let mut budget = CatalogBudget::new();
+      scan_sessions(&dir, cwd.as_deref(), id.as_deref(), |_, _, mut info| {
+        if cancelled.load(std::sync::atomic::Ordering::Acquire) {
+          return Ok(false);
+        }
+        if info.rlm_depth != 0 || info.parent_session_path.is_some() {
+          return Ok(true);
+        }
+        info.all_messages_text = String::new();
+        if id.is_some() {
+          info.first_message = String::new();
+          info.name = None;
+        }
+        budget.charge(&info)?;
+        rows.push(json!({
+          "path": info.path.to_string_lossy(),
+          "id": info.id,
+          "cwd": info.cwd,
+          "modified": info.modified,
+          "name": info.name,
+          "firstMessage": info.first_message,
+        }));
+        Ok(id.is_none() || rows.len() < 2)
+      })?;
+      Ok(rows)
+    })
+    .await?
+  }
+
   pub(super) async fn handle_saved_session_list(
     self: &Arc<Self>,
     cwd: Option<&str>,
@@ -190,7 +241,7 @@ impl Supervisor {
     let stream_rows = stream.clone();
     let scan_command_id = command_id.to_string();
     let scan_active_session_id = active_session_id.map(str::to_owned);
-    let (infos, file_total, cwd) = run_scan(move || {
+    let (infos, file_total, cwd) = run_scan(move || -> Result<_> {
       let (infos, file_total) = list_sessions_with(&dir, cwd.as_deref(), |index, total, info| {
         if scan_cancelled.load(std::sync::atomic::Ordering::Acquire) {
           return false;
@@ -218,10 +269,10 @@ impl Supervisor {
             )
           }
         }
-      });
-      (infos, file_total, cwd)
+      })?;
+      Ok((infos, file_total, cwd))
     })
-    .await?;
+    .await??;
     if stream.is_closed() {
       return Err(anyhow!("the saved-session consumer disconnected"));
     }
@@ -248,18 +299,21 @@ impl Supervisor {
         return Err(anyhow!("the saved-session consumer disconnected"));
       }
       let mut infos = infos;
-      let mut roots: Vec<_> = infos
-        .iter()
-        .map(|info| crate::observation::rlm_roster::RosterWalkRoot {
+      let mut budget = CatalogBudget::new();
+      let mut roots = Vec::with_capacity(infos.len() + resident_roots.len());
+      for info in &infos {
+        budget.charge(info)?;
+        roots.push(crate::observation::rlm_roster::RosterWalkRoot {
           session_file: info.path.clone(),
           active_session_id: None,
-        })
-        .collect();
+        });
+      }
       roots.extend(resident_roots);
       let runtime = std::cell::OnceCell::new();
       let passive = crate::observation::rlm_roster::walk_passive_rlm_children_with(
         &merge_ledger,
         &roots,
+        budget,
         keep_reading,
         |path| {
           #[cfg(test)]
@@ -290,22 +344,28 @@ impl Supervisor {
       if !keep_reading() {
         return Err(anyhow!("the saved-session consumer disconnected"));
       }
-      (passive).map_or_else(
-        |error| {
+      match passive {
+        Err(error)
+          if error.is::<CatalogLimit>()
+            || error.is::<eukhe_core::storage::history::discovery::SessionSelectorError>() =>
+        {
+          return Err(error)
+        }
+        Err(error) => {
           // A broken ledger still degrades to the saved rows.
           merge_supervisor.log_line(&format!(
             "Could not merge passive RLM descendants: {error:#}"
           ));
-        },
-        |passive| {
+        }
+        Ok(passive) => {
           infos.extend(
             passive
               .into_iter()
               .map(crate::observation::rlm_roster::passive_child_info)
               .filter(|info| cwd.as_deref().is_none_or(|cwd| info.cwd == cwd)),
           );
-        },
-      );
+        }
+      }
       Ok(infos)
     })
     .await??;
@@ -336,6 +396,7 @@ impl Supervisor {
             info.deleted_descendant_usage = bucket.get(path.to_string_lossy().as_ref()).cloned();
           }
         }
+        Err(error) if error.is::<CatalogLimit>() => return Err(error),
         Err(error) => supervisor.log_line(&format!(
           "Could not attach deleted-descendant usage: {error:#}"
         )),
@@ -350,7 +411,12 @@ impl Supervisor {
       let completion = session_list_progress(command_id, file_total, file_total, active_session_id);
       let _ = stream.send((vec![Outbound::Line(completion)], false)).await;
     }
-    Ok(infos.iter().map(saved_session_row).collect())
+    Ok(
+      infos
+        .into_iter()
+        .map(|info| saved_session_row(&info))
+        .collect(),
+    )
   }
 
   pub(super) async fn handle_list(
@@ -382,7 +448,6 @@ impl Supervisor {
     let summaries_by_resident = self.worker_summaries(&residents).await;
     let ledger = self.rlm_spawn_ledger_for(session_dir).await?;
     run_scan(move || -> Result<Vec<Value>> {
-      let (infos, _) = list_sessions_with(&dir, cwd.as_deref(), |_, _, _| true);
       let mut resident_by_file = Vec::with_capacity(resident_roots.len());
       for ((session_file, active_session_id), summary) in
         resident_roots.into_iter().zip(summaries_by_resident)
@@ -393,11 +458,14 @@ impl Supervisor {
           active_session_id,
         });
       }
-      let mut summaries = Vec::with_capacity(infos.len());
-      let mut roots = Vec::with_capacity(infos.len() + resident_by_file.len());
-      for info in &infos {
+      let mut summaries = Vec::new();
+      let mut roots = Vec::new();
+      let mut budget = CatalogBudget::new();
+      scan_sessions(&dir, cwd.as_deref(), None, |_, _, mut info| {
+        info.all_messages_text = String::new();
+        budget.charge(&info)?;
         let (active_session_id, summary) = if resident_by_file.is_empty() {
-          (None, saved_session_summary(info))
+          (None, saved_session_summary(&info))
         } else {
           let canonical = crate::lease::canonical_session_path(&info.path);
           match resident_by_file
@@ -408,15 +476,16 @@ impl Supervisor {
               let root = resident_by_file.swap_remove(at);
               (Some(root.active_session_id), root.summary)
             }
-            None => (None, saved_session_summary(info)),
+            None => (None, saved_session_summary(&info)),
           }
         };
         roots.push(crate::observation::rlm_roster::RosterWalkRoot {
-          session_file: info.path.clone(),
+          session_file: info.path,
           active_session_id,
         });
         summaries.push(summary);
-      }
+        Ok(true)
+      })?;
       let mut resident_only = Vec::with_capacity(resident_by_file.len());
       for root in resident_by_file {
         roots.push(crate::observation::rlm_roster::RosterWalkRoot {
@@ -425,8 +494,18 @@ impl Supervisor {
         });
         resident_only.push(root.summary);
       }
-      let children = crate::observation::rlm_roster::walk_passive_rlm_children(&ledger, &roots)
-        .map_err(|error| anyhow!("Could not walk passive RLM children: {error:#}"))?;
+      let children = crate::observation::rlm_roster::walk_passive_rlm_children_with(
+        &ledger,
+        &roots,
+        budget,
+        || true,
+        |path| {
+          let mut info = crate::session_store::read_session_info(path)?;
+          info.all_messages_text = String::new();
+          Some(info)
+        },
+      )
+      .map_err(|error| anyhow!("Could not walk passive RLM children: {error:#}"))?;
       summaries.extend(
         children
           .iter()

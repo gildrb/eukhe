@@ -1,5 +1,7 @@
 use anyhow::{Context, Result};
 
+const MAX_OAUTH_BYTES: usize = 1 << 20;
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OAuthHttpRequest {
   pub method: OAuthHttpMethod,
@@ -106,13 +108,17 @@ impl OAuthHttp for ReqwestOAuthHttp {
           )
         })
         .collect();
-      let body = response.text().await.with_context(|| {
-        format!(
-          "{} {} body read failed",
-          method_label(request.method),
-          request.url
-        )
-      })?;
+      let bytes = super::response_body(response, MAX_OAUTH_BYTES)
+        .await
+        .with_context(|| {
+          format!(
+            "{} {} body read failed",
+            method_label(request.method),
+            request.url
+          )
+        })?;
+      let body = String::from_utf8(bytes)
+        .unwrap_or_else(|error| String::from_utf8_lossy(error.as_bytes()).into_owned());
       Ok(OAuthHttpResponse {
         status,
         headers,

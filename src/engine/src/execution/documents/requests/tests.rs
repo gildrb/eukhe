@@ -118,6 +118,30 @@ async fn write_then_read_share_one_store() {
 }
 
 #[tokio::test]
+async fn large_file_reply_exposes_the_page_without_whole_text() {
+  let dir = tempfile::tempdir().unwrap();
+  let registry = registry(dir.path());
+  let mut bytes = b"visible\nsecond\nthird\nfourth\n".to_vec();
+  bytes.resize(4 * 1024 * 1024 + 1, b'x');
+  std::fs::write(dir.path().join("large.log"), bytes).unwrap();
+  let reply = call(
+    &registry,
+    "fs.read",
+    dir.path(),
+    json!({"path": "large.log:1-1"}),
+  )
+  .await;
+  assert_eq!(reply["outcome"], "done");
+  assert_eq!(reply.get("text"), Some(&Value::Null));
+  assert_eq!(reply["shown"], json!([[1, 4]]));
+  assert_eq!(reply["total_lines"], 5);
+  assert!(reply["rendered"]
+    .as_str()
+    .unwrap()
+    .starts_with("1:visible\n2:second"));
+}
+
+#[tokio::test]
 async fn another_session_can_read_but_not_overwrite_until_release() {
   let dir = tempfile::tempdir().unwrap();
   let cwd = dir.path();

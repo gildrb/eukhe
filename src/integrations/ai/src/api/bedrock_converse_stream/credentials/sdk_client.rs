@@ -552,23 +552,21 @@ impl NestedClient {
       let response = builder.send().await?;
       let status = response.status().as_u16();
       let headers = response.headers().clone();
-      let body = response.bytes().await?;
-      Ok::<_, reqwest::Error>(HttpReply {
+      let body = crate::utils::response_body::text(response).await?;
+      Ok::<_, crate::utils::response_body::BodyError>(HttpReply {
         status,
         headers,
-        body: String::from_utf8_lossy(&body).into_owned(),
+        body,
       })
     };
-    Ok(
-      resolution
-        .abortable(exchange)
-        .await?
-        .map_err(|error| AttemptError {
-          error: ErrorObject::new(error.to_string()).thrown(),
-          retry: Some(Retry::TRANSIENT),
-          retry_after: None,
-        }),
-    )
+    Ok(resolution.abortable(exchange).await?.map_err(|error| {
+      AttemptError {
+        error: ErrorObject::new(error.to_string()).thrown(),
+        retry: matches!(error, crate::utils::response_body::BodyError::Transport(_))
+          .then_some(Retry::TRANSIENT),
+        retry_after: None,
+      }
+    }))
   }
 }
 

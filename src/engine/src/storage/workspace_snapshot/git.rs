@@ -150,7 +150,7 @@ async fn run_git(args: &[&str], cwd: &Path, timeout_ms: u64) -> Result<Vec<u8>, 
   })?
 }
 
-async fn read_pipe_capped<R: tokio::io::AsyncRead + Unpin>(
+pub(crate) async fn read_pipe_capped<R: tokio::io::AsyncRead + Unpin>(
   mut pipe: Option<R>,
   cap: usize,
 ) -> (Vec<u8>, bool) {

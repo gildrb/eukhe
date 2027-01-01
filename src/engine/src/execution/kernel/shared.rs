@@ -104,6 +104,9 @@ pub enum StreamName {
 pub type StreamCallback =
   Arc<dyn Fn(String, StreamName) -> Pin<Box<dyn Future<Output = ()> + Send>> + Send + Sync>;
 
+pub type ResultCallback =
+  Arc<dyn Fn(String, bool) -> Pin<Box<dyn Future<Output = ()> + Send>> + Send + Sync>;
+
 #[derive(Clone, Default)]
 pub enum OutputSink {
   #[default]
@@ -239,6 +242,7 @@ pub struct ExecuteResult {
 pub struct ExecuteOptions {
   pub signal: Option<crate::execution::kernel::cancellation::AbortSignal>,
   pub output: OutputSink,
+  pub on_result: Option<ResultCallback>,
   pub on_late_sent_agent_message: Option<LateSentAgentMessageCallback>,
   pub internal: bool,
   pub protocol_repair: bool,

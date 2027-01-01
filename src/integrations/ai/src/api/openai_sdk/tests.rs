@@ -20,24 +20,28 @@ fn body(chunks: &[&str]) -> futures::stream::BoxStream<'static, Result<Bytes, re
 #[test]
 fn line_decoder_splits_lf_cr_and_crlf_across_chunks() {
   let mut decoder = Decoder::new(Dialect::OpenAi);
-  decoder.append(b"data: a\r");
-  assert_eq!(decoder.next(), None);
-  decoder.append(b"\ndata: b\rdata: c\n\ndata: tail");
+  decoder
+    .append(Bytes::from_static(b"data: a\r"))
+    .expect("chunk");
+  assert_eq!(decoder.next().expect("event"), None);
+  decoder
+    .append(Bytes::from_static(b"\ndata: b\rdata: c\n\ndata: tail"))
+    .expect("chunk");
   assert_eq!(
-    decoder.next(),
+    decoder.next().expect("event"),
     Some(ServerSentEvent {
       event: None,
       data: "a\nb\nc".into(),
-      raw: Vec::new(),
+      raw: String::new(),
     })
   );
-  assert_eq!(decoder.next(), None);
+  assert_eq!(decoder.next().expect("event"), None);
   assert_eq!(
     decoder.finish(),
     Some(ServerSentEvent {
       event: None,
       data: "tail".into(),
-      raw: Vec::new(),
+      raw: String::new(),
     })
   );
 }
@@ -45,16 +49,20 @@ fn line_decoder_splits_lf_cr_and_crlf_across_chunks() {
 #[test]
 fn sse_decoder_joins_data_lines_and_skips_comments() {
   let mut decoder = Decoder::new(Dialect::OpenAi);
-  decoder.append(b": comment\nevent: response.created\ndata: {\"a\":\ndata:1}\n\n");
+  decoder
+    .append(Bytes::from_static(
+      b": comment\nevent: response.created\ndata: {\"a\":\ndata:1}\n\n",
+    ))
+    .expect("chunk");
   assert_eq!(
-    decoder.next(),
+    decoder.next().expect("event"),
     Some(ServerSentEvent {
       event: Some("response.created".to_owned()),
       data: "{\"a\":\n1}".to_owned(),
-      raw: Vec::new(),
+      raw: String::new(),
     })
   );
-  assert_eq!(decoder.next(), None);
+  assert_eq!(decoder.next().expect("event"), None);
 }
 
 #[tokio::test]
@@ -182,4 +190,47 @@ fn status_error_unwraps_the_error_body() {
   let plain = status_error(502, "Bad Gateway", HeaderMap::new());
   assert_eq!(plain.message, "502 Bad Gateway");
   assert_eq!(plain.error, None);
+}
+
+#[tokio::test]
+async fn split_utf8_preserves_json_and_malformed_next_event_is_terminal() {
+  let bytes = "data: \"α\"\r\n\r\ndata: {\n\ndata: 123\n\n"
+    .as_bytes()
+    .iter()
+    .map(|&byte| Ok(Bytes::from(vec![byte])));
+  let mut events = sse_json_stream(futures::stream::iter(bytes).boxed(), HeaderMap::new(), None);
+  assert_eq!(
+    events.next().await.expect("first").expect("valid"),
+    json!("α")
+  );
+  assert!(events.next().await.expect("malformed").is_err());
+  assert!(events.next().await.is_none());
+}
+
+#[tokio::test]
+async fn oversized_unterminated_line_fails_before_eof() {
+  let bytes = futures::stream::iter([
+    Ok(Bytes::from_static(b"data: ")),
+    Ok(Bytes::from(
+      vec![b'x'; crate::utils::response_body::MAX_EVENT_BYTES],
+    )),
+  ])
+  .chain(futures::stream::pending());
+  let mut events = sse_json_stream(bytes.boxed(), HeaderMap::new(), None);
+  let std::task::Poll::Ready(Some(Err(error))) = futures::poll!(events.next()) else {
+    panic!("expected oversized error");
+  };
+  assert!(error.to_string().contains("exceeds"));
+  assert!(events.next().await.is_none());
+}
+
+#[tokio::test]
+async fn cancellation_interrupts_an_incomplete_line() {
+  let controller = eukhe_chord::context::AbortController::new();
+  let bytes = body(&["data: {"]).chain(futures::stream::pending());
+  let mut events = sse_json_stream(bytes.boxed(), HeaderMap::new(), Some(controller.signal()));
+  let mut next = events.next();
+  assert!(futures::poll!(&mut next).is_pending());
+  controller.abort(None);
+  assert!(next.await.is_none());
 }

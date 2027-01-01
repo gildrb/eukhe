@@ -64,8 +64,10 @@ impl SseState {
     let signal = self.signal.as_ref();
     let event = loop {
       let decoder = self.decoder.as_mut()?;
-      if let Some(event) = decoder.next() {
-        break event;
+      match decoder.next() {
+        Ok(Some(event)) => break event,
+        Ok(None) => {}
+        Err(error) => return Some(Err(type_error(error.to_string()))),
       }
       if signal.is_some_and(AbortSignal::aborted) {
         return None;
@@ -75,7 +77,11 @@ impl SseState {
           chunk = self.bytes.next() => chunk,
       };
       match chunk {
-        Some(Ok(bytes)) => decoder.append(&bytes),
+        Some(Ok(bytes)) => {
+          if let Err(error) = decoder.append(bytes) {
+            return Some(Err(type_error(error.to_string())));
+          }
+        }
         Some(Err(_)) | None if signal.is_some_and(AbortSignal::aborted) => return None,
         Some(Err(_)) => return Some(Err(type_error("terminated"))),
         None => break self.decoder.take()?.finish()?,

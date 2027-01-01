@@ -1,51 +1,60 @@
+use eukhe_durable::session::{SessionError, SessionResult};
+use std::ops::Range;
 use std::path::Path;
 
-use super::super::workspace::{git, EMPTY_TREE};
+use super::super::workspace::{git, git_output, git_toplevel, EMPTY_TREE, MAX_FILES};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Changed {
   pub(crate) path: String,
-  pub(crate) lines: Vec<u32>,
+  pub(super) lines: Option<Vec<Range<u32>>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Unknown {
   NoRepository,
-  NoDiff(String),
+  Incomplete(String),
 }
 
 impl Unknown {
-  pub(crate) fn text(&self) -> String {
+  pub(super) fn text(self) -> String {
     match self {
       Self::NoRepository => {
         "the workspace is no git repository, so the lines the task changed are unknown".to_owned()
       }
-      Self::NoDiff(baseline) => {
-        format!("git could not diff the workspace against {baseline}")
-      }
+      Self::Incomplete(reason) => reason,
     }
   }
 }
 
-pub(crate) async fn baseline(cwd: &Path) -> Option<String> {
+impl From<std::io::Error> for Unknown {
+  fn from(error: std::io::Error) -> Self {
+    Self::Incomplete(error.to_string())
+  }
+}
+
+pub(crate) async fn baseline(cwd: &Path) -> SessionResult<Option<String>> {
   let cwd = cwd.to_path_buf();
   tokio::task::spawn_blocking(move || {
-    git(&cwd, &["rev-parse", "--verify", "--quiet", "HEAD"])
-      .map(|out| String::from_utf8_lossy(&out).trim().to_owned())
-      .filter(|head| !head.is_empty())
+    let head = git_output(&cwd, &["rev-parse", "--verify", "--quiet", "HEAD"])
+      .map_err(SessionError::other)?;
+    Ok(
+      head
+        .map(|out| String::from_utf8_lossy(&out).trim().to_owned())
+        .filter(|head| !head.is_empty()),
+    )
   })
   .await
-  .ok()
-  .flatten()
+  .map_err(SessionError::other)?
 }
 
 /// # Errors
 pub(crate) fn changed_lines(cwd: &Path, baseline: Option<&str>) -> Result<Vec<Changed>, Unknown> {
-  let Some(_) = git(cwd, &["rev-parse", "--show-toplevel"]) else {
+  let Some(_) = git_toplevel(cwd)? else {
     return Err(Unknown::NoRepository);
   };
   let base = baseline.unwrap_or(EMPTY_TREE);
-  let Some(diff) = git(
+  let diff = git(
     cwd,
     &[
       "diff",
@@ -54,51 +63,81 @@ pub(crate) fn changed_lines(cwd: &Path, baseline: Option<&str>) -> Result<Vec<Ch
       "--no-renames",
       "--relative",
       "--unified=0",
+      "--dst-prefix=b/",
       base,
       "--",
     ],
-  ) else {
-    return Err(::core::convert::Into::into(Unknown::NoDiff(
-      base.to_owned(),
-    )));
-  };
-  let mut changed = hunks(&String::from_utf8_lossy(&diff));
-  let untracked =
-    git(cwd, &["ls-files", "--others", "--exclude-standard", "-z"]).unwrap_or_default();
+  )?;
+  let mut changed = hunks(&String::from_utf8_lossy(&diff))?;
+  drop(diff);
+  let untracked = git(cwd, &["ls-files", "--others", "--exclude-standard", "-z"])?;
   for path in untracked
     .split(|byte| *byte == 0)
     .filter(|path| !path.is_empty())
-    .map(|path| String::from_utf8_lossy(path).into_owned())
+    .map(std::str::from_utf8)
   {
-    let Ok(text) = std::fs::read_to_string(cwd.join(&path)) else {
-      continue;
-    };
-    let count = u32::try_from(text.lines().count()).unwrap_or(u32::MAX);
+    if changed.len() >= MAX_FILES {
+      return Err(too_many());
+    }
+    let path =
+      path.map_err(|_| Unknown::Incomplete("cannot verify a non-UTF-8 path".to_owned()))?;
     changed.push(Changed {
-      path,
-      lines: (1..=count).collect(),
+      path: path.to_owned(),
+      lines: None,
     });
   }
-  changed.sort_by(|a, b| a.path.cmp(&b.path));
+  changed.sort_unstable_by(|a, b| a.path.cmp(&b.path));
   Ok(changed)
 }
 
-fn hunks(diff: &str) -> Vec<Changed> {
+fn too_many() -> Unknown {
+  Unknown::Incomplete(format!(
+    "more than {MAX_FILES} changed files; narrow the workspace before checking strength"
+  ))
+}
+
+fn hunks(diff: &str) -> Result<Vec<Changed>, Unknown> {
   let mut files: Vec<Changed> = Vec::new();
-  let mut current: Option<Changed> = None;
+  let mut current: Option<&str> = None;
+  let mut ranges = Vec::new();
+  let mut header = true;
   for line in diff.lines() {
-    if let Some(path) = line.strip_prefix("+++ ") {
-      files.extend(current.take().filter(|file| !file.lines.is_empty()));
-      current = path.strip_prefix("b/").map(|path| Changed {
-        path: path.to_owned(),
-        lines: Vec::new(),
-      });
-    } else if let (Some(file), Some(range)) = (current.as_mut(), new_range(line)) {
-      file.lines.extend(range);
+    if line.starts_with("diff --git ") {
+      header = true;
+    } else if header && line.starts_with("+++ ") {
+      header = false;
+      if let Some(path) = current.take().filter(|_| !ranges.is_empty()) {
+        files.push(Changed {
+          path: path.to_owned(),
+          lines: Some(std::mem::take(&mut ranges)),
+        });
+      }
+      if files.len() >= MAX_FILES {
+        return Err(too_many());
+      }
+      if line != "+++ /dev/null" {
+        current = Some(
+          line
+            .strip_prefix("+++ b/")
+            .ok_or_else(|| Unknown::Incomplete("cannot verify a quoted git path".to_owned()))?
+            .trim_end_matches('\t'),
+        );
+      }
+    } else if current.is_some() && line.starts_with("@@ ") {
+      let range = new_range(line)
+        .ok_or_else(|| Unknown::Incomplete("invalid changed line range".to_owned()))?;
+      if !range.is_empty() {
+        ranges.push(range);
+      }
     }
   }
-  files.extend(current.filter(|file| !file.lines.is_empty()));
-  files
+  if let Some(path) = current.filter(|_| !ranges.is_empty()) {
+    files.push(Changed {
+      path: path.to_owned(),
+      lines: Some(ranges),
+    });
+  }
+  Ok(files)
 }
 
 fn new_range(line: &str) -> Option<std::ops::Range<u32>> {
@@ -107,7 +146,7 @@ fn new_range(line: &str) -> Option<std::ops::Range<u32>> {
   let (start, count) = new.split_once(',').unwrap_or((new, "1"));
   let start = start.parse::<u32>().ok()?;
   let count = count.parse::<u32>().ok()?;
-  Some(start..start.saturating_add(count))
+  Some(start..start.checked_add(count)?)
 }
 
 #[cfg(test)]

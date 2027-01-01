@@ -3,6 +3,7 @@ mod changes;
 mod mutants;
 mod scratch;
 
+use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Instant;
@@ -20,12 +21,15 @@ use mutants::Mutant;
 use scratch::Scratch;
 
 use super::evidence::{ran_of, Ran};
+use super::workspace::regular_file;
 use crate::budget::{BudgetGate, ToolOutcome};
 use crate::orchestration::autonomous::config::run_gate_command;
 
 pub(crate) const MAX_BREAKS: usize = 24;
 const MAX_SURVIVORS: usize = 8;
 const MAX_COPIES: usize = 4;
+const MAX_SOURCE_BYTES: u64 = 4 << 20;
+const MAX_LINE_BYTES: usize = 2048;
 const MIN_BREAK_TIMEOUT_MS: u64 = 10_000;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -109,20 +113,34 @@ fn check_file(path: &str, protected: &[String]) -> bool {
     || name == "LAWS.bend"
 }
 
+fn source_text(path: &Path) -> Result<String, String> {
+  let file =
+    regular_file(path).map_err(|error| format!("cannot read {}: {error}", path.display()))?;
+  let mut text = String::new();
+  file
+    .take(MAX_SOURCE_BYTES + 1)
+    .read_to_string(&mut text)
+    .map_err(|error| format!("cannot read {}: {error}", path.display()))?;
+  if text.len() as u64 > MAX_SOURCE_BYTES {
+    return Err(format!(
+      "{} exceeds {MAX_SOURCE_BYTES} bytes; split the file before checking strength",
+      path.display()
+    ));
+  }
+  Ok(text)
+}
+
 fn changed_code<'a>(
   workspace: &'a Path,
   baseline: Option<&str>,
   protected: &'a [String],
-) -> Result<impl Iterator<Item = (changes::Changed, String)> + 'a, String> {
-  let changed = changes::changed_lines(workspace, baseline).map_err(|unknown| unknown.text())?;
+) -> Result<impl Iterator<Item = Result<(changes::Changed, String), String>> + 'a, String> {
+  let changed = changes::changed_lines(workspace, baseline).map_err(changes::Unknown::text)?;
   Ok(
     changed
       .into_iter()
       .filter(move |file| !check_file(&file.path, protected))
-      .filter_map(move |file| {
-        let text = std::fs::read_to_string(workspace.join(&file.path)).ok()?;
-        Some((file, text))
-      }),
+      .map(move |file| source_text(&workspace.join(&file.path)).map(|text| (file, text))),
   )
 }
 
@@ -130,24 +148,40 @@ fn plan(
   workspace: &Path,
   baseline: Option<&str>,
   protected: &[String],
+  seed: u64,
 ) -> Result<Vec<Mutant>, String> {
-  let mut planned = Vec::new();
-  for (file, text) in changed_code(workspace, baseline, protected)? {
-    let lines: Vec<&str> = text.lines().collect();
-    let tests_from = (mutants::Lang::of(&file.path) == mutants::Lang::Rust)
-      .then(|| lines.iter().position(|line| line.trim() == "#[cfg(test)]"))
-      .flatten()
-      .unwrap_or(lines.len());
-    for number in file.lines {
-      let index = usize::try_from(number)
-        .unwrap_or(usize::MAX)
-        .saturating_sub(1);
-      if let Some(line) = lines.get(index).filter(|_| index < tests_from) {
-        planned.extend(mutants::of_line(&file.path, number, line));
+  let mut sample = mutants::Sample::default();
+  for item in changed_code(workspace, baseline, protected)? {
+    let (file, text) = item?;
+    let rust = mutants::Lang::of(&file.path) == mutants::Lang::Rust;
+    let mut ranges = file.lines.as_deref().unwrap_or_default();
+    for (number, line) in (1_u32..).zip(text.lines()) {
+      if rust && line.trim() == "#[cfg(test)]" {
+        break;
+      }
+      if file.lines.is_some() {
+        while ranges.first().is_some_and(|range| range.end <= number) {
+          ranges = &ranges[1..];
+        }
+        let Some(range) = ranges.first() else {
+          break;
+        };
+        if number < range.start {
+          continue;
+        }
+      }
+      if line.len() > MAX_LINE_BYTES {
+        return Err(format!(
+          "{}:{number} exceeds {MAX_LINE_BYTES} bytes; split the line before checking strength",
+          file.path
+        ));
+      }
+      if sample.add(mutants::of_line(&file.path, number, line), seed) {
+        return Ok(sample.finish());
       }
     }
   }
-  Ok(planned)
+  Ok(sample.finish())
 }
 
 enum Outcome {
@@ -156,7 +190,6 @@ enum Outcome {
   NotRun(String),
 }
 
-/// # Errors
 async fn run_check(
   budget: &Arc<BudgetGate>,
   command: &str,
@@ -202,7 +235,6 @@ struct Share {
   note: Option<String>,
 }
 
-/// # Errors
 async fn run_share(
   budget: &Arc<BudgetGate>,
   probe: &Probe,
@@ -214,13 +246,7 @@ async fn run_share(
   let mut share = Share::default();
   for mutant in breaks {
     let path = copy.root().join(&mutant.path);
-    let Ok(original) = std::fs::read_to_string(&path) else {
-      share.note = Some(format!(
-        "{} could not be read in the scratch copy",
-        mutant.path
-      ));
-      break;
-    };
+    let original = source_text(&path).map_err(SessionError::error)?;
     let broken = broken_text(&original, &mutant);
     if let Err(error) = std::fs::write(&path, broken) {
       share.note = Some(format!("{} could not be broken: {error}", mutant.path));
@@ -302,7 +328,6 @@ async fn copy_of(workspace: &Path) -> Result<Scratch, String> {
     .map_err(|error| format!("a scratch copy of the workspace could not be made: {error}"))
 }
 
-/// # Errors
 async fn measure(
   budget: &Arc<BudgetGate>,
   probe: Probe,
@@ -313,13 +338,14 @@ async fn measure(
     probe.baseline.clone(),
     probe.protected.clone(),
   );
+  let seed = probe.at;
   let planned =
-    tokio::task::spawn_blocking(move || plan(&workspace, baseline.as_deref(), &protected))
+    tokio::task::spawn_blocking(move || plan(&workspace, baseline.as_deref(), &protected, seed))
       .await
       .map_err(SessionError::other)?;
   let breaks = match planned {
     Err(note) => return Ok(Measurement::none(0, note)),
-    Ok(all) => mutants::sample(all, MAX_BREAKS, probe.at),
+    Ok(breaks) => breaks,
   };
   let planned = breaks.len();
   if planned == 0 {

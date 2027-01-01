@@ -587,18 +587,32 @@ impl Supervisor {
         session_dir,
         active_session_id,
         scope,
+        rest,
         ..
       } => {
-        let rows = self
-          .handle_saved_session_list(
-            cwd.as_deref(),
-            session_dir.as_deref(),
-            active_session_id.as_deref(),
-            scope,
-            &command_id,
-            stream,
-          )
-          .await;
+        let rows = if active_session_id.is_none()
+          && rest.get("rootsOnly").and_then(Value::as_bool) == Some(true)
+        {
+          let current = scope.as_str() == Some("current");
+          self
+            .handle_saved_roots(
+              session_dir.as_deref(),
+              cwd.as_deref().filter(|_| current),
+              rest.get("rootId").and_then(Value::as_str),
+            )
+            .await
+        } else {
+          self
+            .handle_saved_session_list(
+              cwd.as_deref(),
+              session_dir.as_deref(),
+              active_session_id.as_deref(),
+              scope,
+              &command_id,
+              stream,
+            )
+            .await
+        };
         local_reply(&super::sessions::list_response(
           &command_id,
           &type_name,

@@ -19,8 +19,13 @@ fn sidecar_path(path: &Path) -> PathBuf {
 
 #[must_use]
 pub(super) fn load(path: &Path) -> Option<SessionScanState> {
-  let data = std::fs::read(sidecar_path(path)).ok()?;
-  let sidecar: InfoSidecar = serde_json::from_slice(&data).ok()?;
+  const MAX_BYTES: u64 = 8 * 1024 * 1024;
+  let file = std::fs::File::open(sidecar_path(path)).ok()?;
+  if file.metadata().ok()?.len() > MAX_BYTES {
+    return None;
+  }
+  let reader = io::BufReader::new(io::Read::take(file, MAX_BYTES + 1));
+  let sidecar: InfoSidecar = serde_json::from_reader(reader).ok()?;
   (sidecar.version == INFO_SIDECAR_VERSION).then_some(sidecar.state)
 }
 

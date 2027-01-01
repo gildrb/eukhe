@@ -41,6 +41,16 @@ class ReadTest(unittest.TestCase):
       ("[a.py#1A2B]\n1:x = 1", "[a.py#1A2B]", ["x = 1"], [(1, 1)]),
     )
 
+  def test_large_page_does_not_pass_for_an_empty_file(self) -> None:
+    reply = {**READ_REPLY, "text": None, "tag": None, "rendered": "1:x = 1"}
+    with patch.object(rlm, "host_request_sync", return_value=reply):
+      doc = fs.read("a.py:1-1")
+    self.assertEqual((doc.rendered, doc.shown), ("1:x = 1", [(1, 1)]))
+    with self.assertRaisesRegex(fs.FsError, "whole-file limit"):
+      _ = doc.text
+    with self.assertRaises(fs.FsError):
+      _ = doc.lines
+
   def test_keywords_go_to_the_host_as_given_and_its_repairs_print(self) -> None:
     reply = {**READ_REPLY, "warnings": ["Repaired argument: file_path read as path"]}
     with patch.object(rlm, "host_request_sync", return_value=reply) as host:

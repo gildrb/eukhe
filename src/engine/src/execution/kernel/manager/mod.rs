@@ -269,6 +269,8 @@ struct ExecBuffers {
   stdout: String,
   stderr: String,
   result: Option<String>,
+  result_bytes: usize,
+  attachment_bytes: usize,
   attachments: Vec<KernelAttachment>,
   sent_agent_messages: Vec<KernelSentAgentMessage>,
   bash_commands: Option<KernelBashCommands>,

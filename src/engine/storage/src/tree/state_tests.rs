@@ -386,6 +386,14 @@ fn a_history_gives_every_node_its_conversation() {
     },
   ];
   let (state, results) = StateTree::from_history(&history);
+  let mut projected = super::TreeHistory::default();
+  for commit in &history {
+    projected.push(commit.seq, &commit.writes);
+  }
+  let mut projected_results = Vec::new();
+  let replayed = projected.build(|batch| projected_results.extend(batch));
+  assert_eq!(projected_results, results);
+  assert_eq!(replayed.records_since(0), state.records_since(0));
   assert_eq!(
     (results, rows(&state, state.tree())),
     (

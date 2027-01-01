@@ -213,14 +213,6 @@ impl ChildWorkspace {
       return Ok(manifest.copy);
     }
     let paths = files::parent_paths(parent, inside(parent, state)).await?;
-    if paths.len() > MAX_WORKSPACE_FILES {
-      anyhow::bail!(
-        "{} holds {} files, more than an isolated workspace copies ({MAX_WORKSPACE_FILES}); \
-                 spawn the child with workspace=\"shared\"",
-        parent.display(),
-        paths.len()
-      );
-    }
     let trusted = trust::carried(mise, parent, &self.tree(), &paths).await;
     files::if_present(fs::remove_dir_all(&self.root))?;
     let base = self.root.join(BASE);
@@ -415,7 +407,8 @@ fn copy_in(base: &Path, parent: &Path, paths: &BTreeSet<PathBuf>) -> anyhow::Res
       Copied::Skipped => {}
     }
   }
-  report.files = files::walk(base, Listing::All)?.len() as u64;
+  report.files = files::walked(base, Listing::All, Vec::new())
+    .try_fold(0, |count, path| path.map(|_| count + 1))?;
   Ok(report)
 }
 

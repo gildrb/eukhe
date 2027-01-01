@@ -16,7 +16,9 @@ fn reassembles_messages_split_across_chunks() {
   let mut chunker = MessageChunker::default();
   let mut messages = Vec::new();
   for chunk in bytes.chunks(3) {
-    chunker.append(chunk);
+    chunker
+      .append(bytes::Bytes::copy_from_slice(chunk))
+      .expect("chunk");
     while let Some(message) = chunker.next_message().expect("valid frame") {
       messages.push((
         message.headers[":event-type"].to_js_string(),
@@ -41,7 +43,9 @@ fn reassembles_messages_split_across_chunks() {
 fn reports_truncation_at_the_end_of_the_body() {
   let message = event("{}");
   let mut chunker = MessageChunker::default();
-  chunker.append(&message[..message.len() - 3]);
+  chunker
+    .append(bytes::Bytes::copy_from_slice(&message[..message.len() - 3]))
+    .expect("chunk");
   assert_eq!(chunker.next_message(), Ok(None));
   assert_eq!(
     chunker.finish(),
@@ -57,11 +61,24 @@ fn verifies_the_message_checksum_like_the_sdk() {
   let expected = read_u32(&message, message.len() - 4);
   let actual = crc32fast::hash(&message[..message.len() - 4]);
   let mut chunker = MessageChunker::default();
-  chunker.append(&message);
+  chunker.append(message.into()).expect("chunk");
   assert_eq!(
     chunker.next_message(),
     Err(ErrorObject::new(format!(
       "The message checksum ({actual}) did not match the expected value of {expected}"
     )))
   );
+}
+
+#[test]
+fn rejects_oversized_length_before_waiting_for_payload() {
+  let mut chunker = MessageChunker::default();
+  chunker
+    .append(bytes::Bytes::from_static(&[255; 4]))
+    .expect("header");
+  assert!(chunker
+    .next_message()
+    .expect_err("oversized")
+    .message
+    .contains("exceeds"));
 }

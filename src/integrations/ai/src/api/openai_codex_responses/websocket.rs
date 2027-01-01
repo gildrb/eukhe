@@ -57,9 +57,14 @@ impl WebSocketListener {
   }
 }
 
+type Subscription = (
+  mpsc::UnboundedSender<WebSocketEvent>,
+  crate::utils::response_body::StreamBudget,
+);
+
 #[derive(Debug, Default)]
 pub(crate) struct WebSocketListeners {
-  senders: Mutex<Vec<mpsc::UnboundedSender<WebSocketEvent>>>,
+  senders: Mutex<Vec<Subscription>>,
 }
 
 impl WebSocketListeners {
@@ -69,7 +74,7 @@ impl WebSocketListeners {
       .senders
       .lock()
       .unwrap_or_else(PoisonError::into_inner)
-      .push(sender);
+      .push((sender, crate::utils::response_body::StreamBudget::default()));
     WebSocketListener { receiver }
   }
 
@@ -78,7 +83,32 @@ impl WebSocketListeners {
       .senders
       .lock()
       .unwrap_or_else(PoisonError::into_inner)
-      .retain(|sender| sender.send(event.clone()).is_ok());
+      .retain_mut(|(sender, budget)| {
+        if sender.is_closed() {
+          return false;
+        }
+        let len = match event {
+          WebSocketEvent::Message(WebSocketData::Text(text)) => text.len(),
+          WebSocketEvent::Message(WebSocketData::Binary(bytes)) => bytes.len(),
+          WebSocketEvent::Error { message } => message.as_ref().map_or(0, String::len),
+          WebSocketEvent::Close { reason, .. } => reason.as_ref().map_or(0, String::len),
+          WebSocketEvent::Open => 0,
+        };
+        let result = if len > crate::utils::response_body::MAX_EVENT_BYTES {
+          Err(crate::utils::response_body::BodyError::TooLarge(
+            crate::utils::response_body::MAX_EVENT_BYTES,
+          ))
+        } else {
+          budget.charge(len + size_of::<WebSocketEvent>())
+        };
+        if let Err(error) = result {
+          let _ = sender.send(WebSocketEvent::Error {
+            message: Some(error.to_string()),
+          });
+          return false;
+        }
+        sender.send(event.clone()).is_ok()
+      });
   }
 }
 

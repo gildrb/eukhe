@@ -23,6 +23,19 @@ fn write_session(dir: &Path, cwd: &str, name: Option<&str>) -> (String, PathBuf)
 }
 
 #[test]
+fn local_name_wins_over_multiple_global_matches() {
+  let sessions = temp_dir();
+  let archive = temp_dir();
+  let (id, _) = write_session(&sessions, "/here", Some("shared"));
+  write_session(&sessions, "/there", Some("shared"));
+  write_session(&sessions, "/elsewhere", Some("shared"));
+  let found = resolve_saved_session(&sessions, &archive, "shared", "/here")
+    .unwrap()
+    .unwrap();
+  assert_eq!(found.id, id);
+}
+
+#[test]
 fn resolves_by_id_prefix_and_exact_name() {
   let dir = temp_dir();
   let archive = dir.join("archive");

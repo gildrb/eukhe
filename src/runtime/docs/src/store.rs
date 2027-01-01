@@ -281,7 +281,10 @@ impl EditStore {
   }
 
   pub fn saw_bytes(&self, path: &Path, bytes: &[u8]) {
-    let digest = digest(bytes);
+    self.saw_digest(path, &digest(bytes));
+  }
+
+  pub(crate) fn saw_digest(&self, path: &Path, digest: &str) {
     let mut state = self.inner.lock();
     state.clock = state.clock.wrapping_add(1);
     let touched = state.clock;
@@ -290,7 +293,7 @@ impl EditStore {
       .entry(path.to_owned())
       .or_insert_with(|| PathHistory::new(touched));
     history.touched = touched;
-    history.seen_bytes = crate::commit::seen(&digest, &history.seen_bytes);
+    history.seen_bytes = crate::commit::seen(digest, &history.seen_bytes);
     evict(&mut state);
   }
 

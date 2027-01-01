@@ -44,6 +44,7 @@ DEFAULT_SNAPSHOT_MAX_VARIABLE_BYTES = 16 * 1024 * 1024
 _SNAPSHOT_MAGIC = b"EUKHE-KERNEL-SNAPSHOT-V2\n"
 
 _STREAM_FRAME_TEXT_CAP = 64 * 1024
+_EXPRESSION_BYTES = 32 * 1024 * 1024
 _RESULT_TEXT_CAP = 1_048_576
 _RESULT_TRUNCATION_MARKER = (
   f"\n[... error text truncated at {_RESULT_TEXT_CAP} characters ...]"
@@ -746,6 +747,95 @@ async def _run_guarded(
       _active["rid"] = None
 
 
+class _Expression:
+  _brackets = {
+    list: ("[", "]"),
+    tuple: ("(", ")"),
+    dict: ("{", "}"),
+    set: ("{", "}"),
+    type({}.keys()): ("dict_keys([", "])"),
+    type({}.items()): ("dict_items([", "])"),
+    type({}.values()): ("dict_values([", "])"),
+    frozenset: ("frozenset({", "})"),
+  }
+
+  def __init__(self) -> None:
+    self.data = io.BytesIO()
+    self.active: set[int] = set()
+
+  def check(self, size: int) -> None:
+    if size > _EXPRESSION_BYTES - self.data.tell():
+      raise ValueError(
+        "Expression result exceeds 32 MiB; inspect a slice of _ or save it to a file"
+      )
+
+  def write(self, text: str) -> None:
+    self.check(len(text))
+    encoded = text.encode()
+    self.check(len(encoded))
+    self.data.write(encoded)
+
+  def literal(self, value: str | bytes | bytearray) -> None:
+    self.check(len(value))
+    if len(value) <= _STREAM_FRAME_TEXT_CAP:
+      self.write(repr(value))
+      return
+    binary = not isinstance(value, str)
+    if isinstance(value, bytearray):
+      self.write("bytearray(")
+    if isinstance(value, str):
+      use_double = "'" in value and '"' not in value
+    else:
+      use_double = b"'" in value and b'"' not in value
+    delimiter, force = ('"', "'") if use_double else ("'", '"')
+    self.write(("b" if binary else "") + delimiter)
+    for start in range(0, len(value), _STREAM_FRAME_TEXT_CAP):
+      chunk = value[start : start + _STREAM_FRAME_TEXT_CAP]
+      if isinstance(chunk, str):
+        self.write(repr(chunk + force)[1:-2])
+      else:
+        self.write(repr(bytes(chunk) + force.encode())[2:-2])
+    self.write(delimiter)
+    if isinstance(value, bytearray):
+      self.write(")")
+
+  def render(self, value: Any) -> None:
+    kind = type(value)
+    if kind in (str, bytes, bytearray):
+      self.literal(value)
+      return
+    if type(kind) is not type or kind not in self._brackets:
+      if kind is int:
+        self.check(value.bit_length() // 4)
+      self.write(repr(value))
+      return
+    if not value:
+      self.write(repr(value))
+      return
+    left, right = self._brackets[kind]
+    self.write(left)
+    if id(value) in self.active:
+      self.write("...")
+    else:
+      self.active.add(id(value))
+      if kind is dict:
+        for index, (key, item) in enumerate(value.items()):
+          if index:
+            self.write(", ")
+          self.render(key)
+          self.write(": ")
+          self.render(item)
+      else:
+        for index, item in enumerate(value):
+          if index:
+            self.write(", ")
+          self.render(item)
+        if kind is tuple and len(value) == 1:
+          self.write(",")
+      self.active.remove(id(value))
+    self.write(right)
+
+
 async def _handle_execute(req: dict[str, Any], ns: dict[str, Any]) -> None:
   global _cell_counter, _delivering_result
   cell_id = req["id"]
@@ -760,28 +850,30 @@ async def _handle_execute(req: dict[str, Any], ns: dict[str, Any]) -> None:
     task = _loop.create_task(_run_codes(codes, ns))
     execution.owner = task
     status, value, error = await _run_guarded(task, cell_id)
-    result_text: str | None = None
+    result: _Expression | None = None
     try:
       if _consume_handoff_interrupt() and status == "ok":
         status, error = "error", _error_event(cell_id, KeyboardInterrupt())
       if status == "ok" and has_trailing and value is not None:
         try:
           ns["_"] = value
-          result_text = repr(value)
+          result = _Expression()
+          result.render(value)
         except BaseException as exc:  # noqa: BLE001 - a broken __repr__ is a cell error
+          result = None
           status, error = "error", _error_event(cell_id, exc)
       _drain_output()
-      if result_text is not None:
+      if result is not None:
         with _interrupt_lock:
           _delivering_result = True
-        for start in range(0, max(len(result_text), 1), _STREAM_FRAME_TEXT_CAP):
-          _send(
-            {
-              "event": "result",
-              "id": cell_id,
-              "text": result_text[start : start + _STREAM_FRAME_TEXT_CAP],
-            }
-          )
+        result.data.seek(0)
+        with io.TextIOWrapper(result.data, encoding="utf-8", newline="") as reader:
+          while True:
+            text = reader.read(_STREAM_FRAME_TEXT_CAP)
+            if text or not result.data.tell():
+              _send({"event": "result", "id": cell_id, "text": text})
+            if len(text) < _STREAM_FRAME_TEXT_CAP:
+              break
     finally:
       with _interrupt_lock:
         interrupted = _handoff_interrupted

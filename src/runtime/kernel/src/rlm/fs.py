@@ -89,6 +89,24 @@ def _with_warnings(rendered: str, warnings: list[str]) -> str:
   return rendered + "\nWarnings:\n" + "\n".join(f"- {warning}" for warning in warnings)
 
 
+class _DocText:
+  def __get__(self, doc: Doc | None, _owner: type[Doc]) -> str:
+    if doc is None:
+      return ""
+    value = vars(doc)["text"]
+    if value is None:
+      raise FsError(
+        doc.version,
+        "too_large",
+        f"{doc.path} exceeds the whole-file limit. Use .rendered and .shown "
+        "to inspect the selected rows, or stream the file with open().",
+      )
+    return value
+
+  def __set__(self, doc: Doc, value: str | None) -> None:
+    vars(doc)["text"] = value
+
+
 @dataclass(frozen=True)
 class Doc:
   """A read file or directory, or an internal URL read as text (``kind``
@@ -102,7 +120,7 @@ class Doc:
   rendered: str
   diags: list[str]
   tag: str | None = None
-  text: str = ""
+  text: _DocText = _DocText()
   total_lines: int = 0
   shown: list[tuple[int, int]] = field(default_factory=list)
   entries: list[dict[str, Any]] = field(default_factory=list)
@@ -249,7 +267,7 @@ def read(*args: Any, **kwargs: Any) -> Doc:
     rendered=reply["rendered"],
     diags=reply["diags"],
     tag=reply.get("tag"),
-    text=reply.get("text", ""),
+    text=reply.get("text") if reply["kind"] == "file" else reply.get("text", ""),
     total_lines=reply.get("total_lines", 0),
     shown=[(start, end) for start, end in reply.get("shown", [])],
     entries=reply.get("entries", []),

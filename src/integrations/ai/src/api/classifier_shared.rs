@@ -153,8 +153,14 @@ pub(crate) async fn fetch_json(
     let response = send(fetch, request).await?;
     let status = response.status().as_u16();
     let headers = response.headers().clone();
-    let bytes = response.bytes().await.map_err(network_error)?;
-    let text = String::from_utf8_lossy(&bytes).into_owned();
+    let text = match crate::utils::response_body::text(response).await {
+      Ok(text) => text,
+      Err(crate::utils::response_body::BodyError::Transport(error)) => {
+        return Err(network_error(error))
+      }
+      Err(error) if !(200..300).contains(&status) => error.to_string(),
+      Err(error) => return Err(type_error(error.to_string())),
+    };
     if !(200..300).contains(&status) {
       return Err(http_error(label, status, headers, text));
     }

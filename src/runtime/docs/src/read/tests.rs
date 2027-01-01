@@ -105,6 +105,134 @@ fn file_over_the_size_limit_reads_with_a_not_editable_notice() {
 }
 
 #[test]
+fn large_open_read_pages_dense_rows_without_a_snapshot() {
+  let lines = usize::try_from(MAX_SNAPSHOT_FILE_BYTES).unwrap() + 1;
+  let (dir, store) = setup(&"\n".repeat(lines));
+  let view = read(&store, dir.path(), None, "a.rs:1").unwrap();
+  let ReadContent::File(file) = view.content else {
+    panic!("a file view");
+  };
+  assert_eq!((file.total_lines, file.tag, file.text), (lines, None, None));
+  assert_eq!(file.rows.first(), Some(&Row { line: 1, at: 0 }));
+  assert_eq!(
+    file.rows.last(),
+    Some(&Row {
+      line: 2003,
+      at: 2002
+    })
+  );
+  assert_eq!(view.diags[0].continuation.as_deref(), Some(":2004"));
+  let next = read(&store, dir.path(), None, "a.rs:2004").unwrap();
+  assert!(next.rendered.starts_with("2003:\n2004:\n"));
+}
+
+#[test]
+fn dense_snapshot_preserves_tag_but_bounds_numbered_rows() {
+  let text = "\n".repeat(100_000);
+  let (dir, store) = setup(&text);
+  let view = read(&store, dir.path(), None, "a.rs:99999-100000").unwrap();
+  let ReadContent::File(file) = view.content else {
+    panic!("a file view");
+  };
+  assert_eq!(file.tag, Some(crate::file_hash(&text)));
+  assert_eq!(file.text.as_deref(), Some(text.as_str()));
+  assert_eq!(
+    file.rows.last(),
+    Some(&Row {
+      line: 100_000,
+      at: 3
+    })
+  );
+  assert!(matches!(
+    read(&store, dir.path(), None, "a.rs:1-100000"),
+    Err(ReadError::TooLarge { .. })
+  ));
+}
+
+#[test]
+fn streamed_ranges_keep_split_utf8_crlf_and_original_line_numbers() {
+  let mut text = "\u{FEFF}".to_owned();
+  text.push_str(&"x".repeat(65_532));
+  text.push_str("界\r\nskip\n");
+  text.push_str(&"y".repeat(usize::try_from(MAX_SNAPSHOT_FILE_BYTES).unwrap()));
+  text.push_str("\n\u{FEFF}later\r\nlast\r\n");
+  let (dir, store) = setup(&text);
+  let view = read(&store, dir.path(), None, "a.rs:1-1,4-5").unwrap();
+  let ReadContent::File(file) = view.content else {
+    panic!("a file view");
+  };
+  assert_eq!(file.total_lines, 5);
+  assert_eq!(
+    file.rows,
+    [
+      Row { line: 1, at: 0 },
+      Row { line: 4, at: 2 },
+      Row { line: 5, at: 3 },
+    ]
+  );
+  assert!(view.rendered.starts_with("1:xxx"));
+  assert!(view.rendered.contains("界\n…\n4:\u{FEFF}later\n5:last\n"));
+  let raw = read(&store, dir.path(), None, "a.rs:4-6:raw").unwrap();
+  assert!(raw.rendered.starts_with("\u{FEFF}later\nlast\n\n<diag"));
+  let ReadContent::File(file) = raw.content else {
+    panic!("a file view");
+  };
+  assert_eq!(file.total_lines, 6);
+  assert_eq!(file.rows.len(), 0);
+}
+
+#[test]
+fn invalid_bytes_outside_the_streamed_window_prevent_edit_authorization() {
+  let (dir, store) = setup("");
+  let mut bytes = b"first\nsecond\nthird\nfourth\n".to_vec();
+  bytes.resize(usize::try_from(MAX_SNAPSHOT_FILE_BYTES).unwrap(), b'x');
+  bytes.extend_from_slice(b"\nbad\xff\n");
+  let path = dir.path().join("a.rs");
+  std::fs::write(&path, &bytes).unwrap();
+  assert!(matches!(
+    read(&store, dir.path(), None, "a.rs:1-1"),
+    Err(ReadError::NotUtf8 { .. })
+  ));
+  let key = eukhe_platform::path_policy::real_path(&path);
+  assert_eq!(store.seen_digests(&key).len(), 0);
+  let view = read(&store, dir.path(), None, "a.rs:raw:6-6").unwrap();
+  assert!(view.rendered.starts_with("bad\u{FFFD}\n<diag"));
+  assert_eq!(store.seen_digests(&key), [crate::store::digest(&bytes)]);
+}
+
+#[test]
+fn oversized_images_and_selected_lines_fail_without_authorizing_writes() {
+  let (dir, store) = setup(&"x".repeat(usize::try_from(MAX_SNAPSHOT_FILE_BYTES).unwrap() + 1));
+  let path = dir.path().join("a.rs");
+  let key = eukhe_platform::path_policy::real_path(&path);
+  assert!(matches!(
+    read(&store, dir.path(), None, "a.rs:1"),
+    Err(ReadError::TooLarge { .. })
+  ));
+  assert_eq!(store.seen_digests(&key).len(), 0);
+  std::fs::write(
+    &path,
+    b"\x89PNG\r\n\x1a\n\0\0\0\x0dIHDR\0\0\0\x01\0\0\0\x02",
+  )
+  .unwrap();
+  std::fs::File::options()
+    .write(true)
+    .open(&path)
+    .unwrap()
+    .set_len(MAX_SNAPSHOT_FILE_BYTES + 1)
+    .unwrap();
+  assert!(matches!(
+    read(&store, dir.path(), None, "a.rs"),
+    Err(ReadError::TooLarge { .. })
+  ));
+  assert!(matches!(
+    read(&store, dir.path(), None, "a.rs:1"),
+    Err(ReadError::Binary { .. })
+  ));
+  assert_eq!(store.seen_digests(&key).len(), 0);
+}
+
+#[test]
 fn non_utf8_file_is_named_with_its_encoding() {
   let (dir, store) = setup("x");
   std::fs::write(dir.path().join("latin.txt"), b"caf\xE9\n").unwrap();

@@ -16,6 +16,18 @@ fn ledger_over(agent_dir: &Path, sessions_dir: &Path) -> RlmSpawnLedger {
 }
 
 #[test]
+fn oversized_ledger_fails_without_caching_a_partial_replay() {
+  let dir = temp_dir("oversized");
+  let ledger = ledger_for(&dir);
+  fs::create_dir_all(ledger.ledger_path().parent().unwrap()).unwrap();
+  let file = File::create(ledger.ledger_path()).unwrap();
+  file.set_len(RLM_LEDGER_MAX_BYTES + 1).unwrap();
+  assert!(ledger.live_edges().unwrap_err().is::<CatalogLimit>());
+  file.set_len(0).unwrap();
+  assert_eq!(ledger.live_edges().unwrap().len(), 0);
+}
+
+#[test]
 fn legacy_registry_probe_reads_the_header_line_bounded() {
   let dir = temp_dir("legacy-bounded");
   let parent = dir.join("p.jsonl");

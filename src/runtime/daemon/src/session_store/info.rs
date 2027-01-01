@@ -1,6 +1,6 @@
 use super::{
-  fs, info_sidecar, list_sessions, normalize_state_status, Cow, Deserialize, EntryType, HashMap,
-  Path, PathBuf, Serialize, SessionHeader, Usage, Value,
+  fs, info_sidecar, normalize_state_status, Cow, Deserialize, EntryType, HashMap, Path, PathBuf,
+  Serialize, SessionHeader, Usage, Value,
 };
 use crate::types::MessageRole;
 use eukhe_core::storage::SessionLocation;
@@ -23,6 +23,40 @@ pub struct SessionInfo {
   pub all_messages_text: String,
   pub usage: Option<crate::session_usage::SessionUsageSummary>,
   pub deleted_descendant_usage: Option<crate::session_usage::SessionUsageSummary>,
+}
+
+impl SessionInfo {
+  pub(crate) fn retained_bytes(&self) -> usize {
+    std::mem::size_of::<Self>()
+      + self.path.capacity()
+      + self.id.capacity()
+      + self.cwd.capacity()
+      + self.created.capacity()
+      + self.modified.capacity()
+      + self.first_message.capacity()
+      + self.all_messages_text.capacity()
+      + self
+        .parent_session_path
+        .as_ref()
+        .map_or(0, String::capacity)
+      + metadata_bytes(
+        [
+          self.name.as_ref(),
+          self.state.as_ref(),
+          self.thinking_level.as_ref(),
+        ],
+        self.model.as_ref(),
+      )
+  }
+}
+
+fn metadata_bytes(fields: [Option<&String>; 3], model: Option<&(String, String)>) -> usize {
+  fields
+    .into_iter()
+    .flatten()
+    .map(String::capacity)
+    .sum::<usize>()
+    + model.map_or(0, |(provider, id)| provider.capacity() + id.capacity())
 }
 
 pub const SESSION_LIST_SEARCH_TEXT_MAX_CHARS: usize = 64 * 1024;
@@ -78,6 +112,8 @@ impl SessionInfoGeneration {
 const SESSION_SCAN_MAX_RETAINED_USAGE_ENTRIES: usize = 400_000;
 
 pub(super) const SESSION_SCAN_MAX_CACHED_STATES: usize = 4096;
+pub(super) const SESSION_SCAN_CACHE_BYTES: usize = 32 * 1024 * 1024;
+const MAX_LINE_BYTES: u64 = 16 * 1024 * 1024;
 
 #[derive(Default)]
 pub(super) struct SessionInfoScanCache {
@@ -86,12 +122,14 @@ pub(super) struct SessionInfoScanCache {
   pub(super) ordinal_by_path: HashMap<PathBuf, u64>,
   pub(super) next_ordinal: u64,
   retained_usage_entries: usize,
+  retained_bytes: usize,
 }
 
 impl SessionInfoScanCache {
   pub(super) fn drop_state(&mut self, path: &Path) {
     if let Some(state) = self.states.remove(path) {
       self.retained_usage_entries -= state.accounted_usage_entries;
+      self.retained_bytes -= state.accounted_bytes;
     }
     self.remove_ordinal(path);
   }
@@ -130,11 +168,40 @@ impl SessionInfoScanCache {
   pub(super) fn store_state(&mut self, path: &Path, state: SessionScanState) {
     self.drop_state(path);
     let mut state = state;
+    let acc = &mut state.acc;
+    let header_bytes = acc.header.as_mut().map_or(0, |header| {
+      header.git = None;
+      drop(std::mem::take(&mut header.rest));
+      header.id.len()
+        + header.cwd.capacity()
+        + header.timestamp.capacity()
+        + header.parent_session.as_ref().map_or(0, String::capacity)
+    });
+    state.accounted_bytes = std::mem::size_of::<SessionScanState>()
+      + path.as_os_str().len() * 3
+      + header_bytes
+      + metadata_bytes(
+        [
+          acc.name.as_ref(),
+          acc.state.as_ref(),
+          acc.thinking_level.as_ref(),
+        ],
+        acc.model.as_ref(),
+      )
+      + acc.first_message.capacity()
+      + acc.all_messages_text.capacity()
+      + acc.usage_scan.retained_bytes()
+      + state.info.as_ref().map_or(0, SessionInfo::retained_bytes);
+    if state.accounted_bytes > SESSION_SCAN_CACHE_BYTES {
+      return;
+    }
+    self.retained_bytes += state.accounted_bytes;
     state.accounted_usage_entries = state.acc.usage_scan.retained_entries();
     self.retained_usage_entries += state.accounted_usage_entries;
     self.states.insert(path.to_path_buf(), state);
     self.mark_recent(path);
     while self.retained_usage_entries > SESSION_SCAN_MAX_RETAINED_USAGE_ENTRIES
+      || self.retained_bytes > SESSION_SCAN_CACHE_BYTES
       || self.states.len() > SESSION_SCAN_MAX_CACHED_STATES
     {
       let Some((_, front)) = self.order.first_key_value() else {
@@ -167,6 +234,8 @@ pub(super) struct SessionScanAccumulator {
   pub(super) search_text_chars: usize,
   last_activity_ms: Option<u64>,
   usage_scan: crate::session_usage::UsageScan,
+  #[serde(skip)]
+  usage_id_bytes: usize,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -179,6 +248,8 @@ pub(super) struct SessionScanState {
   info: Option<SessionInfo>,
   #[serde(skip)]
   accounted_usage_entries: usize,
+  #[serde(skip)]
+  accounted_bytes: usize,
 }
 
 impl SessionScanState {
@@ -190,6 +261,7 @@ impl SessionScanState {
       tail: [b'\n'; SESSION_SCAN_RESUME_TAIL_BYTES],
       info: None,
       accounted_usage_entries: 0,
+      accounted_bytes: 0,
     }
   }
 
@@ -201,6 +273,7 @@ impl SessionScanState {
       tail: self.tail,
       info: None,
       accounted_usage_entries: 0,
+      accounted_bytes: 0,
     }
   }
 
@@ -290,12 +363,18 @@ pub fn read_session_info(path: &Path) -> Option<SessionInfo> {
     SessionLocation::Durable(dir) => super::durable_info::read_durable_session_info_blocking(&dir),
     SessionLocation::Legacy(file) => {
       read_session_info_from(&mut fs::File::open(&file).ok()?, &file)
+        .inspect_err(|error| eprintln!("eukhe-daemon: {error}"))
+        .ok()
+        .flatten()
     }
   }
 }
 
-pub(crate) fn read_session_info_from(file: &mut fs::File, path: &Path) -> Option<SessionInfo> {
-  read_session_info_cached(file, path).map(resolve_parent_link)
+pub(crate) fn read_session_info_from(
+  file: &mut fs::File,
+  path: &Path,
+) -> anyhow::Result<Option<SessionInfo>> {
+  Ok(read_session_info_cached(file, path)?.map(resolve_parent_link))
 }
 
 fn resolve_parent_link(mut info: SessionInfo) -> SessionInfo {
@@ -306,16 +385,24 @@ fn resolve_parent_link(mut info: SessionInfo) -> SessionInfo {
   info
 }
 
-fn read_session_info_cached(file: &mut fs::File, path: &Path) -> Option<SessionInfo> {
-  let generation = SessionInfoGeneration::from_metadata(&file.metadata().ok()?);
+fn read_session_info_cached(
+  file: &mut fs::File,
+  path: &Path,
+) -> anyhow::Result<Option<SessionInfo>> {
+  let Ok(metadata) = file.metadata() else {
+    return Ok(None);
+  };
+  let generation = SessionInfoGeneration::from_metadata(&metadata);
 
   let state = {
-    let mut cache = session_info_cache().lock().ok()?;
+    let mut cache = session_info_cache()
+      .lock()
+      .unwrap_or_else(std::sync::PoisonError::into_inner);
     match cache.states.get(path) {
       Some(cached) if cached.generation == generation => {
         let info = cached.info.clone();
         cache.touch(path);
-        return info;
+        return Ok(info);
       }
       Some(cached) if cached.grew_to(&generation) => Some(if cached.prefix_intact(file) {
         cached.clone_for_resume()
@@ -334,11 +421,17 @@ fn read_session_info_cached(file: &mut fs::File, path: &Path) -> Option<SessionI
       .unwrap_or_else(|| SessionScanState::fresh(generation))
   });
   if std::io::Seek::seek(file, std::io::SeekFrom::Start(state.offset)).is_err() {
-    return None;
+    return Ok(None);
   }
   let torn_tail = {
     let mut reader = std::io::BufReader::with_capacity(SESSION_SCAN_READ_BUF_BYTES, &mut *file);
-    state.scan_from_cursor(&mut reader, generation.len)?
+    let Some(tail) = state
+      .scan_from_cursor(&mut reader, generation.len)
+      .map_err(|error| anyhow::anyhow!("Cannot list {}: {error}", path.display()))?
+    else {
+      return Ok(None);
+    };
+    tail
   };
   let stats_mtime_ms = || {
     file.metadata().ok().and_then(|meta| {
@@ -349,7 +442,9 @@ fn read_session_info_cached(file: &mut fs::File, path: &Path) -> Option<SessionI
         .map(|duration| duration.as_millis() as u64)
     })
   };
-  let info = state.build_info(path, stats_mtime_ms, Some(&torn_tail))?;
+  let Some(info) = state.build_info(path, stats_mtime_ms, Some(&torn_tail)) else {
+    return Ok(None);
+  };
   let modified_ms = state.acc.last_activity_ms.unwrap_or(0);
   if modified_ms > 0
     && file
@@ -364,7 +459,7 @@ fn read_session_info_cached(file: &mut fs::File, path: &Path) -> Option<SessionI
       cache.store_state(path, state);
     }
   }
-  Some(info)
+  Ok(Some(info))
 }
 
 impl SessionScanState {
@@ -372,29 +467,41 @@ impl SessionScanState {
     &mut self,
     reader: &mut std::io::BufReader<&mut fs::File>,
     size: u64,
-  ) -> Option<String> {
+  ) -> anyhow::Result<Option<String>> {
+    self.acc.usage_id_bytes = self.acc.usage_scan.retained_id_bytes();
     let mut line = String::new();
     loop {
       line.clear();
-      let consumed = std::io::BufRead::read_line(reader, &mut line).ok()?;
+      let mut limited = std::io::Read::take(&mut *reader, MAX_LINE_BYTES + 1);
+      let Ok(consumed) = std::io::BufRead::read_line(&mut limited, &mut line) else {
+        return Ok(None);
+      };
+      anyhow::ensure!(
+        consumed as u64 <= MAX_LINE_BYTES,
+        "legacy session record exceeds 16 MiB; move the session out of the listing directory"
+      );
       if consumed == 0 {
         break;
       }
       let complete = line.ends_with('\n');
       if !complete && (self.offset + consumed as u64) >= size {
-        return Some(line);
+        return Ok(Some(line));
       }
       if complete {
         line.pop();
       }
-      fold_scan_entry(&mut self.acc, &line)?;
+      if fold_scan_entry(&mut self.acc, &line).is_none() {
+        return Ok(None);
+      }
+      anyhow::ensure!(self.acc.usage_scan.retained_entries() <= SESSION_SCAN_MAX_RETAINED_USAGE_ENTRIES && self.acc.usage_id_bytes <= SESSION_SCAN_CACHE_BYTES,
+        "legacy session usage index exceeds 400000 entries or 32 MiB of IDs; move the session out of the listing directory");
       self.offset += consumed as u64;
       self.advance_tail(line.as_bytes());
       if !complete {
         break;
       }
     }
-    Some(String::new())
+    Ok(Some(String::new()))
   }
 
   pub(super) fn build_info(
@@ -529,9 +636,14 @@ pub(super) fn fold_scan_entry(acc: &mut SessionScanAccumulator, raw: &str) -> Op
       let first_user = match raw_string(message.role).as_deref().map(MessageRole::parse) {
         Some(MessageRole::User) => acc.first_message.is_empty(),
         Some(MessageRole::Assistant) => {
+          let previous = acc.usage_scan.retained_entries();
+          let id_len = entry.id.len();
           acc
             .usage_scan
             .fold_assistant(entry.id, message.usage.map(Usage::from));
+          if acc.usage_scan.retained_entries() != previous {
+            acc.usage_id_bytes += id_len;
+          }
           if let (Some(provider), Some(model_id)) =
             (raw_string(message.provider), raw_string(message.model))
           {
@@ -571,18 +683,24 @@ pub(super) fn fold_scan_entry(acc: &mut SessionScanAccumulator, raw: &str) -> Op
 
 #[must_use]
 pub fn find_most_recent_session_for_cwd(session_dir: &Path, cwd: &str) -> Option<PathBuf> {
-  list_sessions(session_dir)
-    .into_iter()
-    .find(|info| {
-      !info.cwd.is_empty()
-        && Path::new(&info.cwd).canonicalize().map_or_else(
-          |_| info.cwd == cwd,
-          |p| {
-            p == Path::new(cwd)
-              .canonicalize()
-              .unwrap_or_else(|_| PathBuf::from(cwd))
-          },
-        )
-    })
-    .map(|info| info.path)
+  let mut found = None;
+  crate::workspace::session_scan::scan_sessions(session_dir, None, None, |_, _, info| {
+    if !info.cwd.is_empty()
+      && Path::new(&info.cwd).canonicalize().map_or_else(
+        |_| info.cwd == cwd,
+        |p| {
+          p == Path::new(cwd)
+            .canonicalize()
+            .unwrap_or_else(|_| PathBuf::from(cwd))
+        },
+      )
+    {
+      found = Some(info.path);
+      return Ok(false);
+    }
+    Ok(true)
+  })
+  .inspect_err(|error| eprintln!("eukhe-daemon: {error}"))
+  .ok()?;
+  found
 }

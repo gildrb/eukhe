@@ -4,10 +4,10 @@ use super::*;
 fn a_diff_gives_the_new_lines_of_each_changed_file() {
   let diff = "diff --git a/src/a.rs b/src/a.rs\n--- a/src/a.rs\n+++ b/src/a.rs\n@@ -3 +3 @@\n-x\n+y\n@@ -10,0 +11,2 @@\n+p\n+q\ndiff --git a/gone.py b/gone.py\n--- a/gone.py\n+++ /dev/null\n@@ -1,2 +0,0 @@\n-a\n-b\ndiff --git a/b.py b/b.py\n--- a/b.py\n+++ b/b.py\n@@ -4,2 +3,0 @@\n-a\n-b\n";
   assert_eq!(
-    hunks(diff),
+    hunks(diff).expect("hunks"),
     vec![Changed {
       path: "src/a.rs".to_owned(),
-      lines: vec![3, 11, 12],
+      lines: Some(vec![3..4, 11..13]),
     }]
   );
 }
@@ -43,11 +43,11 @@ fn the_task_s_lines_are_those_since_the_baseline_and_the_untracked_files() {
     Ok(vec![
       Changed {
         path: "lib.py".to_owned(),
-        lines: vec![2, 4],
+        lines: Some(vec![2..3, 4..5]),
       },
       Changed {
         path: "new.py".to_owned(),
-        lines: vec![1, 2],
+        lines: None,
       },
     ])
   );
@@ -56,4 +56,17 @@ fn the_task_s_lines_are_those_since_the_baseline_and_the_untracked_files() {
     changed_lines(plain.path(), None),
     Err(Unknown::NoRepository)
   );
+}
+
+#[test]
+fn huge_ranges_are_not_expanded_or_silently_clipped() {
+  let changes = hunks("+++ b/a.rs\n@@ -0,0 +1,4000000000 @@\n").expect("range");
+  assert_eq!(
+    changes[0]
+      .lines
+      .as_deref()
+      .and_then(|ranges| ranges.first()),
+    Some(&(1..4_000_000_001))
+  );
+  assert!(hunks("+++ b/a.rs\n@@ -0,0 +1,4294967295 @@\n").is_err());
 }

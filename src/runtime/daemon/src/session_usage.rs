@@ -217,6 +217,19 @@ impl UsageScan {
     self.assistant_usage_by_id.len()
   }
 
+  pub(crate) fn retained_id_bytes(&self) -> usize {
+    self
+      .assistant_usage_by_id
+      .keys()
+      .map(String::capacity)
+      .sum()
+  }
+
+  pub(crate) fn retained_bytes(&self) -> usize {
+    self.retained_id_bytes()
+      + self.assistant_usage_by_id.capacity() * std::mem::size_of::<(String, Usage, usize, usize)>()
+  }
+
   pub(crate) fn fold_assistant(&mut self, id: Cow<'_, str>, usage: Option<Usage>) {
     if let Some(usage) = usage {
       self.assistant_usage_by_id.insert(id.into_owned(), usage);

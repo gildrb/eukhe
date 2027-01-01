@@ -3,6 +3,8 @@ use std::ops::Range;
 use bytes::Bytes;
 use eukhe_chord::context::AbortSignal;
 
+use super::diagnostics::type_error;
+use super::response_body::{BodyError, StreamBudget, MAX_EVENT_BYTES};
 use crate::utils::diagnostics::Thrown;
 
 #[derive(Debug, Default)]
@@ -45,8 +47,43 @@ impl Utf8StreamDecoder {
   }
 }
 
+#[derive(Default)]
+pub(crate) struct FrameChunks {
+  pending: Bytes,
+  budget: StreamBudget,
+}
+
+impl FrameChunks {
+  pub(crate) fn feed(&mut self, bytes: Bytes) -> Result<(), Thrown> {
+    self
+      .budget
+      .charge(bytes.len())
+      .map_err(|error| type_error(error.to_string()))?;
+    self.pending = bytes;
+    Ok(())
+  }
+
+  pub(crate) fn decode(
+    &mut self,
+    decoder: &mut Utf8StreamDecoder,
+    buffer: &mut String,
+  ) -> Result<bool, Thrown> {
+    let room = MAX_EVENT_BYTES.saturating_sub(buffer.len());
+    if room == 0 {
+      return Err(type_error(BodyError::TooLarge(MAX_EVENT_BYTES).to_string()));
+    }
+    if self.pending.is_empty() {
+      return Ok(false);
+    }
+    let bytes = self.pending.split_to(room.min(self.pending.len()));
+    decoder.decode_into(&bytes, buffer);
+    Ok(true)
+  }
+}
+
 pub(crate) struct FrameReader<B> {
   decoder: Option<Utf8StreamDecoder>,
+  chunks: FrameChunks,
   buffer: String,
   start: usize,
   body: B,
@@ -57,6 +94,7 @@ impl<B> FrameReader<B> {
   pub(crate) fn new(body: B, signal: Option<AbortSignal>) -> Self {
     Self {
       decoder: Some(Utf8StreamDecoder::default()),
+      chunks: FrameChunks::default(),
       buffer: String::new(),
       start: 0,
       body,
@@ -82,12 +120,15 @@ impl<B> FrameReader<B> {
       self.buffer.drain(..self.start);
       self.start = 0;
       searched = self.buffer.len();
+      if self.chunks.decode(decoder, &mut self.buffer)? {
+        continue;
+      }
       let Some(bytes) = read(&mut self.body, self.signal.as_ref()).await? else {
         decoder.finish_into(&mut self.buffer);
         self.decoder = None;
         return Ok((!self.buffer.is_empty()).then_some(self.buffer.as_str()));
       };
-      decoder.decode_into(&bytes, &mut self.buffer);
+      self.chunks.feed(bytes)?;
     }
   }
 }

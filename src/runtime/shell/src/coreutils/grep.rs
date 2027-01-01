@@ -1,15 +1,16 @@
 use std::borrow::Cow;
+use std::ffi::OsString;
 use std::fmt::Write as _;
 use std::io::Write as _;
 use std::ops::ControlFlow::{self, Break, Continue};
+use std::os::unix::fs::MetadataExt as _;
 use std::path::Path;
 
 use grep_regex::RegexMatcherBuilder;
 use grep_searcher::sinks::Bytes;
 use grep_searcher::SearcherBuilder;
-use walkdir::WalkDir;
 
-use super::{broken, message, operands_or, options, reason, Io, Options, Syntax};
+use super::{broken, message, operands_or, options, reason, DirectoryBudget, Io, Options, Syntax};
 
 const LINE_BUFFER_LIMIT: usize = 16 * 1024 * 1024;
 
@@ -54,6 +55,104 @@ fn shown<'a>(path: &'a Path, cwd: &Path, dotted: bool) -> Cow<'a, str> {
   }
 }
 
+struct Directory {
+  id: (u64, u64),
+  names: std::vec::IntoIter<OsString>,
+  remaining: DirectoryBudget,
+}
+
+fn sorted_names(
+  path: &Path,
+  budget: &mut DirectoryBudget,
+  cancelled: &dyn Fn() -> bool,
+  mut fail: impl FnMut(&std::io::Error) -> ControlFlow<i32>,
+) -> ControlFlow<i32, Vec<OsString>> {
+  let mut names = Vec::new();
+  let entries = match std::fs::read_dir(path) {
+    Ok(entries) => entries,
+    Err(error) => {
+      fail(&error)?;
+      return Continue(names);
+    }
+  };
+  for entry in entries {
+    if cancelled() {
+      return Break(130);
+    }
+    match entry {
+      Ok(entry) => {
+        let name = entry.file_name();
+        if let Err(error) = budget.reserve(name.len()) {
+          fail(&error)?;
+          return Continue(Vec::new());
+        }
+        names.push(name);
+      }
+      Err(error) => fail(&error)?,
+    }
+  }
+  names.sort_unstable();
+  Continue(names)
+}
+
+fn tree(
+  root: &Path,
+  follow: bool,
+  budget: DirectoryBudget,
+  cancelled: &dyn Fn() -> bool,
+  mut visit: impl FnMut(&Path, Input<'_>) -> ControlFlow<i32>,
+) -> ControlFlow<i32> {
+  let mut path = root.to_path_buf();
+  let mut stack = Vec::<Directory>::new();
+  loop {
+    if cancelled() {
+      return Break(130);
+    }
+    let metadata = if follow || stack.is_empty() {
+      path.metadata()
+    } else {
+      path.symlink_metadata()
+    };
+    match metadata {
+      Err(error) => visit(&path, Input::Error(&error))?,
+      Ok(meta) if meta.is_file() => visit(&path, Input::File(&path))?,
+      Ok(meta) if meta.is_dir() => {
+        let id = (meta.dev(), meta.ino());
+        if follow && stack.iter().any(|parent| parent.id == id) {
+          visit(&path, Input::Loop)?;
+        } else {
+          let mut remaining = stack.last().map_or(budget, |parent| parent.remaining);
+          let mut names = sorted_names(&path, &mut remaining, cancelled, |error| {
+            visit(&path, Input::Error(error))
+          })?
+          .into_iter();
+          if let Some(first) = names.next() {
+            stack.push(Directory {
+              id,
+              names,
+              remaining,
+            });
+            path.push(first);
+            continue;
+          }
+        }
+      }
+      Ok(_) => {}
+    }
+    loop {
+      let Some(parent) = stack.last_mut() else {
+        return Continue(());
+      };
+      path.pop();
+      if let Some(name) = parent.names.next() {
+        path.push(name);
+        break;
+      }
+      stack.pop();
+    }
+  }
+}
+
 fn walk(
   operands: &[&str],
   cwd: &Path,
@@ -82,24 +181,13 @@ fn walk(
       continue;
     };
     let dotted = operand == "." || operand.starts_with("./");
-    let entries = WalkDir::new(&path)
-      .follow_links(mode == 'R')
-      .sort_by_file_name();
-    for entry in entries {
-      if cancelled() {
-        return Break(130);
-      }
-      match entry {
-        Ok(file) if file.file_type().is_file() => {
-          visit(&shown(file.path(), cwd, dotted), Input::File(file.path()))?;
-        }
-        Ok(_) => {}
-        Err(error) => {
-          let name = shown(error.path().unwrap_or(&path), cwd, dotted);
-          visit(&name, error.io_error().map_or(Input::Loop, Input::Error))?;
-        }
-      }
-    }
+    tree(
+      &path,
+      mode == 'R',
+      DirectoryBudget::default(),
+      cancelled,
+      |file, input| visit(&shown(file, cwd, dotted), input),
+    )?;
   }
   Continue(())
 }

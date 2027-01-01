@@ -457,7 +457,7 @@ pub(crate) fn tombstone_saved_session_delete_captured(
 }
 
 impl Supervisor {
-  async fn family_name_conflicts(&self, scope: &NameScope) -> bool {
+  async fn family_name_conflicts(&self, scope: &NameScope) -> anyhow::Result<bool> {
     let sessions_dir = self.sessions_dir_path();
     let mut conflict = {
       let roster = self
@@ -478,7 +478,7 @@ impl Supervisor {
       })
     };
     if let Some(dir) = sessions_dir {
-      for listing in list_sessions(&dir, &BACKGROUND_CONTEXT).await {
+      for listing in list_sessions(&dir, &BACKGROUND_CONTEXT).await? {
         let Some(info) = read_saved_session(listing.location.path(), &BACKGROUND_CONTEXT).await
         else {
           continue;
@@ -489,7 +489,7 @@ impl Supervisor {
         conflict |= root && scope.conflicts(&info.id, info.name.as_deref(), 0, None);
       }
     }
-    conflict
+    Ok(conflict)
   }
 
   fn sessions_dir_path(&self) -> Option<PathBuf> {
@@ -599,7 +599,7 @@ impl Supervisor {
     &self,
     scope: &NameScope,
     action: impl std::future::Future<Output = T>,
-  ) -> Result<T, NameUnavailable> {
+  ) -> anyhow::Result<T> {
     let key = reservation_key(scope);
     let reserved = {
       let mut pending = self
@@ -609,12 +609,12 @@ impl Supervisor {
       pending.insert(key.clone())
     };
     if !reserved {
-      return Err(scope.unavailable());
+      return Err(scope.unavailable().into());
     }
-    let output = if self.family_name_conflicts(scope).await {
-      Err(scope.unavailable())
-    } else {
-      Ok(action.await)
+    let output = match self.family_name_conflicts(scope).await {
+      Ok(true) => Err(scope.unavailable().into()),
+      Ok(false) => Ok(action.await),
+      Err(error) => Err(error),
     };
     self
       .pending_session_names

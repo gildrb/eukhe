@@ -347,33 +347,39 @@ pub(crate) fn of_line(path: &str, number: u32, line: &str) -> Vec<Mutant> {
   found
 }
 
-pub(crate) fn sample(mutants: Vec<Mutant>, max: usize, seed: u64) -> Vec<Mutant> {
-  let mut lines: Vec<Vec<Mutant>> = Vec::new();
-  for mutant in mutants {
-    match lines.last_mut() {
-      Some(last) if last[0].path == mutant.path && last[0].line == mutant.line => {
-        last.push(mutant);
-      }
-      Some(_) | None => lines.push(vec![mutant]),
+#[derive(Default)]
+pub(super) struct Sample {
+  lines: Vec<Vec<Mutant>>,
+}
+
+impl Sample {
+  pub(super) fn add(&mut self, mut variants: Vec<Mutant>, seed: u64) -> bool {
+    if variants.is_empty() {
+      return false;
     }
+    let turn = usize::try_from(seed % super::count(variants.len())).unwrap_or_default();
+    variants.rotate_left(turn);
+    variants.truncate(super::MAX_BREAKS);
+    variants.reverse();
+    self.lines.push(variants);
+    self.lines.len() == super::MAX_BREAKS
   }
-  for breaks in &mut lines {
-    let turn = usize::try_from(seed % u64::try_from(breaks.len()).unwrap_or(1)).unwrap_or(0);
-    breaks.rotate_left(turn);
-    breaks.reverse();
-  }
-  let mut picked = Vec::with_capacity(max);
-  while picked.len() < max && lines.iter().any(|breaks| !breaks.is_empty()) {
-    for breaks in &mut lines {
-      if picked.len() == max {
-        break;
-      }
-      if let Some(mutant) = breaks.pop() {
-        picked.push(mutant);
+
+  pub(super) fn finish(self) -> Vec<Mutant> {
+    let mut lines = self.lines;
+    let mut picked = Vec::new();
+    while picked.len() < super::MAX_BREAKS && lines.iter().any(|breaks| !breaks.is_empty()) {
+      for breaks in &mut lines {
+        if picked.len() == super::MAX_BREAKS {
+          break;
+        }
+        if let Some(mutant) = breaks.pop() {
+          picked.push(mutant);
+        }
       }
     }
+    picked
   }
-  picked
 }
 
 #[cfg(test)]

@@ -244,7 +244,13 @@ async fn send_attempt(
 
   let status = response.status().as_u16();
   let response_headers = response.headers().clone();
-  let error_text = response.text().await.map_err(|error| fetch_error(&error))?;
+  let error_text = crate::utils::abort::with_abort_priority(
+    crate::utils::response_body::error_text(response),
+    signal,
+  )
+  .await
+  .map_err(|_| aborted_error())?
+  .map_err(|error| fetch_error(&error))?;
   if attempt < max_retries && is_retryable_error(status, &error_text) {
     let delay_ms = get_retry_after_delay_ms(&response_headers).map_or_else(
       || Ok(BASE_DELAY_MS * 2f64.powf(f64::from(attempt))),

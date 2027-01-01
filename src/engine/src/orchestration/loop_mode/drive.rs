@@ -486,11 +486,7 @@ impl LoopHost {
         MAX_CHANGES_CHARS,
       )
     }));
-    if let Some(files) = workspace_files(&self.cwd, MAX_FILES_CHARS).await {
-      parts.push(files);
-    } else if snapshot.is_none() {
-      parts.push("The harness could not read the workspace.".to_owned());
-    }
+    parts.push(workspace_files(&self.cwd, MAX_FILES_CHARS).await?);
     let reply = self
       .judge
       .judge(

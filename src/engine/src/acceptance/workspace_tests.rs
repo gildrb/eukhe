@@ -35,7 +35,7 @@ fn source_scan_follows_physical_parents_and_repo_creation() {
   std::fs::write(root.join(".gitignore"), "ignored.rs\n").unwrap();
   std::fs::write(nested.join("ignored.rs"), "ignored").unwrap();
   std::fs::write(nested.join("visible.rs"), "visible").unwrap();
-  let plain = sources(&link, None);
+  let plain = sources(&link, None).expect("plain sources");
   assert!(plain.contains_key("ignored.rs"));
   let metadata = dir.path().join("metadata");
   assert!(Command::new("git")
@@ -45,15 +45,15 @@ fn source_scan_follows_physical_parents_and_repo_creation() {
     .status()
     .unwrap()
     .success());
-  let tracked = sources(&link, None);
+  let tracked = sources(&link, None).expect("tracked sources");
   assert!(!tracked.contains_key("ignored.rs"));
   assert_eq!(tracked.get("visible.rs"), plain.get("visible.rs"));
   assert_eq!(
-    git(&metadata, &["rev-parse", "--git-dir"]).as_deref(),
-    Some(b".\n".as_slice())
+    git(&metadata, &["rev-parse", "--git-dir"]).expect("git dir"),
+    b".\n"
   );
   std::fs::remove_file(root.join(".git")).unwrap();
-  assert_eq!(sources(&link, None), plain);
+  assert_eq!(sources(&link, None).expect("plain sources"), plain);
 }
 
 /// The fingerprint of a git workspace moves with a tracked edit and
@@ -101,7 +101,11 @@ fn a_git_fingerprint_moves_with_tracked_and_untracked_changes() {
 #[test]
 fn the_committed_work_is_the_log_and_the_diff_since_the_baseline() {
   let plain = tempfile::tempdir().expect("tempdir");
-  assert_eq!(committed_blocking(plain.path(), None), None, "no git");
+  assert_eq!(
+    committed_blocking(plain.path(), None).expect("plain"),
+    None,
+    "no git"
+  );
   let dir = tempfile::tempdir().expect("tempdir");
   let root = dir.path();
   let run = |args: &[&str]| {
@@ -128,11 +132,15 @@ fn the_committed_work_is_the_log_and_the_diff_since_the_baseline() {
       .to_owned()
   };
   run(&["init", "-q", "-b", "main"]);
-  assert_eq!(committed_blocking(root, None), None, "no commit yet");
+  assert_eq!(
+    committed_blocking(root, None).expect("empty"),
+    None,
+    "no commit yet"
+  );
   std::fs::write(root.join("a.txt"), "one\n").expect("write");
   let first = commit("first");
   assert_eq!(
-    committed_blocking(root, Some(&first)),
+    committed_blocking(root, Some(&first)).expect("unchanged"),
     None,
     "nothing committed since"
   );
@@ -148,7 +156,7 @@ fn the_committed_work_is_the_log_and_the_diff_since_the_baseline() {
   let diff = "Their changes (`git diff` from the commit the checks were set on to `HEAD`):";
   let index = |from: &str, to: &str| format!("diff --git a/a.txt b/a.txt\n{from}index {to}");
   assert_eq!(
-            committed_blocking(root, Some(&first)),
+            committed_blocking(root, Some(&first)).expect("since first"),
             Some(format!(
                 "{head}\n{}\n 1 file changed, 1 insertion(+), 1 deletion(-)\n\n{diff}\n{}\n--- a/a.txt\n+++ b/a.txt\n@@ -1 +1 @@\n-one\n+two",
                 log(&second, "second", "2 +-"),
@@ -156,7 +164,7 @@ fn the_committed_work_is_the_log_and_the_diff_since_the_baseline() {
             ))
         );
   assert_eq!(
-            committed_blocking(root, None),
+            committed_blocking(root, None).expect("all commits"),
             Some(format!(
                 "{head}\n{}\n 1 file changed, 1 insertion(+), 1 deletion(-)\n\n{}\n 1 file changed, 1 insertion(+)\n\n{diff}\n{}\n--- /dev/null\n+++ b/a.txt\n@@ -0,0 +1 @@\n+two",
                 log(&second, "second", "2 +-"),
@@ -213,4 +221,51 @@ fn a_directory_fingerprint_distinguishes_non_utf8_names() {
   let first = fingerprint_blocking(root);
   std::fs::rename(&from, &to).expect("rename");
   assert_ne!(fingerprint_blocking(root), first);
+}
+
+#[cfg(unix)]
+#[test]
+fn workspace_evidence_never_follows_links_or_opens_special_files() -> io::Result<()> {
+  let dir = tempfile::tempdir()?;
+  let outside = tempfile::NamedTempFile::new()?;
+  std::fs::write(outside.path(), "outside secret")?;
+  std::os::unix::fs::symlink(outside.path(), dir.path().join("link"))?;
+  let _socket = std::os::unix::net::UnixListener::bind(dir.path().join("socket"))?;
+  let text = files_blocking(dir.path(), 500)?;
+  assert!(!text.contains("outside secret"));
+  assert_eq!(text.matches("[not shown]").count(), 2);
+  Ok(())
+}
+
+#[test]
+fn sparse_files_show_their_size_without_loading_the_body() -> io::Result<()> {
+  let dir = tempfile::tempdir()?;
+  std::fs::File::create(dir.path().join("large"))?.set_len(1 << 34)?;
+  assert!(files_blocking(dir.path(), 128)?.contains("(binary, 17179869184 bytes)"));
+  Ok(())
+}
+
+#[test]
+fn an_oversize_git_diff_never_yields_a_partial_fingerprint() -> io::Result<()> {
+  use std::io::Write;
+  let dir = tempfile::tempdir()?;
+  let root = dir.path();
+  assert!(Command::new("git")
+    .args(["init", "-q"])
+    .current_dir(root)
+    .status()?
+    .success());
+  let mut file = std::fs::File::create(root.join("large.txt"))?;
+  for _ in 0..MAX_GIT_BYTES / 8192 {
+    file.write_all(&[b'x'; 8192])?;
+  }
+  assert!(Command::new("git")
+    .args(["add", "large.txt"])
+    .current_dir(root)
+    .status()?
+    .success());
+  assert!(fingerprint_blocking(root)
+    .expect_err("oversized diff")
+    .contains("git diff exceeds"));
+  Ok(())
 }

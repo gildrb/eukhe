@@ -50,34 +50,55 @@ fn range_error() -> ErrorObject {
 #[derive(Default)]
 pub(crate) struct MessageChunker {
   buffer: Vec<u8>,
-  consumed: usize,
+  complete: bool,
+  pending: bytes::Bytes,
+  budget: crate::utils::response_body::StreamBudget,
 }
 
 impl MessageChunker {
-  pub(crate) fn append(&mut self, chunk: &[u8]) {
-    self.buffer.drain(..self.consumed);
-    self.consumed = 0;
-    self.buffer.extend_from_slice(chunk);
+  pub(crate) fn append(&mut self, chunk: bytes::Bytes) -> Result<(), ErrorObject> {
+    self
+      .budget
+      .charge(chunk.len())
+      .map_err(|error| ErrorObject::new(error.to_string()))?;
+    self.pending = chunk;
+    Ok(())
+  }
+
+  fn fill(&mut self, size: usize) -> bool {
+    let count = (size - self.buffer.len()).min(self.pending.len());
+    self.buffer.extend_from_slice(&self.pending.split_to(count));
+    self.buffer.len() == size
   }
 
   pub(crate) fn next_message(&mut self) -> Result<Option<EventMessage<'_>>, ErrorObject> {
-    let remaining = &self.buffer[self.consumed..];
-    if remaining.len() < PRELUDE_MEMBER_LENGTH {
+    if std::mem::take(&mut self.complete) {
+      self.buffer.clear();
+    }
+    if self.buffer.len() < PRELUDE_MEMBER_LENGTH && !self.fill(PRELUDE_MEMBER_LENGTH) {
       return Ok(None);
     }
-    let size = read_u32(remaining, 0) as usize;
+    let size = read_u32(&self.buffer, 0) as usize;
     if size < PRELUDE_MEMBER_LENGTH {
       return Err(range_error());
     }
-    let Some(frame) = remaining.get(..size) else {
+    if size > crate::utils::response_body::MAX_EVENT_BYTES {
+      return Err(ErrorObject::new(
+        crate::utils::response_body::BodyError::TooLarge(
+          crate::utils::response_body::MAX_EVENT_BYTES,
+        )
+        .to_string(),
+      ));
+    }
+    if !self.fill(size) {
       return Ok(None);
-    };
-    self.consumed += size;
-    decode_message(frame).map(Some)
+    }
+    self.complete = true;
+    decode_message(&self.buffer).map(Some)
   }
 
   pub(crate) fn finish(&self) -> Result<(), ErrorObject> {
-    if self.buffer.len() - self.consumed >= PRELUDE_MEMBER_LENGTH {
+    if self.buffer.len() >= PRELUDE_MEMBER_LENGTH {
       return Err(ErrorObject::new("Truncated event message received."));
     }
     Ok(())

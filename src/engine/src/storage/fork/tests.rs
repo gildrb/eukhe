@@ -209,7 +209,9 @@ async fn a_blocked_legacy_import_remains_discoverable_and_forkable() -> anyhow::
   std::fs::write(dir.join("doc-1.jsonl"), b"unpublished")?;
   let before = snapshot_files(&dir);
   let source = SessionLocation::Durable(dir.clone());
-  let listed = crate::storage::list_sessions(&fixture.sessions, cx()).await;
+  let listed = crate::storage::list_sessions(&fixture.sessions, cx())
+    .await
+    .unwrap();
   assert_eq!(listed.len(), 1);
   assert_eq!(listed[0].location, SessionLocation::Legacy(legacy.clone()));
   assert_eq!(

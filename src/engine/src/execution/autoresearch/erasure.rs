@@ -6,7 +6,7 @@ use anyhow::{ensure, Context as _};
 use serde::{Deserialize, Serialize};
 use tokio::process::Command;
 
-use super::git::{git_command, unfiltered_command, Workspace};
+use super::git::{capture, git_command, unfiltered_command, Workspace};
 use super::runner::{self, Harness, HARNESSES};
 
 #[derive(Deserialize, Serialize, PartialEq, Eq)]
@@ -18,7 +18,7 @@ pub(super) struct Measured {
 }
 
 async fn checked(command: &mut Command) -> anyhow::Result<String> {
-  let out = command.output().await?;
+  let out = capture(command).await?;
   ensure!(
     out.status.success(),
     "git failed: {}",
@@ -148,18 +148,19 @@ impl Measured {
       !script.starts_with(root),
       "the erasure verifier cannot come from the candidate work tree"
     );
-    let output = Command::new("python3")
-      .env_clear()
-      .env("PATH", path)
-      .arg("-I")
-      .arg(script)
-      .args([&self.base, &self.tree])
-      .current_dir(root)
-      .stdin(Stdio::null())
-      .kill_on_drop(true)
-      .output()
-      .await
-      .context("could not start the erasure verifier")?;
+    let output = capture(
+      Command::new("python3")
+        .env_clear()
+        .env("PATH", path)
+        .arg("-I")
+        .arg(script)
+        .args([&self.base, &self.tree])
+        .current_dir(root)
+        .stdin(Stdio::null())
+        .kill_on_drop(true),
+    )
+    .await
+    .context("could not start the erasure verifier")?;
     ensure!(
       output.status.success(),
       "erasure verifier refused: {}{}",

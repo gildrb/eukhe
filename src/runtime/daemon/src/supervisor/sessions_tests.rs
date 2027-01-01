@@ -64,6 +64,23 @@ fn saved_family_fixture() -> (tempfile::TempDir, Arc<Supervisor>, PathBuf, [Path
   (dir, supervisor, sessions, [root, child, grandchild])
 }
 
+#[tokio::test]
+async fn saved_root_lookup_uses_persisted_ids_and_preserves_ambiguity() {
+  let (_dir, supervisor, sessions, [root, _, _]) = saved_family_fixture();
+  let dir = sessions.to_string_lossy();
+  let lookup = |cwd| supervisor.handle_saved_roots(Some(&dir), cwd, Some("persisted-id"));
+  let rows = lookup(None).await.unwrap();
+  assert_eq!(rows.len(), 1);
+  assert_eq!(rows[0]["path"], root.to_string_lossy().as_ref());
+  assert!(rows[0].get("allMessagesText").is_none());
+  crate::observation::supervisor_roster_seed::tests::write_display_file(
+    &sessions.join("second.jsonl"),
+    "/other",
+  );
+  assert_eq!(lookup(None).await.unwrap().len(), 2);
+  assert_eq!(lookup(Some("/project")).await.unwrap().len(), 1);
+}
+
 fn resident(worker_id: &str, session_file: Option<&Path>) -> Arc<ResidentWorker> {
   let mut descriptor = json!({
       "version": 2,

@@ -232,6 +232,19 @@ async fn execute(
     let opts = ExecuteOptions {
       signal: Some(job_signal.clone()),
       output: OutputSink::Forward(on_stream),
+      on_result: Some(Arc::new({
+        let output = Arc::clone(&cell_output);
+        move |text, first| {
+          let output = Arc::clone(&output);
+          Box::pin(async move {
+            if first {
+              output.push_part(&text).await;
+            } else {
+              output.push(&text).await;
+            }
+          })
+        }
+      })),
       call: Some(Arc::clone(&api)),
       on_late_sent_agent_message,
       job: Some(job.clone()),
@@ -337,9 +350,6 @@ async fn settled_projection(
   kernel: &ConversationKernel,
 ) -> (String, Vec<ToolDiagnostic>) {
   let mut diagnostics = Vec::new();
-  if let Some(value) = &result.result {
-    cell_output.push_part(value).await;
-  }
   if result.status == ExecuteStatus::Error {
     if let Some(error) = &result.error {
       cell_output.push_part(&error.traceback.join("\n")).await;

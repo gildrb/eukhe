@@ -7,6 +7,33 @@ fn test_auth_storage() -> AuthStorage {
   )
 }
 
+#[tokio::test]
+async fn chunked_mcp_response_is_limited_across_chunks() -> anyhow::Result<()> {
+  use tokio::io::{AsyncBufReadExt as _, AsyncWriteExt as _, BufReader};
+
+  let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+  let url = format!("http://{}/", listener.local_addr()?);
+  let client = reqwest::Client::builder().no_proxy().build()?;
+  for limit in [6, 5] {
+    let serve = async {
+      let (socket, _) = listener.accept().await?;
+      let mut socket = BufReader::new(socket);
+      let mut header = String::new();
+      while socket.read_line(&mut header).await? != 0 && !header.ends_with("\r\n\r\n") {}
+      socket.write_all(b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n3\r\nabc\r\n3\r\ndef\r\n0\r\n\r\n").await
+    };
+    let (sent, response) = tokio::join!(serve, client.get(&url).send());
+    sent?;
+    let body = response_body(response?, limit).await;
+    if limit == 6 {
+      assert_eq!(body?, b"abcdef");
+    } else {
+      assert!(body.unwrap_err().to_string().contains("exceeds 5 bytes"));
+    }
+  }
+  Ok(())
+}
+
 fn manager_with(user_servers: Option<HashMap<String, McpServerConfig>>) -> McpManager {
   McpManager::new(McpManagerOptions {
     auth_storage: test_auth_storage(),

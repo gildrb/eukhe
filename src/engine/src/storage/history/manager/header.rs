@@ -2,14 +2,34 @@ use super::{Path, SessionHeader};
 
 #[must_use]
 pub fn read_session_header(file_path: &Path) -> Option<SessionHeader> {
-  use std::io::BufRead;
-  let file = std::fs::File::open(file_path).ok()?;
-  let mut first_line = String::new();
-  std::io::BufReader::new(file)
-    .read_line(&mut first_line)
-    .ok()?;
-  let wrapper: SessionHeaderWrapper = serde_json::from_str(&first_line).ok()?;
-  Some(wrapper.header)
+  read_session_header_checked(file_path).ok().flatten()
+}
+
+pub(crate) fn read_session_header_checked(
+  file_path: &Path,
+) -> super::super::discovery::ListingResult<Option<SessionHeader>> {
+  use std::io::{BufRead, Read};
+  const HEADER_LIMIT: u64 = 16 * 1024 * 1024;
+  let Ok(file) = std::fs::File::open(file_path) else {
+    return Ok(None);
+  };
+  let mut line = Vec::new();
+  let Ok(n) = std::io::BufReader::new(file)
+    .take(HEADER_LIMIT + 1)
+    .read_until(b'\n', &mut line)
+  else {
+    return Ok(None);
+  };
+  if n as u64 > HEADER_LIMIT {
+    return Err(super::super::discovery::SessionSelectorError::HeaderLimit(
+      file_path.to_owned(),
+    ));
+  }
+  Ok(
+    serde_json::from_slice::<SessionHeaderWrapper>(&line)
+      .ok()
+      .map(|wrapper| wrapper.header),
+  )
 }
 
 #[derive(serde::Deserialize)]

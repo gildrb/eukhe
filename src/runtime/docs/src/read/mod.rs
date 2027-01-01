@@ -1,3 +1,4 @@
+mod file;
 mod image;
 mod listing;
 pub(crate) mod selector;
@@ -12,7 +13,7 @@ use eukhe_types::path_policy::RealPath;
 use crate::gate::{Access, AccessGate, AccessRefusal};
 use crate::notice::{with_notices, Notice, NoticeKind, Omitted, Unit};
 use crate::store::{EditStore, MAX_SNAPSHOT_FILE_BYTES};
-use crate::text::{encoding_name, format_bytes, LineEnding, Projection};
+use crate::text::format_bytes;
 use crate::url::{Located, Url, UrlError};
 
 pub use image::{ImageFormat, ImageView};
@@ -20,10 +21,9 @@ pub use listing::DirEntry;
 use selector::Selector;
 pub use selector::SelectorError;
 pub(crate) use view::line_count;
-use view::{Facts, Gate, Note, View};
+use view::{Note, View};
 
 const ELLIPSIS: &str = "…";
-const BINARY_SNIFF_BYTES: usize = 8192;
 const LARGE_FILE_RANGE_LINES: usize = 2000;
 
 #[derive(Debug, thiserror::Error)]
@@ -42,6 +42,11 @@ pub enum ReadError {
   NotUtf8 {
     display: String,
     encoding: &'static str,
+  },
+  #[error("{display}: {reason}")]
+  TooLarge {
+    display: String,
+    reason: &'static str,
   },
   #[error("{display}: {source}")]
   Io {
@@ -120,7 +125,7 @@ pub enum ReadContent {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct FileView {
   pub tag: Option<String>,
-  pub text: String,
+  pub text: Option<String>,
   pub total_lines: usize,
   pub shown: Vec<LineSpan>,
   pub rows: Vec<Row>,
@@ -202,10 +207,6 @@ pub(crate) fn read_under(
   clippy::too_many_arguments,
   reason = "each argument is one part of the read; a struct would only rename them"
 )]
-#[allow(
-  clippy::too_many_lines,
-  reason = "one read: directory or file, classify the bytes, project, tag"
-)]
 fn project_path(
   store: &EditStore,
   cwd: &Path,
@@ -259,68 +260,34 @@ fn project_path(
       diags: listing.diags,
     });
   }
-  let bytes = std::fs::read(open).map_err(io)?;
-  if matches!(selector, Selector::Whole) {
-    if let Some((format, width, height)) = image::sniff(&bytes) {
+  if !metadata.is_file() {
+    return Err(io(std::io::Error::other("expected a regular file")));
+  }
+  let (text, shown, size, digest) = match file::read(open, &display, selector)? {
+    file::Input::Image(image) => {
       return Ok(ReadView {
         rendered: format!(
-          "[{display}: {width}x{height} {} image, {}]",
-          format.name(),
-          format_bytes(metadata.len())
+          "[{display}: {}x{} {} image, {}]",
+          image.width,
+          image.height,
+          image.format.name(),
+          format_bytes(u64::try_from(image.bytes.len()).unwrap_or(u64::MAX))
         ),
         path: display,
         absolute,
-        content: ReadContent::Image(ImageView {
-          format,
-          width,
-          height,
-          bytes,
-        }),
+        content: ReadContent::Image(image),
         diags: Vec::new(),
       });
     }
-  }
-  let sniffed_nul = bytes[..bytes.len().min(BINARY_SNIFF_BYTES)].contains(&0);
-  let decoded = String::from_utf8(bytes);
-  let bytes = match &decoded {
-    Ok(text) => text.as_bytes(),
-    Err(error) => error.as_bytes(),
+    file::Input::Text {
+      text,
+      shown,
+      size,
+      digest,
+    } => (text, shown, size, digest),
   };
-  let utf8 = decoded.is_ok();
-  let utf16 = matches!(bytes, [0xFF, 0xFE, ..] | [0xFE, 0xFF, ..]);
-  let facts = Facts {
-    raw: selector.is_raw(),
-    utf8,
-    utf16,
-    nul: sniffed_nul,
-  };
-  match view::gate(facts) {
-    Gate::Go => {}
-    Gate::NotUtf8 => {
-      return Err(ReadError::NotUtf8 {
-        display,
-        encoding: encoding_name(bytes),
-      })
-    }
-    Gate::Binary => {
-      return Err(ReadError::Binary {
-        display,
-        size: format_bytes(metadata.len()),
-      })
-    }
-  }
-  store.saw_bytes(open, bytes);
-  let size = u64::try_from(bytes.len()).unwrap_or(u64::MAX);
-  let raw_text =
-    decoded.unwrap_or_else(|error| String::from_utf8_lossy(error.as_bytes()).into_owned());
-  let lines = Projection::of(&raw_text);
-  let shown = view::view(&selector, utf8, size > MAX_SNAPSHOT_FILE_BYTES, &lines);
-  let page = page(&lines, &shown, &display, size);
-  let text = if lines.bom || lines.endings().any(|ending| ending == LineEnding::CrLf) {
-    lines.lf_text()
-  } else {
-    raw_text
-  };
+  let page = page(&text, &shown, &display, size);
+  store.saw_digest(open, &digest);
   let tag = shown.tag.then(|| store.record(open, &text, None));
   let rendered = if let (Some(tag), false) = (&tag, shown.raw) {
     format!("[{display}#{tag}]\n{}", page.text)
@@ -335,7 +302,7 @@ fn project_path(
       tag,
       total_lines: shown.total,
       shown: page.shown,
-      text,
+      text: (size <= MAX_SNAPSHOT_FILE_BYTES).then_some(text),
       rows: page.rows,
     }),
     rendered,
@@ -397,35 +364,43 @@ fn remaining(label: &str, count: u64, next: impl std::fmt::Display) -> Notice {
   }
 }
 
-fn page(lines: &Projection<'_>, shown: &View, label: &str, size: u64) -> Page {
+fn page(source: &str, shown: &View, label: &str, size: u64) -> Page {
   let total = shown.total;
   let mut text = String::new();
   let mut rows = Vec::new();
   let mut spans = Vec::with_capacity(shown.spans.len());
   let mut at = usize::from(shown.tag);
+  let mut lines = source.split('\n');
+  let mut previous = 0;
   for span in &shown.spans {
     spans.push(LineSpan {
       start_line: span.start,
       end_line: span.end,
     });
-    let selected = &lines.lines[span.start - 1..span.end];
+    let skip = if size > MAX_SNAPSHOT_FILE_BYTES {
+      0
+    } else {
+      span.start - previous - 1
+    };
+    previous = span.end;
+    let selected = lines.by_ref().skip(skip).take(span.end - span.start + 1);
     if shown.raw {
       if span.gap {
         let _infallible = write!(text, "\n\n{ELLIPSIS}\n\n");
       }
-      for (offset, line) in selected.iter().enumerate() {
+      for (offset, line) in selected.enumerate() {
         if offset > 0 {
           text.push('\n');
         }
-        text.push_str(line.text);
+        text.push_str(line);
       }
     } else {
       if span.gap {
         let _infallible = writeln!(text, "{ELLIPSIS}");
         at += 1;
       }
-      for (offset, line) in selected.iter().enumerate() {
-        rows.push(Row::write(&mut text, at, span.start + offset, line.text));
+      for (offset, line) in selected.enumerate() {
+        rows.push(Row::write(&mut text, at, span.start + offset, line));
         at += 1;
       }
     }

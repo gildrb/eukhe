@@ -44,7 +44,7 @@ fn empty_cwd_headers_are_skipped() {
   let dir = temp_dir();
   let empty = write_session(dir.path(), "emptycwd", "");
   let valid = write_session(dir.path(), "validcwd", "/work");
-  let headers = scan_session_headers(dir.path());
+  let headers = scan_session_headers(dir.path()).unwrap();
   assert_eq!(headers.len(), 1);
   assert_eq!(headers[0].path, valid);
   assert_ne!(headers[0].path, empty);
@@ -87,7 +87,7 @@ fn ambiguous_matches_error_with_ids() {
       sorted.sort();
       assert_eq!(sorted, vec!["aaaa0001".to_string(), "aaaa0002".to_string()]);
     }
-    other @ SessionSelectorError::NotFound { .. } => {
+    other => {
       panic!("expected an ambiguous error, got {other:?}")
     }
   }

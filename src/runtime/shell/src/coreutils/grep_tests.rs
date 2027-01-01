@@ -118,3 +118,47 @@ fn oversized_record_fails_without_losing_matches_in_later_files() {
   assert!(got.stderr.starts_with(b"grep: giant: "));
   assert_eq!(got.stdout, b"small\n");
 }
+
+#[test]
+fn recursive_sort_bounds_live_ancestors_and_recovers_for_siblings() {
+  use super::{tree, DirectoryBudget, Input};
+  use std::ops::ControlFlow::Continue;
+
+  let dir = tempfile::tempdir().unwrap();
+  let cwd = dir.path();
+  for path in ["a/y", "a/x", "b/z", "c"] {
+    let path = cwd.join(path);
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(path, "hit").unwrap();
+  }
+  for (entries, bytes) in [(4, 100), (100, 4)] {
+    let mut seen = Vec::new();
+    let status = tree(
+      cwd,
+      false,
+      DirectoryBudget { entries, bytes },
+      &|| false,
+      |path, input| {
+        let failed = match input {
+          Input::Error(error) => {
+            assert!(error.to_string().contains("too many directory entries"));
+            true
+          }
+          Input::File(_) => false,
+          _ => panic!("unexpected tree entry"),
+        };
+        seen.push((path.strip_prefix(cwd).unwrap().to_path_buf(), failed));
+        Continue(())
+      },
+    );
+    assert_eq!(status, Continue(()));
+    assert_eq!(
+      seen,
+      [
+        ("a".into(), true),
+        ("b/z".into(), false),
+        ("c".into(), false)
+      ]
+    );
+  }
+}

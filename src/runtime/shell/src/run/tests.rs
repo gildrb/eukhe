@@ -128,6 +128,24 @@ impl Bench {
   }
 }
 
+#[tokio::test]
+async fn oversized_expansion_stops_before_launch_or_external_fallback() {
+  let bench = Bench::new();
+  let mut shell = bench.shell();
+  shell.vars.insert("WORDS".into(), "x ".repeat(33_000));
+  for script in [
+    "touch marker | echo $WORDS",
+    "echo $WORDS; for f in a; do touch marker; done",
+  ] {
+    let got = shell
+      .run(script, &bench.paths(), &Unasked, &Record::default())
+      .await;
+    assert!(matches!(got.end, End::Unclaimed { reason, .. } if reason.contains("shell expansion")));
+    assert_eq!(got.steps.len(), 0);
+    assert!(!bench.work().join("marker").exists());
+  }
+}
+
 fn ran(step: u64, command: &str, effects: &[ShellEffect], stdout: &str, status: i32) -> Seen {
   Seen {
     run: StepRun {

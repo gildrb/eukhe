@@ -136,14 +136,14 @@ impl Verifier {
     };
     let cwd = deps.cwd.clone();
     let allow_commands = trusted(&deps);
-    let baseline = super::strength::baseline(&cwd).await;
+    let baseline = super::strength::baseline(&cwd).await?;
     tokio::task::spawn_blocking(move || {
       let candidates = if allow_commands {
         prepare(discover(&cwd), &cwd)?
       } else {
         Vec::new()
       };
-      let before = sources(&cwd, baseline.as_deref());
+      let before = sources(&cwd, baseline.as_deref()).map_err(SessionError::other)?;
       Ok(Some(Capture {
         baseline,
         automatic: Automatic {
@@ -194,9 +194,11 @@ impl Verifier {
     let baseline = doc.baseline;
     let input = automatic.input;
     let changed = if doc.checks.is_empty() {
-      tokio::task::spawn_blocking(move || sources(&cwd, baseline.as_deref()) != *automatic.before)
+      tokio::task::spawn_blocking(move || sources(&cwd, baseline.as_deref()))
         .await
         .map_err(SessionError::other)?
+        .map_err(SessionError::other)?
+        != *automatic.before
     } else {
       true
     };

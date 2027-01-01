@@ -1221,6 +1221,34 @@ class ReplTest(unittest.TestCase):
     self.assertEqual("".join(frames), "x" * 3_000_000)
     self.assertTrue(all(len(frame) <= 65536 for frame in frames))
 
+  def test_expression_budget_rejects_repeated_values_without_partial_delivery(self):
+    events = self.repl.execute("too-big", "print('before')\n['x' * 65536] * 1000000")
+    self.assertFalse(any(e["event"] == "result" for e in events))
+    self.assertIn("32 MiB", one(events, "error")["evalue"])
+    self.assertEqual(one(events, "done")["status"], "error")
+    self.assertEqual(
+      "".join(e["text"] for e in events if e["event"] == "stdout"), "before\n"
+    )
+    follow = self.repl.execute("after-limit", "len(_), len(_[0])")
+    self.assertEqual(one(follow, "result")["text"], "(1000000, 65536)")
+
+  def test_chunked_literals_and_recursive_containers_match_repr(self):
+    code = (
+      "v = [\"'\" + '界' * 65536, b\"'\" * 65537 + b'\"', "
+      "bytearray(65537), ({'key': frozenset({1})},)]\nv.append(v)\nv"
+    )
+    events = self.repl.execute("literals", code)
+    value = [
+      "'" + "界" * 65536,
+      b"'" * 65537 + b'"',
+      bytearray(65537),
+      ({"key": frozenset({1})},),
+    ]
+    value.append(value)
+    self.assertEqual(
+      "".join(e["text"] for e in events if e["event"] == "result"), repr(value)
+    )
+
   def test_oversized_error_text_and_payloads_are_capped(self):
     expected = (
       "x" * 1_048_576 + "\n[... error text truncated at 1048576 characters ...]"

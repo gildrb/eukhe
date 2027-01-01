@@ -1,3 +1,4 @@
+use std::io::{Read as _, Seek as _, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
@@ -17,6 +18,7 @@ use super::{Autoresearch, Session};
 
 const TAIL_LINES: usize = 10;
 const TAIL_BYTES: usize = 4096;
+const STATE_FILE_BYTES: usize = 4 << 20;
 
 const STATE_RUNS: usize = 20;
 
@@ -116,7 +118,7 @@ impl Autoresearch {
     let notes_path = session.opened()?.store.notes_path();
     if !args.constraints.is_empty() {
       let notes = read_notes(&notes_path)?;
-      write_notes(
+      write_state(
         &notes_path,
         &set_section(&notes, CONSTRAINTS, &bullets(&args.constraints)),
       )?;
@@ -178,7 +180,10 @@ impl Autoresearch {
     if let Some(exit_code) = exit_code {
       if let Some(measured) = measured {
         measured.unchanged(&session.workspace).await?;
-        std::fs::write(dir.join("measured.json"), serde_json::to_vec(&measured)?)?;
+        write_state(
+          &dir.join("measured.json"),
+          &serde_json::to_string(&measured)?,
+        )?;
       }
       session.accept(
         &Event::Finish {
@@ -258,10 +263,9 @@ impl Autoresearch {
       let dir = opened
         .store
         .run_dir(before.pending.context("no measured run")?)?;
-      let measured: Measured = serde_json::from_slice(
-        &std::fs::read(dir.join("measured.json"))
-          .context("missing protected run evidence; rerun the benchmark")?,
-      )?;
+      let evidence = read_state(&dir.join("measured.json"))?
+        .context("missing protected run evidence; rerun the benchmark")?;
+      let measured: Measured = serde_json::from_str(&evidence)?;
       let result = measured
         .keep(
           &session.workspace,
@@ -324,7 +328,7 @@ impl Autoresearch {
     if let Some(idea) = idea {
       notes = add_idea(&notes, &idea);
     }
-    write_notes(&path, &notes)?;
+    write_state(&path, &notes)?;
     let mode = session.snapshot()?.mode;
     Ok(Reply {
       value: json!({ "notes": notes }),
@@ -493,12 +497,12 @@ fn config_json(config: &Config) -> Value {
 }
 
 fn snapshot_json(snapshot: &Snapshot) -> Value {
-  let segment: Vec<&RunRow> = snapshot
+  let segment = snapshot
     .runs
     .iter()
-    .filter(|row| row.segment == snapshot.segment)
-    .collect();
-  let shown = &segment[segment.len().saturating_sub(STATE_RUNS)..];
+    .filter(|row| row.segment == snapshot.segment);
+  let count = segment.clone().count();
+  let shown = segment.skip(count.saturating_sub(STATE_RUNS));
   json!({
       "config": snapshot.config.as_ref().map(config_json),
       "segment": snapshot.segment,
@@ -508,28 +512,56 @@ fn snapshot_json(snapshot: &Snapshot) -> Value {
       "best": metric(snapshot.best.as_ref()),
       "logged": snapshot.logged_in_segment,
       "confidence_tenths": snapshot.confidence_tenths,
-      "runs": shown.iter().map(|row| row_json(row)).collect::<Vec<_>>(),
-      "runs_in_segment": segment.len(),
+      "runs": shown.map(row_json).collect::<Vec<_>>(),
+      "runs_in_segment": count,
       "runs_total": snapshot.runs.len(),
   })
 }
 
 fn tail(log: &Path) -> anyhow::Result<String> {
-  let bytes = std::fs::read(log).with_context(|| format!("could not read {}", log.display()))?;
-  let start = bytes.len().saturating_sub(TAIL_BYTES);
-  let text = String::from_utf8_lossy(&bytes[start..]);
+  let mut file =
+    std::fs::File::open(log).with_context(|| format!("could not read {}", log.display()))?;
+  let length = file.metadata()?.len();
+  let count = TAIL_BYTES.min(usize::try_from(length).unwrap_or(usize::MAX));
+  file.seek(SeekFrom::Start(length - count as u64))?;
+  let mut bytes = [0; TAIL_BYTES];
+  file.read_exact(&mut bytes[..count])?;
+  let text = String::from_utf8_lossy(&bytes[..count]);
   let lines: Vec<&str> = text.lines().collect();
   Ok(lines[lines.len().saturating_sub(TAIL_LINES)..].join("\n"))
 }
 
-fn read_notes(path: &Path) -> anyhow::Result<String> {
-  let notes = eukhe_platform::fs::missing(std::fs::read_to_string(path))
+fn read_state(path: &Path) -> anyhow::Result<Option<String>> {
+  let Some(file) = eukhe_platform::fs::missing(std::fs::File::open(path))
+    .with_context(|| format!("could not open {}", path.display()))?
+  else {
+    return Ok(None);
+  };
+  let mut text = String::new();
+  file
+    .take(STATE_FILE_BYTES as u64 + 1)
+    .read_to_string(&mut text)
     .with_context(|| format!("could not read {}", path.display()))?;
-  Ok(notes.unwrap_or_default())
+  check_size(path, &text)?;
+  Ok(Some(text))
 }
 
-fn write_notes(path: &Path, notes: &str) -> anyhow::Result<()> {
-  std::fs::write(path, notes).with_context(|| format!("could not write {}", path.display()))
+fn check_size(path: &Path, text: &str) -> anyhow::Result<()> {
+  anyhow::ensure!(
+    text.len() <= STATE_FILE_BYTES,
+    "{} exceeds {STATE_FILE_BYTES} bytes",
+    path.display()
+  );
+  Ok(())
+}
+
+fn read_notes(path: &Path) -> anyhow::Result<String> {
+  Ok(read_state(path)?.unwrap_or_default())
+}
+
+fn write_state(path: &Path, text: &str) -> anyhow::Result<()> {
+  check_size(path, text)?;
+  std::fs::write(path, text).with_context(|| format!("could not write {}", path.display()))
 }
 
 fn bullets(items: &[String]) -> String {

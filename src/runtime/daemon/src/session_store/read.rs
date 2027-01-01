@@ -87,10 +87,31 @@ pub fn read_session_header_bounded(path: &Path) -> Option<SessionHeader> {
 
 #[must_use]
 pub fn read_session_header(path: &Path) -> Option<SessionHeader> {
-  let file = fs::File::open(path).ok()?;
-  let mut first = String::new();
-  std::io::BufReader::new(file).read_line(&mut first).ok()?;
-  parse_session_header_line(&first)
+  read_session_header_checked(path).ok().flatten()
+}
+
+pub(crate) fn read_session_header_checked(path: &Path) -> Result<Option<SessionHeader>> {
+  const HEADER_LIMIT: u64 = 16 * 1024 * 1024;
+  let Ok(file) = fs::File::open(path) else {
+    return Ok(None);
+  };
+  let mut first = Vec::new();
+  let Ok(n) = std::io::BufReader::new(file)
+    .take(HEADER_LIMIT + 1)
+    .read_until(b'\n', &mut first)
+  else {
+    return Ok(None);
+  };
+  anyhow::ensure!(
+    n as u64 <= HEADER_LIMIT,
+    "Cannot archive {}: session header exceeds 16 MiB",
+    path.display()
+  );
+  Ok(
+    std::str::from_utf8(&first)
+      .ok()
+      .and_then(parse_session_header_line),
+  )
 }
 
 #[must_use]

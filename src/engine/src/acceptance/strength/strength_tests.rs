@@ -80,3 +80,34 @@ fn a_break_runs_at_most_the_check_s_limit() {
     [10_000, 305_000, 600_000, 5000]
   );
 }
+
+#[test]
+fn strength_preserves_seeded_round_robin_and_rejects_oversize_input() {
+  let dir = tempfile::tempdir().expect("dir");
+  let root = dir.path();
+  assert!(std::process::Command::new("git")
+    .args(["init", "-q"])
+    .current_dir(root)
+    .status()
+    .expect("git")
+    .success());
+  let path = root.join("lib.py");
+  std::fs::write(&path, "x = 1 + 2\n".repeat(1000)).expect("write");
+  let breaks = plan(root, None, &[], 1).expect("plan");
+  assert_eq!(breaks.len(), MAX_BREAKS);
+  for (number, mutant) in (1_u32..).zip(breaks) {
+    assert_eq!(mutant.line, number);
+    assert_eq!(mutant.text, "x = 2 + 2");
+  }
+  std::fs::write(&path, "1 + ".repeat(MAX_LINE_BYTES)).expect("write");
+  assert!(plan(root, None, &[], 1)
+    .expect_err("oversize line")
+    .contains("lib.py:1"));
+  std::fs::File::create(path)
+    .expect("file")
+    .set_len(MAX_SOURCE_BYTES + 1)
+    .expect("size");
+  assert!(plan(root, None, &[], 1)
+    .expect_err("oversize source")
+    .contains("split the file"));
+}

@@ -4,11 +4,9 @@ use crate::parse::parse;
 /// The fields of every word of the script's first command.
 fn expand(script: &str, scope: &Scope<'_>) -> Vec<String> {
   let list = parse(script).unwrap();
-  list[0].commands[0]
-    .words
-    .iter()
-    .flat_map(|word| scope.fields(word))
-    .collect()
+  scope
+    .fields(&list[0].commands[0].words, &mut Budget::default())
+    .unwrap()
 }
 
 #[test]
@@ -51,4 +49,26 @@ fn parameters_split_and_patterns_expand() {
       "src/c.rs",
     ]
   );
+}
+
+#[test]
+fn expansion_limits_apply_to_all_words_and_intermediate_aliases() {
+  let dir = tempfile::tempdir().unwrap();
+  for alias in ["a", "b"] {
+    std::os::unix::fs::symlink(".", dir.path().join(alias)).unwrap();
+  }
+  let scope = Scope {
+    vars: &BTreeMap::new(),
+    status: 0,
+    cwd: dir.path(),
+  };
+  let expand = |script, fields, bytes| {
+    let list = parse(script).unwrap();
+    scope.fields(&list[0].commands[0].words, &mut Budget { fields, bytes })
+  };
+  assert_eq!(expand("* *", 4, 4).unwrap(), ["a", "b", "a", "b"]);
+  assert!(expand("* *", 3, 4).is_err());
+  assert!(expand("* *", 4, 3).is_err());
+  assert!(expand("*/*/*/missing", 7, 1000).is_err());
+  assert!(expand("*/*/missing", 10, 20).is_err());
 }

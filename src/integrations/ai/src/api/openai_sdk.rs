@@ -426,10 +426,13 @@ impl OpenAiClient {
     let status = response.status().as_u16();
     let response_headers = response.headers().clone();
     if !response.status().is_success() {
-      let text = response
-        .text()
-        .await
-        .unwrap_or_else(|error| error.to_string());
+      let text = crate::utils::abort::with_abort_priority(
+        crate::utils::response_body::error_text(response),
+        signal.as_ref(),
+      )
+      .await
+      .map_err(|_| user_abort_error())?
+      .unwrap_or_else(|error| error.to_string());
       return Err(status_error(status, &text, response_headers).thrown());
     }
     Ok(OpenAiStreamResponse {
@@ -453,9 +456,12 @@ impl OpenAiClient {
         };
         let status = response.status().as_u16();
         let response_headers = response.headers().clone();
-        let text = match response.text().await {
+        let text = match crate::utils::response_body::text(response).await {
           Ok(text) => text,
           Err(error) if !(200..300).contains(&status) => error.to_string(),
+          Err(error @ crate::utils::response_body::BodyError::TooLarge(_)) => {
+            return Err(crate::utils::diagnostics::type_error(error.to_string()))
+          }
           Err(_) => return Err(connection_error()),
         };
         Ok((status, response_headers, text))

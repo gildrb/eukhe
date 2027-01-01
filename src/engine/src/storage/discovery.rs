@@ -13,21 +13,24 @@ use eukhe_durable::harness::types::AgentState;
 use eukhe_durable::session::{SessionError, SessionResult};
 use eukhe_durable::storage::jsonl::{self, JsonlGeneration, JsonlSnapshot};
 use eukhe_durable::types::{ConversationId, EntryRecord, ROOT_CONVERSATION_ID};
-use futures::StreamExt;
 use serde::{de::DeserializeOwned, Serialize};
 
 use crate::storage::history::discovery::{
-  looks_like_session_path, match_saved_session, session_cwd_matches, SavedSessionMatch,
-  SessionSelectorError,
+  looks_like_session_path, match_saved_session, session_cwd_matches, ListingBudget, ListingResult,
+  SavedSessionMatch, SessionSelectorError,
 };
-use crate::storage::history::manager::read_session_header;
+use crate::storage::history::manager::read_session_header_checked;
 use crate::storage::main_conversation::SESSION_DOC;
 use crate::storage::staging::rule::{self, Form, Obs, Pick, Seen};
 
 const LEGACY_EXTENSION: &str = "jsonl";
-const LISTING_CONCURRENCY: usize = 8;
 
-type SessionRead<T> = (MainTranscript, Option<T>, JsonlGeneration);
+type SessionRead<T> = (AgentState, Option<T>, JsonlGeneration);
+
+enum Projection {
+  Documents,
+  Transcript,
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SessionLocation {
@@ -85,13 +88,15 @@ impl SessionLocation {
     &self,
     token: &'a SessionDoc<T>,
     cx: &'a Context,
+    visit: impl FnMut(EntryRecord) -> bool + Send + 'a,
   ) -> impl Future<Output = Result<SessionRead<T>, DiscoveryError>> + Send + 'a {
     let dir = self.storage_dir();
     async move {
-      let view = open_view(&dir, cx).await?;
-      let transcript = MainTranscript::read(&view, cx).await?;
+      let view = open_view(&dir, cx, Projection::Transcript).await?;
+      let (main, agent) = main_agent(&view, cx).await?;
+      view.visit_entries(main, cx, visit).await?;
       let document = view.document(token, (), cx).await?;
-      Ok((transcript, document, view.into_generation()))
+      Ok((agent.unwrap_or_default(), document, view.into_generation()))
     }
   }
 }
@@ -113,9 +118,10 @@ pub enum ResolvedListing {
 
 type Listed = (PathBuf, Option<String>, Form);
 
-fn scan_directory(sessions_dir: &Path) -> Vec<Listed> {
+fn scan_directory(sessions_dir: &Path) -> ListingResult<(Vec<Listed>, ListingBudget)> {
+  let mut budget = ListingBudget::new();
   let Ok(entries) = std::fs::read_dir(sessions_dir) else {
-    return Vec::new();
+    return Ok((Vec::new(), budget));
   };
   let mut listed = Vec::new();
   for entry in entries {
@@ -140,9 +146,11 @@ fn scan_directory(sessions_dir: &Path) -> Vec<Listed> {
     } else {
       continue;
     };
-    listed.push((path, entry.file_name().into_string().ok(), form));
+    let name = entry.file_name().into_string().ok();
+    budget.charge(512 + path.capacity() + name.as_ref().map_or(0, String::capacity))?;
+    listed.push((path, name, form));
   }
-  listed
+  Ok((listed, budget))
 }
 
 fn seen(listed: &[Listed]) -> Vec<Seen<'_>> {
@@ -155,78 +163,94 @@ fn seen(listed: &[Listed]) -> Vec<Seen<'_>> {
     .collect()
 }
 
-pub fn session_candidates(sessions_dir: &Path) -> impl Iterator<Item = SessionLocation> {
-  let listed = scan_directory(sessions_dir);
+/// # Errors
+pub fn session_candidates(
+  sessions_dir: &Path,
+) -> ListingResult<impl Iterator<Item = SessionLocation>> {
+  let (listed, _) = scan_directory(sessions_dir)?;
   let picks = rule::scan(&seen(&listed));
-  listed
-    .into_iter()
-    .zip(picks)
-    .filter_map(|((path, _, _), pick)| match pick {
-      Pick::Store(_) => Some(SessionLocation::Durable(path)),
-      Pick::Legacy(_) => Some(SessionLocation::Legacy(path)),
-      Pick::Skip => None,
-    })
+  Ok(
+    listed
+      .into_iter()
+      .zip(picks)
+      .filter_map(|((path, _, _), pick)| match pick {
+        Pick::Store(_) => Some(SessionLocation::Durable(path)),
+        Pick::Legacy(_) => Some(SessionLocation::Legacy(path)),
+        Pick::Skip => None,
+      }),
+  )
 }
 
-pub async fn list_sessions(sessions_dir: &Path, cx: &Context) -> Vec<SessionListing> {
+/// # Errors
+pub async fn list_sessions(
+  sessions_dir: &Path,
+  cx: &Context,
+) -> ListingResult<Vec<SessionListing>> {
   let dir = sessions_dir.to_owned();
-  let listed = match tokio::task::spawn_blocking(move || scan_directory(&dir)).await {
-    Ok(listed) => listed,
-    Err(error) => {
-      tracing::warn!(%error, "reading session directory failed");
-      return Vec::new();
-    }
-  };
+  let (mut listed, mut budget) =
+    match tokio::task::spawn_blocking(move || scan_directory(&dir)).await {
+      Ok(listed) => listed?,
+      Err(error) => {
+        tracing::warn!(%error, "reading session directory failed");
+        return Ok(Vec::new());
+      }
+    };
   let seens = seen(&listed);
   let picks = rule::scan(&seens);
-  let candidates = (0..listed.len()).zip(picks);
-  let facts: Vec<(Option<String>, Vec<SystemTime>)> = futures::stream::iter(candidates)
-    .map(|(index, pick)| candidate_facts(&listed[index].0, pick, cx))
-    .buffered(LISTING_CONCURRENCY)
-    .collect()
-    .await;
+  let mut facts = Vec::with_capacity(listed.len());
+  for ((path, _, _), pick) in listed.iter().zip(picks) {
+    let (cwd, times) = candidate_facts(path, pick, cx).await?;
+    budget.charge(cwd.as_ref().map_or(0, String::capacity))?;
+    facts.push((cwd, times));
+  }
   let obs: Vec<Obs<'_>> = seens
     .iter()
-    .zip(&facts)
+    .zip(&mut facts)
     .map(|(seen, (cwd, times))| Obs {
       seen: *seen,
       cwd: cwd.as_deref(),
-      times: times.clone(),
+      times: std::mem::take(times),
     })
     .collect();
-  rule::rows(&obs)
-    .into_iter()
-    .filter_map(|row| {
-      let (path, _, _) = listed.get(row.at)?;
-      let cwd = facts.get(row.at)?.0.clone()?;
-      let (id, location) = match row.pick {
-        Pick::Store(id) => (id, SessionLocation::Durable(path.clone())),
-        Pick::Legacy(id) => (id, SessionLocation::Legacy(path.clone())),
-        Pick::Skip => return None,
-      };
-      Some(SessionListing {
-        id,
-        location,
-        cwd,
-        modified: row.time,
+  let rows = rule::rows(&obs);
+  drop(obs);
+  drop(seens);
+  Ok(
+    rows
+      .into_iter()
+      .filter_map(|row| {
+        let (path, _, _) = listed.get_mut(row.at)?;
+        let cwd = facts.get_mut(row.at)?.0.take()?;
+        let (id, location) = match row.pick {
+          Pick::Store(id) => (id, SessionLocation::Durable(std::mem::take(path))),
+          Pick::Legacy(id) => (id, SessionLocation::Legacy(std::mem::take(path))),
+          Pick::Skip => return None,
+        };
+        Some(SessionListing {
+          id,
+          location,
+          cwd,
+          modified: row.time,
+        })
       })
-    })
-    .collect()
+      .collect(),
+  )
 }
 
 async fn candidate_facts(
   path: &Path,
   pick: Pick,
   cx: &Context,
-) -> (Option<String>, Vec<SystemTime>) {
-  match pick {
+) -> ListingResult<(Option<String>, Vec<SystemTime>)> {
+  Ok(match pick {
     Pick::Skip => (None, Vec::new()),
     Pick::Store(_) => {
       let cwd = read_durable_cwd(path, cx).await;
       let path = path.to_owned();
-      let times = tokio::task::spawn_blocking(move || jsonl::file_times(&path).collect())
-        .await
-        .unwrap_or_default();
+      let times =
+        tokio::task::spawn_blocking(move || jsonl::file_times(&path).max().into_iter().collect())
+          .await
+          .unwrap_or_default();
       (cwd, times)
     }
     Pick::Legacy(_) => {
@@ -235,22 +259,25 @@ async fn candidate_facts(
         .ok()
         .and_then(|metadata| metadata.modified().ok());
       (
-        read_legacy_cwd(path.to_owned()).await,
+        read_legacy_cwd(path.to_owned()).await?,
         modified.into_iter().collect(),
       )
     }
-  }
+  })
 }
 
+/// # Errors
 pub async fn most_recent_session_for_cwd(
   sessions_dir: &Path,
   cwd: &Path,
   cx: &Context,
-) -> Option<SessionListing> {
-  list_sessions(sessions_dir, cx)
-    .await
-    .into_iter()
-    .find(|listing| session_cwd_matches(&listing.cwd, cwd))
+) -> ListingResult<Option<SessionListing>> {
+  Ok(
+    list_sessions(sessions_dir, cx)
+      .await?
+      .into_iter()
+      .find(|listing| session_cwd_matches(&listing.cwd, cwd)),
+  )
 }
 
 /// # Errors
@@ -265,7 +292,7 @@ pub async fn resolve_session(
       PathBuf::from(selector),
     )));
   }
-  let listings = list_sessions(sessions_dir, cx).await;
+  let listings = list_sessions(sessions_dir, cx).await?;
   let matched = match_saved_session(
     selector,
     &listings,
@@ -281,15 +308,16 @@ pub async fn resolve_session(
 pub async fn read_session_cwd(location: &SessionLocation, cx: &Context) -> Option<String> {
   match location.saved().ok()?? {
     SessionLocation::Durable(dir) => read_durable_cwd(&dir, cx).await,
-    SessionLocation::Legacy(file) => read_legacy_cwd(file).await,
+    SessionLocation::Legacy(file) => read_legacy_cwd(file).await.ok().flatten(),
   }
 }
 
-async fn read_legacy_cwd(file: PathBuf) -> Option<String> {
-  tokio::task::spawn_blocking(move || read_session_header(&file))
-    .await
-    .ok()?
-    .map(|header| header.cwd)
+async fn read_legacy_cwd(file: PathBuf) -> ListingResult<Option<String>> {
+  tokio::task::spawn_blocking(move || {
+    Ok(read_session_header_checked(&file)?.map(|header| header.cwd))
+  })
+  .await
+  .unwrap_or(Ok(None))
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -314,10 +342,17 @@ pub enum DiscoveryError {
 impl MainTranscript {
   async fn read(view: &JsonlSnapshot, cx: &Context) -> Result<Self, DiscoveryError> {
     let (main, agent) = main_agent(view, cx).await?;
+    let mut entries = Vec::new();
+    view
+      .visit_entries(main, cx, |entry| {
+        entries.push(entry);
+        true
+      })
+      .await?;
     Ok(Self {
       main,
       agent: agent.unwrap_or_default(),
-      entries: view.entries(main, cx).await?,
+      entries,
     })
   }
 }
@@ -327,7 +362,7 @@ pub async fn read_main_transcript(
   location: &SessionLocation,
   cx: &Context,
 ) -> Result<MainTranscript, DiscoveryError> {
-  let view = open_view(&location.storage_dir(), cx).await?;
+  let view = open_view(&location.storage_dir(), cx, Projection::Transcript).await?;
   MainTranscript::read(&view, cx).await
 }
 
@@ -338,12 +373,12 @@ pub async fn read_session_document<D: DocToken>(
   locator: D::Locator<'_>,
   cx: &Context,
 ) -> Result<Option<D::Value>, DiscoveryError> {
-  let view = open_view(&location.storage_dir(), cx).await?;
+  let view = open_view(&location.storage_dir(), cx, Projection::Documents).await?;
   Ok(view.document(token, locator, cx).await?)
 }
 
 async fn read_durable_cwd(dir: &Path, cx: &Context) -> Option<String> {
-  let view = match open_view(dir, cx).await {
+  let view = match open_view(dir, cx, Projection::Documents).await {
     Ok(view) => view,
     Err(error) => {
       tracing::debug!(dir = %dir.display(), error = %error, "unreadable session storage");
@@ -359,7 +394,11 @@ async fn read_durable_cwd(dir: &Path, cx: &Context) -> Option<String> {
   }
 }
 
-async fn open_view(dir: &Path, cx: &Context) -> Result<JsonlSnapshot, DiscoveryError> {
+async fn open_view(
+  dir: &Path,
+  cx: &Context,
+  projection: Projection,
+) -> Result<JsonlSnapshot, DiscoveryError> {
   let Some(directory) = dir.to_str() else {
     if !jsonl::has_commit_log(dir).map_err(StorageError::failed)? {
       return Err(DiscoveryError::NotDurable {
@@ -370,11 +409,13 @@ async fn open_view(dir: &Path, cx: &Context) -> Result<JsonlSnapshot, DiscoveryE
       path: dir.to_owned(),
     }));
   };
-  JsonlSnapshot::open(directory, cx)
-    .await?
-    .ok_or_else(|| DiscoveryError::NotDurable {
-      path: dir.to_owned(),
-    })
+  match projection {
+    Projection::Documents => JsonlSnapshot::open_documents(directory, cx).await?,
+    Projection::Transcript => JsonlSnapshot::open(directory, cx).await?,
+  }
+  .ok_or_else(|| DiscoveryError::NotDurable {
+    path: dir.to_owned(),
+  })
 }
 
 async fn main_agent(

@@ -116,3 +116,47 @@ fn walk_is_depth_two_with_hidden_entries_and_without_vcs_dirs() {
     ]
   );
 }
+
+#[test]
+fn nested_entries_share_the_root_budget_even_when_not_rendered() {
+  let root = tempfile::tempdir().unwrap();
+  let parent = root.path().join("a");
+  std::fs::create_dir(&parent).unwrap();
+  std::fs::write(root.path().join("z"), "").unwrap();
+  for index in 0..=CHILD_LIMIT {
+    std::fs::write(parent.join(format!(".{index:02}")), "").unwrap();
+  }
+  let mut listing = Listing {
+    entries: Vec::new(),
+    remaining_entries: CHILD_LIMIT + 2,
+    remaining_bytes: MAX_PATH_BYTES,
+  };
+  let error = listing.walk(root.path(), "", 1).unwrap_err();
+  assert!(error.to_string().contains("Directory listing exceeds"));
+}
+
+#[test]
+fn path_budget_includes_repeated_parent_and_separator() {
+  let root = tempfile::tempdir().unwrap();
+  let parent = root.path().join("abc");
+  std::fs::create_dir(&parent).unwrap();
+  std::fs::write(parent.join("x"), "").unwrap();
+  std::fs::write(parent.join("y"), "").unwrap();
+  let mut listing = Listing {
+    entries: Vec::new(),
+    remaining_entries: MAX_ENTRIES,
+    remaining_bytes: 12,
+  };
+  let error = listing.walk(root.path(), "", 1).unwrap_err();
+  assert!(error.to_string().contains("path bytes"));
+}
+
+#[test]
+fn pages_keep_global_alignment_and_embedded_newlines() {
+  let entries = [file("a\nb", 1, 0), file("long filename", 2, 0)];
+  let full = render(&entries, 10_000, None, None);
+  let page = render(&entries, 10_000, Some(3), Some(1));
+  assert_eq!(Some(page.text.as_str()), full.text.lines().nth(2));
+  assert!(page.text.starts_with("b            1"));
+  assert!(page.diags[0].to_string().contains("continuation=\":4\""));
+}

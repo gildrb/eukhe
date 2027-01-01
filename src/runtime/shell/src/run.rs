@@ -16,7 +16,7 @@ use tokio::task::JoinSet;
 
 use crate::coreutils::{self, Io};
 use crate::effect::{classify, reads_cwd, shallow_list};
-use crate::expand::Scope;
+use crate::expand::{Budget, Scope, TooLarge};
 use crate::parse::{self, Command, FileMode, Link, Pipeline, Redirect};
 use crate::paths::Judged;
 use crate::shown::quote;
@@ -306,6 +306,7 @@ impl Shell {
     sink: &impl Sink,
   ) -> Ran {
     let mut steps = Vec::new();
+    let mut budget = Budget::default();
     let end = match parse::parse(script) {
       Ok(list) => {
         for pipeline in &list {
@@ -317,7 +318,10 @@ impl Shell {
           if !runs {
             continue;
           }
-          let plan = self.plan(pipeline, steps.len() as u64, paths);
+          let plan = match self.plan(pipeline, steps.len() as u64, paths, &mut budget) {
+            Ok(plan) => plan,
+            Err(end) => return Ran { steps, end },
+          };
           if let Some(end) = self.pipeline(plan, hooks, sink, &mut steps).await {
             return Ran { steps, end };
           }
@@ -334,7 +338,18 @@ impl Shell {
         let mut own = None;
         let mut plan = Plan::default();
         for part in parse::parts(script) {
-          let (_, more, written) = self.expand(&part, paths, &mut plan.outputs);
+          let (_, more, written) = match self.expand(&part, paths, &mut plan.outputs, &mut budget) {
+            Ok(expanded) => expanded,
+            Err(error) => {
+              return Ran {
+                steps,
+                end: End::Unclaimed {
+                  step: 0,
+                  reason: error.to_string(),
+                },
+              }
+            }
+          };
           parts.extend(more);
           own = own.or(written);
         }
@@ -363,37 +378,40 @@ impl Shell {
     command: &Command,
     paths: &PathPolicy,
     outputs: &mut Vec<PathBuf>,
-  ) -> (Expanded, Vec<StepPart>, Option<OwnWrite>) {
+    budget: &mut Budget,
+  ) -> Result<(Expanded, Vec<StepPart>, Option<OwnWrite>), TooLarge> {
     let scope = Scope {
       vars: &self.vars,
       status: self.status,
       cwd: &self.cwd,
     };
-    let argv = command.words.iter().flat_map(|w| scope.fields(w)).collect();
-    let assigns = command
-      .assigns
-      .iter()
-      .map(|assign| (assign.name.clone(), scope.text(&assign.value)))
-      .collect();
-    let redirects = command
-      .redirects
-      .iter()
-      .map(|redirect| match redirect {
+    let argv = scope.fields(&command.words, budget)?;
+    let mut assigns = Vec::new();
+    for assign in &command.assigns {
+      let value = scope.text(&assign.value, budget, assign.name.len())?;
+      assigns.push((assign.name.clone(), value));
+    }
+    let mut redirects = Vec::new();
+    for redirect in &command.redirects {
+      redirects.push(match redirect {
         Redirect::File { fd, mode, target } => Redirect::File {
           fd: *fd,
           mode: *mode,
-          target: scope.text(target),
+          target: scope.text(target, budget, 0)?,
         },
-        Redirect::Dup { fd, to } => Redirect::Dup { fd: *fd, to: *to },
-      })
-      .collect();
+        Redirect::Dup { fd, to } => {
+          budget.charge(0)?;
+          Redirect::Dup { fd: *fd, to: *to }
+        }
+      });
+    }
     let mut expanded = Expanded {
       argv,
       assigns,
       redirects,
     };
     let (parts, own) = self.parts(&mut expanded, paths, outputs);
-    (expanded, parts, own)
+    Ok((expanded, parts, own))
   }
 
   fn parts(
@@ -480,16 +498,24 @@ impl Shell {
     (parts, own_written)
   }
 
-  fn plan(&self, pipeline: &Pipeline, first: u64, paths: &PathPolicy) -> Plan {
-    let mut plan = Plan {
-      stages: Vec::with_capacity(pipeline.commands.len()),
-      outputs: Vec::new(),
-    };
+  fn plan(
+    &self,
+    pipeline: &Pipeline,
+    first: u64,
+    paths: &PathPolicy,
+    budget: &mut Budget,
+  ) -> Result<Plan, End> {
+    let mut plan = Plan::default();
     for (step, command) in (first..).zip(&pipeline.commands) {
-      let (expanded, parts, own) = self.expand(command, paths, &mut plan.outputs);
+      let (expanded, parts, own) = self
+        .expand(command, paths, &mut plan.outputs, budget)
+        .map_err(|error| End::Unclaimed {
+          step,
+          reason: error.to_string(),
+        })?;
       plan.stages.push(expanded.plan(step, &parts, own));
     }
-    plan
+    Ok(plan)
   }
 
   async fn pipeline(

@@ -1,0 +1,8 @@
+call 0,TT{MAX},T
+call 1,FT{MAX},F
+call 2,1,{MAX},1,{MAX},FTT{MAX},F
+call 2,2,1,1,{MAX},{MAX},0,FTT{MAX},T
+call 2,1,1,1,1,FTT{MAX},F
+refuse 0,TT{LONG},T
+refuse 2,1,{LONG},0,TTT1,F
+refuse 0,TT1,Fx

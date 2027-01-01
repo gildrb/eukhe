@@ -56,7 +56,7 @@ fn rows_match_the_sequential_fold_and_order() {
   write_session(&dir, "/repo/a", Some("alpha"), 3);
   write_session(&dir, "/repo/b", None, 1);
   write_session(&dir, "/repo/c", Some("gamma"), 12);
-  let scanned = list_sessions(&dir);
+  let scanned = list_sessions(&dir).unwrap();
   assert_eq!(scanned, sequential_list_sessions(&dir));
   assert_eq!(scanned.len(), 3);
   assert_eq!(scanned[0].name.as_deref(), Some("gamma"));
@@ -65,12 +65,12 @@ fn rows_match_the_sequential_fold_and_order() {
 #[test]
 fn empty_dir_lists_nothing() {
   let dir = temp_dir();
-  assert_eq!(list_sessions(&dir).len(), 0);
+  assert_eq!(list_sessions(&dir).unwrap().len(), 0);
 }
 
 #[test]
 fn missing_dir_lists_nothing() {
-  assert_eq!(list_sessions(&temp_dir().join("absent")).len(), 0);
+  assert_eq!(list_sessions(&temp_dir().join("absent")).unwrap().len(), 0);
 }
 
 #[test]
@@ -90,7 +90,7 @@ fn skips_a_file_whose_first_parseable_line_is_not_the_session_header() {
   // either: the fold decides and finds no row.
   let foreign = dir.join("foreign.jsonl");
   fs::write(&foreign, "not a session file at all\n").unwrap();
-  assert_eq!(list_sessions(&dir).len(), 0);
+  assert_eq!(list_sessions(&dir).unwrap().len(), 0);
 }
 
 #[test]
@@ -99,7 +99,7 @@ fn still_lists_a_file_with_an_unparseable_first_line_and_a_later_header() {
   let path = write_session(&dir, "/repo/junk-first", None, 1);
   let content = fs::read_to_string(&path).unwrap();
   fs::write(&path, format!("not a session file at all\n{content}")).unwrap();
-  let scanned = list_sessions(&dir);
+  let scanned = list_sessions(&dir).unwrap();
   assert_eq!(scanned, sequential_list_sessions(&dir));
   assert_eq!(scanned.len(), 1);
   assert_eq!(scanned[0].cwd, "/repo/junk-first");
@@ -111,7 +111,7 @@ fn still_lists_a_file_with_a_leading_blank_line() {
   let path = write_session(&dir, "/repo/blank-first", Some("blank"), 1);
   let content = fs::read_to_string(&path).unwrap();
   fs::write(&path, format!("\n{content}")).unwrap();
-  let scanned = list_sessions(&dir);
+  let scanned = list_sessions(&dir).unwrap();
   assert_eq!(scanned, sequential_list_sessions(&dir));
   assert_eq!(scanned.len(), 1);
   assert_eq!(scanned[0].name.as_deref(), Some("blank"));
@@ -122,7 +122,7 @@ fn still_lists_a_file_with_an_over_long_header_line() {
   let dir = temp_dir();
   let long_cwd = format!("/repo/{}", "x".repeat(600));
   write_session(&dir, &long_cwd, Some("wide"), 1);
-  let scanned = list_sessions(&dir);
+  let scanned = list_sessions(&dir).unwrap();
   assert_eq!(scanned.len(), 1);
   assert_eq!(
     scanned[0],
@@ -139,11 +139,11 @@ fn roster_scan_wall_clock() {
   } else {
     Path::new(&std::env::var_os("HOME").unwrap_or_default()).join(".eukhe/sessions")
   };
-  let warm = list_sessions(&dir);
+  let warm = list_sessions(&dir).unwrap();
   eprintln!("roster_scan_wall_clock: {} rows (warm pass)", warm.len());
   for _ in 0..3 {
     let started = std::time::Instant::now();
-    let infos = list_sessions(&dir);
+    let infos = list_sessions(&dir).unwrap();
     eprintln!(
       "roster_scan_wall_clock: {} rows in {:?}",
       infos.len(),
@@ -163,7 +163,7 @@ fn list_sessions_with_emits_rows_newest_first_with_scan_counts() {
   let outside =
     |_, _, _: &SessionInfo| -> bool { panic!("an out-of-scope row reached the stream") };
   assert_eq!(
-    list_sessions_with(&dir, Some("/other"), outside),
+    list_sessions_with(&dir, Some("/other"), outside).unwrap(),
     (Vec::new(), 0)
   );
   for (index, name) in ["old row", "mid row", "new row"].iter().enumerate() {
@@ -175,14 +175,15 @@ fn list_sessions_with_emits_rows_newest_first_with_scan_counts() {
       .unwrap();
   }
   assert_eq!(
-    list_sessions_with(&dir, Some("/other"), outside),
+    list_sessions_with(&dir, Some("/other"), outside).unwrap(),
     (Vec::new(), 3)
   );
   let mut seen: Vec<(usize, usize, Option<String>)> = Vec::new();
   let (rows, total) = list_sessions_with(&dir, None, |index, total, info| {
     seen.push((index, total, info.name.clone()));
     true
-  });
+  })
+  .unwrap();
   assert_eq!(total, 3);
   assert_eq!(rows.len(), 3);
   assert_eq!(seen.len(), 3, "every row emitted as its fold completes");
@@ -222,9 +223,25 @@ fn list_sessions_with_stops_when_the_consumer_stops() {
   let (rows, _) = list_sessions_with(&dir, None, |_, _, _| {
     emitted += 1;
     emitted < 2
-  });
+  })
+  .unwrap();
   assert_eq!(emitted, 2, "the scan stops at the consumer's false");
   assert_eq!(rows.len(), 1, "only the emitted row returns: {rows:?}");
+}
+
+#[test]
+fn catalog_accounts_for_first_messages_across_rows() {
+  let dir = temp_dir();
+  let path = write_session(&dir, "/repo", None, 1);
+  let mut info = read_session_info(&path).unwrap();
+  info.first_message = "a".repeat(8192);
+  let mut budget = CatalogBudget(16 * 1024);
+  budget.charge(&info).unwrap();
+  assert!(budget
+    .charge(&info)
+    .unwrap_err()
+    .to_string()
+    .contains("resume by path"));
 }
 
 #[tokio::test]

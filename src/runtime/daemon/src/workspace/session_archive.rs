@@ -76,7 +76,7 @@ pub fn sweep_sessions(
   if policy.max_age_days.is_none() && policy.max_sessions.is_none() {
     return Ok(Vec::new());
   }
-  let candidates = collect_candidates(sessions_dir, protected);
+  let candidates = collect_candidates(sessions_dir, protected)?;
   let doomed = plan_archive(&candidates, policy, now);
   if doomed.is_empty() {
     return Ok(Vec::new());
@@ -194,9 +194,13 @@ fn copy_dir(source: &Path, destination: &Path) -> Result<()> {
   Ok(())
 }
 
-fn collect_candidates(sessions_dir: &Path, protected: &HashSet<PathBuf>) -> Vec<SweepCandidate> {
+fn collect_candidates(
+  sessions_dir: &Path,
+  protected: &HashSet<PathBuf>,
+) -> Result<Vec<SweepCandidate>> {
+  let mut budget = crate::workspace::session_scan::CatalogBudget::new();
   let mut candidates = Vec::new();
-  for (item, modified) in crate::workspace::session_scan::roster_items(sessions_dir) {
+  for (item, modified) in crate::workspace::session_scan::roster_items(sessions_dir)? {
     let (path, session_id) = match item {
       SessionLocation::Durable(path) => {
         let session_id = path
@@ -207,12 +211,15 @@ fn collect_candidates(sessions_dir: &Path, protected: &HashSet<PathBuf>) -> Vec<
         (path, session_id)
       }
       SessionLocation::Legacy(path) => {
-        let Some(header) = crate::session_store::read_session_header(&path) else {
+        let Some(header) = crate::session_store::read_session_header_checked(&path)? else {
           continue;
         };
         (path, header.id.as_ref().to_owned())
       }
     };
+    budget.charge_bytes(
+      path.capacity() + session_id.capacity() + std::mem::size_of::<SweepCandidate>(),
+    )?;
     candidates.push(SweepCandidate {
       protected: protected.contains(&canonical_session_path(&path)),
       session_id,
@@ -220,7 +227,7 @@ fn collect_candidates(sessions_dir: &Path, protected: &HashSet<PathBuf>) -> Vec<
       modified,
     });
   }
-  candidates
+  Ok(candidates)
 }
 
 const SWEEP_INTERVAL: Duration = Duration::from_mins(5);

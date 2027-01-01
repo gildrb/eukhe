@@ -77,14 +77,22 @@ pub enum DisplayStatus {
 
 #[must_use]
 pub fn read_rlm_subagent_display(child_session_dir: &Path) -> Option<RlmSubagentDisplayEntry> {
-  let content = fs::read_to_string(child_session_dir.join("rlm-subagent.json")).ok()?;
-  serde_json::from_str(&content).ok()
+  read_rlm_subagent_display_checked(child_session_dir)
+    .ok()
+    .flatten()
+}
+
+pub(crate) fn read_rlm_subagent_display_checked(
+  child_session_dir: &Path,
+) -> Result<Option<RlmSubagentDisplayEntry>> {
+  let bytes = super::read_ledger_bytes(&child_session_dir.join("rlm-subagent.json"))?;
+  Ok(bytes.and_then(|data| serde_json::from_slice(&data).ok()))
 }
 
 /// # Errors
 pub fn write_rlm_subagent_display(entry: &RlmSubagentDisplayEntry) -> Result<bool> {
   if entry.status != DisplayStatus::Deleted
-    && read_rlm_subagent_display(Path::new(&entry.session_dir))
+    && read_rlm_subagent_display_checked(Path::new(&entry.session_dir))?
       .is_some_and(|current| current.status == DisplayStatus::Deleted)
   {
     return Ok(false);
@@ -122,13 +130,18 @@ pub(super) fn legacy_registry_path(session_file: &Path) -> Option<PathBuf> {
   Some(artifacts_root.join(header_id).join("rlm-subagents.jsonl"))
 }
 
-pub(crate) fn read_legacy_registry(session_file: &Path) -> HashMap<String, LegacyRlmSubagentEntry> {
+pub(crate) fn read_legacy_registry(
+  session_file: &Path,
+) -> Result<HashMap<String, LegacyRlmSubagentEntry>> {
   let mut latest = HashMap::new();
   let Some(registry) = legacy_registry_path(session_file) else {
-    return latest;
+    return Ok(latest);
   };
-  let Ok(content) = fs::read_to_string(&registry) else {
-    return latest;
+  let Some(bytes) = super::read_ledger_bytes(&registry)? else {
+    return Ok(latest);
+  };
+  let Ok(content) = std::str::from_utf8(&bytes) else {
+    return Ok(latest);
   };
   for line in content.lines() {
     let trimmed = line.trim();
@@ -141,7 +154,14 @@ pub(crate) fn read_legacy_registry(session_file: &Path) -> HashMap<String, Legac
     {
       continue;
     }
+    if latest.len() >= super::RLM_LEDGER_MAX_RECORDS && !latest.contains_key(&entry.child_id) {
+      return Err(anyhow::Error::new(super::CatalogLimit).context(format!(
+        "Legacy RLM registry {} exceeds {} entries",
+        registry.display(),
+        super::RLM_LEDGER_MAX_RECORDS
+      )));
+    }
     latest.insert(entry.child_id.clone(), entry);
   }
-  latest
+  Ok(latest)
 }

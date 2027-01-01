@@ -13,7 +13,7 @@ use eukhe_types::pi_ai::Message;
 
 use super::info::{
   append_capped_search_text, SessionInfo, SESSION_LIST_SEARCH_TEXT_MAX_CHARS,
-  SESSION_SCAN_MAX_CACHED_STATES,
+  SESSION_SCAN_CACHE_BYTES, SESSION_SCAN_MAX_CACHED_STATES,
 };
 use crate::session_usage::SessionUsageSummary;
 use crate::worker::durable_host::meta::{Lineage, SessionMeta, SESSION_META_DOC};
@@ -90,12 +90,14 @@ struct CachedInfo {
   generation: JsonlGeneration,
   info: SessionInfo,
   ordinal: u64,
+  bytes: usize,
 }
 
 #[derive(Default)]
 struct DurableInfoCache {
   rows: HashMap<PathBuf, CachedInfo>,
   next_ordinal: u64,
+  bytes: usize,
 }
 
 impl DurableInfoCache {
@@ -107,25 +109,35 @@ impl DurableInfoCache {
       .map(|cached| cached.info.clone())
   }
 
-  fn store(&mut self, dir: PathBuf, generation: JsonlGeneration, info: SessionInfo) {
+  fn store(&mut self, dir: &Path, generation: JsonlGeneration, info: &SessionInfo) {
+    if let Some(old) = self.rows.remove(dir) {
+      self.bytes -= old.bytes;
+    }
+    let bytes = dir.as_os_str().len() + generation.retained_bytes() + info.retained_bytes();
+    if bytes > SESSION_SCAN_CACHE_BYTES {
+      return;
+    }
+    self.bytes += bytes;
     let ordinal = self.next_ordinal;
     self.next_ordinal += 1;
     self.rows.insert(
-      dir,
+      dir.to_path_buf(),
       CachedInfo {
         generation,
-        info,
+        info: info.clone(),
+        bytes,
         ordinal,
       },
     );
-    if self.rows.len() > SESSION_SCAN_MAX_CACHED_STATES {
+    while self.rows.len() > SESSION_SCAN_MAX_CACHED_STATES || self.bytes > SESSION_SCAN_CACHE_BYTES
+    {
       let oldest = self
         .rows
         .iter()
         .min_by_key(|(_, cached)| cached.ordinal)
         .map(|(dir, _)| dir.clone());
-      if let Some(oldest) = oldest {
-        self.rows.remove(&oldest);
+      if let Some(old) = oldest.and_then(|path| self.rows.remove(&path)) {
+        self.bytes -= old.bytes;
       }
     }
   }
@@ -148,10 +160,22 @@ pub(crate) async fn read_durable_session_info(dir: &Path, cx: &Context) -> Optio
     }
   }
   let location = SessionLocation::Durable(dir.to_path_buf());
+  let mut fold = TranscriptFold::default();
   let read = location
-    .read_main_with_document(&SESSION_META_DOC, cx)
+    .read_main_with_document(&SESSION_META_DOC, cx, |entry| {
+      let kind = entry.kind.as_str();
+      if kind == USER_ENTRY.kind()
+        || kind == ASSISTANT_ENTRY.kind()
+        || kind == TOOL_RESULT_ENTRY.kind()
+      {
+        if let Some(message) = entry.model.as_deref().and_then(<[Message]>::first) {
+          fold.message(message);
+        }
+      }
+      true
+    })
     .await;
-  let (transcript, meta, generation) = match read {
+  let (agent, meta, generation) = match read {
     Ok(read) => read,
     Err(error) => {
       eprintln!(
@@ -162,19 +186,6 @@ pub(crate) async fn read_durable_session_info(dir: &Path, cx: &Context) -> Optio
     }
   };
   let meta = meta.unwrap_or_default();
-  let mut fold = TranscriptFold::default();
-  for entry in &transcript.entries {
-    let kind = entry.kind.as_str();
-    if kind != USER_ENTRY.kind()
-      && kind != ASSISTANT_ENTRY.kind()
-      && kind != TOOL_RESULT_ENTRY.kind()
-    {
-      continue;
-    }
-    if let Some(message) = entry.model.as_deref().and_then(<[Message]>::first) {
-      fold.message(message);
-    }
-  }
   let modified_ms = fold.last_activity_ms.or_else(|| {
     storage_modified(dir)
       .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
@@ -182,8 +193,7 @@ pub(crate) async fn read_durable_session_info(dir: &Path, cx: &Context) -> Optio
   });
   let modified = modified_ms.map_or_default(crate::util::iso_from_unix_ms);
   let usage = fold.usage();
-  let model = transcript
-    .agent
+  let model = agent
     .model
     .map(|model| (model.provider, model.model_id))
     .or(fold.model);
@@ -192,7 +202,7 @@ pub(crate) async fn read_durable_session_info(dir: &Path, cx: &Context) -> Optio
     id: dir
       .file_name()
       .map_or_default(|name| name.to_string_lossy().into_owned()),
-    cwd: transcript.agent.cwd.unwrap_or_default(),
+    cwd: agent.cwd.unwrap_or_default(),
     name: meta
       .name
       .as_deref()
@@ -201,10 +211,7 @@ pub(crate) async fn read_durable_session_info(dir: &Path, cx: &Context) -> Optio
       .map(str::to_string),
     state: Some(if meta.archived { "archived" } else { "active" }.to_string()),
     model,
-    thinking_level: transcript
-      .agent
-      .thinking_level
-      .map(|level| level.as_str().to_string()),
+    thinking_level: agent.thinking_level.map(|level| level.as_str().to_string()),
     parent_session_path: meta
       .parent_session_path
       .as_deref()
@@ -225,7 +232,7 @@ pub(crate) async fn read_durable_session_info(dir: &Path, cx: &Context) -> Optio
     usage,
     deleted_descendant_usage: None,
   };
-  durable_info_cache().store(dir.to_path_buf(), generation, info.clone());
+  durable_info_cache().store(dir, generation, &info);
   Some(info)
 }
 

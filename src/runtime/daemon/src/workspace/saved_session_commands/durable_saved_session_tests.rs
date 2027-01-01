@@ -45,7 +45,7 @@ async fn rename_never_replaces_a_blocked_legacy_twin() -> anyhow::Result<()> {
   std::fs::write(&file, &history)?;
   let marker = dir.join(MAIN_FILE);
   std::fs::write(&marker, "")?;
-  let rows = crate::workspace::session_scan::list_sessions(&fixture.sessions);
+  let rows = crate::workspace::session_scan::list_sessions(&fixture.sessions)?;
   assert_eq!(rows.len(), 1);
   assert_eq!(rows[0].path, file);
   for path in [&file, &dir] {
@@ -198,6 +198,7 @@ async fn deleting_a_storage_removes_its_legacy_twin_and_sidecars() {
   }
   let roster_ids = || {
     crate::workspace::session_scan::list_sessions(&fixture.sessions)
+      .unwrap()
       .into_iter()
       .map(|info| (info.id, info.path))
       .collect::<Vec<_>>()

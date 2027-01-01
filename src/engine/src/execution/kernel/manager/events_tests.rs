@@ -7,6 +7,44 @@ use crate::execution::kernel::shared::{BackgroundWorkSettledCallback, KernelMana
 use eukhe_platform::subprocess::Signal;
 use serde_json::json;
 
+#[test]
+fn result_overflow_discards_partial_value_and_rejects_later_frames() {
+  let mut buffers = super::super::ExecBuffers {
+    result: Some("partial".to_owned()),
+    result_bytes: CELL_OUTPUT_LIMIT - 4,
+    ..Default::default()
+  };
+  assert!(buffers.accept_result("éé"));
+  assert!(!buffers.accept_result("x"));
+  assert!(!buffers.accept_result(""));
+  assert_eq!(buffers.status, ExecuteStatus::Error);
+  assert_eq!(buffers.result, None);
+  assert!(buffers
+    .error
+    .expect("limit error")
+    .evalue
+    .contains("32 MiB"));
+}
+
+#[test]
+fn aggregate_attachment_limit_includes_metadata_and_empty_attachments() {
+  let mut buffers = super::super::ExecBuffers {
+    attachment_bytes: CELL_OUTPUT_LIMIT
+      - std::mem::size_of::<super::super::KernelAttachment>()
+      - 10,
+    ..Default::default()
+  };
+  let payload = json!({"mime_type":"a/b","path":"abc","data":"AAAA"});
+  assert!(buffers.accept_attachment(&payload));
+  assert!(!buffers.accept_attachment(&json!({"mime_type":"","data":""})));
+  assert_eq!(buffers.status, ExecuteStatus::Error);
+  assert!(buffers
+    .error
+    .expect("limit error")
+    .evalue
+    .contains("Attachment"));
+}
+
 /// The real stream callback may start a spill, but creating/writing its
 /// artifact must not pin the protocol consumer. Result publication has
 /// its own ordered flush barrier, outside the output mutex.
