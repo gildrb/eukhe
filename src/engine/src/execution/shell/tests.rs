@@ -191,6 +191,45 @@ async fn a_script_past_the_budget_detaches_and_its_end_settles_the_job() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn intent_evidence_keeps_the_shell_result_taken_by_a_wait() {
+  for (last, status) in [("true", "ok"), ("false", "error")] {
+    let fixture = Fixture::new();
+    fixture.faux.set_responses(vec![
+      bash("b1", &format!("sleep 2; echo finished; {last}")),
+      text("the script runs on as a job"),
+    ]);
+    let (session, mut notices) = open_detaching(&fixture).await;
+    let (_, _, job) = detach(&session).await;
+    job.watch();
+    let _ = tokio::time::timeout(Duration::from_secs(20), job.ended())
+      .await
+      .expect("the job ends");
+    let taken = job.take().expect("wait takes the result");
+    assert_eq!(taken.status.label(), status);
+    assert!(notices.try_recv().is_err());
+    let missing = crate::acceptance::ran_commands(session.root(), None, cx())
+      .await
+      .expect("read history")
+      .expect("a detached script");
+    assert!(missing.contains("the record holds no end"), "{missing}");
+    let evidence =
+      crate::acceptance::ran_commands(session.root(), Some(&session.deps().jobs), cx())
+        .await
+        .expect("read history and retained jobs")
+        .expect("a detached script");
+    assert!(
+      evidence.contains(&format!(
+        "job {}, which settled with status {status}",
+        job.id()
+      )),
+      "{evidence}"
+    );
+    assert!(evidence.contains(taken.output.trim()), "{evidence}");
+    session.close(cx()).await.expect("close");
+  }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_job_names_the_paths_written_while_it_ran() {
   let fixture = Fixture::new();
   let work = fixture.dir.path().join("work");
@@ -385,6 +424,22 @@ async fn a_peer_claim_stops_the_pipeline_before_any_output_opens() {
       "{output}"
     );
   }
+  let evidence = crate::acceptance::ran_commands(session.root(), None, cx())
+    .await
+    .expect("read history")
+    .expect("the two stopped scripts");
+  for run in evidence.split("--- bash run\n").skip(1) {
+    let (steps, _) = run.split_once("output:\n").expect("script output");
+    assert!(
+      steps.contains("the pipeline and later steps did not run:"),
+      "{steps}"
+    );
+    assert!(
+      steps.contains("peer") && steps.contains("shared"),
+      "{steps}"
+    );
+  }
+  assert!(!evidence.contains("the record holds no end"), "{evidence}");
   let read = |file: &str| std::fs::read_to_string(work.join(file)).unwrap();
   assert_eq!(read("shared"), "original\n");
   assert_eq!(read("copy"), "original\noriginal\n");

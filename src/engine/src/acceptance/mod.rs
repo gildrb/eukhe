@@ -30,6 +30,8 @@ pub(crate) use ops::{
   protected_files, set_acceptance, AnswerChecks,
 };
 pub use ops::{seed_acceptance, AcceptanceReport};
+#[cfg(test)]
+pub(crate) use ran::ran_commands;
 pub(crate) use report::{answer_judge, read_work_left};
 pub use report::{read_final_answer, session_judge, AnswerReading};
 pub(crate) use verifier::describe;
@@ -95,6 +97,7 @@ pub(crate) fn acceptance_extension(
     harness: harness.clone(),
     gatherer: Gatherer {
       harness,
+      deps: deps.clone(),
       runner: services.runner,
       judge: services.judge,
       cwd,

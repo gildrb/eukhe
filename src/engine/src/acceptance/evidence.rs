@@ -318,12 +318,67 @@ fn changed<'a>(cwd: &Path, protected: &'a [ProtectedFile]) -> Option<&'a Protect
     .find(|file| file.sha256.is_none() || hash_file(cwd, &file.path).ok() != file.sha256)
 }
 
+const TRUNCATED: &str = "\n... [truncated]";
+
 pub(super) fn cut(text: &str, max: usize) -> String {
   if let Some((end, _)) = text.char_indices().nth(max) {
-    format!("{}\n... [truncated]", &text[..end])
+    format!("{}{TRUNCATED}", &text[..end])
   } else {
     text.to_owned()
   }
+}
+
+fn fit_sections<'a>(
+  parts: impl Iterator<Item = &'a mut String>,
+  mut remaining: usize,
+) -> SessionResult<usize> {
+  let mut sizes: Vec<_> = parts.map(|part| (part.chars().count(), part)).collect();
+  sizes.sort_unstable_by_key(|(size, _)| *size);
+  let count = sizes.len();
+  for (used, (size, part)) in sizes.into_iter().enumerate() {
+    let share = remaining / (count - used);
+    if size > share {
+      let prefix = share.checked_sub(TRUNCATED.len()).ok_or_else(|| {
+        SessionError::error("too many evidence sections to include their truncation markers")
+      })?;
+      *part = cut(part, prefix);
+    }
+    remaining -= size.min(share);
+  }
+  Ok(remaining)
+}
+
+fn assemble_evidence(
+  mut children: Option<String>,
+  mut checks: Vec<[String; 3]>,
+  runs: Option<String>,
+  mut context: Vec<String>,
+) -> SessionResult<String> {
+  const SEPARATOR: &str = "\n\n";
+  let count =
+    usize::from(children.is_some()) + checks.len() + usize::from(runs.is_some()) + context.len();
+  let separators = count.saturating_sub(1) * SEPARATOR.len();
+  let reserved = runs.as_ref().map_or(0, |text| text.chars().count());
+  let available = MAX_JUDGE_EVIDENCE_CHARS
+    .checked_sub(reserved + separators)
+    .ok_or_else(|| SessionError::error("the command record exceeds the judge evidence limit"))?;
+  let fields = checks.as_flattened_mut();
+  let needed = fields
+    .iter()
+    .map(|text| text.chars().count())
+    .sum::<usize>();
+  let checks_budget = needed.min(available / 2);
+  let spare = fit_sections(
+    children.iter_mut().chain(&mut context),
+    available - checks_budget,
+  )?;
+  fit_sections(fields.iter_mut(), checks_budget + spare)?;
+  let mut parts = Vec::with_capacity(count);
+  parts.extend(children);
+  parts.extend(checks.into_iter().map(|check| check.concat()));
+  parts.extend(runs);
+  parts.extend(context);
+  Ok(parts.join(SEPARATOR))
 }
 
 pub(crate) struct Ran {
@@ -404,6 +459,7 @@ pub(crate) struct Round {
 #[derive(Clone)]
 pub(crate) struct Gatherer {
   pub(crate) harness: HarnessCell,
+  pub(crate) deps: Option<std::sync::Weak<crate::session::HostDeps>>,
   pub(crate) runner: Arc<dyn GateCommandRunner>,
   pub(crate) judge: Arc<dyn Judge>,
   pub(crate) cwd: PathBuf,
@@ -563,15 +619,13 @@ impl Gatherer {
     intent: Option<&Conversation>,
     cx: &Context,
   ) -> SessionResult<String> {
-    let mut parts = Vec::new();
+    let mut context = Vec::new();
     let children = children_verdicts(&self.harness.require()?, conversation_id, cx).await?;
-    if !children.is_empty() {
-      parts.push(format!(
-                "Subagents with acceptance checks, as the harness judged them on each child's final state:\n{}",
-                children.join("\n")
-            ));
-    }
-    let observed_before = parts.len();
+    let children = (!children.is_empty()).then(|| format!(
+      "Subagents with acceptance checks, as the harness judged them on each child's final state:\n{}",
+      children.join("\n")
+    ));
+    let mut checks = Vec::new();
     for (index, other) in round.checks.iter().enumerate() {
       let Some(result) = other.result.as_ref().filter(|result| result.at == round.at) else {
         continue;
@@ -580,22 +634,31 @@ impl Gatherer {
         CheckSpec::Command { command, .. } | CheckSpec::Until { command, .. } => command,
         CheckSpec::Judge { .. } | CheckSpec::Intent { .. } => continue,
       };
-      parts.push(format!(
-        "Acceptance check {} ran `{command}`: {}\n{}",
-        index + 1,
-        result.summary,
-        result.evidence
-      ));
+      checks.push([
+        format!("Acceptance check {} ran `{command}", index + 1),
+        format!("`: {}", result.summary),
+        format!("\n{}", result.evidence),
+      ]);
     }
     for command in commands {
       let ran = self.run(command, None, cx).await?;
-      parts.push(format!("`{command}`: {}\n{}", ran.summary, ran.output()));
+      checks.push([
+        format!("`{command}"),
+        format!("`: {}", ran.summary),
+        format!("\n{}", ran.output()),
+      ]);
     }
-    if let Some(conversation) = intent {
-      if let Some(ran) = ran_commands(conversation, cx).await? {
-        parts.push(ran);
-      }
-    }
+    let runs = if let Some(conversation) = intent {
+      let deps = self.deps.as_ref().and_then(std::sync::Weak::upgrade);
+      let jobs = deps.as_ref().map(|deps| &deps.jobs);
+      Some(
+        ran_commands(conversation, jobs, cx)
+          .await?
+          .unwrap_or_else(|| "No `bash` tool runs were recorded.".to_owned()),
+      )
+    } else {
+      None
+    };
     if let Some(before) = &round.before {
       let before = Arc::clone(before);
       let cwd = self.cwd.clone();
@@ -606,22 +669,22 @@ impl Gatherer {
       .await
       .map_err(SessionError::other)?;
       let changes = changes.map_err(SessionError::other)?;
-      parts.push(changes.unwrap_or_else(|| "No source change remains.".to_owned()));
-    } else if intent.is_some() || parts.len() == observed_before {
+      context.push(changes.unwrap_or_else(|| "No source change remains.".to_owned()));
+    } else if intent.is_some() || checks.is_empty() {
       let snapshot = self.runner.capture_snapshot().await;
       if let Some(snapshot) = &snapshot {
-        parts.push(format!(
-          "`git status --porcelain`:\n{}\n\n`git diff HEAD`:\n{}",
-          snapshot.status.replace('\0', "\n"),
-          snapshot.diff
+        context.push(format!(
+          "`git status --porcelain`:\n{}",
+          snapshot.status.replace('\0', "\n")
         ));
+        context.push(format!("`git diff HEAD`:\n{}", snapshot.diff));
       }
       if let Some(committed) = committed_work(&self.cwd, round.baseline.clone()).await? {
-        parts.push(committed);
+        context.push(committed);
       }
-      parts.push(workspace_files(&self.cwd, MAX_FILES_CHARS).await?);
+      context.push(workspace_files(&self.cwd, MAX_FILES_CHARS).await?);
     }
-    Ok(cut(&parts.join("\n\n"), MAX_JUDGE_EVIDENCE_CHARS))
+    assemble_evidence(children, checks, runs, context)
   }
 }
 

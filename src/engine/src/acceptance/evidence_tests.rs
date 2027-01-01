@@ -96,3 +96,35 @@ fn protection_rejects_non_regular_files_and_keeps_regular_files_usable() {
   );
   drop(listener);
 }
+
+#[test]
+fn noisy_commands_cannot_displace_outcomes_or_workspace_sections() {
+  let noise = "界".repeat(6000);
+  let checks = (1..=63)
+    .map(|i| {
+      [
+        format!("check-{i} {noise}"),
+        format!(" result-{i};"),
+        noise.clone(),
+      ]
+    })
+    .collect();
+  let runs = format!("{} newest failure", "界".repeat(16_000));
+  let context = ["status", "diff", "commits", "files"].map(|name| format!("{name}: {noise}"));
+  let evidence = assemble_evidence(
+    Some(format!("children: {noise}")),
+    checks,
+    Some(runs.clone()),
+    context.into(),
+  )
+  .expect("within check limit");
+  assert!(evidence.contains(&runs));
+  for i in 1..=63 {
+    assert!(evidence.contains(&format!("check-{i} ")));
+    assert!(evidence.contains(&format!(" result-{i};")));
+  }
+  for name in ["children", "status", "diff", "commits", "files"] {
+    assert!(evidence.contains(&format!("{name}: 界")));
+  }
+  assert_eq!(evidence.chars().count(), 60_000);
+}

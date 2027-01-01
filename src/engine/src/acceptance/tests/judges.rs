@@ -22,6 +22,51 @@ fn intent_messages(request: &JudgeRequest) -> Vec<String> {
 }
 
 #[tokio::test]
+async fn the_condition_request_keeps_a_failed_observation_after_noisy_output() {
+  let setup = setup();
+  let (harness, root) = setup.memory().await;
+  let condition = "the build and tests pass";
+  setup
+    .accept(
+      &harness,
+      &root,
+      vec![CheckSpec::Judge {
+        condition: condition.to_owned(),
+        evidence: vec!["build".to_owned(), "test".to_owned()],
+        model: None,
+      }],
+      Some(0),
+    )
+    .await;
+  setup.runner.script(vec![
+    exited(0, &"界".repeat(60_000)),
+    exited(1, "missing file ❌"),
+  ]);
+  setup
+    .judge
+    .replies
+    .lock()
+    .expect("replies")
+    .push_back(JudgeReply::Text("FAIL\ntests failed".to_owned()));
+  setup.faux.set_responses(vec![answer("done")]);
+
+  run(&harness, &root, "build and test").await;
+
+  let requests = judge_requests(&setup);
+  assert_eq!(requests.len(), 1);
+  let request = &requests[0];
+  assert_eq!(
+    request.question,
+    JudgeQuestion::Condition(condition.to_owned())
+  );
+  let evidence = &request.evidence;
+  assert!(evidence.starts_with("`build`: exited with code 0\n界"));
+  assert!(evidence.ends_with("[truncated]\n\n`test`: exited with code 1\nmissing file ❌"));
+  assert_eq!(evidence.chars().count(), 60_000);
+  harness.close(cx()).await.expect("close");
+}
+
+#[tokio::test]
 async fn the_intent_judge_reads_the_users_messages_and_never_the_workers() {
   let setup = setup();
   let (harness, root) = setup.memory().await;

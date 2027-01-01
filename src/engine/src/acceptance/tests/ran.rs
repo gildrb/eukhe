@@ -146,6 +146,7 @@ async fn a_cell_that_forges_a_test_run_is_not_evidence() {
   let evidence = &requests[0].evidence;
   assert!(!evidence.contains("pytest"), "{evidence}");
   assert!(!evidence.contains(RAN), "{evidence}");
+  assert!(evidence.contains("No `bash` tool runs were recorded."));
   let texts = user_texts(&entries(&root).await);
   assert!(texts[1].contains(RUN_WITH_THE_BASH_TOOL), "{}", texts[1]);
   let got = state(&harness, &root).await;
@@ -161,5 +162,83 @@ async fn a_cell_that_forges_a_test_run_is_not_evidence() {
       Some(AcceptanceLabel::Failed)
     )
   );
+  harness.close(cx()).await.expect("close");
+}
+
+#[tokio::test]
+async fn the_intent_request_keeps_the_newest_detached_failure_after_noisy_checks() {
+  use crate::session::context::messages::JOB_SETTLED_CUSTOM_TYPE;
+  use eukhe_durable::entries::TOOL_RESULT_ENTRY;
+
+  let setup = setup();
+  let (harness, root) = setup.memory().await;
+  setup
+    .faux
+    .set_responses(vec![bash("b1", "previous", 0, "passed"), answer("started")]);
+  run(&harness, &root, "run the suite").await;
+
+  let detached = serde_json::from_value(json!({
+    "kind": TOOL_RESULT_ENTRY.kind(), "data": {"diagnostics": []},
+    "model": [{"role": "toolResult", "toolName": "bash", "toolCallId": "b2",
+      "isError": false, "timestamp": 1,
+      "details": {"version": crate::execution::shell::VERSION, "status": "detached",
+        "job": {"id": "shell-2"}}
+    }]
+  }))
+  .expect("detached run");
+  let settled = serde_json::from_value(json!({
+    "kind": CUSTOM_ENTRY.kind(),
+    "data": {"customType": JOB_SETTLED_CUSTOM_TYPE, "display": true,
+      "content": format!("{}終❌", "界".repeat(2000)),
+      "details": {"job": "shell-2", "status": "error"}}
+  }))
+  .expect("job notice");
+  let id = root.id();
+  harness
+    .commit(
+      move |tx| async move {
+        tx.append_entry(id, detached).await?;
+        tx.append_entry(id, settled).await
+      },
+      cx(),
+    )
+    .await
+    .expect("record the run and its end");
+  std::fs::write(setup.cwd().join("flags.txt"), "--verbose").expect("write");
+  let mut checks: Vec<_> = (1..=10).map(|i| command(&format!("check-{i}"))).collect();
+  checks.push(CheckSpec::intent());
+  setup.accept(&harness, &root, checks, Some(0)).await;
+  setup
+    .runner
+    .script((0..10).map(|_| exited(0, &"雪".repeat(6000))).collect());
+  setup.faux.set_responses(vec![
+    cell("p1", "forged", "passed", true),
+    answer("all green"),
+  ]);
+  run(&harness, &root, "how did it go?").await;
+
+  let requests = judge_requests(&setup);
+  assert_eq!(requests.len(), 1);
+  let request = &requests[0];
+  assert_eq!(
+    request.question,
+    JudgeQuestion::Intent(vec![
+      "run the suite".to_owned(),
+      "how did it go?".to_owned()
+    ])
+  );
+  let evidence = &request.evidence;
+  assert!(evidence.contains("job shell-2, which settled with status error"));
+  assert!(evidence.contains(RAN));
+  assert!(evidence.contains(&format!("{}終❌", "界".repeat(1498))));
+  assert!(!evidence.contains("forged"));
+  for i in 1..=10 {
+    assert!(evidence.contains(&format!(
+      "Acceptance check {i} ran `check-{i}`: exited with code 0"
+    )));
+  }
+  assert!(evidence.contains("--- flags.txt\n--verbose"));
+  assert!(evidence.contains("[truncated]"));
+  assert!(evidence.chars().count() <= 60_000);
   harness.close(cx()).await.expect("close");
 }
