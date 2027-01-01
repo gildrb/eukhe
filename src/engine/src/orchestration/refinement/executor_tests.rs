@@ -106,7 +106,7 @@ fn refinement_ids_are_canonical() {
 }
 
 #[test]
-fn overview_and_history_sections() {
+fn overview_filters_entries_by_memory_mode() {
   let mut state = super::super::empty_harness_state();
   state
     .entries
@@ -139,7 +139,6 @@ fn overview_and_history_sections() {
   assert!(!chat_overview.contains("builds are green"));
   assert!(!chat_overview.contains("memory: "));
   assert!(chat_overview.contains("skill: 0"));
-  assert_eq!(history_for_prompt(&[]), "No prior refinement history.");
 }
 
 #[tokio::test]

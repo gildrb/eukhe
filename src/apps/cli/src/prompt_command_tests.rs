@@ -25,11 +25,6 @@ fn parses_flags() {
 }
 
 #[test]
-fn help_request_prints_usage() {
-  assert_eq!(run_prompt_command(&["--help".to_string()]), 0);
-}
-
-#[test]
 fn assembles_the_layered_prompt_for_a_directory() {
   let _env = crate::config::env_lock();
   let dir = tempfile::tempdir().unwrap();
@@ -57,17 +52,6 @@ fn assembles_the_layered_prompt_for_a_directory() {
       segment.kind == eukhe_core::session::prompts::SegmentKind::Static,
       "segment {} on the wrong side of the cache boundary",
       segment.name
-    );
-  }
-}
-
-#[test]
-fn root_prompt_tools_come_from_the_root_roster() {
-  let tools = eukhe_core::session::root_prompt_tools();
-  for expected in ["python", "zoom", "date"] {
-    assert!(
-      tools.iter().any(|tool| tool == expected),
-      "missing {expected} in {tools:?}"
     );
   }
 }

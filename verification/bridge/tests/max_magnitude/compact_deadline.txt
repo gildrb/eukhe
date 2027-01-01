@@ -1,0 +1,9 @@
+call FTT1,{MAX},1,{MAX},TT
+call FTT1,{MAX},{MAX},{MAX},FF
+call TFT0,
+refuse FTT1,{LONG},1,1,TT
+refuse FTT1,1,{LONG},1,TT
+refuse FTT1,1,1,{LONG},TT
+refuse FTT1,{MAX},1,{MAX},T
+refuse FTT{MAX},
+refuse FTT0,1,

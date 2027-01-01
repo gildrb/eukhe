@@ -10,10 +10,16 @@ from tools.ci import package_release, ram_map
 
 def measure(home: ram_map.Home) -> dict[str, float]:
   public = package_release.ROOT / "src/apps/dashboard/ui/public"
+  web = package_release.ROOT / "src/apps/dashboard/web"
+  index_bytes = (web / "index.html").read_bytes()
+  files = re.findall(rb'(?:src|href)="\.?/(assets/[^"?]+)"', index_bytes)
+  if not any(path.endswith(b".js") for path in files):
+    raise RuntimeError("dashboard has no script bundle")
   assets = {
     name: (public / name).read_bytes()
     for name in ("fonts/inter.woff2", "icon.svg", "theme.js")
   }
+  assets.update((path.decode(), (web / path.decode()).read_bytes()) for path in files)
   start = time.perf_counter()
   proc = subprocess.Popen(
     [home.eukhe, "dashboard", "--no-open", "--daemon-socket", home.socket],
@@ -34,19 +40,16 @@ def measure(home: ram_map.Home) -> dict[str, float]:
     http.request("GET", "/")
     index = http.getresponse()
     html = index.read()
-    if index.status != 200 or b"<title>eukhe</title>" not in html:
+    if (
+      index.status != 200 or html != index_bytes or b"<title>eukhe</title>" not in html
+    ):
       raise RuntimeError("dashboard index not served")
-    files = re.findall(rb'(?:src|href)="\.?/(assets/[^"?]+)"', html)
-    if not any(path.endswith(b".js") for path in files):
-      raise RuntimeError("dashboard has no script bundle")
     tags = {}
-    for name in [*assets, *(path.decode() for path in files)]:
+    for name, expected in assets.items():
       http.request("GET", f"/{name}")
       response = http.getresponse()
       body = response.read()
-      if (
-        response.status != 200 or not body or (name in assets and body != assets[name])
-      ):
+      if response.status != 200 or not body or body != expected:
         raise RuntimeError(f"dashboard asset mismatch: {name}")
       tags[name] = response.headers["ETag"]
     loaded = time.perf_counter()

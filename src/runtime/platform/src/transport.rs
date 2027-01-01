@@ -497,7 +497,10 @@ async fn connect_checked(
   Ok((stream, pid))
 }
 
-fn std_peer_credentials(stream: &std::os::unix::net::UnixStream) -> std::io::Result<(u32, u32)> {
+/// # Errors
+pub fn std_peer_credentials(
+  stream: &std::os::unix::net::UnixStream,
+) -> std::io::Result<(u32, u32)> {
   #[cfg(any(target_os = "linux", target_os = "android"))]
   {
     nix::sys::socket::getsockopt(stream, nix::sys::socket::sockopt::PeerCredentials)

@@ -167,6 +167,29 @@ async fn trial_baseline_tracks_constraints_but_not_idea_churn() -> anyhow::Resul
     matches!(stale, Err(error) if error.to_string() == "missing or stale frozen trial baseline")
   );
   assert_eq!(lab.snapshot().await?, original);
+  let journal = lab
+    .session()
+    .await?
+    .opened()?
+    .store
+    .dir()
+    .join("events.jsonl");
+  let events = fs::read_to_string(&journal)?;
+  let changed = events.replacen("\"speed\"", "\"space\"", 1);
+  assert_ne!(changed, events);
+  fs::write(&journal, changed)?;
+  let stale = lab.trials(&request, &Unasked, 1).await;
+  assert!(matches!(stale, Err(error) if error.to_string().contains("journal prefix changed")));
+  fs::write(journal, events)?;
+  fs::write(repo.path().join("autoresearch.sh"), "echo METRIC time=1\n")?;
+  let altered = lab.trials(&request, &Unasked, 1).await;
+  assert!(matches!(altered, Err(error) if error.to_string().contains("committed benchmark")));
+  git(
+    repo.path(),
+    &["commit", "-qm", "change evaluator", "--", "autoresearch.sh"],
+  )?;
+  let committed = lab.trials(&request, &Unasked, 1).await;
+  assert!(matches!(committed, Err(error) if error.to_string().contains("committed benchmark")));
   Ok(())
 }
 
@@ -407,5 +430,39 @@ async fn protected_keep_rejects_replaced_index_lock() -> anyhow::Result<()> {
   assert!(lab.snapshot().await.is_err());
   assert_eq!(git(path, &["show", ":value"])?, "10");
   assert_eq!(fs::read(&lock)?, fs::read(path.join(".git/saved"))?);
+  Ok(())
+}
+
+#[test]
+fn trial_winner_requires_a_unique_batch_maximum_and_fresh_gain() -> anyhow::Result<()> {
+  use eukhe_bend::rules::trial_winner::Selection;
+
+  let select = |gains: &[Option<f64>]| {
+    let mut selection = Selection::default();
+    for (index, &gain) in gains.iter().enumerate() {
+      selection.observe(index, gain)?;
+    }
+    selection.finish()
+  };
+  assert!(select(&[])?.is_none());
+  assert!(select(&[None, None])?.is_none());
+  let high = Some(2.0_f64.next_up());
+  let gains = [
+    Some(2.0),
+    None,
+    Some(2.0),
+    Some(1.0),
+    high,
+    None,
+    Some(2.0),
+    high,
+  ];
+  assert!(select(&gains[..4])?.is_none());
+  let target = select(&gains[..7])?.context("strictly larger gain must break the tie")?;
+  assert_eq!(target.index(), 4);
+  assert_eq!(target.winner(None)?, None);
+  let target = select(&gains[..7])?.context("missing confirmation target")?;
+  assert_eq!(target.winner(Some(0.5))?, Some(4));
+  assert!(select(&gains)?.is_none());
   Ok(())
 }

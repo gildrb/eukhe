@@ -1,10 +1,15 @@
 use super::*;
 
 fn changes(path: &str, line: &str) -> Vec<String> {
-  of_line(path, 1, line)
-    .into_iter()
-    .map(|mutant| format!("{} => {}", mutant.change, mutant.text))
-    .collect()
+  of_line(
+    Lang::of(path, line).expect("source language"),
+    path,
+    1,
+    line,
+  )
+  .into_iter()
+  .map(|mutant| format!("{} => {}", mutant.change, mutant.text))
+  .collect()
 }
 
 #[test]

@@ -118,13 +118,7 @@ pub fn lexical_scores(query: &str, lines: &[&str]) -> Vec<f32> {
       let mut matched = HashSet::new();
       for token in tokenize(line) {
         if query_terms.contains(&token) && matched.insert(token.clone()) {
-          score += 2.0;
-        }
-        if matches!(
-          token.as_str(),
-          "error" | "failed" | "failure" | "panic" | "panicked" | "traceback" | "exception"
-        ) {
-          score += 1.5;
+          score += 1.0;
         }
       }
       score
@@ -135,8 +129,8 @@ pub fn lexical_scores(query: &str, lines: &[&str]) -> Vec<f32> {
 fn tokenize(text: &str) -> impl Iterator<Item = String> + '_ {
   text
     .split(|ch: char| !ch.is_alphanumeric() && ch != '_')
-    .filter(|part| part.len() >= 2)
-    .map(str::to_ascii_lowercase)
+    .filter(|part| part.chars().count() >= 2)
+    .map(str::to_lowercase)
 }
 
 #[cfg(test)]

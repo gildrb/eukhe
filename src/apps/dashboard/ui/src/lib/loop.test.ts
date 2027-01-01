@@ -68,38 +68,37 @@ describe("the session's loop", () => {
     expect(reduce(seeded, { type: "loop_update", loop: satisfied }, NOW).notes).toEqual([]);
   });
 
-  test("each end reads its reason; a broken check or failing turns read as errors", () => {
+  test("only broken checks and failed turns are errors, with evidence from the update", () => {
     const running = reduce(open({}), { type: "loop_update", loop: judging }, NOW);
     const endNote = (loop: LoopStatus) => {
       const [only] = reduce(running, { type: "loop_update", loop }, NOW).notes;
       return only && { kind: only.kind, text: only.text };
     };
     const whileCondition = { command: "pgrep server", until: false };
-    expect([
-      endNote(status({ state: "ended", end: "satisfied" }, { condition: whileCondition })),
-      endNote(
-        status(
-          { state: "ended", end: "check_broke" },
-          { lastCheck: { iteration: 3, evidence: { kind: "exited", code: 127 } } },
-        ),
+    const satisfied = endNote(
+      status({ state: "ended", end: "satisfied" }, { condition: whileCondition }),
+    );
+    expect(satisfied?.kind).toBe("note");
+    expect(satisfied?.text).toContain("no longer holds");
+    const broken = endNote(
+      status(
+        { state: "ended", end: "check_broke" },
+        { lastCheck: { iteration: 3, evidence: { kind: "exited", code: 127 } } },
       ),
-      endNote(status({ state: "ended", end: "out_of_turns" })),
-      endNote(status({ state: "ended", end: "out_of_time" })),
-      endNote(status({ state: "ended", end: "turns_failed" })),
-      endNote(status({ state: "ended", end: "out_of_budget" })),
-      endNote(status({ state: "ended", end: "stopped" }, { iteration: 0 })),
-    ]).toEqual([
-      { kind: "note", text: "Loop ended after iteration 3: its condition no longer holds." },
-      {
-        kind: "error",
-        text: "Loop ended after iteration 3: the condition check broke (exit 127).",
-      },
-      { kind: "note", text: "Loop ended after iteration 3: its iterations are used up." },
-      { kind: "note", text: "Loop ended after iteration 3: its time is up." },
-      { kind: "error", text: "Loop ended after iteration 3: 3 turns failed in a row." },
-      { kind: "note", text: "Loop ended after iteration 3: the budget funds no further turn." },
-      { kind: "note", text: "Loop ended: you stopped it." },
-    ]);
+    );
+    expect(broken?.kind).toBe("error");
+    expect(broken?.text).toContain("exit 127");
+    const failed = endNote(
+      status({ state: "ended", end: "turns_failed" }, { iteration: 7, failures: 4 }),
+    );
+    expect(failed?.kind).toBe("error");
+    expect(failed?.text).toContain("4 turns");
+    for (const end of ["out_of_turns", "out_of_time", "out_of_budget"] as const) {
+      expect(endNote(status({ state: "ended", end }))?.kind).toBe("note");
+    }
+    const stopped = endNote(status({ state: "ended", end: "stopped" }, { iteration: 0 }));
+    expect(stopped?.kind).toBe("note");
+    expect(stopped?.text).not.toContain("iteration");
   });
 
   test("a stated condition ends as a model's judgment, or broken when the judge could not decide", () => {
@@ -137,17 +136,10 @@ describe("the loop line", () => {
     expect(loopLine(status({ state: "ended", end: "satisfied" }), NOW)).toBeNull();
   });
 
-  test("each phase leads the line; a paused loop is marked", () => {
-    expect(
-      (["armed", "turn", "judging", "paused"] as const).map((state) =>
-        loopLine(status({ state }), NOW),
-      ),
-    ).toEqual([
-      { lead: "Loop: your next prompt repeats", parts: ["iteration 3"], paused: false },
-      { lead: "Loop running", parts: ["iteration 3"], paused: false },
-      { lead: "Loop checking", parts: ["iteration 3"], paused: false },
-      { lead: "Loop paused", parts: ["iteration 3"], paused: true },
-    ]);
+  test("only a paused loop is marked paused", () => {
+    for (const state of ["armed", "turn", "judging", "paused"] as const) {
+      expect(loopLine(status({ state }), NOW)?.paused).toBe(state === "paused");
+    }
   });
 
   test("everything at once: iteration, count left, condition, last check with its verdict", () => {

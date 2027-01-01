@@ -12,67 +12,82 @@ fn the_title_request_cuts_a_long_message() {
 }
 
 #[test]
-fn titles_normalize() {
-  let cases = [
-    ("Fix flaky login test", Some("Fix flaky login test")),
-    (
-      "  \"debug the parser.\"\nsecond line",
-      Some("Debug the parser"),
-    ),
-    (
-      "<title>Rust lifetimes explained</title> tail",
-      Some("Rust lifetimes explained"),
-    ),
-    (
-      "Title: Deploy pipeline setup",
-      Some("Deploy pipeline setup"),
-    ),
-    (
-      "MIGRATE THE DATABASE SCHEMA",
-      Some("Migrate the database schema"),
-    ),
-    ("API key rotation", Some("API key rotation")),
-    (
-      "one two three four five six seven eight nine ten eleven",
-      Some("One two three four five six seven eight nine ten"),
-    ),
-    ("**Bold markdown title**", Some("Bold markdown title")),
-    ("\n\n  ", None),
-    ("\"...\"", None),
-  ];
-  let normalized: Vec<(&str, Option<String>)> = cases
-    .iter()
-    .map(|(raw, _)| (*raw, normalize_title(raw)))
-    .collect();
-  let expected: Vec<(&str, Option<String>)> = cases
-    .iter()
-    .map(|(raw, title)| (*raw, title.map(str::to_owned)))
-    .collect();
-  assert_eq!(normalized, expected);
+fn titles_keep_the_first_nonempty_line_inside_the_frame() {
+  for title in [
+    "Title: --- ÉCOLE RUST ---",
+    "ßETA TESTING NOW",
+    "¿cómo usar .NET?",
+    "「東京」  #1!",
+    "one two three four five six seven eight nine ten eleven",
+    "?!",
+  ] {
+    let tagged = format!("<title>\n  {title}  \nextra</title> tail");
+    let remote = remote_reply_text(&title_request("x"), &tagged);
+    for reply in [title, &tagged, &remote] {
+      assert_eq!(normalize_title(reply).as_deref(), Some(title));
+    }
+  }
+  assert_eq!(normalize_title("<title>  \n</title> tail"), None);
 }
 
 #[test]
-fn labels_parse() {
-  let set = labels(&["A", "B", "a"]);
-  let cases = [
+fn a_judgment_requires_one_whole_declared_label() {
+  let set = labels(&["A", "B", "a", "C++", "não sei", "answer"]);
+  let request = judge_request("x", &set);
+  let framed = format!("{} C++", request.prefill);
+  assert_eq!(parse_label(&framed, &set), Some(3));
+  let remote = remote_reply_text(&request, &framed);
+  assert_eq!(parse_label(&remote, &set), Some(3));
+  for (reply, expected) in [
     ("A", Some(0)),
-    ("  B. because", Some(1)),
+    ("  b \n", Some(1)),
     ("a", Some(2)),
-    ("\"B\"", Some(1)),
-    ("C", None),
+    ("NÃO SEI", Some(4)),
+    ("answer", Some(5)),
+    ("B. because", None),
+    ("B because", None),
+    ("B\nA", None),
+    ("\"B\"", None),
+    ("answer B", None),
+    ("Answer: A.", None),
+    ("Answer: A or B", None),
     ("", None),
-    ("Answer: A.", Some(0)),
-    ("answer", None),
-  ];
-  let parsed: Vec<(&str, Option<usize>)> = cases
-    .iter()
-    .map(|(reply, _)| (*reply, parse_label(reply, &set)))
-    .collect();
-  assert_eq!(parsed, cases.to_vec());
-  let yes_no = labels(&["Yes", "No"]);
+  ] {
+    assert_eq!(parse_label(reply, &set), expected, "{reply:?}");
+  }
+}
+
+#[test]
+fn a_label_can_itself_start_with_the_prefill() {
+  let set = labels(&["A", "Answer: A"]);
+  let request = judge_request("x", &set);
+  let reply = remote_reply_text(&request, "Answer: Answer: A");
+  assert_eq!(parse_label(&reply, &set), Some(1));
+  let conflicting = remote_reply_text(&request, "Answer: A\nAnswer: A");
+  assert_eq!(parse_label(&conflicting, &set), None);
+}
+
+#[test]
+fn duplicate_labels_do_not_pick_an_arbitrary_answer() {
+  let set = labels(&["Go", "Go", "GO"]);
+  assert_eq!(parse_label("Go", &set), None);
+  assert_eq!(parse_label("go", &set), None);
+  assert_eq!(parse_label("GO", &set), Some(2));
+  assert_eq!(parse_label(" ", &labels(&[""])), None);
+}
+
+#[test]
+fn translation_preserves_the_target_tag_and_multiline_source_without_assuming_english() {
+  let source = "Qual é a saída?\nÀ esquerda.";
+  let request = translate_request(" zh-Hant ", source);
+  let prompt = &request.messages[0].content;
+  assert!(prompt.contains("zh-Hant"));
+  assert!(!prompt.contains("English"));
+  assert!(prompt.ends_with(source));
+  let reply = remote_reply_text(&request, "zh-Hant: 出口在哪裡？\n在左邊。");
   assert_eq!(
-    (parse_label("yes", &yes_no), parse_label("NO!", &yes_no)),
-    (Some(0), Some(1))
+    translation_text("zh-Hant", source, &reply).as_deref(),
+    Ok("出口在哪裡？\n在左邊。")
   );
 }
 
@@ -117,19 +132,6 @@ fn remote_replies_read_like_worker_replies() {
       "Fix the build".to_owned(),
     )
   );
-}
-
-#[test]
-fn title_normalization_preserves_unicode_casing_and_cut_edges() {
-  assert_eq!(
-    normalize_title("TITLE: --- ÉCOLE RUST ---"),
-    Some("École rust".to_owned())
-  );
-  assert_eq!(
-    normalize_title("ßETA TESTING NOW"),
-    Some("SSETA TESTING NOW".to_owned())
-  );
-  assert_eq!(normalize_title("Title: é"), Some("É".to_owned()));
 }
 
 #[test]

@@ -1,5 +1,5 @@
 use eukhe_types::workflow::{
-  WorkflowAgent, WorkflowAgentStatus, WorkflowPhaseState, WorkflowRunSnapshot, WorkflowRunState,
+  WorkflowAgent, WorkflowPhaseState, WorkflowRunSnapshot, WorkflowRunState,
 };
 
 use super::{agent_style, WorkflowView};
@@ -44,18 +44,14 @@ fn agent_row(theme: &Theme, agent: &WorkflowAgent, selected: bool, indent: &str)
 }
 
 fn agent_summary(agents: &[WorkflowAgent]) -> String {
-  let (mut pending, mut running, mut done, mut cached, mut failed, mut cancelled) =
-    (0_usize, 0_usize, 0_usize, 0_usize, 0_usize, 0_usize);
-  for agent in agents {
-    match agent.status {
-      WorkflowAgentStatus::Queued => pending += 1,
-      WorkflowAgentStatus::Running => running += 1,
-      WorkflowAgentStatus::Done => done += 1,
-      WorkflowAgentStatus::Cached => cached += 1,
-      WorkflowAgentStatus::Failed => failed += 1,
-      WorkflowAgentStatus::Cancelled => cancelled += 1,
-    }
-  }
+  let super::AgentCounts {
+    queued: pending,
+    running,
+    done,
+    cached,
+    failed,
+    cancelled,
+  } = super::AgentCounts::of(agents);
   format!(
     "{pending} pending  {running} running  {done} done  {cached} cached  {failed} failed  {cancelled} cancelled"
   )
@@ -74,7 +70,7 @@ fn run_panel(
     theme.fg_span(
       ThemeColor::Muted,
       format!(
-        "  {} | {} at once | {} agents | ",
+        "  {} | {} at once | {} agents total | ",
         run.size.as_str(),
         run.concurrency,
         run.agents.len()

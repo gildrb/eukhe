@@ -728,13 +728,15 @@ impl ChildRow {
     let Some(HandbackOutcome::Failed { error }) = &self.handback else {
       return;
     };
-    if !matches!(self.run, ChildRun::Done { .. } | ChildRun::Stopped { .. }) {
-      return;
+    if matches!(self.run, ChildRun::Done { .. } | ChildRun::Stopped { .. }) {
+      self.reject_answer(ChildFailure::Handback, error.clone());
     }
-    let error = error.clone();
+  }
+
+  pub(super) fn reject_answer(&mut self, failure: ChildFailure, error: String) {
     self.transition(|run| {
       let failed = |answer_preview, stopped, acceptance, settled, read| ChildRun::Error {
-        failure: ChildFailure::Handback,
+        failure,
         error,
         answer_preview,
         stopped,

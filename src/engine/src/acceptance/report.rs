@@ -104,7 +104,7 @@ fn reading(reply: &JudgeReply) -> AnswerReading {
     (JudgeReply::Text(_), Answer::Yes) => AnswerReading::Done,
     (JudgeReply::Text(text), Answer::No) => AnswerReading::Left(left_items(text)),
     (JudgeReply::Text(text), _) => AnswerReading::Unjudged(format!(
-      "the judge's reply starts with neither PASS nor FAIL: {}",
+      "expected one verdict, PASS or FAIL alone on the first line: {}",
       text.lines().next().unwrap_or_default().trim()
     )),
     (JudgeReply::Unavailable(reason), _) => AnswerReading::Unjudged(reason.clone()),

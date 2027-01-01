@@ -222,7 +222,7 @@ async fn the_intent_check_alone_ends_done_not_certified() {
   assert_eq!(
         rows.last().map(|(text, _, _)| text.as_str()),
         Some(
-            "Acceptance checks passed, not certified: 1 acceptance check confirmed; only the intent check ran (a judge or a waived check certifies nothing without 2 blind attacks that ran clean)."
+            "Acceptance checks passed, not certified: 1 acceptance check confirmed; only the intent check ran."
         )
     );
 
@@ -533,6 +533,53 @@ async fn a_crash_before_a_verdict_is_recorded_runs_the_check_again() {
     )
   );
   assert_eq!(setup.runner.commands(), vec!["cargo test", "cargo test"]);
+  harness.close(cx()).await.expect("close");
+}
+
+#[tokio::test]
+async fn a_crash_during_an_attack_spends_the_attempt_without_inventing_a_result() {
+  let dir = tempfile::tempdir().expect("tempdir");
+  let setup = setup();
+  let (harness, root) = setup.open(open_jsonl(dir.path()).await).await;
+  setup
+    .accept(&harness, &root, vec![command("true")], Some(0))
+    .await;
+  setup.runner.script(vec![exited(0, ""), exited(0, "")]);
+  setup.breaker.always(Measurement {
+    planned: 2,
+    ..measured(1, 1, &[])
+  });
+  let (started, launched) = tokio::sync::oneshot::channel();
+  *setup.attacker.hang_next.lock().expect("attacker") = Some(started);
+  setup.faux.set_responses(vec![answer("done")]);
+  start(&root, "square the input").await;
+  tokio::select! {
+    result = launched => result.expect("the first attack started"),
+    result = harness.wait_for_idle(cx()) => panic!("no probe before idle: {result:?}"),
+  }
+  harness.close(cx()).await.expect("close");
+  setup.cell.clear();
+
+  let (harness, root) = setup.open(open_jsonl(dir.path()).await).await;
+  let reopened = state(&harness, &root).await;
+  assert!(reopened.claimed && reopened.last_end.is_none());
+  assert_eq!(reopened.attacks.len(), 1);
+  assert_eq!(reopened.attacks[0].outcome, AttackOutcome::Unrun);
+  std::fs::write(setup.cwd().join("answer"), "changed").expect("change workspace");
+  setup
+    .attacker
+    .script(&[AttackOutcome::Clean, AttackOutcome::Fails]);
+  setup.faux.set_responses(vec![answer("done")]);
+  harness.resume().expect("resume");
+  harness.wait_for_idle(cx()).await.expect("idle");
+
+  let got = state(&harness, &root).await;
+  assert_ne!(got.state, reopened.state);
+  assert_eq!(got.label, AcceptanceLabel::ChecksPassedNotCertified);
+  assert_eq!(setup.attacker.probes().len(), 2);
+  assert_eq!(got.attacks.len(), 2);
+  assert_eq!(got.attacks[0], reopened.attacks[0]);
+  assert_eq!(got.attacks[1], attacked(AttackOutcome::Clean, got.state, 2));
   harness.close(cx()).await.expect("close");
 }
 

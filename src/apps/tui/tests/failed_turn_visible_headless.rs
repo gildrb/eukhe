@@ -195,7 +195,7 @@ fn a_failed_turn_shows_the_indicator_then_exactly_one_error_with_its_report() {
       HeadlessStep::Submit("say hi".to_string()),
       HeadlessStep::WaitMs(ADMISSION_DELAY_MS / 2),
       HeadlessStep::WaitRender {
-        needle: "has no credentials".to_string(),
+        needle: "cloudflare-ai-gateway has no API key".to_string(),
         timeout_ms: 5000,
       },
       HeadlessStep::WaitMs(200),
@@ -225,10 +225,9 @@ fn a_failed_turn_shows_the_indicator_then_exactly_one_error_with_its_report() {
     "exactly one error row names the failure:\n{last}"
   );
   assert!(
-    last.contains(
-      "cloudflare-ai-gateway has no credentials, and no other configured model took the turn."
-    ),
-    "the error row reports how the turn ended:\n{last}"
+    last.contains("cloudflare-ai-gateway has no API key")
+      && !last.contains("no other configured model"),
+    "the report names the missing key without claiming fallback failed:\n{last}"
   );
   for loader in [
     "Sending - ",

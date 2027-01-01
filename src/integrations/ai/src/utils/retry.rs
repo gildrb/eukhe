@@ -2,7 +2,10 @@ use eukhe_bend::rules::err_text::{self, Rule};
 use eukhe_bend::rules::retry::{self as rules, Facts, Wait, WaitInput};
 use eukhe_bend::wire::NAT_MAX;
 use eukhe_bend::{expect_core, Entry};
-use eukhe_types::pi_ai::{AssistantMessage, DiagnosticKind, StopReason, StreamFailureKind};
+use eukhe_types::pi_ai::{
+  AssistantMessage, AssistantMessageDiagnostic, DiagnosticCode, DiagnosticKind, StopReason,
+  StreamFailureKind,
+};
 
 use super::js::number_to_js_string;
 use super::stream_failure::RepeatedLines;
@@ -91,28 +94,60 @@ pub fn retry_wait(policy: RetryDelay, attempt: u32, message: &AssistantMessage) 
   }
 }
 
-fn newest_stream_failure(
-  message: &AssistantMessage,
-) -> Option<&serde_json::Map<String, serde_json::Value>> {
+fn newest_stream_failure(message: &AssistantMessage) -> Option<&AssistantMessageDiagnostic> {
   message
     .diagnostics
     .iter()
     .flatten()
     .rev()
-    .find(|diagnostic| matches!(diagnostic.kind, DiagnosticKind::ProviderStreamFailure))?
-    .details
-    .as_ref()
+    .find(|diagnostic| matches!(diagnostic.kind, DiagnosticKind::ProviderStreamFailure))
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ModelRefusal {
+  Unsupported,
+  NotFound,
+}
+
+impl ModelRefusal {
+  #[must_use]
+  pub fn of(message: &AssistantMessage) -> Option<Self> {
+    if message.stop_reason != StopReason::Error {
+      return None;
+    }
+    let diagnostic = newest_stream_failure(message)?;
+    let details = diagnostic.details.as_ref();
+    let code = match diagnostic
+      .error
+      .as_ref()
+      .and_then(|error| error.code.as_ref())
+    {
+      Some(DiagnosticCode::String(code)) => Some(code.as_str()),
+      _ => details.and_then(|details| details.get("providerErrorType")?.as_str()),
+    };
+    match code {
+      Some("model_not_supported" | "unsupported_model") => Some(Self::Unsupported),
+      Some("model_not_found" | "not_found_error" | "not_found") => Some(Self::NotFound),
+      _ if details.and_then(|details| details.get("status")?.as_u64()) == Some(404) => {
+        Some(Self::NotFound)
+      }
+      _ => None,
+    }
+  }
 }
 
 #[must_use]
 pub fn repeated_lines(message: &AssistantMessage) -> Option<RepeatedLines> {
-  let repeated = newest_stream_failure(message)?.get("repeated")?;
+  let repeated = newest_stream_failure(message)?
+    .details
+    .as_ref()?
+    .get("repeated")?;
   serde_json::from_value(repeated.clone()).ok()
 }
 
 #[must_use]
 pub fn stalled_idle_ms(message: &AssistantMessage) -> Option<u64> {
-  let details = newest_stream_failure(message)?;
+  let details = newest_stream_failure(message)?.details.as_ref()?;
   let stalled = details.get("kind")?.as_str()? == StreamFailureKind::StreamStalled.as_str();
   stalled
     .then(|| details.get("idleTimeoutMs")?.as_u64())
@@ -156,7 +191,7 @@ impl FailureFacts {
       .flatten()
       .any(|diagnostic| diagnostic.kind.as_str() == QUOTA_PARK_DIAGNOSTIC);
     let budget = is_budget_refusal(message);
-    let failure = newest_stream_failure(message);
+    let failure = newest_stream_failure(message).and_then(|failure| failure.details.as_ref());
     let text = message.error_message.as_deref().unwrap_or_default();
     let error_type = failure
       .and_then(|details| details.get("providerErrorType")?.as_str())

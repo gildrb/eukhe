@@ -53,16 +53,18 @@ fn manual_extended_thinking_has_no_native_forced_choice() {
 }
 
 #[test]
-fn opus_5_5_has_no_native_forced_choice() {
-  let model = eukhe_ai::providers::all::get_builtin_model("anthropic", "claude-opus-5-5")
-    .expect("built-in Opus 5.5");
+fn a_model_veto_prevents_native_escalation_on_a_gateway_that_maps_tool_choice() {
+  let mut model = eukhe_ai::providers::all::get_builtin_models("anthropic")
+    .into_iter()
+    .find(|model| eukhe_ai::quirks::Quirks::of(model).tool_choice_native() == Some(false))
+    .expect("a model with native tool choice disabled");
+  model.api = "openai-completions".into();
   let forced = ForcedTool {
     tool: "lookup".to_owned(),
     retries: 2,
   };
-  assert!(
-    !Forcing::of(forced, &model, Some(ThinkingLevel::High))
-      .escalation
-      .native
-  );
+  assert!(!Forcing::of(forced.clone(), &model, None).escalation.native);
+  model.id = "gateway-control".into();
+  model.name = "Gateway Control".into();
+  assert!(Forcing::of(forced, &model, None).escalation.native);
 }

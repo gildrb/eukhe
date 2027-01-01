@@ -203,7 +203,10 @@ pub fn stream(
       super::RequestFailure::new(
         options.aborted(),
         provider_error_display(&error, None),
-        |_| to_provider_error(&error),
+        |_| {
+          super::record_credential_failure(&mut output, &error);
+          to_provider_error(&error)
+        },
       )
     });
     task_stream.settle(

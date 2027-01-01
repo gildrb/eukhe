@@ -47,6 +47,8 @@ pub(crate) struct AcceptanceDoc {
   #[serde(default, skip_serializing_if = "Vec::is_empty")]
   pub attacks: Vec<AttackMark>,
   #[serde(default, skip_serializing_if = "Option::is_none")]
+  attack_task: Option<TaskId>,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
   pub(super) automatic: Option<super::defaults::Automatic>,
 }
 
@@ -63,6 +65,7 @@ impl Default for AcceptanceDoc {
       workspace: None,
       baseline: None,
       attacks: Vec::new(),
+      attack_task: None,
       automatic: None,
     }
   }
@@ -142,22 +145,46 @@ impl AcceptanceDoc {
   }
 
   pub(crate) fn outcomes(&self, now: u64) -> Vec<Outcome> {
-    self
-      .attacks
-      .iter()
-      .filter(|attack| attack.at == now)
-      .filter_map(|attack| match attack.outcome {
-        AttackOutcome::Survived => Some(Outcome::Survived),
-        AttackOutcome::Fails => None,
-        AttackOutcome::Clean => Some(Outcome::Clean),
-        AttackOutcome::Unrun => Some(Outcome::Unrun),
-      })
-      .collect()
+    outcomes_at(&self.attacks, now)
   }
 
-  pub(crate) fn add_attack(&mut self, mark: AttackMark) {
-    self.attacks.retain(|attack| attack.at == mark.at);
-    self.attacks.push(mark);
+  pub(super) fn attempted(&self, task_id: TaskId, at: u64) -> usize {
+    if self.attack_task == Some(task_id) {
+      self.attacks.len()
+    } else {
+      self.attacks.iter().filter(|mark| mark.at == at).count()
+    }
+  }
+
+  pub(super) fn reserve_attack(&mut self, task_id: TaskId, at: u64, started: u64) -> usize {
+    if self.attack_task != Some(task_id) {
+      self.attacks.retain(|attack| attack.at == at);
+      self.attack_task = Some(task_id);
+    }
+    self.attacks.push(AttackMark {
+      at,
+      outcome: AttackOutcome::Unrun,
+      path: String::new(),
+      witness: String::new(),
+      required: String::new(),
+      got: String::new(),
+      note: "no result was recorded for this attack".to_owned(),
+      attacked_at: started,
+    });
+    self.attacks.len()
+  }
+
+  pub(super) fn finish_attack(&mut self, task_id: TaskId, index: usize, mark: AttackMark) {
+    if self.attack_task != Some(task_id) {
+      return;
+    }
+    if let Some(slot) = self
+      .attacks
+      .get_mut(index)
+      .filter(|slot| slot.at == mark.at && slot.outcome == AttackOutcome::Unrun)
+    {
+      *slot = mark;
+    }
   }
 
   pub(crate) fn gauges(&self) -> Vec<Gauge> {
@@ -218,11 +245,27 @@ impl AcceptanceDoc {
         }
       }
     }
+    if !next.claimed {
+      self.attack_task = None;
+    }
     self.revision = next.revision;
     self.claimed = next.claimed;
     self.tries = next.tries;
     Ok(())
   }
+}
+
+pub(super) fn outcomes_at(attacks: &[AttackMark], now: u64) -> Vec<Outcome> {
+  attacks
+    .iter()
+    .filter(|attack| attack.at == now)
+    .filter_map(|attack| match attack.outcome {
+      AttackOutcome::Survived => Some(Outcome::Survived),
+      AttackOutcome::Fails => None,
+      AttackOutcome::Clean => Some(Outcome::Clean),
+      AttackOutcome::Unrun => Some(Outcome::Unrun),
+    })
+    .collect()
 }
 
 pub(crate) fn gauge_of(check: &AcceptanceCheck) -> Gauge {

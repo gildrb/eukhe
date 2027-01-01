@@ -1,7 +1,7 @@
 use super::*;
 
 #[test]
-fn refinement_messages_match_wire_shape() {
+fn refinement_source_is_attached_to_the_hidden_notice_only() {
   let result = RefinementResult {
     id: "refine_1".to_string(),
     summary: "add memory".to_string(),
@@ -14,12 +14,18 @@ fn refinement_messages_match_wire_shape() {
   };
   let outcome = create_refinement_outcome_message(&result);
   assert_eq!(outcome.custom_type, "refinement_outcome");
-  assert_eq!(outcome.text, "Refinement complete: add memory");
+  assert!(outcome
+    .details
+    .as_ref()
+    .is_some_and(|d| d.get("source").is_none()));
   assert!(outcome.display);
   let notice = create_refinement_notice_message(&result, RefinementSource::User);
   assert_eq!(notice.custom_type, "refinement_notice");
   assert!(!notice.display);
-  assert_eq!(notice.text, "[user-refinement]\n\nadd memory");
+  assert!(notice
+    .details
+    .as_ref()
+    .is_some_and(|d| d["source"] == "user"));
 }
 
 #[test]

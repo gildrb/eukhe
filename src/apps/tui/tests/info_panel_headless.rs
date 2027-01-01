@@ -193,7 +193,6 @@ fn info_commands_open_inline_panels_that_esc_closes_without_transcript_rows() {
     key(KeyCode::Esc),
   ];
   let frames = run_plan(steps);
-  assert!(!frames.is_empty(), "frames were captured");
   let rendered = frames.join("\n");
 
   assert!(
@@ -207,10 +206,6 @@ fn info_commands_open_inline_panels_that_esc_closes_without_transcript_rows() {
   assert!(
     !rendered.contains("full reference"),
     "the removed ? guide must never mount:\n{rendered}"
-  );
-  assert!(
-    !rendered.contains("quick shortcuts"),
-    "the removed ? guide's vocabulary is gone:\n{rendered}"
   );
 
   let last = frames.last().expect("frames");

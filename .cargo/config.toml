@@ -1,0 +1,18 @@
+[env]
+EUKHE_CODING_AGENT_DIR = { value = "", force = true }
+EUKHE_CODING_AGENT_SESSION_DIR = { value = "", force = true }
+EUKHE_SESSION_DIR = { value = "", force = true }
+EUKHE_CHAT_MEMORY = { value = "", force = true }
+EUKHE_OFFLINE = { value = "", force = true }
+EUKHE_COMPACTION_TRACE = { value = "", force = true }
+EUKHE_INTERNAL_DAEMON_WORKER = { value = "", force = true }
+EUKHE_INTERNAL_DAEMON_WORKER_TOKEN = { value = "", force = true }
+EUKHE_INTERNAL_DAEMON_WORKER_ACTIVE_SESSION_ID = { value = "", force = true }
+EUKHE_INTERNAL_DAEMON_WORKER_CWD = { value = "", force = true }
+EUKHE_INTERNAL_DAEMON_WORKER_INSTANCE_ID = { value = "", force = true }
+EUKHE_INTERNAL_DAEMON_WORKER_RECOVERY_JOURNAL = { value = "", force = true }
+EUKHE_INTERNAL_DAEMON_WORKER_SOCKET = { value = "", force = true }
+EUKHE_INTERNAL_DAEMON_SUPERVISOR_SOCKET = { value = "", force = true }
+EUKHE_INTERNAL_SESSION_LEASE_OWNER_ID = { value = "", force = true }
+TMPDIR = { value = "/tmp", force = true }
+XDG_CONFIG_HOME = { value = "", force = true }

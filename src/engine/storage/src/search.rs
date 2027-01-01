@@ -1,9 +1,7 @@
 use std::collections::HashMap;
 
-const STOP_WORDS: [&str; 21] = [
-  "a", "an", "and", "are", "as", "at", "be", "by", "for", "from", "in", "is", "it", "of", "on",
-  "or", "that", "the", "this", "to", "with",
-];
+use eukhe_bend::rules::text_match::{Choice, Matches};
+use indexmap::IndexSet;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SearchDocument {
@@ -11,78 +9,47 @@ pub struct SearchDocument {
   pub text: String,
 }
 
-fn stem(term: &str) -> String {
-  if term.len() > 4 && term.ends_with("ies") {
-    return format!("{}y", &term[..term.len() - 3]);
-  }
-  if term.len() > 4
-    && ["ches", "shes", "sses", "xes", "zes"]
-      .iter()
-      .any(|end| term.ends_with(end))
-  {
-    return term[..term.len() - 2].to_owned();
-  }
-  if term.len() > 3 && term.ends_with('s') && !term.ends_with("ss") {
-    return term[..term.len() - 1].to_owned();
-  }
-  term.to_owned()
-}
-
-fn split_lower_upper(chars: &[char]) -> Vec<char> {
-  let mut out = Vec::with_capacity(chars.len());
-  let mut index = 0;
-  while index < chars.len() {
-    let c = chars[index];
-    if (c.is_ascii_lowercase() || c.is_ascii_digit())
-      && chars.get(index + 1).is_some_and(char::is_ascii_uppercase)
-    {
-      out.extend([c, ' ', chars[index + 1]]);
-      index += 2;
-    } else {
-      out.push(c);
-      index += 1;
-    }
-  }
-  out
-}
-
-fn split_acronym(chars: &[char]) -> Vec<char> {
-  let mut out = Vec::with_capacity(chars.len());
-  let mut index = 0;
-  while index < chars.len() {
-    if !chars[index].is_ascii_uppercase() {
-      out.push(chars[index]);
-      index += 1;
-      continue;
-    }
-    let mut end = index;
-    while chars.get(end).is_some_and(char::is_ascii_uppercase) {
-      end += 1;
-    }
-    if end - index >= 2 && chars.get(end).is_some_and(char::is_ascii_lowercase) {
-      out.extend_from_slice(&chars[index..end - 1]);
-      out.extend([' ', chars[end - 1], chars[end]]);
-      index = end + 1;
-    } else {
-      out.extend_from_slice(&chars[index..end]);
-      index = end;
-    }
-  }
-  out
-}
-
 #[must_use]
 pub fn tokenize(text: &str) -> Vec<String> {
-  let chars: Vec<char> = text.chars().collect();
-  let split: String = split_acronym(&split_lower_upper(&chars))
-    .into_iter()
-    .collect();
-  split
-    .to_lowercase()
-    .split(|c: char| !(c.is_ascii_lowercase() || c.is_ascii_digit()))
-    .filter(|term| !term.is_empty() && !STOP_WORDS.contains(term))
-    .map(stem)
-    .collect()
+  let mut terms = Vec::new();
+  for word in text
+    .split(|c: char| !c.is_alphanumeric())
+    .filter(|word| !word.is_empty())
+  {
+    let mut start = 0;
+    let mut chars = word.char_indices().peekable();
+    let mut previous = None::<char>;
+    while let Some((index, c)) = chars.next() {
+      if c.is_uppercase()
+        && previous.is_some_and(|prev| {
+          prev.is_lowercase()
+            || prev.is_numeric()
+            || (prev.is_uppercase() && chars.peek().is_some_and(|(_, next)| next.is_lowercase()))
+        })
+      {
+        terms.push(word[start..index].to_lowercase());
+        start = index;
+      }
+      previous = Some(c);
+    }
+    terms.push(word[start..].to_lowercase());
+  }
+  terms
+}
+
+fn resolve<'a>(term: &str, vocabulary: &[&'a str]) -> Result<Option<&'a str>, eukhe_bend::Error> {
+  let suffix = &vocabulary[vocabulary.partition_point(|&word| word < term)..];
+  let exact = suffix.first().copied().filter(|&word| word == term);
+  let alternatives = &suffix[usize::from(exact.is_some())..];
+  let evidence = Matches {
+    exact: usize::from(exact.is_some()),
+    alternate: alternatives.partition_point(|word| word.starts_with(term)),
+  };
+  Ok(match Choice::try_from(evidence)? {
+    Choice::Exact => exact,
+    Choice::Alternate => alternatives.first().copied(),
+    Choice::Abstain => None,
+  })
 }
 
 #[expect(
@@ -93,18 +60,16 @@ fn as_f64(count: usize) -> f64 {
   count as f64
 }
 
-#[must_use]
-pub fn rank_documents(query: &str, documents: &[SearchDocument], limit: usize) -> Vec<String> {
+pub(crate) fn rank_documents(
+  query: &str,
+  documents: &[SearchDocument],
+  limit: usize,
+) -> Result<Vec<String>, eukhe_bend::Error> {
   const K1: f64 = 1.2;
   const B: f64 = 0.75;
-  let mut query_terms: Vec<String> = Vec::new();
-  for term in tokenize(query) {
-    if !query_terms.contains(&term) {
-      query_terms.push(term);
-    }
-  }
-  if query_terms.is_empty() || documents.is_empty() || limit == 0 {
-    return Vec::new();
+  let terms: IndexSet<_> = tokenize(query).into_iter().collect();
+  if terms.is_empty() || documents.is_empty() || limit == 0 {
+    return Ok(Vec::new());
   }
   let term_counts: Vec<HashMap<String, usize>> = documents
     .iter()
@@ -116,19 +81,32 @@ pub fn rank_documents(query: &str, documents: &[SearchDocument], limit: usize) -
       counts
     })
     .collect();
+  let mut vocabulary: Vec<_> = term_counts
+    .iter()
+    .flat_map(HashMap::keys)
+    .map(String::as_str)
+    .collect();
+  vocabulary.sort_unstable();
+  vocabulary.dedup();
+  let mut query_terms = IndexSet::new();
+  for term in terms {
+    if let Some(word) = resolve(&term, &vocabulary)? {
+      query_terms.insert(word);
+    }
+  }
+  if query_terms.is_empty() {
+    return Ok(Vec::new());
+  }
   let lengths: Vec<f64> = term_counts
     .iter()
     .map(|counts| as_f64(counts.values().sum::<usize>()))
     .collect();
   let total: f64 = lengths.iter().sum();
-  let mut average_length = total / as_f64(documents.len());
-  if average_length == 0.0 {
-    average_length = 1.0;
-  }
+  let average_length = total / as_f64(documents.len());
   let document_count = as_f64(documents.len());
   let idf: Vec<f64> = query_terms
     .iter()
-    .map(|term| {
+    .map(|&term| {
       let frequency = as_f64(
         term_counts
           .iter()
@@ -141,7 +119,7 @@ pub fn rank_documents(query: &str, documents: &[SearchDocument], limit: usize) -
   let mut matches: Vec<(&str, f64)> = Vec::new();
   for (index, document) in documents.iter().enumerate() {
     let mut score = 0.0;
-    for (term, term_idf) in query_terms.iter().zip(&idf) {
+    for (&term, term_idf) in query_terms.iter().zip(&idf) {
       let Some(&count) = term_counts[index].get(term) else {
         continue;
       };
@@ -154,11 +132,13 @@ pub fn rank_documents(query: &str, documents: &[SearchDocument], limit: usize) -
     }
   }
   matches.sort_by(|left, right| right.1.total_cmp(&left.1));
-  matches
-    .into_iter()
-    .take(limit)
-    .map(|(name, _)| name.to_owned())
-    .collect()
+  Ok(
+    matches
+      .into_iter()
+      .take(limit)
+      .map(|(name, _)| name.to_owned())
+      .collect(),
+  )
 }
 
 #[cfg(test)]

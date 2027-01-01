@@ -68,7 +68,7 @@ impl SessionUi {
       "help" => {
         self.note(
                     &format!(
-                        "/help           this list\n/list           live sessions\n/switch <n|id>  switch to a session from /list\n/new            start a new session\n/tty [command]  run an interactive command in a terminal pane\n{}\n/exit           detach and exit",
+                        "/help           this list\n/list           live sessions\n/switch <n|id>  switch to a session from /list\n/new            start a new session\n/vim            toggle Vim mode for the composer\n/tty [command]  run an interactive command in a terminal pane\n{}\n/exit           detach and exit",
                         eukhe_types::slash_commands::RULES_HELP
                     ),
                     view,
@@ -109,6 +109,18 @@ impl SessionUi {
       }
       "exit" => {
         self.exit_requested = true;
+        return Ok(());
+      }
+      "vim" => {
+        let enabled = view.editor.toggle_vim_mode();
+        self.note(
+          if enabled {
+            "Vim mode: on"
+          } else {
+            "Vim mode: off"
+          },
+          view,
+        );
         return Ok(());
       }
       _ => {}

@@ -4,7 +4,9 @@ use eukhe_bend::rules::loop_mode::TurnOutcome;
 use eukhe_chord::context::{Context, BACKGROUND_CONTEXT};
 use eukhe_durable::harness::{Harness, LIVE_DOC};
 use eukhe_durable::session::SessionResult;
-use eukhe_durable::types::{CommitChange, CommitPublication, ConversationId};
+use eukhe_durable::types::{
+  CommitChange, CommitPublication, ConversationId, InputSubmission, SubmissionState,
+};
 use futures::FutureExt;
 
 use super::docs::LoopDoc;
@@ -20,34 +22,36 @@ struct EndedRun {
   request_ids: Vec<String>,
 }
 
-fn aborted(reason: &str) -> bool {
-  const FAILED_REASONS: &[&str] = &[
-    "model_error",
-    "no_model",
-    "faulted",
-    "run_limit",
-    "forced_tool",
-  ];
-  // "aborted", "reset", "stale" and any reason added later.
-  !FAILED_REASONS.contains(&reason)
-}
-
 fn ended_run(publication: &CommitPublication) -> Option<EndedRun> {
   let mut unanswered = publication.changes.iter().filter_map(|change| {
     let CommitChange::Submission(record) = change else {
       return None;
     };
-    let reason = record.state.reason()?;
-    Some((record, reason))
+    let SubmissionState::Input(InputSubmission::Unanswered { reason, .. }) = &record.state else {
+      return None;
+    };
+    Some((record, reason.as_str()))
   });
   let (first, reason) = unanswered.next()?;
-  let request_ids = std::iter::once(first)
-    .chain(unanswered.map(|(record, _)| record))
-    .filter_map(|record| record.request_id.clone())
-    .collect();
+  let mut request_ids = Vec::new();
+  for (record, reason) in std::iter::once((first, reason)).chain(unanswered) {
+    if record.conversation_id != first.conversation_id {
+      continue;
+    }
+    if !matches!(reason, "aborted" | "reset") {
+      return Some(EndedRun {
+        conversation_id: first.conversation_id,
+        aborted: false,
+        request_ids: Vec::new(),
+      });
+    }
+    if let Some(id) = &record.request_id {
+      request_ids.push(id.clone());
+    }
+  }
   Some(EndedRun {
     conversation_id: first.conversation_id,
-    aborted: aborted(reason),
+    aborted: true,
     request_ids,
   })
 }

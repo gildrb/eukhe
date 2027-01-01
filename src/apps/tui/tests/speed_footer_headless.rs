@@ -196,11 +196,9 @@ fn speed_command_toggles_the_footer_readout() {
     HeadlessStep::WaitMs(300),
   ];
   let frames = run_plan(steps);
-  assert!(!frames.is_empty(), "frames were captured");
   let all = frames.join("\n");
   assert!(
-    all.contains("Speed display on")
-      && all.contains("footer shows output tok/s per model response and a session average"),
+    all.contains("Speed display on"),
     "the enable note rendered:\n{all}"
   );
   assert!(

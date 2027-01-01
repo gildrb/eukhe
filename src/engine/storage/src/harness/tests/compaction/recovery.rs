@@ -7,9 +7,10 @@ use futures::FutureExt;
 
 use super::automatic::{event_kinds, record_events};
 use super::{
-  answer, compact, compaction_tasks, fails_before_the_request, failure, gated, history, kinds,
-  live, open, open_scripted, result, script, set_policy, set_retry, submission, submission_id,
-  submit, summary, text, usage, Chat, OpenOptions, Script, BLOCKING, MANUAL, OVERFLOW,
+  answer, compact, compaction_tasks, fails_before_the_request, failure, first_user_text, gated,
+  history, kinds, live, open, open_scripted, result, script, set_policy, set_retry, submission,
+  submission_id, submit, summary, text, turn, usage, window_setup, Chat, OpenOptions, Script,
+  BLOCKING, MANUAL, OVERFLOW,
 };
 use crate::harness::live::{CompactionStatus, LIVE_DOC};
 use crate::harness::tests::chat_support::{
@@ -331,6 +332,55 @@ async fn keeps_a_generation_waiting_on_its_blocking_compaction_across_reopen() {
   assert_eq!(
     kinds[kinds.len() - 3..],
     ["pi.compaction", "pi.system", "pi.assistant"]
+  );
+  chat.harness.close(context()).await.unwrap();
+}
+
+#[tokio::test]
+async fn reopening_after_the_default_deadline_recovers_without_resending_the_summary() {
+  let directory = tempfile::tempdir().unwrap();
+  let path = directory.path();
+  let setup = window_setup(1100);
+  setup.set_now(|| 1_000.0);
+  let chat = open(OpenOptions {
+    setup: Some(setup),
+    storage: Some(jsonl(path).await),
+    ..OpenOptions::default()
+  })
+  .await;
+  let instruction = "Preserve the user's filename exactly.";
+  turn(&chat, instruction, &text("long answer", 750)).await;
+  turn(&chat, "recent", "retained").await;
+  let before = all_entries(&chat.root, context()).await.unwrap();
+  chat.set_policy(BLOCKING);
+  let reached = deferred();
+  chat
+    .faux
+    .summary(gated(&deferred(), summary("interrupted"), Some(&reached)));
+  let input = submit(&chat, "continue").await;
+  reached.wait().await;
+  chat.harness.close(context()).await.unwrap();
+
+  chat.setup.set_now(|| 301_001.0);
+  chat.faux.agent(answer("finished"));
+  let chat = reopen(path, chat.setup, chat.faux).await;
+  let settled = submission(&chat, input.id())
+    .await
+    .wait(context())
+    .await
+    .unwrap();
+  assert_eq!(settled.state.status(), SubmissionStatus::Done);
+  assert_eq!(chat.faux.summary_requests().len(), 1);
+  assert_eq!(chat.faux.agent_requests().len(), 3);
+  assert!(first_user_text(&chat.faux.last_agent_messages()).contains(instruction));
+  let after = all_entries(&chat.root, context()).await.unwrap();
+  assert_eq!(after[..before.len()], before);
+  assert_eq!(
+    after
+      .iter()
+      .filter(|entry| entry.kind == "pi.compaction")
+      .count(),
+    1
   );
   chat.harness.close(context()).await.unwrap();
 }

@@ -1,193 +1,121 @@
-use std::collections::BTreeMap;
+use serde_json::json;
 
-use crate::models::{apply_service_tier_pricing, calculate_cost, CatalogModel};
-use crate::quirks::tests::catalog;
+use crate::models::{apply_service_tier_pricing, calculate_cost};
 use crate::quirks::{QuirksError, Rulebook};
-use crate::types::{Api, Model, ModelCostRates, ProviderId, Usage, UsageCost};
+use crate::types::{Model, Usage, UsageCost};
 
-const TIERS: [Option<&str>; 8] = [
-  None,
-  Some("auto"),
-  Some("default"),
-  Some("flex"),
-  Some("scale"),
-  Some("priority"),
-  Some("fast"),
-  Some("unknown"),
-];
-
-fn former_tier_cost(model: &Model, usage: &Usage, service_tier: Option<&str>) -> UsageCost {
-  let responses = model.api.as_str() == "openai-responses"
-    || (model.api.as_str() == "openai-completions" && model.provider.as_str() == "openai");
-  if !responses && model.api.as_str() != "openai-codex-responses" {
-    return usage.cost;
-  }
-  let multiplier = if service_tier == Some("flex") {
-    0.5
-  } else if service_tier == Some("priority") || (responses && service_tier == Some("fast")) {
-    if model.id.as_ref() == "gpt-5.5" {
-      2.5
-    } else {
-      2.0
+fn priced_model(provider: &str, api: &str, id: &str) -> serde_json::Result<Model> {
+  serde_json::from_value(json!({
+    "id": id, "name": id, "provider": provider, "api": api,
+    "baseUrl": "https://example.invalid", "reasoning": false, "input": ["text"],
+    "contextWindow": 2_000_000, "maxTokens": 16_384,
+    "cost": {
+      "input": 2, "output": 8, "cacheRead": 1, "cacheWrite": 3,
+      "tiers": [
+        { "inputTokensAbove": 1_000_000, "input": 8, "output": 32, "cacheRead": 4, "cacheWrite": 12 },
+        { "inputTokensAbove": 500_000, "input": 4, "output": 16, "cacheRead": 2, "cacheWrite": 6 }
+      ]
     }
-  } else {
-    return usage.cost;
-  };
-  let mut cost = usage.cost;
-  cost.input *= multiplier;
-  cost.output *= multiplier;
-  cost.cache_read *= multiplier;
-  cost.cache_write *= multiplier;
-  cost.total = cost.input + cost.output + cost.cache_read + cost.cache_write;
-  cost
-}
-
-fn served_as(model: &Model, provider: &str, api: &str) -> Model {
-  Model {
-    provider: ProviderId::parse(provider),
-    api: Api::parse(api),
-    ..model.clone()
-  }
+  }))
 }
 
 #[test]
-fn the_tier_prices_change_only_the_providers_that_do_not_sell_them() {
-  let apis = [
-    "openai-responses",
-    "openai-codex-responses",
-    "openai-completions",
-    "azure-openai-responses",
-  ];
-  let openai = |id: &str| {
-    catalog()
-      .find(|model| model.provider.as_str() == "openai" && model.id.as_ref() == id)
-      .unwrap_or_else(|| panic!("the catalog has openai {id}"))
-  };
-  let crafted = [
-    served_as(openai("gpt-5.5"), "openai", "openai-completions"),
-    served_as(openai("gpt-5.4"), "openai", "openai-completions"),
-    served_as(openai("gpt-5.5"), "my-gateway", "openai-completions"),
-  ];
-  let mut differences = BTreeMap::<_, usize>::new();
-  for model in crafted
-    .iter()
-    .chain(catalog().filter(|model| apis.contains(&model.api.as_str())))
-  {
-    let mut base = Usage {
-      input: 1_000_000,
-      output: 500_000,
-      cache_read: 200_000,
-      cache_write: 100_000,
-      ..Usage::default()
-    };
-    calculate_cost(model, &mut base);
-    for tier in TIERS {
-      let mut usage = base;
-      if let Some(tier) = tier {
-        apply_service_tier_pricing(model, &mut usage, tier);
-      }
-      if usage.cost != former_tier_cost(model, &base, tier) {
-        *differences
-          .entry((
-            model.provider.as_str(),
-            model.api.as_str(),
-            tier.unwrap_or("none"),
-          ))
-          .or_default() += 1;
-      }
-    }
-  }
-  let changed = [
-    ("cloudflare-ai-gateway", 25),
-    ("github-copilot", 18),
-    ("meta", 5),
-    ("opencode", 29),
-    ("opencode-go", 6),
-    ("stencil", 6),
-    ("xai", 4),
-  ];
-  let expected: BTreeMap<_, _> = changed
-    .into_iter()
-    .flat_map(|(provider, count)| {
-      ["flex", "priority", "fast"].map(|tier| ((provider, "openai-responses", tier), count))
-    })
-    .collect();
-  assert_eq!(differences, expected);
-}
-
-#[allow(clippy::cast_precision_loss)] // Token counts are JS numbers: far below 2^53.
-fn former_calculate_cost(
-  model: &Model,
-  usage: &Usage,
-  long_write_rate: fn(&ModelCostRates) -> f64,
-) -> UsageCost {
-  let cost = model.model_cost();
-  let input_tokens = usage.input + usage.cache_read + usage.cache_write;
-  let mut rates: ModelCostRates = cost.rates();
-  let mut matched_threshold: Option<u64> = None;
-  for tier in cost.tiers.iter().flatten() {
-    if input_tokens > tier.input_tokens_above
-      && matched_threshold.is_none_or(|matched| tier.input_tokens_above > matched)
-    {
-      rates = tier.rates();
-      matched_threshold = Some(tier.input_tokens_above);
-    }
-  }
-  let long_write = usage.cache_write_1h.unwrap_or(0) as f64;
-  let short_write = usage.cache_write as f64 - long_write;
-  let mut result = UsageCost {
-    input: (rates.input / 1_000_000.0) * usage.input as f64,
-    output: (rates.output / 1_000_000.0) * usage.output as f64,
-    cache_read: (rates.cache_read / 1_000_000.0) * usage.cache_read as f64,
-    cache_write: (rates.cache_write * short_write + long_write_rate(&rates) * long_write)
-      / 1_000_000.0,
-    total: 0.0,
-  };
-  result.total = result.input + result.output + result.cache_read + result.cache_write;
-  result
-}
-
-#[test]
-fn only_claude_models_keep_the_1h_cache_write_price_of_anthropic() {
-  let apis = ["anthropic-messages", "bedrock-converse-stream"];
-  let mut differences = BTreeMap::<_, usize>::new();
-  for model in catalog().filter(|model| apis.contains(&model.api.as_str())) {
-    for long_write in [None, Some(0), Some(400_000)] {
+fn tier_prices_apply_only_on_the_selling_backend() -> serde_json::Result<()> {
+  for (provider, api, id, flex, priority, fast) in [
+    ("openai", "openai-responses", "gpt-5.5", 0.5, 2.5, 2.5),
+    ("openai", "openai-completions", "gpt-5.5", 0.5, 2.5, 2.5),
+    ("openai", "openai-completions", "gpt-5.4", 0.5, 2.0, 2.0),
+    (
+      "openai-codex",
+      "openai-codex-responses",
+      "gpt-5.5",
+      0.5,
+      2.5,
+      1.0,
+    ),
+    ("openai", "openai-codex-responses", "gpt-5.5", 1.0, 1.0, 1.0),
+    ("my-gateway", "openai-completions", "gpt-5.5", 1.0, 1.0, 1.0),
+    ("my-gateway", "openai-responses", "gpt-5.5", 1.0, 1.0, 1.0),
+  ] {
+    let model = priced_model(provider, api, id)?;
+    for (tier, factor) in [
+      ("flex", flex),
+      ("priority", priority),
+      ("fast", fast),
+      ("default", 1.0),
+      ("auto", 1.0),
+      ("scale", 1.0),
+      ("unknown", 1.0),
+    ] {
       let mut usage = Usage {
-        input: 1_000,
-        output: 2_000,
-        cache_read: 3_000,
-        cache_write: 1_000_000,
-        cache_write_1h: long_write,
+        cost: UsageCost {
+          input: 2.0,
+          output: 8.0,
+          cache_read: 1.0,
+          cache_write: 3.0,
+          total: 14.0,
+        },
         ..Usage::default()
       };
-      let former = former_calculate_cost(model, &usage, |rates| rates.input * 2.0);
-      let cost = calculate_cost(model, &mut usage);
-      if cost == former {
-        continue;
-      }
-      assert!(!model.id.to_lowercase().contains("claude"), "{}", model.id);
+      apply_service_tier_pricing(&model, &mut usage, tier);
       assert_eq!(
-        cost,
-        former_calculate_cost(model, &usage, |rates| rates.cache_write),
-        "{} {}",
-        model.provider,
-        model.id
+        usage.cost,
+        UsageCost {
+          input: 2.0 * factor,
+          output: 8.0 * factor,
+          cache_read: factor,
+          cache_write: 3.0 * factor,
+          total: 14.0 * factor,
+        },
+        "{provider} {api} {id} {tier}"
       );
-      *differences.entry(model.provider.as_str()).or_default() += 1;
     }
   }
-  let expected = BTreeMap::from([
-    ("amazon-bedrock", 111),
-    ("kimi-coding", 3),
-    ("minimax", 3),
-    ("minimax-cn", 3),
-    ("opencode", 3),
-    ("opencode-go", 3),
-    ("vercel-ai-gateway", 227),
-    ("zai", 4),
-  ]);
-  assert_eq!(differences, expected);
+  Ok(())
+}
+
+#[test]
+fn long_writes_use_the_selected_input_tier_only_for_claude() -> serde_json::Result<()> {
+  for (provider, api, id, mixed) in [
+    ("anthropic", "anthropic-messages", "claude-sonnet-4-5", 7.0),
+    (
+      "amazon-bedrock",
+      "bedrock-converse-stream",
+      "us.anthropic.claude-opus-4-6-v1",
+      7.0,
+    ),
+    (
+      "amazon-bedrock",
+      "bedrock-converse-stream",
+      "amazon.nova-pro-v1:0",
+      6.0,
+    ),
+    ("my-gateway", "anthropic-messages", "unknown", 6.0),
+  ] {
+    let model = priced_model(provider, api, id)?;
+    for (cache_write_1h, expected) in [(None, 6.0), (Some(0), 6.0), (Some(500_000), mixed)] {
+      for (cache_read, scale, read_cost) in [(0, 1.0, 0.0), (1, 2.0, 0.000_004)] {
+        let mut usage = Usage {
+          cache_read,
+          cache_write: 1_000_000,
+          cache_write_1h,
+          ..Usage::default()
+        };
+        assert_eq!(
+          calculate_cost(&model, &mut usage),
+          UsageCost {
+            input: 0.0,
+            output: 0.0,
+            cache_read: read_cost,
+            cache_write: expected * scale,
+            total: read_cost + expected * scale,
+          },
+          "{id} {cache_read}"
+        );
+      }
+    }
+  }
+  Ok(())
 }
 
 fn rulebook_with(section: &str) -> Result<Rulebook, Vec<QuirksError>> {

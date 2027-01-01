@@ -36,18 +36,6 @@ fn models_json(ids: &[&str]) -> String {
 }
 
 #[test]
-fn compiled_catalog_without_a_bundled_asset() {
-  let dir = tempfile::tempdir().unwrap();
-  let catalog = ModelCatalog::with_bundled_dir(dir.path().into());
-  assert_eq!(catalog.models(), transports::compiled_models());
-  let haiku = catalog_model(catalog.models(), "anthropic", "claude-haiku-5-5");
-  assert_eq!(
-    (haiku.int, haiku.tps),
-    (Some(JsNumber(36.5)), Some(JsNumber(254.2)))
-  );
-}
-
-#[test]
 fn a_bundled_asset_adds_to_the_compiled_catalog() {
   let dir = tempfile::tempdir().unwrap();
   std::fs::write(
@@ -81,15 +69,6 @@ fn a_bundle_without_a_compiled_model_keeps_it() {
       "anthropic",
       "claude-haiku-5-5"
     )
-  );
-  assert_eq!(
-    (haiku.int, haiku.tps),
-    (Some(JsNumber(36.5)), Some(JsNumber(254.2)))
-  );
-  let fable = catalog_model(catalog.models(), "anthropic", "claude-fable-5-2");
-  assert_eq!(
-    (fable.int, fable.tps),
-    (Some(JsNumber(64.8)), Some(JsNumber(108.3)))
   );
 }
 

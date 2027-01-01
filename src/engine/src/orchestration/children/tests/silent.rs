@@ -2,6 +2,56 @@ use super::*;
 use eukhe_durable::storage::jsonl::{open_native_jsonl_storage, JsonlStorageOptions};
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_silent_shared_child_retains_open_checks_without_claiming_success() {
+  let setup = setup();
+  let host = FakeHost::new();
+  let opened = open(Arc::new(MemoryStorage::new()), &setup, Arc::clone(&host)).await;
+  let reply = spawn_turn(
+    &opened,
+    &setup,
+    PROMPT,
+    json!({ "report": "silent", "accept": [] }),
+  )
+  .await;
+  assert!(reply.contains("rlm_child_id"), "{reply}");
+  let children = read_children(&opened.harness, ROOT_CONVERSATION_ID, cx())
+    .await
+    .unwrap();
+  let row = children.children.values().next().unwrap();
+  eventually(|| async { !host.prompt_keys().is_empty() }).await;
+  let mut verdict = RlmChildVerdict::pending(1);
+  verdict.open.push("intent: stale".to_owned());
+  lock(&host.state)
+    .verdicts
+    .insert(row.session_id.clone(), verdict);
+  host.settle(
+    &row.session_id,
+    RlmChildRunState::Answered {
+      answer_preview: Some("done".to_owned()),
+    },
+    None,
+  );
+  opened
+    .harness
+    .wait_for_task(TaskId::<Value>::from_number(row.task_id), cx())
+    .await
+    .unwrap();
+  let result = handle(&opened, "rlm.collect", json!({})).await.unwrap();
+  let child = &result["results"][0];
+  assert_eq!(child["status"], "error");
+  assert_eq!(child["answer_preview"], "done");
+  assert!(child["acceptance"]
+    .as_str()
+    .unwrap()
+    .contains("intent: stale"));
+  assert_eq!(
+    user_texts(&opened.root, "[child-").await,
+    Vec::<String>::new()
+  );
+  opened.harness.close(cx()).await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_silent_child_settles_its_row_without_a_report() {
   let setup = setup();
   let host = FakeHost::new();

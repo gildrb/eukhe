@@ -96,12 +96,12 @@ fn the_trigger_reads_the_dead_ends_and_skips_the_transient() {
     ),
     Some(Trigger::ModelGone)
   );
-  let unsupported = failure_of_kind(
-    "The 'other' model is not supported when using Codex with a ChatGPT account.",
-    "invalid_request",
-    400,
+  let unsupported = failed(
+    "rechazado",
+    JsonObject::from_iter([("providerErrorType".to_owned(), "unsupported_model".into())]),
   );
   assert_eq!(trigger(&unsupported, None), Some(Trigger::ModelGone));
+  assert!(unsupported_model(&unsupported));
   let invalid = failure_of_kind("invalid input", "invalid_request", 400);
   assert_eq!(trigger(&invalid, None), None);
   assert_eq!(
@@ -145,6 +145,24 @@ fn the_trigger_reads_the_dead_ends_and_skips_the_transient() {
     ),
     Some(Trigger::AuthRejected)
   );
+}
+
+#[test]
+fn provider_quotes_and_missing_response_ids_do_not_replace_the_model() {
+  for code in ["previous_response_not_found", "unsupported_model_parameter"] {
+    let message = failed(
+      "The 'other' model is not supported when using Codex with a ChatGPT account.",
+      JsonObject::from_iter([("providerErrorType".to_owned(), code.into())]),
+    );
+    assert_eq!(trigger(&message, None), None);
+    assert!(!unsupported_model(&message));
+  }
+  let missing = failed(
+    "absent",
+    JsonObject::from_iter([("providerErrorType".to_owned(), "model_not_found".into())]),
+  );
+  assert_eq!(trigger(&missing, None), Some(Trigger::ModelGone));
+  assert!(!unsupported_model(&missing));
 }
 
 #[test]

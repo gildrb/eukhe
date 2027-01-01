@@ -18,7 +18,7 @@ fn matches_namespace(namespace: &StartNamespace, query: &str) -> bool {
     || to_codemode_identifier(&namespace.name) == to_codemode_identifier(query)
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[derive(Debug, thiserror::Error)]
 pub(super) enum DiscoverError {
   #[error("describeTool() expects a tool name")]
   NoToolName,
@@ -30,6 +30,8 @@ pub(super) enum DiscoverError {
   BadLimit,
   #[error("searchTools() namespace must be a string")]
   NamespaceNotAString,
+  #[error("searchTools() failed: {0}")]
+  Search(#[from] eukhe_bend::Error),
 }
 
 #[expect(
@@ -137,7 +139,7 @@ pub(super) fn discover(
       })
     })
     .collect();
-  let found: Vec<JsonValue> = rank_documents(query, &documents, limit)
+  let found: Vec<JsonValue> = rank_documents(query, &documents, limit)?
     .into_iter()
     .filter_map(|name| tools.iter().find(|tool| tool.name == name))
     .map(|tool| {

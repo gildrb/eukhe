@@ -1034,16 +1034,6 @@ BACKOFF_MAX_ATTEMPTS = 5
 
 BACKOFF_BASE_SECONDS = 1.0
 BACKOFF_CAP_SECONDS = 60.0
-_RATE_LIMIT_MARKERS = (
-  "rate limit",
-  "rate-limit",
-  "ratelimit",
-  "429",
-  "too many requests",
-  "throttled",
-  "quota",
-  "usage limit",
-)
 
 _FENCED_JSON_RE = re.compile(r"```json\s*(.*?)\s*```", re.DOTALL)
 TERMINAL_ENTRY_STATUSES = ("done", "error", "cancelled")
@@ -1054,12 +1044,6 @@ REPORT_STATUS_WORDS = {
   "pending": "pending",
   "cancelled": "cancelled",
 }
-
-
-def _is_rate_limit_error(message: str) -> bool:
-  """Heuristic: the host reports admission failures as error strings."""
-  lowered = message.lower()
-  return any(marker in lowered for marker in _RATE_LIMIT_MARKERS)
 
 
 def _child_name(run_id: str, state_id: str, instance_index: int, attempt: int) -> str:
@@ -1313,7 +1297,7 @@ class _NodeInstance:
   leaf: dict[str, Any] | None = None
   admitting: bool = False
   leaf_end_state: dict[str, Any] | None = None
-  admission_error: str | None = None
+  admission_error: tuple[str, str | None] | None = None
   unstarted_batch: tuple[str, str] | None = None
   settlement_result: Any = None
   conflicts: list[str] = field(default_factory=list)
@@ -2579,7 +2563,7 @@ class FactoryExecutor:
     Declared outputs read full durable answers independently of report
     delivery; factory admission never overrides the child's report mode.
     """
-    from . import _spawn_handle_from_payload, host_request
+    from . import HostRequestError, _spawn_handle_from_payload, host_request
 
     if run.state != "running":
       return "stopped"
@@ -2617,7 +2601,8 @@ class FactoryExecutor:
       handle = _spawn_handle_from_payload(payload)
     except RuntimeError as exc:
       instance.admitting = False
-      instance.admission_error = str(exc)
+      kind = exc.kind if isinstance(exc, HostRequestError) else None
+      instance.admission_error = str(exc), kind
       return await self._admission_failed(
         run, state, entry, instance, allow_backoff=allow_backoff
       )
@@ -2659,14 +2644,14 @@ class FactoryExecutor:
   ) -> str:
     """Apply the original admission error only after its leaf durably settles."""
     await self._end_leaf(instance, None)
-    last_error = instance.admission_error
-    assert last_error is not None
+    assert instance.admission_error is not None
+    last_error, kind = instance.admission_error
     instance.admission_error = None
     if run.state != "running":
       return "stopped"
     if entry.status != "running" or instance.status != "pending":
       return "failed"
-    if _is_rate_limit_error(last_error):
+    if kind == "rate_limit":
       if allow_backoff:
         instance.rate_limit_streak += 1
         if instance.rate_limit_streak >= BACKOFF_MAX_ATTEMPTS:

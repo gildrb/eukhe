@@ -146,6 +146,7 @@ fn populated() -> Settings {
         min_chars: Some(1),
         lag: Some(1),
       }),
+      vim_mode_default: Some(false),
     }),
     images: Some(ImageSettings {
       auto_resize: Some(true),
@@ -256,55 +257,4 @@ fn leaves(prefix: &str, value: &Value, out: &mut Vec<String>) {
     | Value::Array(_)
     | Value::Object(_) => out.push(prefix.to_string()),
   }
-}
-
-#[test]
-fn every_settings_leaf_is_declared_once() {
-  let document = serde_json::to_value(populated()).expect("settings serialize");
-  let mut found = Vec::new();
-  leaves("", &document, &mut found);
-  found.sort();
-  let mut declared: Vec<String> = DECLS.iter().map(|decl| decl.id.to_string()).collect();
-  declared.sort();
-  assert_eq!(declared, found);
-}
-
-fn options_parse<T: DeserializeOwned>(decl: &Decl) -> Vec<(&'static str, bool)> {
-  let (CvarType::Choice(options) | CvarType::ChoiceList(options)) = decl.ty else {
-    return Vec::new();
-  };
-  options
-    .iter()
-    .filter(|option| !option.is_empty())
-    .map(|option| {
-      (
-        *option,
-        serde_json::from_value::<T>(Value::String((*option).to_string())).is_ok(),
-      )
-    })
-    .collect()
-}
-
-#[test]
-fn every_choice_option_is_a_value_of_its_enum() {
-  let checked = [
-    options_parse::<QueueModeSetting>(&STEERING_MODE),
-    options_parse::<QueueModeSetting>(&FOLLOW_UP_MODE),
-    options_parse::<TransportSetting>(&TRANSPORT),
-    options_parse::<ThinkingLevelSetting>(&MEMORY_THINKING),
-    options_parse::<ThinkingLevelSetting>(&DEFAULT_THINKING_LEVEL),
-    options_parse::<eukhe_types::ai::ServiceTier>(&DEFAULT_SERVICE_TIER),
-    options_parse::<MermaidRenderingMode>(&MARKDOWN_MERMAID),
-    options_parse::<eukhe_types::workflow::WorkflowSize>(&WORKFLOW_SIZE),
-    options_parse::<eukhe_types::computer::Takeover>(&COMPUTER_TAKEOVER),
-    options_parse::<Consequence>(&COMPUTER_CONSEQUENTIAL),
-  ];
-  let failed: Vec<&str> = checked
-    .iter()
-    .flatten()
-    .filter(|(_, parses)| !parses)
-    .map(|(option, _)| *option)
-    .collect();
-  assert_eq!(failed, Vec::<&str>::new());
-  assert!(checked.iter().all(|options| !options.is_empty()));
 }

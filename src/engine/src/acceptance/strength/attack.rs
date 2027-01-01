@@ -1,7 +1,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use eukhe_bend::rules::attack::{self, Run};
+use eukhe_bend::rules::attack::Run;
 use eukhe_bend::rules::verify::{Answer, Verdict};
 use eukhe_chord::context::Context;
 use eukhe_durable::session::{SessionError, SessionResult};
@@ -221,51 +221,49 @@ async fn attack(
       ),
     ));
   }
-  let copy = match copy_with(&probe.workspace, Some(&found)).await {
-    Ok(copy) => copy,
-    Err(note) => return Ok(unrun(&probe, Some(&found), note)),
-  };
-  for gauged in &probe.gauged {
-    let ran = match run_check(budget, &gauged.command, copy.root(), gauged.timeout_ms, cx).await? {
-      Ok(ran) => ran,
-      Err(note) => return Ok(unrun(&probe, Some(&found), note)),
-    };
-    match super::outcome(gauged.pass, &ran)? {
-      super::Outcome::Survived => {}
-      super::Outcome::NotRun(note) => return Ok(unrun(&probe, Some(&found), note)),
-      super::Outcome::Caught => {
-        let run = Run {
-          ran: true,
-          passes: false,
-          differs: false,
-          agrees: None,
-        };
-        let outcome = attack::outcome(run, false).map_err(SessionError::other)?;
-        return Ok(mark(
-          &probe,
-          outcome,
-          Some(&found),
-          "",
-          format!("check `{}` caught it ({})", gauged.command, ran.summary),
-        ));
-      }
-    }
-  }
-  drop(copy);
-  let wrong = match witness_run(budget, &probe, &found.witness, Some(&found), cx).await? {
-    Ok(ran) => ran,
-    Err(note) => return Ok(unrun(&probe, Some(&found), note)),
-  };
   let real = match witness_run(budget, &probe, &found.witness, None, cx).await? {
     Ok(ran) => ran,
     Err(note) => return Ok(unrun(&probe, Some(&found), note)),
   };
-  let got = wrong.stdout.trim();
-  let real_got = real.stdout.trim();
   let required = found.required.trim();
-  let actual_differs = real_got != required;
-  let replacement_differs = got != required;
-  let agrees = if actual_differs || replacement_differs {
+  let actual_differs = real.stdout.trim() != required;
+  let observed = if actual_differs {
+    real
+  } else {
+    let copy = match copy_with(&probe.workspace, Some(&found)).await {
+      Ok(copy) => copy,
+      Err(note) => return Ok(unrun(&probe, Some(&found), note)),
+    };
+    for gauged in &probe.gauged {
+      let ran = match run_check(budget, &gauged.command, copy.root(), gauged.timeout_ms, cx).await?
+      {
+        Ok(ran) => ran,
+        Err(note) => return Ok(unrun(&probe, Some(&found), note)),
+      };
+      match super::outcome(gauged.pass, &ran)? {
+        super::Outcome::Survived => {}
+        super::Outcome::NotRun(note) => return Ok(unrun(&probe, Some(&found), note)),
+        super::Outcome::Caught => {
+          let outcome = AttackOutcome::try_from(Run::Caught).map_err(SessionError::other)?;
+          return Ok(mark(
+            &probe,
+            outcome,
+            Some(&found),
+            "",
+            format!("check `{}` caught it ({})", gauged.command, ran.summary),
+          ));
+        }
+      }
+    }
+    drop(copy);
+    match witness_run(budget, &probe, &found.witness, Some(&found), cx).await? {
+      Ok(ran) => ran,
+      Err(note) => return Ok(unrun(&probe, Some(&found), note)),
+    }
+  };
+  let got = observed.stdout.trim();
+  let differs = got != required;
+  let run = if differs {
     let reply = ask(
       judge,
       JudgeRequest {
@@ -275,47 +273,41 @@ async fn attack(
           witness: found.witness.clone(),
           required: found.required.clone(),
         },
-        evidence: witness_evidence(&found.witness, &wrong, &real),
+        evidence: String::new(),
         model: None,
       },
       cx,
     )
     .await?;
-    match reply.as_deref().map(read_text_answer) {
+    let agrees = match reply.as_deref().map(read_text_answer) {
       Ok(Answer::Yes) => Some(true),
       Ok(Answer::No) => Some(false),
       Ok(Answer::Unreadable | Answer::Unavailable | Answer::Stopped) | Err(_) => None,
+    };
+    if actual_differs {
+      Run::CurrentMismatch { agrees }
+    } else {
+      Run::ReplacementMismatch { agrees }
     }
   } else {
-    None
+    Run::Matched
   };
-  let run = Run {
-    ran: true,
-    passes: true,
-    differs: replacement_differs,
-    agrees,
-  };
-  let outcome = attack::outcome(run, actual_differs).map_err(SessionError::other)?;
-  let observed = if outcome == AttackOutcome::Fails {
-    real_got
-  } else {
-    got
-  };
+  let outcome = AttackOutcome::try_from(run).map_err(SessionError::other)?;
   let note = match outcome {
     AttackOutcome::Survived => format!(
       "the checks passed wrong code in {}: `{}` gives {}, the task requires {}",
       found.path,
       found.witness,
-      one_line(observed),
+      one_line(got),
       one_line(&found.required)
     ),
     AttackOutcome::Fails => format!(
       "`{}` gives {}, the task requires {}",
       found.witness,
-      one_line(observed),
+      one_line(got),
       one_line(&found.required)
     ),
-    AttackOutcome::Clean if !actual_differs && !replacement_differs => {
+    AttackOutcome::Clean if !differs => {
       "its witness shows no wrong output: the code it wrote does what the task requires there"
         .to_owned()
     }
@@ -324,7 +316,7 @@ async fn attack(
     }
     AttackOutcome::Unrun => "the judge gave no verdict on the required output".to_owned(),
   };
-  Ok(mark(&probe, outcome, Some(&found), observed, note))
+  Ok(mark(&probe, outcome, Some(&found), got, note))
 }
 
 async fn copy_with(workspace: &Path, replacement: Option<&Attack>) -> Result<Scratch, String> {
@@ -361,27 +353,6 @@ async fn witness_run(
   match ran.verdict(Pass::Holds, None)? {
     Verdict::Confirmed | Verdict::Refuted => Ok(Ok(ran)),
     Verdict::Broken | Verdict::Unjudged => Ok(Err(format!("the witness {}", ran.summary))),
-  }
-}
-
-fn witness_evidence(witness: &str, wrong: &Ran, real: &Ran) -> String {
-  format!(
-    "`{witness}` printed:\n\n{}\n\n{}",
-    printed("on the adversary's code", wrong),
-    printed("on the code under test", real)
-  )
-}
-
-fn printed(version: &str, ran: &Ran) -> String {
-  let stdout = cut(ran.stdout.trim(), MAX_GOT_CHARS);
-  let stderr = ran.stderr.trim();
-  if stderr.is_empty() {
-    format!("{version}, on stdout:\n{stdout}")
-  } else {
-    format!(
-      "{version}, on stdout:\n{stdout}\n{version}, on stderr (not compared):\n{}",
-      cut(stderr, MAX_GOT_CHARS)
-    )
   }
 }
 

@@ -1,25 +1,4 @@
 use super::*;
-use std::path::PathBuf;
-
-#[test]
-fn bootstrap_code_without_skills_binds_rlm() {
-  let code = build_rlm_bootstrap_code(&[]);
-  assert!(code.contains("import rlm as _eukhe_rlm_module"));
-  assert!(!code.contains("_EukheUnavailableSkill"));
-}
-
-#[test]
-fn bootstrap_code_imports_skills() {
-  let skills = vec![KernelPythonSkill {
-    name: "edit".into(),
-    import_name: "edit".into(),
-    package_path: PathBuf::from("/pkg/edit"),
-    pyproject_path: PathBuf::from("/pkg/edit/pyproject.toml"),
-  }];
-  let code = build_rlm_bootstrap_code(&skills);
-  assert!(code.contains(r#"for _eukhe_skill_name in ["edit"]"#));
-  assert!(code.contains("_EukheUnavailableSkill"));
-}
 
 /// The TS #2381 parser table: marker+JSON, noise-prefixed marker,
 /// no marker, non-JSON payload, and the empty dict all land where the

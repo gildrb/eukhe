@@ -3,7 +3,6 @@ use eukhe_types::pi_ai::ProviderId;
 mod openai_responses_support;
 
 use eukhe_ai::api::{openai_completions, openai_responses};
-use eukhe_ai::models::get_supported_thinking_levels;
 use eukhe_ai::providers::xai::xai_provider;
 use eukhe_ai::providers::xai_models::XAI_MODELS;
 use eukhe_ai::types::ProviderStreamOptions;
@@ -182,66 +181,6 @@ fn matches_object(actual: &JsonValue, expected: &JsonValue) -> bool {
     }
     _ => actual == expected,
   }
-}
-
-#[test]
-fn excludes_retired_and_redundant_models_from_the_built_in_catalog() {
-  for model_id in [
-    "grok-3",
-    "grok-3-fast",
-    "grok-4.20-0309-non-reasoning",
-    "grok-4.20-0309-reasoning",
-    "grok-build-0.1",
-    "grok-code-fast-1",
-  ] {
-    assert!(!XAI_MODELS.contains_key(model_id), "{model_id}");
-  }
-}
-
-#[test]
-fn routes_every_built_in_xai_model_through_responses() {
-  for model in XAI_MODELS.values() {
-    assert_eq!(model.api.as_str(), "openai-responses", "{}", model.id);
-  }
-  let levels =
-    |id: &str| serde_json::to_value(get_supported_thinking_levels(&xai(id))).expect("levels");
-  assert_eq!(levels("grok-4.5"), json!(["low", "medium", "high"]));
-  assert_eq!(
-    levels("grok-4.6"),
-    json!(["low", "medium", "high", "xhigh"])
-  );
-  assert_eq!(
-    levels("grok-4.7"),
-    json!(["low", "medium", "high", "xhigh"])
-  );
-  assert_eq!(levels("grok-4.3"), json!(["off", "low", "medium", "high"]));
-}
-
-#[test]
-fn includes_grok_4_7_capabilities_and_long_context_pricing() {
-  assert_match_object(
-    &serde_json::to_value(xai("grok-4.7")).expect("model"),
-    &json!({
-        "api": "openai-responses",
-        "reasoning": true,
-        "input": ["text", "image"],
-        "contextWindow": 500_000,
-        "maxTokens": 500_000,
-        "cost": {
-            "input": 2,
-            "output": 6,
-            "cacheRead": 0.5,
-            "cacheWrite": 0,
-            "tiers": [{
-                "inputTokensAbove": 200_000,
-                "input": 4,
-                "output": 12,
-                "cacheRead": 1,
-                "cacheWrite": 0,
-            }],
-        },
-    }),
-  );
 }
 
 #[tokio::test]

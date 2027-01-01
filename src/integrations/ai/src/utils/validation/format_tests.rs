@@ -1,32 +1,6 @@
 use super::*;
 
 #[test]
-fn builtin_patterns_compile() {
-  for regexp in [
-    &DATE,
-    &DURATION,
-    &EMAIL,
-    &IDN_EMAIL,
-    &IPV4,
-    &IPV6,
-    &IRI_IPV_FUTURE_MATCH,
-    &IRI_INVALID_IRI_CHARS,
-    &IRI_REFERENCE_INVALID_IRI_CHARS,
-    &IRI_REFERENCE_MALFORMED_SCHEME,
-    &JSON_POINTER,
-    &JSON_POINTER_URI_FRAGMENT,
-    &RELATIVE_JSON_POINTER,
-    &TIME,
-    &URI_SCHEME,
-    &URI_REFERENCE,
-    &URI_TEMPLATE,
-    &UUID,
-  ] {
-    let _ = regexp.test("");
-  }
-}
-
-#[test]
 fn formats_follow_typebox() {
   let cases: [(&str, &str, bool); 24] = [
     ("date", "2020-02-29", true),

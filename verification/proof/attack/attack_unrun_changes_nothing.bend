@@ -11,4 +11,5 @@ import ../strength/base/model.bend as LS
 import ./base/model.bend as LA
 
 def Attack.attack_unrun_changes_nothing(now, gs, pre, post):
-  LA.am.cert_eq(now, gs, List.append(&2, At.Outcome, pre, At.Unrun{} <> post), List.append(&2, At.Outcome, pre, post), LA.am.survived_unrun(pre, post), LA.am.cleans_unrun(pre, post))
+  %LA.am.survived_unrun(pre, post) : {At.certified(now, gs, List.append(&2, At.Outcome, pre, At.Unrun{} <> post)) == Bool.and(Bool.not(_), St.certified(now, gs)) : Bool}
+  {==}

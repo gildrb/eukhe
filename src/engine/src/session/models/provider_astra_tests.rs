@@ -164,7 +164,7 @@ async fn unsupported_subscription_refreshes_another_login_without_changing_model
   second.expires = 0.0;
   let session = Subscription::new(
     &[oauth_login(FIRST), second],
-    vec![error_step(CODEX_UNSUPPORTED), answer(), answer()],
+    vec![unsupported_message().into(), answer(), answer()],
   );
   let runtime = &session.fixture.runtime;
   let mut events = runtime.subscribe();
@@ -212,11 +212,7 @@ async fn auth_rejection_after_an_astra_switch_renews_only_the_serving_login() {
   }]);
   let session = Subscription::new(
     &[oauth_login(FIRST), second],
-    vec![
-      rejected(CODEX_UNSUPPORTED).into(),
-      unauthorized.into(),
-      answer(),
-    ],
+    vec![unsupported_message().into(), unauthorized.into(), answer()],
   );
   session.turn(ASTRA).await;
   session.assert_attempts(&[FIRST, "stale-b", SECOND]);
@@ -228,7 +224,7 @@ async fn auth_rejection_after_an_astra_switch_renews_only_the_serving_login() {
 async fn selecting_astra_during_fallback_prevents_sticky_replacement() {
   let session = Subscription::new(
     &[oauth_login(FIRST)],
-    vec![error_step(CODEX_UNSUPPORTED), answer()],
+    vec![unsupported_message().into(), answer()],
   );
   let runtime = Arc::downgrade(&session.fixture.runtime);
   session
@@ -256,10 +252,7 @@ async fn a_concurrent_pin_change_cannot_pass_the_rejection_to_the_other_login() 
   session.fixture.faux_b.set_responses(vec![
     FauxResponseStep::factory(move |_, _, _, _| {
       book.pin(CODEX, SECOND);
-      let mut rejected = faux_assistant_message("", FauxAssistantMessageOptions::default());
-      rejected.stop_reason = StopReason::Error;
-      rejected.error_message = Some(CODEX_UNSUPPORTED.to_owned());
-      Ok(rejected)
+      Ok(unsupported_message())
     }),
     answer(),
   ]);
@@ -271,7 +264,7 @@ async fn a_concurrent_pin_change_cannot_pass_the_rejection_to_the_other_login() 
 async fn unsupported_on_every_login_stays_on_the_configured_model_until_reset() {
   for accounts in [&[FIRST][..], &[FIRST, SECOND][..]] {
     let logins: Vec<_> = accounts.iter().map(|email| oauth_login(email)).collect();
-    let mut steps = vec![error_step(CODEX_UNSUPPORTED); accounts.len()];
+    let mut steps = vec![FauxResponseStep::from(unsupported_message()); accounts.len()];
     steps.push(answer());
     let session = Subscription::new(&logins, steps);
     let runtime = &session.fixture.runtime;
@@ -304,6 +297,26 @@ async fn unsupported_on_every_login_stays_on_the_configured_model_until_reset() 
 }
 
 #[tokio::test]
+async fn quoted_refusal_neither_rejects_the_account_nor_pins_a_backup() {
+  let quote = "Invalid input: The 'gpt-6.3-astra' model is not supported when using Codex with a ChatGPT account.";
+  let session = Subscription::new(
+    &[oauth_login(FIRST), oauth_login(SECOND)],
+    vec![error_step(quote), answer()],
+  );
+  let model = session.fixture.faux_b.get_model();
+  let failure = drive(
+    &session.fixture.models,
+    &model,
+    vec![user_message(UserContent::Text("hello".to_owned()))],
+  )
+  .await;
+  assert_eq!(failure.error_message.as_deref(), Some(quote));
+  assert_eq!(session.fixture.faux_a.state().call_count, 0);
+  assert_eq!(session.fixture.runtime.account_switches(), []);
+  session.turn(ASTRA).await;
+}
+
+#[tokio::test]
 async fn temporary_outage_reprobes_the_requested_model_next_turn() {
   let session = Subscription::new(
     &[oauth_login(FIRST), oauth_login(SECOND)],
@@ -316,8 +329,9 @@ async fn temporary_outage_reprobes_the_requested_model_next_turn() {
 
 #[tokio::test]
 async fn mixed_rejections_do_not_cycle_back_to_an_exhausted_account() {
-  let expired = || error_step(crate::providers::models::registry::LOGIN_EXPIRED_REPORT);
-  let unsupported = || error_step(CODEX_UNSUPPORTED);
+  let expired =
+    || FauxResponseStep::factory(|_, _, _, model| Ok(login_failed_message(model, "invalid_grant")));
+  let unsupported = || unsupported_message().into();
   let limited = || quota_step(3_600_000);
   for steps in [
     vec![unsupported(), expired()],

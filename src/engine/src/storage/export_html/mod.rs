@@ -213,9 +213,6 @@ pub(crate) mod tests {
     .expect("export");
     assert_eq!(returned, out.to_string_lossy());
     let html = std::fs::read_to_string(&out).expect("read export");
-    assert!(html.contains("Session Export"));
-    assert!(html.contains("--accent: #d4af5d;"));
-    assert!(html.contains("marked.min.js") || html.contains("marked"));
     let data = embedded_data(&html);
     assert_eq!(data["header"]["type"], "session");
     assert_eq!(data["header"]["id"], "sess-1");

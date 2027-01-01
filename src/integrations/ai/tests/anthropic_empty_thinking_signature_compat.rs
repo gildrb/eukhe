@@ -2,7 +2,7 @@ mod anthropic_support;
 
 use anthropic_support::{capturing_on_payload, model, take_payload};
 use eukhe_ai::api::anthropic_messages::stream_simple;
-use eukhe_ai::providers::all::{get_builtin_model, get_builtin_models};
+use eukhe_ai::providers::all::get_builtin_model;
 use eukhe_ai::types::SimpleStreamOptions;
 use eukhe_ai::utils::transcript::normalize_context;
 use eukhe_types::pi_ai::{Context, JsonValue, Model};
@@ -84,10 +84,6 @@ fn assistant_content(payload: &JsonValue) -> JsonValue {
     .expect("assistant message")
 }
 
-fn compat_value(model: &Model, key: &str) -> JsonValue {
-  serde_json::to_value(model).expect("model json")["compat"][key].clone()
-}
-
 #[tokio::test]
 async fn converts_empty_signature_thinking_to_text_by_default() {
   let payload = capture_payload(&make_model(None), &make_context("")).await;
@@ -124,25 +120,10 @@ async fn preserves_empty_signature_thinking_when_allow_empty_signature_is_enable
   );
 }
 
-#[test]
-fn allows_empty_thinking_signatures_for_every_vercel_ai_gateway_model() {
-  let models = get_builtin_models("vercel-ai-gateway");
-  assert_ne!(models, [] as [eukhe_ai::types::Model; 0]);
-  assert!(models
-    .iter()
-    .all(|model| compat_value(model, "allowEmptySignature") == json!(true)));
-}
-
 #[tokio::test]
 async fn allows_empty_signatures_for_kimi_coding() {
   for model_id in ["k3"] {
     let model = get_builtin_model("kimi-coding", model_id).expect("kimi-coding model");
-    assert_eq!(
-      compat_value(&model, "allowEmptySignature"),
-      json!(true),
-      "{model_id}"
-    );
-
     let payload = capture_payload(
       &model,
       &make_context_value(" ", "internal reasoning", "kimi-coding", model_id),

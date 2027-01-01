@@ -3,7 +3,7 @@ mod common;
 use std::sync::Arc;
 
 use eukhe_ai::auth::{ApiKeyCredential, Credential, InMemoryCredentialStore};
-use eukhe_ai::models::{chat_models, create_models, CreateModelsOptions, ModelsRefreshOptions};
+use eukhe_ai::models::{create_models, CreateModelsOptions, ModelsRefreshOptions};
 use eukhe_ai::models_store::{
   InMemoryModelsStore, ModelsStore, ModelsStoreEntry, ModelsStoreOperationOptions,
 };
@@ -80,18 +80,6 @@ async fn serve_json(body: JsonValue) -> String {
     }
   });
   format!("http://127.0.0.1:{}", address.port())
-}
-
-#[test]
-fn ships_a_static_public_catalog_for_the_default_gateway() {
-  let provider = radius_provider(RadiusProviderOptions::default());
-  let models = (provider.get_models)().expect("models");
-  assert!(!models.is_empty());
-  assert!(
-    chat_models(&models).any(|model| model.id.as_ref() == "balanced"
-      && model.provider.as_str() == "radius"
-      && model.api.as_str() == "pi-messages")
-  );
 }
 
 #[test]

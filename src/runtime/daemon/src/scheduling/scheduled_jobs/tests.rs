@@ -372,28 +372,6 @@ async fn a_fire_at_a_killed_or_deleted_session_cancels_and_skips() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn the_kernel_cron_wiring_binds_the_live_session() {
-  let (_dir, worker) = created_worker(SESSION, json!(["ack"])).await;
-  let (binding, artifacts) = live_binding(&lock(&worker.core)).expect("persisted");
-  let wiring = worker.kernel_cron_wiring(
-    &binding.session_id,
-    Some(Path::new(&binding.session_file)),
-    &binding.cwd,
-  );
-  let bound = wiring.binding.expect("binding");
-  assert_eq!(bound.active_session_id, SESSION);
-  assert_eq!(bound.session_id, binding.session_id);
-  assert_eq!(bound.session_file, binding.session_file);
-  assert!(wiring.mutation_hook.is_some());
-  let artifacts = artifacts.expect("artifact dir");
-  assert!(
-    artifacts.ends_with(Path::new("session-artifacts").join(&binding.session_id)),
-    "{}",
-    artifacts.display()
-  );
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn scheduled_replay_cannot_bypass_an_input_pause_after_abort() {
   let (_dir, worker) = created_worker(SESSION, json!(["scheduled", "another", "resumed"])).await;
   let pause = worker

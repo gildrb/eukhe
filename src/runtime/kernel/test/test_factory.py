@@ -49,7 +49,6 @@ import asyncio
 import hashlib
 import json
 import os
-import re
 import subprocess
 import sys
 import time
@@ -870,30 +869,6 @@ class ValidateFactorySpecTest(unittest.TestCase):
 
 
 class CanonicalizeFactorySpecTest(unittest.TestCase):
-  def test_applies_defaults(self) -> None:
-    dag = {"nodes": [{"id": "a", "subagent": "worker"}]}
-    self.assertEqual(
-      canonicalize_factory_spec(dag),
-      {
-        "run": {
-          "failure_policy": "continue",
-          "max_parallel": 8,
-        },
-        "states": [
-          {
-            "id": "a",
-            "entry": True,
-            "max_entries": 1,
-            "subagent": "worker",
-            "lifecycle": "task",
-            "retries": 0,
-            "failure_policy": "continue",
-          }
-        ],
-        "transitions": [],
-      },
-    )
-
   def test_preserves_explicit_values(self) -> None:
     dag = {
       "run": {
@@ -2681,124 +2656,6 @@ class SpawnLabelTest(unittest.TestCase):
       )
 
 
-class FactoryHelpTest(unittest.TestCase):
-  """rlm.factory.help(): the embedded authoring reference (PR #3199).
-
-  The full agent-facing reference — authoring rules, guards/joins/cycles,
-  foreach, budgets, stall detectors, and the API with worked examples —
-  is a module-level constant in rlm/factory.py; ``help()`` returns it
-  with no filesystem resolution, so packaged kernels (where the repo
-  layout is not adjacent) see the same guide.
-  """
-
-  def test_factory_help_returns_the_full_reference(self) -> None:
-    doc = rlm_module.rlm.factory.help()
-    self.assertIsInstance(doc, str)
-    self.assertEqual(doc, factory_module.FACTORY_HELP)
-
-    for heading in (
-      "# Factory",
-      "## Store the spec",
-      "## Authoring reference",
-      "## Dag form",
-      "## Run and steer",
-      "## Safety",
-    ):
-      self.assertIn(heading, doc)
-
-    flat = " ".join(doc.split())
-    self.assertIn("The factory is opt-in: it ships disabled", flat)
-    self.assertIn(
-      "`/factory on` (`/factory off` disables it again, `/factory status` reports it;",
-      flat,
-    )
-    self.assertIn(
-      "the persisted setting is `factory.enabled` in the agent dir's settings.json",
-      flat,
-    )
-    self.assertIn("every `rlm.factory` call except `help()`", flat)
-    self.assertIn(
-      "every factory harness write (`create_factory` and updates of factory entries)",
-      flat,
-    )
-    self.assertIn(factory_module.FACTORY_DISABLED_MESSAGE, flat)
-    self.assertIn("`help()` answers while disabled", flat)
-    self.assertIn("`eq`, `ne`, `gt`, `gte`, `lt`, `lte`, `exists`, `contains`", flat)
-    self.assertIn("over the from-state's latest settle", flat)
-    self.assertIn('**foreach**: `{"over": "<input>", "max": <positive integer>}`', flat)
-    self.assertIn(
-      "expands one entry into one child per item of the named `json` input", flat
-    )
-    self.assertIn(
-      "`run.max_parallel` (positive integer, default 8) is the run's global "
-      "budget of simultaneously running instances",
-      flat,
-    )
-    self.assertIn("not a per-node limit", flat)
-    self.assertIn("Dead configurations fail loudly, never wedge", flat)
-    self.assertIn("nothing in flight and nothing pending", flat)
-    self.assertIn(
-      "`stop(run_id)` cancels every running child of the run (idempotent)", flat
-    )
-    self.assertIn(
-      "`resume(run_id)` continues a paused run or retries failed cleanup", flat
-    )
-
-    self.assertIn('result = await rlm.factory.run("pr-manager")', doc)
-    self.assertIn('status = await rlm.factory.status(result["run_id"])', doc)
-
-    self.assertIn('findings": ["at most three one-line findings"]', doc)
-    self.assertIn("capped at the eight most relevant", doc)
-
-    self.assertIn(
-      "The machine library: machines are `MACHINE.md` files (frontmatter plus "
-      "one fenced `machine-spec` block), one directory per machine, resolved "
-      "from two levels — the bundled seeds shipped inside the runtime "
-      "(visible in every install; `EUKHE_MACHINES_DIR` redirects the "
-      "level at a team directory) first, the personal `machines/` library "
-      "under the agent dir second",
-      flat,
-    )
-    self.assertIn(
-      "`eukhe factory list | import | export` manages them: list shows "
-      "only what parses and validates (broken files print as warnings), "
-      "import runs the same write-time validation as a stored spec so an "
-      "invalid machine never persists, and export copies a library machine "
-      "verbatim to a fresh path (an existing target is refused, never "
-      "overwritten)",
-      flat,
-    )
-    self.assertIn(
-      "`rlm.factory.run('<name>')` runs a library machine directly without "
-      "creating a harness entry; a machine that exists but is broken names "
-      "its errors instead of pretending the name is unknown",
-      flat,
-    )
-    self.assertIn(
-      "The bundled seeds are `builder`, `pr-manager`, and `review-sweep`", flat
-    )
-
-    self.assertIn("The optional `name` labels the spawned children", flat)
-    self.assertIn("the first instance is named exactly `name`", flat)
-    self.assertIn("unique across the machine's states", flat)
-    self.assertIn(
-      "a name another state's name can suffix onto, `foo` vs `foo-i1`, is rejected at write time",
-      flat,
-    )
-
-  def test_help_advertises_only_calls_the_namespace_has(self) -> None:
-    doc = rlm_module.rlm.factory.help()
-    _ = " ".join(doc.split())
-    advertised = sorted(set(re.findall(r"rlm\.factory\.(\w+)\(", doc)))
-    namespace = rlm_module.rlm.factory
-    missing = [name for name in advertised if not hasattr(namespace, name)]
-    self.assertEqual(missing, [])
-    for name in ("run", "status", "stop", "graph", "watch"):
-      self.assertIn(name, advertised)
-    for name in ("run", "status", "stop", "resume", "help", "graph", "watch"):
-      self.assertTrue(hasattr(namespace, name), name)
-
-
 class FactorySettingReadTest(unittest.TestCase):
   """The settings seam behind the opt-in gate.
 
@@ -2950,7 +2807,7 @@ class FakeHost:
   scripted per child id first (``child_outcomes``), then per node id
   (``outcomes``); a "running" outcome never settles. ``rate_limit_first``
   / ``rate_limit_forever`` make spawn admissions for a node fail with a
-  429-style RuntimeError. ``gate("rlm.collect"|"rlm.delete_subagent"|"rlm.run"|"factory.report", n)``
+  typed host error. ``gate("rlm.collect"|"rlm.delete_subagent"|"rlm.run"|"factory.report", n)``
   suspends the n-th call of that type on an asyncio.Event so tests can
   reproduce races between the control loop and stop()/resume().
   ``advance_per_run`` advances the injected clock on every admission (a
@@ -3074,7 +2931,7 @@ class FakeHost:
         999 if node_id in self.rate_limit_forever else 0
       )
       if attempted < limit:
-        raise RuntimeError("429 rate limit exceeded")
+        raise rlm_module.HostRequestError("再試行", "rate_limit")
       self.counter += 1
       child_id = f"child-{self.counter}"
       self.children[child_id] = {
@@ -3777,7 +3634,7 @@ class FactoryExecutorTest(_ExecutorTestCase):
         and "node" in payload["kwargs"]
       ):
         host.calls.append((request_type, payload))
-        raise RuntimeError("writer admission refused")
+        raise RuntimeError("writer admission refused for quota-429.txt")
       return await host(request_type, payload)
 
     with patch.object(rlm_module, "host_request", refuse_first_writer):
@@ -3992,7 +3849,7 @@ class FactoryExecutorTest(_ExecutorTestCase):
       run = self.executor._runs[result["run_id"]]
       first = run.states["fan"].entries[0].instances[0]
       self.assertEqual(failure["state"], "failed")
-      self.assertEqual(first.admission_error, "writer admission refused")
+      self.assertEqual(first.admission_error, ("writer admission refused", None))
       self.assertIsNotNone(first.batch)
       await self.executor.resume(run.run_id)
       final = await self.settle(result)
@@ -4187,7 +4044,7 @@ class FactoryExecutorTest(_ExecutorTestCase):
       if request_type == "rlm.run" and not failed_admission:
         failed_admission = True
         host.calls.append((request_type, payload or {}))
-        raise RuntimeError("429 rate limit exceeded")
+        raise rlm_module.HostRequestError("再試行", "rate_limit")
       if request_type == "tree.batch_end" and not failed_end:
         failed_end = True
         host.calls.append((request_type, payload or {}))

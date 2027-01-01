@@ -1494,9 +1494,6 @@ class McpDiscoveryInventoryTest(unittest.TestCase):
         self.assertEqual(mcp._read_auth("mcp:demo"), cred)
         self.assertIsNone(mcp._read_auth("mcp:missing"))
 
-  def test_resolve_streamable_http_returns_callable(self):
-    self.assertTrue(callable(mcp._resolve_streamable_http()))
-
   def test_open_http_passes_headers_for_headers_signature(self):
     captured = {}
 

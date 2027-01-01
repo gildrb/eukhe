@@ -13,7 +13,6 @@ use serde_json::{json, Value};
 const PROMPT: &str = "say hi";
 const ANSWER: &str = "hello there";
 const NO_REPLY: &str = "The turn ended without a reply";
-const NO_OTHER_MODEL: &str = "No other configured model took the turn.";
 const LOST_ACK_MS: u64 = 11_000;
 
 const LOADER_LABELS: [&str; 10] = [
@@ -313,7 +312,7 @@ fn flat(frame: &str) -> String {
   frame.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
-fn assert_ended_with_one_row(frames: &[String], row: &str, next: &str) {
+fn assert_ended_with_one_row(frames: &[String], row: &str, next: Option<&str>) {
   let last = frames.last().expect("a final frame");
   assert_eq!(
     loader(last),
@@ -322,7 +321,13 @@ fn assert_ended_with_one_row(frames: &[String], row: &str, next: &str) {
   );
   let text = flat(last);
   assert_eq!(text.matches(row).count(), 1, "exactly one end row:\n{last}");
-  assert!(text.contains(next), "the row reports how it ended:\n{last}");
+  assert!(
+    !text.contains("No other configured model took the turn"),
+    "an end row cannot infer fallback exhaustion:\n{last}"
+  );
+  if let Some(next) = next {
+    assert!(text.contains(next), "the row reports how it ended:\n{last}");
+  }
 }
 
 fn assert_loader_until(frames: &[String], until: &str) {
@@ -471,7 +476,7 @@ fn f2_a_run_that_ends_before_the_ack_leaves_its_row_and_no_indicator() {
     ],
     vec![wait_for(NO_REPLY), HeadlessStep::WaitMs(800)],
   );
-  assert_ended_with_one_row(&frames, NO_REPLY, NO_OTHER_MODEL);
+  assert_ended_with_one_row(&frames, NO_REPLY, None);
 }
 
 #[test]
@@ -492,7 +497,7 @@ fn f3_an_ack_after_the_session_closed_raises_no_indicator() {
   assert_ended_with_one_row(
     &frames,
     "The daemon stopped this agent session",
-    "reopened from Agents View",
+    Some("reopened from Agents View"),
   );
 }
 
@@ -503,7 +508,7 @@ fn f4_a_run_that_ends_before_any_request_says_so() {
     vec![Act::Prompt, Act::Admit, run_start(), run_end()],
     vec![wait_for(NO_REPLY), HeadlessStep::WaitMs(300)],
   );
-  assert_ended_with_one_row(&frames, NO_REPLY, NO_OTHER_MODEL);
+  assert_ended_with_one_row(&frames, NO_REPLY, None);
 }
 
 #[test]
@@ -526,7 +531,7 @@ fn f4_a_run_that_ends_after_a_tool_round_says_so() {
     script,
     vec![wait_for(NO_REPLY), HeadlessStep::WaitMs(300)],
   );
-  assert_ended_with_one_row(&frames, NO_REPLY, NO_OTHER_MODEL);
+  assert_ended_with_one_row(&frames, NO_REPLY, None);
 }
 
 #[test]
@@ -540,7 +545,7 @@ fn f5_an_unreported_turn_end_says_so() {
     script,
     vec![wait_for(NO_REPLY), HeadlessStep::WaitMs(300)],
   );
-  assert_ended_with_one_row(&frames, NO_REPLY, NO_OTHER_MODEL);
+  assert_ended_with_one_row(&frames, NO_REPLY, None);
 }
 
 #[test]
@@ -566,7 +571,7 @@ fn f6_a_rebuild_keeps_the_refused_prompt_row() {
   assert_ended_with_one_row(
     &frames,
     "Queue is full",
-    "Next: the message is back in the editor",
+    Some("Next: the message is back in the editor"),
   );
 }
 
@@ -580,7 +585,7 @@ fn f7_a_refused_prompt_names_the_next_step() {
   assert_ended_with_one_row(
     &frames,
     "Queue is full",
-    "Next: the message is back in the editor; send it again",
+    Some("Next: the message is back in the editor; send it again"),
   );
 }
 
@@ -600,7 +605,7 @@ fn f7_a_lost_ack_names_the_next_step() {
   assert_ended_with_one_row(
     &frames,
     "may still be in flight",
-    "Next: check this session for the turn. Do not resend while delivery is uncertain.",
+    Some("Next: check this session for the turn. Do not resend while delivery is uncertain."),
   );
 }
 
@@ -618,7 +623,7 @@ fn a_slow_prompt_refusal_recovers_the_draft_once() {
   assert_ended_with_one_row(
     &frames,
     "Queue is full",
-    "the message is back in the editor",
+    Some("the message is back in the editor"),
   );
   assert!(!all_frames(&frames).contains("may still be in flight"));
 }
@@ -838,7 +843,7 @@ fn f13_a_completed_closure_mid_turn_says_so() {
   assert_ended_with_one_row(
     &frames,
     "Error: The session closed (completed) while a turn was running.",
-    "reopen it from Agents View",
+    Some("reopen it from Agents View"),
   );
 }
 
@@ -886,7 +891,7 @@ fn f15_failed_reply_with_outcome_row(timing: OutcomeRow) {
     last.contains("Here is the pl"),
     "the reply keeps its text:\n{last}"
   );
-  assert_ended_with_one_row(&frames, "529 overloaded", NO_OTHER_MODEL);
+  assert_ended_with_one_row(&frames, "529 overloaded", None);
 }
 
 #[test]
@@ -922,7 +927,7 @@ fn f16_a_closure_in_a_retry_wait_keeps_the_failed_attempt() {
       HeadlessStep::WaitMs(300),
     ],
   );
-  assert_ended_with_one_row(&frames, "Error: 529 overloaded", NO_OTHER_MODEL);
+  assert_ended_with_one_row(&frames, "Error: 529 overloaded", None);
 }
 
 #[test]

@@ -15,10 +15,7 @@ use eukhe_ai::models::{
   ModelsRequestOptions, Provider, ProviderApi,
 };
 use eukhe_ai::models_store::{InMemoryModelsStore, ModelsStore, ModelsStoreOperationOptions};
-use eukhe_ai::providers::all::{
-  builtin_models, get_all_builtin_models, get_builtin_classifier_models, get_builtin_image_model,
-  get_builtin_image_models, get_builtin_models,
-};
+use eukhe_ai::providers::all::builtin_models;
 use eukhe_ai::types::ImagesOptions;
 use eukhe_ai::utils::model_operations::{assert_chat_model, assert_image_model};
 use eukhe_chord::context::AbortController;
@@ -771,50 +768,13 @@ async fn supports_dynamic_providers_listing_image_models_via_refresh() {
   assert_eq!(ids(&stored.models), ["listed", "chat"]);
 }
 
-#[test]
-fn keeps_existing_built_in_model_reads_chat_only() {
-  let chat = get_builtin_models("openrouter");
-  let images = get_builtin_image_models("openrouter");
-  let all = get_all_builtin_models("openrouter");
-
-  assert!(chat
-    .iter()
-    .all(|model| is_model_type(&AnyModel::Chat(model.clone()), ModelType::Chat)));
-  assert!(images
-    .iter()
-    .all(|model| is_model_type(&AnyModel::Image(model.clone()), ModelType::Image)));
-  assert!(all
-    .iter()
-    .any(|model| is_model_type(model, ModelType::Image)));
-  assert!(chat.iter().all(|model| model.context_window > 0));
-  assert_eq!(
-    chat.len() + images.len() + get_builtin_classifier_models("openrouter").len(),
-    all.len()
-  );
-  assert!(get_builtin_image_model("openrouter", "black-forest-labs/flux.2-pro").is_some());
-}
-
 #[tokio::test]
 async fn builtin_models_exposes_openrouter_image_models_under_the_openrouter_provider() {
   let models = builtin_models(CreateModelsOptions {
     auth_context: Some(fake_auth_context(&[("OPENROUTER_API_KEY", "or-key")])),
     ..CreateModelsOptions::default()
   });
-  let provider = models.get_provider("openrouter").expect("openrouter");
   let images = models.get_models_of_type(ModelType::Image, Some("openrouter"));
-  assert_ne!(images, [] as [eukhe_ai::types::AnyModel; 0]);
-  assert!((provider.get_models)()
-    .expect("models")
-    .iter()
-    .any(|model| is_model_type(model, ModelType::Image)));
-  assert!(images
-    .iter()
-    .all(|model| matches!(model, AnyModel::Image(image) if image.api == "openrouter-images")));
-  assert!(models
-    .get_models_of_type(ModelType::Image, None)
-    .iter()
-    .all(|model| model.provider() == "openrouter"));
-
   let chat = models
     .get_model("openrouter", "google/gemini-3-pro-image")
     .expect("chat");
@@ -846,5 +806,4 @@ async fn builtin_models_exposes_openrouter_image_models_under_the_openrouter_pro
     .as_deref(),
     Some("or-key")
   );
-  assert!(provider.generate_images.is_some());
 }

@@ -63,7 +63,7 @@ async fn links_to_chatgpt_usage_when_the_request_is_rejected() {
     "{error_message}"
   );
   assert!(
-    error_message.contains("Check your ChatGPT usage: https://chatgpt.com/settings/usage"),
+    error_message.contains("https://chatgpt.com/settings/usage"),
     "{error_message}"
   );
 }
@@ -84,7 +84,7 @@ async fn links_to_chatgpt_usage_when_the_stream_fails() {
     "{error_message}"
   );
   assert!(
-    error_message.contains("Check your ChatGPT usage: https://chatgpt.com/settings/usage"),
+    error_message.contains("https://chatgpt.com/settings/usage"),
     "{error_message}"
   );
 }

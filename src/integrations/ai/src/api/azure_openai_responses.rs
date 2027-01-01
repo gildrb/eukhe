@@ -145,6 +145,7 @@ pub fn stream(
         options.stream.request.aborted(),
         format_azure_openai_error(&error),
         |_| {
+          super::record_credential_failure(&mut output, &error);
           stream_failure_of(
             &error,
             output.raw_stop_reason.as_deref(),

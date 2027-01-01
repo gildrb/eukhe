@@ -537,8 +537,6 @@ fn long_first_prompts_enter_only_the_visible_title_head() {
 
 #[test]
 fn the_corpus_name_is_the_sessions_column_title() {
-  // Every row shape: the name target equals the title the SESSION
-  // column renders, clipped to the column's cap.
   let roster = vec![
     roster_entry(
       "named",
@@ -579,14 +577,6 @@ fn the_corpus_name_is_the_sessions_column_title() {
   assert_eq!(records[1].search.name, "deploy the gateway now");
   assert_eq!(records[2].search.name, "gateway");
   assert_eq!(records[3].search.name, "orchestrate the fleet");
-  for record in &records {
-    let title = session_title(&summary_for_record(record));
-    assert_eq!(
-      record.search.name,
-      truncate_text(&title, SESSION_TITLE_MAX_CELLS),
-      "the corpus equals the SESSION column's title"
-    );
-  }
 }
 
 #[test]

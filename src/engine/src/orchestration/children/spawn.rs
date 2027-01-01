@@ -480,7 +480,7 @@ pub(super) async fn admit_spawns(
   let mut failures = Vec::new();
   for task_id in &task_ids {
     (wait_for_admission(&harness, conversation_id, *task_id).await).map_or_else(
-      |error| failures.push(format!("{error:#}")),
+      |error| failures.push(error),
       |row| {
         handles.push(RlmSpawnHandle {
           rlm_child_id: row.rlm_child_id,
@@ -494,7 +494,6 @@ pub(super) async fn admit_spawns(
   if failures.is_empty() {
     return Ok(handles);
   }
-  let failed = failures.join("; ");
   if handles.is_empty() {
     rollback_admission(
       &harness,
@@ -505,6 +504,16 @@ pub(super) async fn admit_spawns(
       previous,
     )
     .await;
+    if failures.len() == 1 {
+      return Err(failures.swap_remove(0));
+    }
+  }
+  let failed = failures
+    .into_iter()
+    .map(|error| format!("{error:#}"))
+    .collect::<Vec<_>>()
+    .join("; ");
+  if handles.is_empty() {
     return Err(anyhow!(failed));
   }
   let started: Vec<&str> = handles.iter().map(|handle| handle.name.as_str()).collect();
@@ -871,6 +880,25 @@ fn admission_failure(task_id: TaskId, state: &TaskState) -> Option<anyhow::Error
     return None;
   };
   if let TaskOutcome::Failed { error, .. } | TaskOutcome::Faulted { error } = outcome {
+    use eukhe_ai::utils::stream_failure::{StreamFailureError, StreamFailureInfo};
+    use eukhe_types::input_origin::ChildFailure;
+
+    if let Some(ChildFailure::Provider { kind }) = error
+      .detail
+      .as_ref()
+      .and_then(|detail| eukhe_chord::json::from_json(detail).ok())
+    {
+      return Some(
+        StreamFailureError {
+          message: error.message.clone(),
+          info: StreamFailureInfo {
+            kind,
+            ..StreamFailureInfo::unknown()
+          },
+        }
+        .into(),
+      );
+    }
     Some(anyhow!("{}", error.message))
   } else if let TaskOutcome::Orphaned { reason } = outcome {
     Some(anyhow!("{reason}"))

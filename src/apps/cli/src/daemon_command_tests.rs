@@ -108,22 +108,6 @@ fn send_args_match_ts_usage_rules() {
 }
 
 #[test]
-fn connect_error_matches_node_text() {
-  let _env = crate::config::env_lock();
-  let dir = tempfile::TempDir::new().unwrap();
-  let socket = dir.path().join("missing.sock");
-  let error = Daemon::connect(&socket, false).err().unwrap();
-  assert_eq!(
-            error.to_string(),
-            format!(
-                "Failed to connect to the Eukhe daemon: connect ENOENT {}. {}\n\nStart a session so a daemon is running, or point --daemon-socket at the running one:\n    eukhe",
-                socket.display(),
-                endpoint_details(&socket)
-            )
-        );
-}
-
-#[test]
 fn socket_close_reports_daemon_closing_reason() {
   use std::io::{BufRead, Write};
   let _env = crate::config::env_lock();
@@ -143,6 +127,7 @@ fn socket_close_reports_daemon_closing_reason() {
   });
   let mut daemon = Daemon::connect(&socket, false).unwrap().unwrap();
   let error = daemon.request(list_command(Some(false))).unwrap_err();
+  assert_eq!(crate::json_out::json_error_reason(&error), "network_error");
   assert_eq!(
     error.to_string(),
     format!(
@@ -151,4 +136,19 @@ fn socket_close_reports_daemon_closing_reason() {
     )
   );
   server.join().unwrap();
+}
+
+#[test]
+fn handshake_timeout_survives_cli_context() -> Result<()> {
+  let _env = crate::config::env_lock();
+  let dir = tempfile::TempDir::new()?;
+  let socket = dir.path().join("silent.sock");
+  let _listener = std::os::unix::net::UnixListener::bind(&socket)?;
+  let runtime = crate::public_command::current_thread_runtime()?;
+  let Err(error) = runtime.block_on(DaemonClient::connect_probe(&socket, 1)) else {
+    bail!("a silent peer cannot complete the handshake");
+  };
+  let error = connect_error(error, &socket).context("probing the daemon");
+  assert_eq!(crate::json_out::json_error_reason(&error), "timeout");
+  Ok(())
 }

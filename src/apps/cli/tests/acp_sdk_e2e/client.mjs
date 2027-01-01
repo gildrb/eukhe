@@ -343,6 +343,7 @@ async function full() {
   const checks = await ext("_eukhe/acceptance/get", { sessionId });
   assert.equal(checks.acceptance.checks[0].result.verdict, "confirmed", JSON.stringify(checks));
   assert.equal(report.label, "checks_passed_not_certified");
+  assert.equal(report.certified, false);
   assert.equal(report.state, checks.acceptance.state);
   assert.equal(report.revision, checks.acceptance.revision);
   assert.deepEqual(

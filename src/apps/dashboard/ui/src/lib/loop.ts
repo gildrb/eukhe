@@ -124,7 +124,7 @@ export function endReason(end: LoopEnd, status: LoopStatus): string {
     case "out_of_time":
       return "its time is up";
     case "turns_failed":
-      return "3 turns failed in a row";
+      return `${status.failures} turns failed in a row`;
     case "out_of_budget":
       return "the budget funds no further turn";
     case "stopped":

@@ -298,6 +298,28 @@ pub enum Entry {
   DocPage = 484,
   /// `bend/ffi_trial_gate.bend`: a call.
   TrialGate = 485,
+  /// `bend/ffi_prediction.bend`: a call.
+  Prediction = 486,
+  /// `bend/ffi_prediction_order.bend`: a call.
+  PredictionOrder = 487,
+  /// `bend/ffi_text_match.bend`: a call.
+  TextMatch = 488,
+  /// `bend/ffi_review.bend`: a call.
+  Review = 489,
+  /// `bend/ffi_delivery.bend`: a call.
+  Delivery = 490,
+  /// `bend/ffi_read_tool.bend`: a call.
+  ReadTool = 491,
+  /// `bend/ffi_transmission.bend`: a call.
+  Transmission = 492,
+  /// `bend/ffi_trial_winner.bend`: a call.
+  TrialWinner = 493,
+  /// `bend/ffi_probe_schedule.bend`: a call.
+  ProbeSchedule = 494,
+  /// `bend/ffi_compact_deadline.bend`: a call.
+  CompactDeadline = 495,
+  /// `bend/ffi_vim.bend`: a call.
+  Vim = 496,
 }
 
 impl Entry {
@@ -449,6 +471,17 @@ impl Entry {
     Entry::VerifyDefaults,
     Entry::DocPage,
     Entry::TrialGate,
+    Entry::Prediction,
+    Entry::PredictionOrder,
+    Entry::TextMatch,
+    Entry::Review,
+    Entry::Delivery,
+    Entry::ReadTool,
+    Entry::Transmission,
+    Entry::TrialWinner,
+    Entry::ProbeSchedule,
+    Entry::CompactDeadline,
+    Entry::Vim,
   ];
 
   /// The id `bend/core.bend` dispatches on.

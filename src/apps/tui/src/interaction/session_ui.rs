@@ -431,10 +431,10 @@ impl SessionUi {
     tokio::time::timeout(timeout, self.client.request_ok(command))
       .await
       .map_err(|_| {
-        anyhow!(
+        anyhow!(eukhe_client::daemon_client::DaemonTimeout(format!(
           "timed out after {}ms waiting for the Eukhe daemon response",
           timeout.as_millis()
-        )
+        )))
       })?
   }
 

@@ -9,7 +9,7 @@ use crate::auth::oauth::http::{mock, FetchRequest, FetchResponse};
 use crate::auth::oauth::test_support::{
   native_get, never_aborted_signal, url_param, Events, Page, TestInteraction,
 };
-use crate::auth::types::{AuthEvent, AuthPromptKind, AuthSelectOption, ModelAuth, OAuthCredential};
+use crate::auth::types::{AuthEvent, AuthPromptKind, ModelAuth, OAuthCredential};
 
 const TOKEN_URL: &str = "https://platform.claude.com/v1/oauth/token";
 
@@ -81,20 +81,26 @@ fn the_authorize_url_pins_claude_codes_parameters() {
 
 #[tokio::test]
 async fn keeps_the_localhost_redirect_uri_for_manual_callback_login() {
+  let events = Events::default();
+  let check_events = events.clone();
   let (_guard, calls) = token_mock(
-    |request| {
+    move |request| {
       assert_eq!(request.url, TOKEN_URL);
       assert_eq!(request.method, "POST");
       let body = request.json_body();
       assert_eq!(body["grant_type"], "authorization_code");
       assert_eq!(body["code"], "manual-code");
-      assert_eq!(body["redirect_uri"], "http://localhost:53692/callback");
+      let uri = url_param(&check_events.auth_url(), "redirect_uri").expect("redirect uri");
+      let redirect = url::Url::parse(&uri).expect("callback URL");
+      assert_eq!(redirect.scheme(), "http");
+      assert_eq!(redirect.host_str(), Some("localhost"));
+      assert_eq!(redirect.path(), "/callback");
+      assert_eq!(body["redirect_uri"], uri);
     },
     json!({ "access_token": "access-token", "refresh_token": "refresh-token", "expires_in": 3600 }),
   )
   .await;
 
-  let events = Events::default();
   let prompt_events = events.clone();
   let notify_events = events.clone();
   let interaction = TestInteraction::provider(
@@ -188,18 +194,14 @@ async fn offers_browser_login_first_and_uses_the_selected_anthropic_copy_code_fl
     Some("https://platform.claude.com/oauth/code/callback")
   );
   assert_eq!(call_count(&calls), 1);
-  assert_eq!(
-    *select_prompts
+  assert!(matches!(
+    select_prompts
       .lock()
-      .unwrap_or_else(PoisonError::into_inner),
-    vec![AuthPromptKind::Select {
-      message: "Select Anthropic login method:".to_owned(),
-      options: vec![
-        AuthSelectOption::new("browser", "Browser login (default)"),
-        AuthSelectOption::new("copy_code", "Copy code login (headless)"),
-      ],
-    }]
-  );
+      .unwrap_or_else(PoisonError::into_inner)
+      .as_slice(),
+    [AuthPromptKind::Select { options, .. }]
+      if options.iter().map(|option| option.id.as_str()).eq(["browser", "copy_code"])
+  ));
 }
 
 #[tokio::test]
@@ -312,7 +314,7 @@ async fn anthropic_oauth_login_resolves_through_the_manual_code_prompt_and_abort
 
 #[tokio::test]
 async fn completes_login_through_the_browser_callback_and_shows_the_sign_in_page() {
-  let login = login_through_browser_callback(false).await;
+  let login = login_through_browser_callback(None).await;
 
   assert_eq!(login.credential.access, "access");
   assert_eq!(login.exchanged_code.as_deref(), Some("browser-code"));
@@ -321,17 +323,20 @@ async fn completes_login_through_the_browser_callback_and_shows_the_sign_in_page
     Some(login.redirect_uri.as_str())
   );
   assert_eq!(login.page.status, 200);
-  assert!(login.page.body.contains("Signed in to Anthropic."));
 }
 
 #[tokio::test]
 async fn falls_back_to_a_free_callback_port_when_the_preferred_port_cannot_be_bound() {
-  let login = login_through_browser_callback(true).await;
+  let blocker = tokio::net::TcpListener::bind(("127.0.0.1", 0))
+    .await
+    .expect("reserve a local port");
+  let occupied = blocker.local_addr().expect("bound address").port();
+  let login = login_through_browser_callback(Some(occupied)).await;
   let redirect_uri = url::Url::parse(&login.redirect_uri).expect("redirect uri");
 
   assert_eq!(redirect_uri.host_str(), Some("localhost"));
   assert_eq!(redirect_uri.path(), "/callback");
-  assert_ne!(redirect_uri.port(), Some(53692));
+  assert_ne!(redirect_uri.port(), Some(occupied));
   assert_eq!(login.credential.access, "access");
   assert_eq!(
     login.exchanged_redirect_uri.as_deref(),
@@ -348,7 +353,7 @@ struct BrowserCallbackLogin {
   page: Page,
 }
 
-async fn login_through_browser_callback(block_preferred_port: bool) -> BrowserCallbackLogin {
+async fn login_through_browser_callback(preferred_port: Option<u16>) -> BrowserCallbackLogin {
   let exchanged: Arc<Mutex<(Option<String>, Option<String>)>> = Arc::default();
   let recorded = Arc::clone(&exchanged);
   let _guard = mock::install(move |request: FetchRequest| {
@@ -365,16 +370,6 @@ async fn login_through_browser_callback(block_preferred_port: bool) -> BrowserCa
     async move { Ok(response) }
   })
   .await;
-  let _blocker = if block_preferred_port {
-    Some(
-      tokio::net::TcpListener::bind(("127.0.0.1", 53692))
-        .await
-        .expect("bind blocker"),
-    )
-  } else {
-    None
-  };
-
   let redirect_uri: Arc<Mutex<String>> = Arc::default();
   let redirect_slot = Arc::clone(&redirect_uri);
   let callback_page: Arc<Mutex<Option<tokio::task::JoinHandle<Page>>>> = Arc::default();
@@ -409,10 +404,11 @@ async fn login_through_browser_callback(block_preferred_port: bool) -> BrowserCa
       *page_slot.lock().unwrap_or_else(PoisonError::into_inner) = Some(handle);
     },
   );
-  let credential = anthropic_oauth()
-    .login(interaction, None)
-    .await
-    .expect("login");
+  let credential = match preferred_port {
+    Some(port) => super::login_anthropic(&interaction, port).await,
+    None => anthropic_oauth().login(interaction, None).await,
+  }
+  .expect("login");
   let handle = callback_page
     .lock()
     .unwrap_or_else(PoisonError::into_inner)

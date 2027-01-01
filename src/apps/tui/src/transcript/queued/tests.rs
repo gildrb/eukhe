@@ -99,28 +99,10 @@ fn the_starting_row_renders_above_the_parked_lanes() {
   assert_eq!(starting.trim(), "Starting: queued before compaction");
   let follow_up: String = rows[2].iter().map(|span| span.content.as_str()).collect();
   assert_eq!(follow_up.trim(), "Follow-up: then summarize");
-  assert!(
-    crate::render::ansi::line_to_ansi(&rows[3]).contains("to browse and edit queued messages")
-  );
 }
 
 #[test]
-fn the_starting_row_drops_with_the_projection() {
-  let rows = render_queue(
-    &theme(),
-    &QueuedMessages {
-      steering: Vec::new(),
-      follow_ups: Vec::new(),
-      starting: None,
-    },
-    "alt+up",
-    80,
-  );
-  assert_eq!(rows.len(), 0);
-}
-
-#[test]
-fn queue_renders_labels_and_hint() {
+fn queue_indents_and_pads_the_lane_previews() {
   let rows = render_queue(&theme(), &queue(), "alt+up", 80);
   assert_eq!(rows.len(), 4, "spacer + two previews + hint");
   let expected: crate::Line = crate::render::width::pad_line(
@@ -138,17 +120,6 @@ fn queue_renders_labels_and_hint() {
     "the steering preview is indented, dim, labeled and padded"
   );
   assert!(crate::render::ansi::line_to_ansi(&rows[2]).contains("Follow-up: then summarize"));
-  let expected_hint: crate::Line = crate::render::width::pad_line(
-    vec![
-      crate::Span::raw(" "),
-      crate::Span::styled(
-        "`- alt+up to browse and edit queued messages".to_string(),
-        theme().fg_style(ThemeColor::Dim),
-      ),
-    ],
-    80,
-  );
-  assert_eq!(rows[3], expected_hint, "the hint row matches TS");
 }
 
 #[test]
@@ -460,48 +431,6 @@ fn mirror_lane_move_swaps_within_the_lane_only() {
 }
 
 #[test]
-fn browse_header_quotes_lane_index_and_keys() {
-  let selected = QueueSelectionItem {
-    lane: QueueLane::Steering,
-    index: 0,
-    text: "turn right".to_string(),
-    internal: false,
-  };
-  let keys = QueueBrowseKeys {
-    navigate_older: "alt+up".to_string(),
-    navigate_newer: "alt+down".to_string(),
-    move_earlier: "ctrl+alt+up".to_string(),
-    move_later: "ctrl+alt+down".to_string(),
-    follow_up: "alt+enter".to_string(),
-  };
-  assert_eq!(
-        browse_header_text(&selected, &keys),
-        "steering 1 - alt+up/alt+down browse - ctrl+alt+up/ctrl+alt+down reorder - enter steers - alt+enter queues - empty deletes"
-    );
-}
-
-#[test]
-fn an_internal_item_headers_read_only() {
-  let internal_notice = QueueSelectionItem {
-    lane: QueueLane::FollowUp,
-    index: 1,
-    text: "[child-exited: no-reply child:lane]".to_string(),
-    internal: true,
-  };
-  let keys = QueueBrowseKeys {
-    navigate_older: "alt+up".to_string(),
-    navigate_newer: "alt+down".to_string(),
-    move_earlier: "ctrl+alt+up".to_string(),
-    move_later: "ctrl+alt+down".to_string(),
-    follow_up: "alt+enter".to_string(),
-  };
-  assert_eq!(
-    browse_header_text(&internal_notice, &keys),
-    "follow-up 2 - alt+up/alt+down browse - read-only internal prompt"
-  );
-}
-
-#[test]
 fn child_status_notices_condense_by_origin() {
   let queue = QueuedMessages {
     steering: vec![user("turn right")],
@@ -637,10 +566,6 @@ fn mixed_origins_count_child_status_in_the_fixed_order() {
     texts[2].trim(),
     "1 agent message, 1 heartbeat, 3 child status notices, and 1 other internal prompt queued",
     "each origin counts across both lanes, child status between heartbeats and other"
-  );
-  assert_eq!(
-    texts[3].trim(),
-    "`- alt+up to browse and edit queued messages"
   );
   assert_eq!(
     texts

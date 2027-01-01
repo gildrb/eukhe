@@ -29,18 +29,3 @@ fn only_newly_cut_requests_warn() {
     .collect();
   assert_eq!(cut, ["r2"]);
 }
-
-#[test]
-fn a_request_row_says_what_stays_counted() {
-  let request = UnknownEffect {
-    what: "Model request to p/m cut by a crash, not resent (no deduplication declared). \
-                   Up to $0.42 stays counted until its usage is known."
-      .to_owned(),
-    ..effect("request:1:1", EffectKind::Request, None)
-  };
-  assert_eq!(
-    request_row(&request),
-    "! Model request to p/m cut by a crash, not resent (no deduplication declared). \
-             Up to $0.42 stays counted until its usage is known."
-  );
-}

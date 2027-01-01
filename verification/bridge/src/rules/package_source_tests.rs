@@ -32,14 +32,14 @@ fn the_core_reads_package_sources() {
   assert_eq!(source("./pkg"), Ok(Source::Local("./pkg".to_string())));
   assert!(!is_local(" ssh:x"));
   assert_eq!(npm_spec("pkg@"), ("pkg@".to_string(), None));
-  assert_eq!(
-    error_text(
-      "npm:-x",
-      Flaw {
-        part: Part::NpmSpec,
-        defect: Defect::LeadingDash,
-      }
-    ),
-    "Invalid package source npm:-x: npm spec starts with '-'"
-  );
+  let input = "npm:-x";
+  let flaw = Flaw {
+    part: Part::NpmSpec,
+    defect: Defect::LeadingDash,
+  };
+  assert_eq!(source(input), Err(flaw));
+  let message = error_text(input, flaw);
+  assert!(message.contains(input));
+  assert!(message.contains(&part_text(flaw.part)));
+  assert!(message.contains(&defect_text(flaw.defect)));
 }

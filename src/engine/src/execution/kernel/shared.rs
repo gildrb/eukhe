@@ -318,6 +318,41 @@ pub fn host_request_unavailable(request_type: &str) -> anyhow::Error {
   anyhow::anyhow!("host request type \"{request_type}\" is not available in this session")
 }
 
+pub(crate) fn host_failure_kind(
+  error: &anyhow::Error,
+) -> Option<eukhe_types::pi_ai::StreamFailureKind> {
+  use eukhe_ai::utils::stream_failure::{ProviderError, ProviderHttpError, StreamFailureError};
+
+  for cause in error.chain() {
+    if let Some(provider) = cause.downcast_ref::<ProviderError>() {
+      return match provider {
+        ProviderError::StreamFailure(failure) => Some(failure.info.kind),
+        ProviderError::Http(http) => Some(http.structured_kind()),
+        ProviderError::Connection(_)
+        | ProviderError::Transport(_)
+        | ProviderError::Message(_)
+        | ProviderError::Aborted => None,
+      };
+    }
+    if let Some(failure) = cause.downcast_ref::<StreamFailureError>() {
+      return Some(failure.info.kind);
+    }
+    if let Some(http) = cause.downcast_ref::<ProviderHttpError>() {
+      return Some(http.structured_kind());
+    }
+    if let Some(status) = cause
+      .downcast_ref::<reqwest::Error>()
+      .and_then(reqwest::Error::status)
+    {
+      return Some(eukhe_bend::rules::stream_failure::classify(
+        None,
+        Some(status.as_u16()),
+      ));
+    }
+  }
+  None
+}
+
 pub type HostHandlerFuture = Pin<Box<dyn Future<Output = anyhow::Result<Value>> + Send>>;
 pub type HostHandlerFn = Arc<dyn Fn(HostRequestPayload) -> HostHandlerFuture + Send + Sync>;
 

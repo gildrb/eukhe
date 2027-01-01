@@ -6,7 +6,7 @@ use eukhe_ai::models::ModelsSimpleStreamOptions;
 use eukhe_ai::types::SimpleStreamOptions;
 use eukhe_ai::utils::context_tokens::model_tokenizer;
 use eukhe_ai::utils::overflow::is_context_overflow;
-use eukhe_chord::context::Context;
+use eukhe_chord::context::{await_with_context, AbortSignal, Context};
 use eukhe_durable::entries::{CompactionSummary, COMPACTION_ENTRY};
 use eukhe_durable::harness::types::{
   BeforeCompactHook, CompactionDecision, CompactionRequest, HookApi,
@@ -187,25 +187,28 @@ async fn decide(
       "compact.summarizer_request",
       &json!({ "maxTokens": max_tokens }),
     );
-    let forward_sink = deps
-      .summary_delta
-      .as_ref()
-      .filter(|_| pending.is_empty())
-      .cloned();
-    let stream = deps.models.stream_simple(&model, context, options.clone());
-    let events = stream.events();
-    let drain = tokio::spawn(async move {
-      let mut events = events;
-      while let Some(event) = events.next().await {
-        if let (Some(sink), AssistantMessageEvent::TextDelta { delta, .. }) =
-          (&forward_sink, &event)
-        {
-          sink(delta);
+    let reply = await_with_context(
+      async {
+        let stream = deps.models.stream_simple(&model, context, options.clone());
+        // The iterator owns a stream handle. Keep it in the hook so dropping
+        // the hook closes the provider stream and releases the delta sink.
+        if let Some(sink) = deps.summary_delta.as_ref().filter(|_| pending.is_empty()) {
+          let mut events = stream.events();
+          while let Some(event) = events.next().await {
+            if let AssistantMessageEvent::TextDelta { delta, .. } = event {
+              if signal.as_ref().is_some_and(AbortSignal::aborted) {
+                break;
+              }
+              sink(&delta);
+            }
+          }
         }
-      }
-    });
-    let reply = stream.result().await;
-    let _ = drain.await;
+        stream.into_result().await
+      },
+      cx,
+    )
+    .await
+    .map_err(SessionError::Aborted)?;
     if let Some(signal) = &signal {
       signal.throw_if_aborted().map_err(SessionError::Aborted)?;
     }

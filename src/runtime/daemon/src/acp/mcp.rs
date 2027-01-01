@@ -83,14 +83,12 @@ const SERVER_NAME_PATTERN_MAX: usize = 64;
 const TOOL_NAME_PATTERN_MAX: usize = 48;
 
 fn server_name_matches_pattern(name: &str, max: usize) -> bool {
-  let mut chars = name.chars();
-  let first = chars.next().is_some_and(|c| c.is_ascii_alphanumeric());
-  let rest: String = chars.collect();
-  first
-    && rest
-      .chars()
-      .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
-    && rest.chars().count() < max
+  let mut bytes = name.bytes();
+  name.len() <= max
+    && bytes
+      .next()
+      .is_some_and(|byte| byte.is_ascii_alphanumeric())
+    && bytes.all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-'))
 }
 
 fn valid_header_name(name: &str) -> bool {

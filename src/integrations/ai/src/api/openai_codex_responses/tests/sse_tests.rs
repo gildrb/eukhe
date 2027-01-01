@@ -874,6 +874,61 @@ fn format_http_date(ms: f64) -> String {
 }
 
 #[tokio::test]
+async fn model_refusal_requires_a_code_or_the_exact_requested_model_on_the_wire() {
+  use crate::utils::retry::ModelRefusal;
+
+  let _isolation = isolate().await;
+  let legacy =
+    "The 'gpt-5.1-codex' model is not supported when using Codex with a ChatGPT account.";
+  let unsupported = Some(ModelRefusal::Unsupported);
+  for (body, expected) in [
+    (legacy.to_owned(), unsupported),
+    (json!({"detail": legacy}).to_string(), unsupported),
+    (
+      json!({"error": {"message": legacy}}).to_string(),
+      unsupported,
+    ),
+    (legacy.replace("gpt-5.1-codex", "other"), None),
+    (format!("quoted: {legacy}"), None),
+    (
+      json!({"error": {"code": "bad_parameter", "message": legacy}}).to_string(),
+      None,
+    ),
+    (
+      json!({"error": {"code": "model_not_supported", "message": "無効"}}).to_string(),
+      unsupported,
+    ),
+  ] {
+    let (fetch, _) = mock_fetch(move |_, _| {
+      let response = super::support::http_response(400, &[], reqwest::Body::from(body.clone()));
+      Box::pin(async move { Ok(response) })
+    });
+    let options = provider_options(sse_options(fetch), json!({}));
+    let result = stream(&model(), &say_hello(), options).result().await;
+    assert_eq!(result.stop_reason, StopReason::Error);
+    assert_eq!(ModelRefusal::of(&result), expected, "{result:?}");
+  }
+}
+
+#[tokio::test]
+async fn model_refusal_survives_codex_stream_error_formatting() {
+  use crate::utils::retry::ModelRefusal;
+
+  let _isolation = isolate().await;
+  let (fetch, _) = mock_fetch(|_, _| {
+    Box::pin(async {
+      Ok(sse_response(&sse_frames(&[json!({
+        "type": "error",
+        "error": {"message": "The 'gpt-5.1-codex' model is not supported when using Codex with a ChatGPT account."}
+      })])))
+    })
+  });
+  let options = provider_options(sse_options(fetch), json!({}));
+  let result = stream(&model(), &say_hello(), options).result().await;
+  assert_eq!(ModelRefusal::of(&result), Some(ModelRefusal::Unsupported));
+}
+
+#[tokio::test]
 async fn fails_immediately_when_a_retry_delay_exceeds_the_limit() {
   for status in [429, 503] {
     let _isolation = isolate().await;

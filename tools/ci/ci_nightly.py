@@ -34,6 +34,8 @@ import locale
 import os
 import re
 import shutil
+import socket
+import struct
 import subprocess
 import sys
 import tempfile
@@ -197,69 +199,75 @@ def refresh_catalog(worktree: str) -> bool:
   return True
 
 
+class DeliveryError(Exception):
+  pass
+
+
+def submit_delivery(**request) -> None:
+  address = os.environ.get("EUKHE_DELIVERY_SOCKET")
+  if not address:
+    raise DeliveryError("EUKHE_DELIVERY_SOCKET is required for delivery")
+  accepted = b"accepted\n"
+  try:
+    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as client:
+      client.connect(address)
+      if hasattr(socket, "SO_PEERCRED"):
+        credentials = struct.Struct("iII")
+        _, owner, _ = credentials.unpack(
+          client.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, credentials.size)
+        )
+      else:
+        owner = Path(address).stat().st_uid
+      if owner == os.geteuid():
+        raise DeliveryError("the worker cannot acknowledge its own delivery")
+      client.sendall(json.dumps(request).encode())
+      client.shutdown(socket.SHUT_WR)
+      with client.makefile("rb") as response:
+        if response.read(len(accepted) + 1) != accepted:
+          raise DeliveryError("delivery was not acknowledged")
+  except OSError:
+    raise DeliveryError("delivery authority unavailable") from None
+
+
+def origin_destinations(worktree: str) -> list[str]:
+  urls = git("-C", worktree, "remote", "get-url", "--push", "--all", "origin")
+  return urls.splitlines()
+
+
 def push_main(worktree: str = ROOT, sha: str = "refs/heads/main") -> int:
-  with tempfile.TemporaryDirectory(prefix="eukhe-push-") as scope:
-    subprocess.run(
-      ["git", "-C", worktree, "push", "origin", f"{sha}:refs/heads/main"],
-      env={**os.environ, "EUKHE_PUSH_SCOPE": scope},
-      check=True,
-    )
+  submit_delivery(
+    action="push",
+    commit=git("-C", worktree, "rev-parse", "--verify", f"{sha}^{{commit}}"),
+    destinations=origin_destinations(worktree),
+  )
   return 0
 
 
 def dispatch(worktree: str, sha: str, refreshed: bool, archive: Path) -> None:
-  github = git("remote", "get-url", "--push", "github")
-  if refreshed:
-    origins = git("-C", worktree, "remote", "get-url", "--push", "--all", "origin")
-    push_main(worktree, sha)
-    if github not in origins.splitlines():
-      git("-C", worktree, "push", "github", f"{sha}:refs/heads/main")
-  repo = re.sub(r"\.git$", "", re.sub(r".*github\.com[:/]", "", github))
+  github = git("-C", worktree, "remote", "get-url", "--push", "github")
+  match = re.fullmatch(
+    r"(?:https://github\.com/|git@github\.com:|ssh://git@github\.com/)"
+    r"([\w.-]+/[\w.-]+?)(?:\.git)?",
+    github,
+    re.ASCII,
+  )
+  if not match:
+    raise DeliveryError("invalid GitHub delivery destination")
+  destinations = origin_destinations(worktree) if refreshed else []
+  if refreshed and github not in destinations:
+    destinations.append(github)
   with archive.open("rb") as stream:
     digest = hashlib.file_digest(stream, "sha256").hexdigest()
-  stage = f"ci-linux-{sha}-{digest}"
-  subprocess.run(
-    [
-      "gh",
-      "release",
-      "create",
-      stage,
-      str(archive),
-      "--repo",
-      repo,
-      "--draft",
-      "--target",
-      sha,
-      "--title",
-      stage,
-      "--notes",
-      "Linux x64 staging",
-    ],
-    check=True,
-  )
-  subprocess.run(
-    [
-      "gh",
-      "workflow",
-      "run",
-      "eukhe-release.yml",
-      "--repo",
-      repo,
-      "--ref",
-      "main",
-      "-f",
-      f"sha={sha}",
-      "-f",
-      f"linux_sha256={digest}",
-    ],
-    check=True,
+  submit_delivery(
+    action="release",
+    commit=sha,
+    destinations=destinations,
+    repository=match[1],
+    sha256=digest,
   )
 
 
 def run() -> int:
-  if RELEASE and shutil.which("gh") is None:
-    print("gh not installed: the release cannot start", file=sys.stderr)
-    return 1
   STATE.mkdir(parents=True, exist_ok=True)
   common = os.path.normpath(os.path.join(ROOT, git("rev-parse", "--git-common-dir")))
   worktree = f"{os.path.dirname(common)}-ci"
@@ -443,7 +451,7 @@ def run() -> int:
     archive = archive.replace(STATE / archive.name)
     try:
       dispatch(worktree, sha, refreshed, archive)
-    except subprocess.CalledProcessError:
+    except (DeliveryError, subprocess.CalledProcessError):
       tee([f"{stamp} {sha} FAILED: release handoff"])
       raise
   finished = time.monotonic()
@@ -481,6 +489,9 @@ def main() -> int:
   sys.stdout.reconfigure(line_buffering=True)
   try:
     return modes[sys.argv[1]]()
+  except DeliveryError as error:
+    print(error, file=sys.stderr)
+    return 1
   except subprocess.CalledProcessError as failed:
     return failed.returncode
 

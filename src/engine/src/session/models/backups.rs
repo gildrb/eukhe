@@ -1,11 +1,7 @@
-use eukhe_ai::auth::CREDENTIAL_STORE_FAILED;
-use eukhe_ai::utils::retry::{is_budget_refusal, FailureFacts};
+use eukhe_ai::utils::retry::{is_budget_refusal, FailureFacts, ModelRefusal};
 use eukhe_bend::rules::fallback::Why;
-use eukhe_types::pi_ai::{AssistantMessage, Model, StopReason, StreamFailureKind};
+use eukhe_types::pi_ai::{AssistantMessage, DiagnosticKind, Model, StopReason, StreamFailureKind};
 use eukhe_types::quota::PlanQuota;
-
-use super::provider::{LOGIN_EXPIRED_DIAGNOSTIC, MISSING_KEY_PREFIX};
-use crate::providers::models::registry::LOGIN_EXPIRED_REPORT;
 
 #[cfg(test)]
 #[path = "backups_tests.rs"]
@@ -30,39 +26,16 @@ impl Trigger {
 }
 
 pub(super) fn login_rejected(failure: &AssistantMessage) -> bool {
-  failure
-    .diagnostics
-    .iter()
-    .flatten()
-    .any(|diagnostic| diagnostic.kind.as_str() == LOGIN_EXPIRED_DIAGNOSTIC)
-    || failure.error_message.as_deref().is_some_and(|error| {
-      error.starts_with(MISSING_KEY_PREFIX)
-        || error.contains(CREDENTIAL_STORE_FAILED)
-        || error.contains(LOGIN_EXPIRED_REPORT)
-    })
+  failure.diagnostics.iter().flatten().any(|diagnostic| {
+    matches!(
+      diagnostic.kind,
+      DiagnosticKind::LoginExpired | DiagnosticKind::CredentialFailure
+    )
+  })
 }
 
 pub(super) fn unsupported_model(failure: &AssistantMessage) -> bool {
-  failure.error_message.as_deref().is_some_and(|error| {
-    error.contains("model is not supported when using Codex with a ChatGPT account")
-  })
-}
-
-fn model_gone(failure: &AssistantMessage) -> bool {
-  let details = failure
-    .diagnostics
-    .iter()
-    .flatten()
-    .rev()
-    .find(|diagnostic| diagnostic.kind.as_str() == "provider_stream_failure")
-    .and_then(|diagnostic| diagnostic.details.as_ref());
-  details.is_some_and(|details| {
-    details.get("status").and_then(serde_json::Value::as_u64) == Some(404)
-      || details
-        .get("providerErrorType")
-        .and_then(serde_json::Value::as_str)
-        .is_some_and(|kind| kind.contains("not_found"))
-  })
+  ModelRefusal::of(failure) == Some(ModelRefusal::Unsupported)
 }
 
 #[must_use]
@@ -81,7 +54,7 @@ pub fn trigger(failure: &AssistantMessage, accounts_out: Option<&Why>) -> Option
     Some(Why::Login) => return Some(Trigger::AuthRejected),
     Some(Why::Failed { .. } | Why::Unset) | None => {}
   }
-  if unsupported_model(failure) || model_gone(failure) {
+  if ModelRefusal::of(failure).is_some() {
     return Some(Trigger::ModelGone);
   }
   let facts = FailureFacts::of(failure)?;

@@ -301,7 +301,7 @@ impl SessionUi {
     behavior: SubmitBehavior,
     view: &mut AgentView,
   ) -> Result<()> {
-    let text = text.trim();
+    let text = SlashCommandRegistry::builtin_cached().submission_text(text);
     if text.is_empty() {
       return Ok(());
     }
@@ -919,10 +919,7 @@ fn delivery_uncertain(error: &anyhow::Error) -> bool {
 }
 
 fn sent_before_link_closed(error: &anyhow::Error) -> bool {
-  eukhe_client::daemon_client::is_daemon_unreachable(error)
-    && format!("{error:#}")
-      .to_lowercase()
-      .contains("session connection closed")
+  eukhe_client::daemon_client::is_session_connection_closed(error)
 }
 
 pub(crate) fn request_refused_or_unreachable(error: &anyhow::Error) -> bool {

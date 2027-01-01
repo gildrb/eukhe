@@ -1,14 +1,5 @@
 use super::*;
-
-#[test]
-fn history_follows_the_most_recent_matching_transition() {
-  let history = ["test", "review it", "test", "fix it", "test"].map(str::to_owned);
-  assert_eq!(continuation(&history, "test").as_deref(), Some("review it"));
-  assert_eq!(continuation(&history, "unrelated"), None);
-  assert_eq!(clean("one\ntwo"), None);
-  assert_eq!(clean("<next>"), None);
-  assert_eq!(tail("日本語", 5), "語");
-}
+use crate::transcript::chat::{AssistantMessage, MessageBlock};
 
 fn view() -> AgentView {
   AgentView::new(crate::preferences::theme::Theme::builtin(
@@ -43,15 +34,12 @@ fn draft_or_cancellation_invalidates_the_deferred_answer() {
   assert!(!follow.ready(2, false, 0, &view));
 }
 
-#[test]
-fn a_specific_offer_is_visible_before_acceptance_without_a_model() {
-  use crate::transcript::chat::{AssistantMessage, MessageBlock};
+fn user(view: &mut AgentView, text: &str) {
+  view.editor.add_to_history(text);
+  view.push_entry(ChatEntry::User { text: text.into() });
+}
 
-  let mut view = view();
-  let answer = "Fixed the parser. Would you like me to add regression tests?";
-  view.push_entry(ChatEntry::User {
-    text: "Fix the parser".into(),
-  });
+fn reply(view: &mut AgentView, answer: &str) {
   view.push_entry(ChatEntry::Assistant(Box::new(AssistantMessage {
     blocks: vec![MessageBlock::Text(answer.into())],
     has_tool_calls: false,
@@ -59,37 +47,166 @@ fn a_specific_offer_is_visible_before_acceptance_without_a_model() {
     error: None,
     aborted: false,
   })));
-  assert!(FollowUp::default().predict(&mut view, None));
+}
+
+#[test]
+fn latest_retained_transition_is_only_inserted_on_tab() {
+  let mut view = view();
+  for text in ["調べて", "詳しく説明して", "調べて", "修正して", "調べて"] {
+    user(&mut view, text);
+    reply(&mut view, "完了しました。");
+  }
+  assert!(FollowUp::default().predict(&mut view, |_, _| unreachable!()));
   assert!(view.render_dock(80).iter().any(|line| line
     .iter()
     .map(|span| span.content.as_str())
     .collect::<String>()
-    .contains("Add regression tests")));
+    .contains("修正して")));
   assert!(view.editor.is_empty());
   view.editor.handle_input("tab");
-  assert_eq!(view.editor.get_text(), "Add regression tests");
+  assert_eq!(view.editor.get_text(), "修正して");
 }
 
 #[test]
-fn no_filler_or_implicit_choice() {
-  for ambiguous in [
+fn answers_do_not_supply_consent_or_commands() {
+  for answer in [
+    "Fixed the parser. Would you like me to add regression tests?",
+    "Want me to run the tests?",
+    "Should I commit these changes?",
+    "Shall I remove the directory?",
     "All done.",
     "Should I continue?",
     "Should I explain this or fix it?",
     "Should I run `cargo test`?",
   ] {
-    assert_eq!(offered_action(ambiguous), None);
+    let mut view = view();
+    view.push_entry(ChatEntry::User {
+      text: "Review the changes".into(),
+    });
+    reply(&mut view, answer);
+    assert!(!FollowUp::default().predict(&mut view, |_, _| None));
+    assert_eq!(view.editor.prediction_hint(), None, "{answer}");
+    assert!(view.editor.is_empty());
   }
+}
+
+#[test]
+fn filtered_prompts_and_commands_break_adjacency_on_restore() {
+  for barrier in [
+    ChatEntry::User {
+      text: "!echo cardinal".into(),
+    },
+    ChatEntry::SlashCommand {
+      text: "/model".into(),
+    },
+  ] {
+    let mut view = view();
+    user(&mut view, "Revisa");
+    view.push_entry(barrier);
+    user(&mut view, "Corrige");
+    user(&mut view, "Revisa");
+    reply(&mut view, "Listo");
+    view
+      .editor
+      .restore_prompt_history(view.chat.iter().rev().filter_map(|row| {
+        if let ChatEntry::User { text } = row {
+          Some(text.as_str())
+        } else {
+          None
+        }
+      }));
+    assert!(!FollowUp::default().predict(&mut view, |_, _| None));
+    assert_eq!(view.editor.prediction_hint(), None);
+  }
+}
+
+#[test]
+fn neither_unretained_nor_unsafe_history_is_evidence() {
+  for (source, next, clear) in [
+    ("Revisa", "Corrige", true),
+    ("Revisa", "Primero\nDespués", false),
+    ("Revisa", "/quit", false),
+    ("Revisa", "Revisa", false),
+  ] {
+    let mut view = view();
+    user(&mut view, source);
+    user(&mut view, next);
+    if clear {
+      view.editor.clear_history();
+    }
+    user(&mut view, source);
+    reply(&mut view, "Listo");
+    assert!(!FollowUp::default().predict(&mut view, |_, _| None));
+    assert_eq!(view.editor.prediction_hint(), None, "{source} -> {next}");
+  }
+}
+
+#[tokio::test]
+async fn model_gets_only_a_complete_eligible_exchange() {
+  let mut view = view();
+  let mut follow = FollowUp::default();
+  let prompt = "説明して".repeat(50);
+  let answer = "確認しました".repeat(60);
+  user(&mut view, &prompt);
+  reply(&mut view, &answer);
+  assert!(follow.ready(1, false, 0, &view));
+  assert!(!follow.predict(&mut view, |question, reply| {
+    assert_eq!(question, prompt);
+    assert_eq!(reply, answer);
+    Some(Box::pin(async { Some("詳しく教えて".into()) }))
+  }));
+  assert!(matches!(follow.pending, Pending::Predicting(_)));
+  follow.receive().await;
+  assert!(follow.ready(1, false, 0, &view));
+  assert!(follow.predict(&mut view, |_, _| unreachable!()));
+  assert_eq!(
+    view.editor.prediction_hint().as_deref(),
+    Some("詳しく教えて")
+  );
+  assert!(view.editor.is_empty());
+}
+
+#[test]
+fn unsafe_model_context_is_not_clipped_into_safe_looking_text() {
+  for (question, answer) in [("!echo cardinal", "Listo"), ("Revisa", "!echo cardinal")] {
+    let mut view = view();
+    user(&mut view, question);
+    reply(&mut view, answer);
+    assert!(!FollowUp::default().predict(&mut view, |_, _| unreachable!()));
+  }
+}
+
+#[test]
+fn new_work_invalidates_even_a_deferred_answer() {
+  let mut view = view();
+  let mut follow = FollowUp::default();
+  assert!(!follow.ready(1, false, 1, &view));
+  view.queued.starting = Some("next prompt".into());
+  assert!(!follow.ready(1, false, 1, &view));
+  view.queued.starting = None;
+  assert!(!follow.ready(1, false, 0, &view));
+  assert!(!follow.ready(2, false, 1, &view));
+  user(&mut view, "another prompt");
+  assert!(!follow.ready(2, false, 0, &view));
 }
 
 #[tokio::test]
 async fn in_flight_predictions_survive_idle_ticks_not_new_work() {
   let mut view = view();
   let mut follow = FollowUp::default();
+  user(&mut view, "Review the patch");
+  reply(&mut view, "The patch applies");
   assert!(follow.ready(1, false, 0, &view));
-  follow.pending = Pending::Predicting(Box::pin(async { Some("Check the tests".into()) }));
+  assert!(!follow.predict(&mut view, |_, _| {
+    Some(Box::pin(async { Some("Check the tests".into()) }))
+  }));
   assert!(!follow.ready(1, false, 0, &view));
-  assert_eq!(follow.receive().await.as_deref(), Some("Check the tests"));
+  follow.receive().await;
+  view.chat.pop();
+  reply(&mut view, "The patch has conflicts");
+  assert!(follow.ready(1, false, 0, &view));
+  assert!(!follow.predict(&mut view, |_, _| unreachable!()));
+  assert_eq!(view.editor.prediction_hint(), None);
   assert!(!follow.ready(1, false, 0, &view));
   assert!(follow.ready(2, false, 0, &view));
   follow.pending = Pending::Predicting(Box::pin(std::future::pending()));

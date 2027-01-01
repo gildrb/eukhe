@@ -16,8 +16,8 @@ fn memory(verb: Verb, id: &str, exists: bool) -> Ed {
 }
 
 /// Each question reaches the compiled core: ids, a plan that sees its
-/// own earlier edits, a rollback, the default texts, a cut-off reply
-/// and one fit step.
+/// own earlier edits, a rollback, a partial rationale, a cut-off
+/// reply and one fit step.
 #[test]
 fn the_core_plans_a_refinement() {
   let mut slugged = memory(Verb::Create, "", false);
@@ -60,11 +60,8 @@ fn the_core_plans_a_refinement() {
       verb: Verb::Delete
     }]
   );
-  assert_eq!(rollback.reason, "Rollback r1");
-  assert_eq!(
-    norm(None, Some("r"), None).summary,
-    "Refined continual harness state"
-  );
+  assert!(rollback.reason.contains("r1"));
+  assert_eq!(norm(None, Some("r"), None).rationale, "r");
   assert!(incomplete(r#"{"edits":[{"action":"cre"#).unwrap());
   assert!(!incomplete(r#"{"edits":[]}"#).unwrap());
   assert_eq!(

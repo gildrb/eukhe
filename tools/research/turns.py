@@ -1,7 +1,9 @@
 import base64
 import json
+import os
 import time
 from pathlib import Path
+from random import Random
 from typing import TypedDict
 
 from tools.ci import ram_map
@@ -42,17 +44,40 @@ def text(message: Message) -> str:
 
 def tool_result(message: Message, name: str) -> str:
   if (
-    message["role"] != "toolResult" or message["toolName"] != name or message["isError"]
+    message["role"] != "toolResult"
+    or message["toolName"] != name
+    or message["isError"] is not False
   ):
     raise RuntimeError(f"expected successful {name}, received {str(message)[:500]}")
   return text(message)
 
 
+def workload(home: ram_map.Home) -> Random:
+  path = Path(home.path)
+  seed = os.environ.get("EUKHE_AUTORESEARCH_SEED", "")
+  return Random(f"{seed}:{path.name}")
+
+
 def measure(home: ram_map.Home) -> dict[str, float]:
-  home.start()
-  notes = Path(ram_map.sample_file(home))
+  rng = workload(home)
+  notes = Path(home.cwd) / "notes.txt"
+  source = [f"line {n}: {rng.randbytes(22).hex()}" for n in range(150)]
+  original = "\n".join(source) + "\n"
+  notes.write_text(original)
+  lines = [f"{n}:{line}" for n, line in enumerate(source, 1)]
   count = 12
-  steps = [step for i in range(count) for step in ram_map.tool_turn(i, notes.name)]
+  steps = []
+  rows = {}
+  for i in range(count):
+    call, answer = ram_map.tool_turn(i, notes.name)
+    if not i % 2:
+      payload = rng.randbytes(30).hex()
+      rows[i] = [f"row {n}: {payload}" for n in range(50)]
+      call["content"][1]["arguments"]["code"] = (
+        f"rows = [f'row {{n}}: {payload}' for n in range(50)]\nprint('\\n'.join(rows))"
+      )
+    steps.extend((call, answer))
+  home.start()
   session = home.create("work", steps)
   prompts = [f"turn {i}: check the notes" for i in range(count)]
   start = time.perf_counter()
@@ -66,8 +91,8 @@ def measure(home: ram_map.Home) -> dict[str, float]:
     raise RuntimeError(
       f"expected {count * 4} messages, got {[m['role'] for m in messages]}"
     )
-  rows = [f"row {n}: " + "x" * 60 for n in range(50)]
-  lines = [f"{n}:{line}" for n, line in enumerate(notes.read_text().splitlines(), 1)]
+  if notes.read_text() != original:
+    raise RuntimeError("read workload changed its input file")
   for i, prompt in enumerate(prompts):
     user, request, tool, answer = messages[i * 4 : i * 4 + 4]
     if (user["role"], request["role"], answer["role"]) != (
@@ -85,7 +110,7 @@ def measure(home: ram_map.Home) -> dict[str, float]:
       raise RuntimeError(f"prompt or response mismatch at turn {i}")
     result = tool_result(tool, "read" if i % 2 else "python").splitlines()
     if tool["toolCallId"] != f"call_{i}" or (
-      result[1:] != lines if i % 2 else result != rows
+      result[1:] != lines if i % 2 else result != rows[i]
     ):
       raise RuntimeError(
         f"tool output mismatch at turn {i}: {result[:2]} ... {result[-1:]}"

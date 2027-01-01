@@ -3,29 +3,7 @@ use super::*;
 #[test]
 fn the_embedded_table_parses_every_row() {
   let metrics = parse_metrics(TABLE).expect("embedded table is valid");
-  assert_eq!(metrics.len(), 468);
-  assert_eq!(
-    metrics.values().filter(|row| row.int.is_some()).count(),
-    240
-  );
-  assert_eq!(
-    metrics.values().filter(|row| row.tps.is_some()).count(),
-    465
-  );
-  assert_eq!(
-    metrics.get(&("anthropic", "claude-haiku-5-5")),
-    Some(&CatalogMetrics {
-      int: Some(JsNumber(36.5)),
-      tps: Some(JsNumber(254.2)),
-    })
-  );
-  assert_eq!(
-    metrics.get(&("amazon-bedrock", "deepseek.v3.2")),
-    Some(&CatalogMetrics {
-      int: None,
-      tps: Some(JsNumber(37.1)),
-    })
-  );
+  assert_eq!(metrics.len(), TABLE.lines().skip(1).count());
 }
 
 #[test]

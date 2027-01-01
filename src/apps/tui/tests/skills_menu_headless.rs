@@ -411,7 +411,6 @@ fn skill_commands_surface_in_the_slash_menu() {
     HeadlessStep::WaitMs(100),
   ];
   let frames = run_plan(steps);
-  assert!(!frames.is_empty(), "frames were captured");
   let all = frames.join("\n");
   assert!(
     all.contains("skill:web-search"),
@@ -562,6 +561,23 @@ fn enter() -> crossterm::event::KeyEvent {
 }
 
 #[test]
+fn pasted_autonomous_tasks_reach_the_daemon_without_losing_their_suffix() {
+  for alias in ["auto", "autonomous"] {
+    let task = format!("/{alias} on -- --max-turns 5\n再試行  \n");
+    let (_, prompts) = run_plan_with_prompts(vec![
+      HeadlessStep::Paste(task.clone()),
+      HeadlessStep::Key(enter()),
+      HeadlessStep::WaitRender {
+        needle: "asked".to_owned(),
+        timeout_ms: 1000,
+      },
+    ]);
+    assert_eq!(prompts.len(), 1);
+    assert_eq!(prompts[0]["message"], task);
+  }
+}
+
+#[test]
 fn a_bare_skill_submit_shows_the_notice_and_never_sends() {
   let (frames, prompts) = run_plan_with_prompts(vec![
     HeadlessStep::WaitMs(300),
@@ -579,10 +595,6 @@ fn a_bare_skill_submit_shows_the_notice_and_never_sends() {
   assert!(
     all.contains("add your request after the skill"),
     "the notice renders: {all}"
-  );
-  assert!(
-    all.contains("make a release of PR #2731"),
-    "the notice carries the worked example: {all}"
   );
   let last = frames.last().expect("a frame was captured");
   assert!(

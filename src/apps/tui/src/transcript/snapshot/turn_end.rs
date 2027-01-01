@@ -1,5 +1,5 @@
 use super::{AssistantMessage, ChatEntry, TurnOutcome};
-use crate::render::glyphs::{SEP, WARN};
+use crate::render::glyphs::WARN;
 use crate::status::turn_usage::TurnUsage;
 use crate::transcript::chat::StatusKind;
 
@@ -14,9 +14,8 @@ pub(crate) fn failure_row(error: &str) -> ChatEntry {
 }
 
 pub(crate) fn no_reply_row() -> ChatEntry {
-  let report = crate::transcript::error_summary::failure_report("", None).unwrap_or_default();
   ChatEntry::Status {
-    text: format!("{WARN} The turn ended without a reply{SEP}{report}"),
+    text: format!("{WARN} The turn ended without a reply"),
     kind: StatusKind::Warning,
   }
 }

@@ -70,13 +70,15 @@ struct SavedList {
   sessions: Vec<SavedRow>,
 }
 
-pub const SIGNAL_REPLY_RULES: &str = "[Signal reply rules: ASD-STE100 Simplified Technical English. Lead with the answer. Max 8 short lines. Max 20 words per sentence. No filler, no prose, no tables. Markdown bold/code only.]";
+const LEGACY_SIGNAL_HEADER: &str = "[Signal reply rules: ASD-STE100 Simplified Technical English. Lead with the answer. Max 8 short lines. Max 20 words per sentence. No filler, no prose, no tables. Markdown bold/code only.]";
 
 #[must_use]
 pub fn strip_signal_reply_rules(text: &str) -> &str {
-  text
-    .strip_prefix(SIGNAL_REPLY_RULES)
-    .map_or(text, str::trim_start)
+  match text.strip_prefix(LEGACY_SIGNAL_HEADER) {
+    Some("") => "",
+    Some(rest) => rest.strip_prefix("\n\n").unwrap_or(text),
+    None => text,
+  }
 }
 
 /// # Errors

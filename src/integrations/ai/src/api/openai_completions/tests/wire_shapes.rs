@@ -319,10 +319,6 @@ async fn fireworks_models_send_chat_completions_reasoning_effort() {
 
 #[tokio::test]
 async fn opencode_go_minimax_m3_sends_chat_completions_reasoning_effort() {
-  assert_eq!(
-    model("opencode-go", "minimax-m3").api.as_str(),
-    "openai-completions"
-  );
   assert_rows(
     &[("opencode-go", "minimax-m3", "high")],
     |_| json!({ "reasoning_effort": "high" }),

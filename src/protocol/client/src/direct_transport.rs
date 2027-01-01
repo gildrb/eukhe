@@ -270,7 +270,7 @@ pub(crate) async fn connect_direct(
   let connection = Arc::new(ConnectionLifetime::new(
     Arc::clone(&shared),
     request_prefix,
-    "the session connection closed",
+    crate::daemon_client::Peer::Session,
   ));
   let alive = Arc::new(AtomicBool::new(true));
   let writer_connection = Arc::clone(&connection);

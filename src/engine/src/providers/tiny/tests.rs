@@ -236,11 +236,25 @@ fn a_judgment_reply_is_the_labeled_answer() {
   let kinds = vec!["bug".to_owned(), "feature".to_owned()];
   let yes_no = vec!["Yes".to_owned(), "No".to_owned()];
   let bools = vec!["true".to_owned(), "false".to_owned()];
+  let complete = |text: &str| eukhe_tiny::ChatReply {
+    text: text.to_owned(),
+    stop: eukhe_tiny::StopReason::Eos,
+  };
+  let truncated = eukhe_tiny::ChatReply {
+    stop: eukhe_tiny::StopReason::Length,
+    ..complete("Yes")
+  };
+  assert_eq!(
+    judge::answer_from_reply(&done, &yes_no, &bools, &truncated),
+    None
+  );
   assert_eq!(
     (
-      judge::answer_from_reply(&kind, &ab, &kinds, "B"),
-      judge::answer_from_reply(&done, &yes_no, &bools, "Yes."),
-      judge::answer_from_reply(&done, &yes_no, &bools, "maybe"),
+      judge::answer_from_reply(&kind, &ab, &kinds, &complete("B")),
+      judge::answer_from_reply(&done, &yes_no, &bools, &complete("YES")),
+      judge::answer_from_reply(&done, &yes_no, &bools, &complete("Yes.")),
+      judge::answer_from_reply(&done, &yes_no, &bools, &complete("Yes No")),
+      judge::answer_from_reply(&done, &yes_no, &bools, &complete("maybe")),
     ),
     (
       Some(ClassifierAnswer::Choice {
@@ -249,6 +263,8 @@ fn a_judgment_reply_is_the_labeled_answer() {
         confidence: 1.0,
       }),
       Some(ClassifierAnswer::Bool { probability: 1.0 }),
+      None,
+      None,
       None,
     )
   );

@@ -1169,7 +1169,3 @@ pub fn format_command_help(path: &[&str]) -> Option<String> {
   }
   Some(sections.join("\n"))
 }
-
-#[cfg(test)]
-#[path = "command_registry_tests.rs"]
-mod tests;

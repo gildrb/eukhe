@@ -1,4 +1,5 @@
 import io
+import json
 import os
 import unittest
 from contextlib import ExitStack, redirect_stderr, redirect_stdout
@@ -31,38 +32,56 @@ def measurements():
 
 
 class HistoryTests(unittest.TestCase):
-  def measure(self, index, elapsed):
-    passes = [
-      f"pass={i} parity=exact cache_hit={'true' if i else 'false'} elapsed_ms={i + 1}.000"
-      for i in range(8)
+  def test_profile_and_timed_runs_use_identical_inputs_within_a_segment(self):
+    def sample(index, seed):
+      with patch.dict(os.environ, EUKHE_AUTORESEARCH_SEED=seed):
+        home = SimpleNamespace(path=f"/work/{index}/history")
+        return benchmark.turns.workload(home).randbytes(32)
+
+    self.assertEqual(sample(0, "current"), sample(3, "current"))
+    self.assertNotEqual(sample(0, "current"), sample(0, "new"))
+
+  def passes(self, alter=None, elapsed=4):
+    probes = [i.to_bytes(16) for i in range(8)]
+    expected = [{"role": "user", "content": "retained message"}]
+    context = json.dumps([[["faux", "faux-1"], "off", None], expected]).encode()
+    lines = [
+      probe.hex().encode() + (b" true " if i else b" false ") + context + b"\n"
+      for i, probe in enumerate(probes)
     ]
-    passes[index] = passes[index].replace(f"{index + 1}.000", elapsed)
-    home = SimpleNamespace(path=".", eukhe="eukhe", cwd=".", env={})
-    frame = benchmark.history.SENTINEL.encode()
-    outputs = [("header\n" + "\n".join(passes)).encode(), frame, frame]
+    if alter:
+      alter(lines)
+    clock = [
+      value for ms in (20, 2, 3, elapsed, 5, 6, 7, 8) for value in (0, ms / 1000)
+    ]
     with (
-      patch.object(benchmark.history, "_transcript"),
-      patch.object(
-        benchmark.history.subprocess,
-        "run",
-        side_effect=[SimpleNamespace(returncode=0, stdout=data) for data in outputs],
-      ),
+      patch.object(benchmark.history.os, "urandom", side_effect=probes),
+      patch.object(benchmark.history.time, "perf_counter", side_effect=clock),
     ):
-      return benchmark.history.measure(home)
+      return benchmark.history._passes(
+        io.BytesIO(b"ready\n" + b"".join(lines)), io.BytesIO(), expected
+      )
 
   def test_invalid_pass_cannot_disappear_in_the_median(self):
-    for index, elapsed in [
-      (0, "20.000 elapsed_ms=0.000"),
-      (4, "-1.000"),
-      (7, "NaN"),
-      (2, "inf"),
-    ]:
-      with self.subTest(index=index, elapsed=elapsed), self.assertRaises(RuntimeError):
-        self.measure(index, elapsed)
+    for bad in (float("nan"), float("inf"), -1):
+      with self.subTest(elapsed=bad), self.assertRaises(RuntimeError):
+        self.passes(elapsed=bad)
+
+  def test_replayed_or_incomplete_context_cannot_claim_a_cache_hit(self):
+    for old, new in (
+      (b"retained message", b"stale message"),
+      (b"true", b"false"),
+      (b"0003 ", b"0002 "),
+    ):
+
+      def alter(lines):
+        lines[3] = lines[3].replace(old, new)
+
+      with self.subTest(replacement=new), self.assertRaises(RuntimeError):
+        self.passes(alter)
 
   def test_cold_and_cached_measurements_are_separate(self):
-    result = self.measure(0, "20.000")
-    self.assertEqual((result["history_ms"], result["cached_history_ms"]), (20, 5))
+    self.assertEqual(self.passes(), {"history_ms": 20, "cached_history_ms": 5})
 
 
 class BenchmarkTests(unittest.TestCase):
@@ -82,23 +101,19 @@ class BenchmarkTests(unittest.TestCase):
       stack.enter_context(redirect_stdout(self.output))
       stack.enter_context(redirect_stderr(self.errors))
       stack.enter_context(patch.dict(os.environ, UV_PROJECT_ENVIRONMENT="/unused"))
-      stack.enter_context(patch.object(benchmark, "stage", return_value=Path("unused")))
       stack.enter_context(patch.object(benchmark.signal, "alarm"))
       stack.enter_context(patch.object(benchmark.ram_map, "Home"))
       stack.enter_context(patch.object(benchmark.ram_map, "parents", return_value={}))
       stack.enter_context(
         patch.object(benchmark, "sample_peak", side_effect=self.peaks)
       )
-      resident = stack.enter_context(
+      stack.enter_context(
         patch.object(benchmark.turns, "resident", side_effect=self.residents)
       )
       for scenario in self.runs[0]:
         rows = [run[scenario] for run in self.runs]
         stack.enter_context(patch.object(scenario, "measure", side_effect=rows))
-      benchmark.main()
-      self.assertEqual(resident.call_count, 16)
-      for scenario in self.runs[0]:
-        self.assertEqual(scenario.measure.call_count, 4)
+      benchmark.main(Path("unused"))
 
   def assert_rejected(self):
     with self.assertRaises(RuntimeError):

@@ -1,6 +1,9 @@
-use eukhe_durable::types::ROOT_CONVERSATION_ID;
+use eukhe_durable::types::{
+  CommitChange, CommitPublication, InputSubmission, Seq, SubmissionId, SubmissionRecord,
+  SubmissionState, WriteSubmission, ROOT_CONVERSATION_ID,
+};
 
-use super::{cut_turn, EndedRun, LoopDoc};
+use super::{cut_turn, ended_run, EndedRun, LoopDoc};
 
 fn ended(request_ids: &[&str]) -> EndedRun {
   EndedRun {
@@ -29,4 +32,36 @@ fn a_cut_turn_is_known_by_an_earlier_request_id() {
   assert!(!cut_turn(&doc, &ended(&[])));
   doc.resends = 0;
   assert!(!cut_turn(&doc, &ended(&["loop:a1:2"])));
+}
+
+#[test]
+fn a_stale_write_cannot_mask_an_interrupted_model_request() {
+  let submission = |id, state| {
+    CommitChange::Submission(SubmissionRecord {
+      id: SubmissionId::from_number(id),
+      conversation_id: ROOT_CONVERSATION_ID,
+      request_id: None,
+      state,
+    })
+  };
+  let mut publication = CommitPublication {
+    seq: Seq::from_number(1),
+    changes: vec![submission(
+      1,
+      SubmissionState::Write(WriteSubmission::Unanswered {
+        reason: "stale".to_owned(),
+        detail: None,
+      }),
+    )],
+  };
+  assert!(ended_run(&publication).is_none());
+  publication.changes.push(submission(
+    2,
+    SubmissionState::Input(InputSubmission::Unanswered {
+      entry: None,
+      reason: "request_interrupted".to_owned(),
+      detail: None,
+    }),
+  ));
+  assert!(!ended_run(&publication).expect("failed turn").aborted);
 }

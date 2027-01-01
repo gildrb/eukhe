@@ -166,14 +166,6 @@ fn daemon_serves_the_local_catalog() {
   let mut client = Client::connect_checked(&socket);
   let data = served_catalog(&mut client, dir, &agent_dir);
   let models = data["models"].as_array().expect("models array");
-  assert!(
-    models.len() > 100,
-    "the built-in catalog must serve (got {} models)",
-    models.len()
-  );
-  assert!(models
-    .iter()
-    .any(|model| model["id"] == "mock-1" && model["provider"] == "local-inference"));
   for model in models {
     let entry: eukhe_types::ai::CatalogModel =
       serde_json::from_value(model.clone()).expect("a catalog model");

@@ -89,13 +89,13 @@ impl Fixture {
     Self::with_provider(answer, clock, RegisterFauxProviderOptions::default())
   }
 
-  fn priced(cost: ModelCost) -> Self {
+  fn priced(id: &str, cost: ModelCost) -> Self {
     Self::with_provider(
       Answer::Faux,
       Clock::Real,
       RegisterFauxProviderOptions {
         models: Some(vec![FauxModelDefinition {
-          id: "priced".into(),
+          id: id.into(),
           cost: Some(cost),
           context_window: Some(1_000_000),
           max_tokens: Some(16_384),
@@ -1735,7 +1735,7 @@ fn tiered_cost() -> ModelCost {
 
 #[tokio::test]
 async fn a_small_cost_budget_funds_work_below_the_long_context_tier() {
-  let fixture = Fixture::priced(tiered_cost());
+  let fixture = Fixture::priced("priced", tiered_cost());
   let limits = BudgetLimits {
     cost_micros: Some(20_000),
     ..BudgetLimits::default()

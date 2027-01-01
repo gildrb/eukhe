@@ -125,7 +125,7 @@ pub fn derive_incident_notices(entries: &[IncidentLogEntry], now_ms: i64) -> Vec
   }
   let latest_stall_timeout_by_subject = latest_incident_stall_timeout_by_subject(&events);
   for anomaly in compute_incident_anomalies(&events) {
-    if anomaly.summary.contains("command timeouts") {
+    if anomaly.event_class == EventClass::Timeout {
       let latest_timeout_ms = latest_stall_timeout_by_subject
         .get(&anomaly.subject)
         .copied()

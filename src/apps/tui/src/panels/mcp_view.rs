@@ -30,129 +30,123 @@ const MIN_ROWS_FOR_DETAIL: usize =
 
 const EMPTY_STATE_ROWS: usize = 2;
 
-const SCORE_EXACT: f64 = 0.0;
-const SCORE_PREFIX: f64 = 100.0;
-const SCORE_WORD_START: f64 = 200.0;
-const SCORE_SUBSTRING: f64 = 300.0;
-const SCORE_SUBSEQUENCE: f64 = 400.0;
-const SCORE_DESCRIPTION_WORD_START: f64 = 500.0;
-const SCORE_DESCRIPTION_SUBSTRING: f64 = 600.0;
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum SearchMatch {
+  Exact,
+  Prefix(usize),
+  Word,
+  Substring(usize),
+  Subsequence(usize),
+  DescriptionWord,
+  DescriptionSubstring(usize),
+}
 
-fn words(text: &str) -> Vec<String> {
-  text
-    .to_lowercase()
-    .split(|c: char| !c.is_alphanumeric())
-    .filter(|word| !word.is_empty())
-    .map(str::to_string)
-    .collect()
+#[derive(Default, PartialEq, Eq, PartialOrd, Ord)]
+struct RowRank {
+  description_substrings: usize,
+  description_words: usize,
+  subsequences: usize,
+  substrings: usize,
+  words: usize,
+  prefixes: usize,
+  unmatched_units: usize,
+}
+
+impl RowRank {
+  fn include(&mut self, matched: SearchMatch) {
+    let (count, units) = match matched {
+      SearchMatch::Exact => return,
+      SearchMatch::Prefix(rest) => (&mut self.prefixes, rest),
+      SearchMatch::Word => (&mut self.words, 0),
+      SearchMatch::Substring(at) => (&mut self.substrings, at),
+      SearchMatch::Subsequence(gaps) => (&mut self.subsequences, gaps),
+      SearchMatch::DescriptionWord => (&mut self.description_words, 0),
+      SearchMatch::DescriptionSubstring(at) => (&mut self.description_substrings, at),
+    };
+    *count += 1;
+    self.unmatched_units += units;
+  }
 }
 
 fn utf16_len(text: &str) -> usize {
   text.chars().map(char::len_utf16).sum()
 }
 
-fn utf16_index(haystack: &[u16], needle: &[u16]) -> Option<usize> {
-  if needle.is_empty() || haystack.len() < needle.len() {
-    return None;
-  }
-  haystack
-    .windows(needle.len())
-    .position(|window| window == needle)
+fn word_prefix(text: &str, token: &str) -> bool {
+  text
+    .split(|c: char| !c.is_alphanumeric())
+    .any(|word| word.starts_with(token))
 }
 
-fn identity_match_score(text: &str, token: &str) -> Option<f64> {
-  let haystack = text.to_lowercase();
-  if haystack == *token {
-    return Some(SCORE_EXACT);
-  }
-  if let Some(rest) = haystack.strip_prefix(token) {
-    return Some(SCORE_PREFIX + utf16_len(rest) as f64 * 0.01);
-  }
-  if words(&haystack).iter().any(|word| word.starts_with(token)) {
-    return Some(SCORE_WORD_START);
-  }
-  let units: Vec<u16> = haystack.encode_utf16().collect();
-  let token_units: Vec<u16> = token.encode_utf16().collect();
-  if let Some(at) = utf16_index(&units, &token_units) {
-    return Some(SCORE_SUBSTRING + at as f64 * 0.01);
-  }
-  subsequence_match_score(&units, &token_units)
+fn substring_offset(text: &str, token: &str) -> Option<usize> {
+  text.find(token).map(|at| utf16_len(&text[..at]))
 }
 
-fn subsequence_match_score(haystack: &[u16], token: &[u16]) -> Option<f64> {
-  if token.len() < 2 || token.len() > haystack.len() {
-    return None;
+fn identity_match(text: &str, token: &str) -> Option<SearchMatch> {
+  if text == token {
+    return Some(SearchMatch::Exact);
   }
-  let mut token_index = 0;
-  let mut run_length: i64 = 0;
-  let mut longest_run: i64 = 0;
-  let mut first_match: i64 = -1;
-  let mut last_match: i64 = -1;
-  let mut index = 0;
-  while index < haystack.len() && token_index < token.len() {
-    let matched = haystack[index] == token[token_index];
-    if !matched {
-      index += 1;
-      continue;
-    }
-    run_length = if last_match == index as i64 - 1 {
-      run_length + 1
-    } else {
-      1
-    };
-    longest_run = longest_run.max(run_length);
-    if first_match == -1 {
-      first_match = index as i64;
-    }
-    last_match = index as i64;
-    token_index += 1;
-    index += 1;
+  if let Some(rest) = text.strip_prefix(token) {
+    return Some(SearchMatch::Prefix(utf16_len(rest)));
   }
-  if token_index < token.len() || longest_run < 2.max((token.len() as i64 + 1) / 2) {
-    return None;
+  if word_prefix(text, token) {
+    return Some(SearchMatch::Word);
   }
-  let span = (last_match - first_match + 1) - token.len() as i64;
-  Some(SCORE_SUBSEQUENCE + span as f64 * 2.0)
+  if let Some(at) = substring_offset(text, token) {
+    return Some(SearchMatch::Substring(at));
+  }
+  subsequence_gaps(text, token).map(SearchMatch::Subsequence)
 }
 
-fn description_match_score(text: &str, token: &str) -> Option<f64> {
-  let haystack = text.to_lowercase();
-  if words(&haystack).iter().any(|word| word.starts_with(token)) {
-    return Some(SCORE_DESCRIPTION_WORD_START);
+fn subsequence_gaps(text: &str, token: &str) -> Option<usize> {
+  let mut wanted = token.chars();
+  let (_, mut text) = text.split_once(wanted.next()?)?;
+  let mut gaps = 0;
+  for character in wanted {
+    let (skipped, rest) = text.split_once(character)?;
+    gaps += utf16_len(skipped);
+    text = rest;
   }
-  let units: Vec<u16> = haystack.encode_utf16().collect();
-  let token_units: Vec<u16> = token.encode_utf16().collect();
-  utf16_index(&units, &token_units).map(|at| SCORE_DESCRIPTION_SUBSTRING + at as f64 * 0.01)
+  Some(gaps)
 }
 
-fn row_search_score(row: &McpServiceRow, query: &str) -> Option<f64> {
-  let query = query.trim().to_lowercase();
-  let tokens: Vec<&str> = query
-    .split_whitespace()
-    .filter(|token| !token.is_empty())
-    .collect();
-  if tokens.is_empty() {
-    return Some(0.0);
+fn description_match(text: &str, token: &str) -> Option<SearchMatch> {
+  if word_prefix(text, token) {
+    Some(SearchMatch::DescriptionWord)
+  } else {
+    substring_offset(text, token).map(SearchMatch::DescriptionSubstring)
   }
-  let mut total = 0.0;
-  for token in tokens {
-    let mut best: Option<f64> = None;
-    for field in row.identity_fields() {
-      if let Some(score) = identity_match_score(field, token) {
-        best = Some(best.map_or(score, |current| current.min(score)));
+}
+
+fn row_rank(row: &McpServiceRow, tokens: &mut [(&str, Option<SearchMatch>)]) -> Option<RowRank> {
+  for (_, best) in &mut *tokens {
+    *best = None;
+  }
+  for field in row.identity_fields() {
+    let text = field.to_lowercase();
+    for (token, best) in &mut *tokens {
+      if let Some(found) = identity_match(&text, token) {
+        *best = Some(best.map_or(found, |current| current.min(found)));
       }
     }
-    if best.is_none() {
-      for field in row.description_fields() {
-        if let Some(score) = description_match_score(field, token) {
-          best = Some(best.map_or(score, |current| current.min(score)));
+  }
+  if tokens.iter().any(|(_, best)| best.is_none()) {
+    for field in row.description_fields() {
+      let text = field.to_lowercase();
+      for (token, best) in &mut *tokens {
+        if matches!(best, None | Some(SearchMatch::DescriptionSubstring(_))) {
+          if let Some(found) = description_match(&text, token) {
+            *best = Some(best.map_or(found, |current| current.min(found)));
+          }
         }
       }
     }
-    best?;
-    total += best.expect("matched");
   }
-  Some(total)
+  let mut rank = RowRank::default();
+  for &(_, best) in tokens.iter() {
+    rank.include(best?);
+  }
+  Some(rank)
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -401,22 +395,29 @@ impl McpView {
   }
 
   fn refilter(&mut self) {
-    let query = self.search.value().to_string();
+    let query = self.search.value();
     let query_changed = query != self.last_query;
-    self.last_query.clone_from(&query);
-    let trimmed = query.trim().to_string();
-    self.filtered = if trimmed.is_empty() {
-      (0..self.rows.len()).collect()
+    if query_changed {
+      query.clone_into(&mut self.last_query);
+    }
+    let trimmed = query.trim();
+    self.filtered.clear();
+    if trimmed.is_empty() {
+      self.filtered.extend(0..self.rows.len());
     } else {
-      let mut scored: Vec<(f64, usize)> = self
+      let normalized = trimmed.to_lowercase();
+      let mut tokens: Vec<_> = normalized.split_whitespace().map(|t| (t, None)).collect();
+      let mut ranked: Vec<_> = self
         .rows
         .iter()
         .enumerate()
-        .filter_map(|(index, row)| Some((row_search_score(row, &trimmed)?, index)))
+        .filter_map(|(index, row)| Some((row_rank(row, &mut tokens)?, index)))
         .collect();
-      scored.sort_by(|left, right| left.0.total_cmp(&right.0));
-      scored.into_iter().map(|(_, index)| index).collect()
-    };
+      ranked.sort_unstable();
+      self
+        .filtered
+        .extend(ranked.into_iter().map(|(_, index)| index));
+    }
     if query_changed {
       self.selected = 0;
     } else {

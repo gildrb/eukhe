@@ -135,12 +135,16 @@ fn constraint_tags_merge_branches_and_bounds() {
 }
 
 #[test]
-fn long_tags_are_left_out() {
-  let long = "x".repeat(80);
-  let schema = json!({"properties": {"a": {"type": "string", "pattern": long, "default": "d"}}});
+fn long_tags_fit_at_the_rendered_utf16_boundary() {
+  let pattern = "𐐀".repeat(50);
+  let schema = json!({"properties": {"a": {"type": "string", "pattern": pattern}}});
+  let expected = format!("{{\n  // @pattern {pattern}\n  a?: string;\n}}");
+  let budget = expected.encode_utf16().count();
+  assert_eq!(schema_to_type(&schema), expected);
+  assert_eq!(schema_to_type_within(&schema, budget), expected);
   assert_eq!(
-    schema_to_type(&schema),
-    "{\n  // @default \"d\"\n  a?: string;\n}"
+    schema_to_type_within(&schema, budget - 1),
+    "{ a?: string; }"
   );
 }
 
@@ -166,17 +170,40 @@ fn local_references() {
 }
 
 #[test]
-fn ref_expansions_are_bounded() {
+fn sibling_references_do_not_consume_recursion_depth() {
   let mut properties = Map::new();
   for index in 0..33 {
     properties.insert(format!("p{index:02}"), json!({"$ref": "#/$defs/T"}));
   }
   let schema = json!({"$defs": {"T": {"type": "string"}}, "properties": properties});
   let rendered = schema_to_type(&schema);
-  assert!(
-    rendered.ends_with("p31?: string; p32?: unknown; }"),
-    "{rendered}"
+  assert_eq!(rendered.matches("?: string;").count(), 33);
+  assert_eq!(schema_to_type_within(&schema, rendered.len()), rendered);
+  assert_eq!(
+    schema_to_type_within(&schema, rendered.len() - 1),
+    "unknown"
   );
+}
+
+#[test]
+fn repeated_union_references_share_the_rendered_size_budget() {
+  let schema = json!({
+    "$defs": {"T": {"type": "string"}},
+    "anyOf": [{"$ref": "#/$defs/T"}, {"$ref": "#/$defs/T"}]
+  });
+  assert_eq!(schema_to_type_within(&schema, "string".len()), "string");
+}
+
+#[test]
+fn expanding_a_shared_subtree_cannot_bypass_the_reference_budget() {
+  let mut definitions = Map::new();
+  definitions.insert("0".to_owned(), json!({"type": "string"}));
+  for index in 1..=16 {
+    let child = json!({"$ref": format!("#/$defs/{}", index - 1)});
+    definitions.insert(index.to_string(), json!({"prefixItems": [child, child]}));
+  }
+  let schema = json!({"$defs": definitions, "$ref": "#/$defs/16"});
+  assert_eq!(schema_to_type(&schema), "unknown");
 }
 
 #[test]

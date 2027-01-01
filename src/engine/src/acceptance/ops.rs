@@ -7,7 +7,8 @@ use eukhe_durable::harness::{Conversation, Harness};
 use eukhe_durable::session::{SessionError, SessionResult};
 use eukhe_durable::types::{ConversationId, DocumentReader};
 use eukhe_types::acceptance::{
-  owner_checks, AcceptanceCheck, AcceptanceLabel, AcceptanceSeed, AcceptanceState, CheckSpec,
+  owner_checks, AcceptanceCheck, AcceptanceLabel, AcceptanceSeed, AcceptanceState, AttackOutcome,
+  CheckSpec,
 };
 
 use super::docs::{AcceptanceDoc, ACCEPTANCE_DOC};
@@ -69,6 +70,15 @@ pub(crate) async fn doc_parts(
   state_parts(conversation, doc.workspace.as_deref(), cx).await
 }
 
+/// # Errors
+pub(crate) async fn doc_parts_at(
+  conversation: &Conversation,
+  cwd: &Path,
+  cx: &Context,
+) -> SessionResult<StateParts> {
+  state_parts(conversation, Some(cwd), cx).await
+}
+
 pub struct AcceptanceReport {
   pub acceptance: AcceptanceState,
   pub exit_code: u64,
@@ -79,6 +89,32 @@ struct Observation {
   slots: Vec<verify::Slot>,
   gauges: Vec<strength::Gauge>,
   outcomes: Vec<attack::Outcome>,
+}
+
+fn replay_end(
+  doc: &mut AcceptanceDoc,
+  observed: Option<(u64, AcceptanceLabel)>,
+) -> SessionResult<()> {
+  let Some(end) = doc.settled_end().filter(|end| end.label.passed()) else {
+    return Ok(());
+  };
+  let at = end.at;
+  let label = if let Some((_, label)) = observed.filter(|(now, _)| *now == at) {
+    label
+  } else if doc
+    .attacks
+    .iter()
+    .any(|mark| mark.at == at && mark.outcome == AttackOutcome::Clean)
+  {
+    let checked = verify::label(at, &doc.claim(at).slots).map_err(core_error)?;
+    label_of(attack::label(checked, at, &doc.gauges(), &doc.outcomes(at)).map_err(core_error)?)
+  } else {
+    return Ok(());
+  };
+  if let Some(end) = &mut doc.last_end {
+    end.label = label;
+  }
+  Ok(())
 }
 
 async fn observe(
@@ -92,9 +128,10 @@ async fn observe(
   let gauges = doc.gauges();
   let outcomes = doc.outcomes(now);
   let checked = verify::label(now, &slots).map_err(core_error)?;
-  let label = attack::label(checked, now, &gauges, &outcomes).map_err(core_error)?;
+  let label = label_of(attack::label(checked, now, &gauges, &outcomes).map_err(core_error)?);
+  replay_end(&mut doc, Some((now, label)))?;
   let acceptance = AcceptanceState {
-    label: label_of(label),
+    label,
     state: now,
     revision: doc.revision,
     checks: doc.checks,
@@ -151,7 +188,7 @@ pub(crate) async fn protected_files(
   let Some(doc) = stored(reader, conversation_id, cx).await? else {
     return Ok(Vec::new());
   };
-  let workspace = doc.workspace.as_deref().unwrap_or(cwd);
+  let workspace = cwd;
   Ok(
     doc
       .checks
@@ -362,7 +399,7 @@ pub(crate) async fn checks_at(
   task_id: eukhe_durable::types::TaskId,
   cx: &Context,
 ) -> SessionResult<AnswerChecks> {
-  let Some(doc) = stored(reader, conversation_id, cx)
+  let Some(mut doc) = stored(reader, conversation_id, cx)
     .await?
     .filter(|doc| !doc.checks.is_empty())
   else {
@@ -373,6 +410,7 @@ pub(crate) async fn checks_at(
     .as_ref()
     .filter(|record| record.task_id == task_id)
     .is_some_and(|record| record.r#continue.is_some());
+  replay_end(&mut doc, None)?;
   Ok(
     if let (false, Some(end)) = (returned || doc.claimed, doc.settled_end()) {
       AnswerChecks::Ended(end.label)

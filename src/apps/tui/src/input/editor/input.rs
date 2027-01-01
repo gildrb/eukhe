@@ -114,6 +114,9 @@ const ORDINARY: &[(&str, Action)] = &[
 
 impl Editor {
   pub fn handle_input(&mut self, input: &str) {
+    if self.vim_handle_input(input) {
+      return;
+    }
     let bound = self.keybindings.matcher(input);
     if let Some(direction) = self.jump_mode.take() {
       if bound("tui.editor.jumpForward") || bound("tui.editor.jumpBackward") {
@@ -269,7 +272,7 @@ impl Editor {
     motion(self);
   }
 
-  fn submit_key(&mut self) {
+  pub(crate) fn submit_key(&mut self) {
     if self.disable_submit {
       return;
     }

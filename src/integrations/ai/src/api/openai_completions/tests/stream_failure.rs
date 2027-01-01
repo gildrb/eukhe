@@ -58,6 +58,36 @@ async fn http_429_appends_one_provider_stream_failure_diagnostic() {
 }
 
 #[tokio::test]
+async fn model_refusal_survives_a_generic_http_error_type() {
+  use crate::utils::retry::ModelRefusal;
+
+  let (fetch, _) = mock_fetch(|_| {
+    response(
+      400,
+      &[("content-type", "application/json")],
+      json!({"error": {
+        "type": "invalid_request_error",
+        "code": "unsupported_model",
+        "message": "無効"
+      }})
+      .to_string(),
+    )
+  });
+  let (_, message) = collect(stream_with_options(
+    &test_model(json!({})),
+    &user_context("hi"),
+    options_with_fetch(fetch),
+  ))
+  .await;
+  assert_eq!(ModelRefusal::of(&message), Some(ModelRefusal::Unsupported));
+  let diagnostics = message.diagnostics.expect("diagnostics");
+  assert_eq!(
+    details(&diagnostics[0])["providerErrorType"],
+    "invalid_request_error"
+  );
+}
+
+#[tokio::test]
 async fn a_stream_without_finish_reason_ends_with_a_stream_drop_failure() {
   let (_, _, message) = run_with_chunks(
     &test_model(json!({})),

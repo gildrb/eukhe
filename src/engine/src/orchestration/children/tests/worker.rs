@@ -574,7 +574,9 @@ async fn a_failed_queued_spawn_returns_its_assignment_to_the_queue() {
       .len(),
     1
   );
-  lock(&host.state).spawn_error = Some("host down".to_owned());
+  lock(&host.state).spawn_error = Some(eukhe_ai::utils::stream_failure::ProviderError::Message(
+    "host down".to_owned(),
+  ));
   pause_workers(
     &opened.harness,
     host.as_ref(),

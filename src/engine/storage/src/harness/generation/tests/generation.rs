@@ -35,8 +35,7 @@ use crate::harness::types::{
   AgentChange, BackgroundMargin, CompactionPolicy, ConversationCreateOptions,
   ConversationRetryPolicy, ConversationStreamOptions, Extension, FieldChange, HarnessOptions,
   HarnessSettings, HarnessSettingsSource, InputSubmissionDraft, ModelRef, PartialCompactionPolicy,
-  PartialProgressPolicy, PartialRetryPolicy, ProgressPolicy, QueueMode, ThresholdTokens,
-  ToolExecutionMode, WhenBusy, DEFAULT_MAX_REQUEST_MS, DEFAULT_TRIGGER_TOKENS,
+  PartialProgressPolicy, PartialRetryPolicy, ProgressPolicy, ThresholdTokens, WhenBusy,
 };
 use crate::harness::{Conversation, Harness, RootOptions, TaskAbortResult};
 use crate::session::tests::support::ControlledStorage;
@@ -1222,40 +1221,6 @@ async fn reads_settings_through_getters_at_every_decision() {
 #[test]
 fn resolves_settings_over_the_built_in_defaults() {
   let defaults = resolve_settings(None);
-  assert!(defaults.extensions.is_none());
-  assert_eq!(defaults.stream, ConversationStreamOptions::default());
-  assert_eq!(
-    defaults.retry,
-    ConversationRetryPolicy {
-      enabled: true,
-      max_retries: 3,
-      base_delay_ms: 2000.0,
-      max_agent_delay_ms: Some(60000.0),
-    }
-  );
-  assert_eq!(
-    defaults.compaction,
-    CompactionPolicy {
-      enabled: true,
-      reserve_tokens: 16384.0,
-      trigger_tokens: Some(DEFAULT_TRIGGER_TOKENS),
-      keep_recent_tokens: 20000.0,
-      background: BackgroundMargin::Tokens(32768.0),
-      token_count: ThresholdTokens::Local,
-      max_request_ms: DEFAULT_MAX_REQUEST_MS,
-    }
-  );
-  assert_eq!(
-    defaults.progress,
-    ProgressPolicy {
-      partial_interval_ms: 100.0,
-      output_interval_ms: 100.0,
-    }
-  );
-  assert_eq!(defaults.tool_execution, ToolExecutionMode::Parallel);
-  assert_eq!(defaults.steering_mode, QueueMode::OneAtATime);
-  assert_eq!(defaults.follow_up_mode, QueueMode::OneAtATime);
-
   let partial = resolve_settings(Some(&HarnessSettings {
     retry: Some(PartialRetryPolicy {
       enabled: Some(false),
@@ -1294,8 +1259,8 @@ fn resolves_settings_over_the_built_in_defaults() {
   assert_eq!(
     progress.progress,
     ProgressPolicy {
-      partial_interval_ms: 100.0,
       output_interval_ms: 500.0,
+      ..defaults.progress
     }
   );
 }

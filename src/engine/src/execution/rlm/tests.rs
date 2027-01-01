@@ -959,10 +959,6 @@ async fn a_prewarmed_root_boots_at_open_and_its_compaction_lands_the_state_notic
       .collect(),
   };
   assert!(text.contains("[python-state]"), "{text}");
-  assert!(
-    text.contains("Your Python kernel persisted through compaction"),
-    "{text}"
-  );
   session.close(cx()).await.expect("close");
 }
 

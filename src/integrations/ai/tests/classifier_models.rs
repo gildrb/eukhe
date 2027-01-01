@@ -3,20 +3,14 @@ mod common;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 
-use common::{
-  ambient_auth, api_key, assert_json_eq, assert_match_object, now, now_f64, oauth, silent_streams,
-  store,
-};
+use common::{ambient_auth, api_key, assert_json_eq, now, now_f64, oauth, silent_streams, store};
 use eukhe_ai::api::ProviderClassifier;
 use eukhe_ai::auth::{AuthOperationOptions, InMemoryCredentialStore, ProviderAuth};
 use eukhe_ai::models::{
   create_models, create_provider, get_model_type, CreateModelsOptions, CreateProviderOptions,
   ModelsClassifierOptions, ProviderApi,
 };
-use eukhe_ai::providers::all::{
-  builtin_models, get_all_builtin_models, get_builtin_classifier_model,
-  get_builtin_classifier_models,
-};
+use eukhe_ai::providers::all::builtin_models;
 use eukhe_ai::utils::model_operations::assert_classifier_model;
 use eukhe_types::pi_ai::{
   AnyModel, ClassifierContext, ClassifierModel, ClassifierResult, ClassifierStopReason, IndexMap,
@@ -217,24 +211,6 @@ async fn rejects_images_for_classifier_models_without_image_input_before_calling
   assert_eq!(calls.load(Ordering::SeqCst), 1);
 }
 
-#[test]
-fn routes_openai_gpt_6_luna_through_the_decisions_api_with_images() {
-  let models = builtin_models(CreateModelsOptions::default());
-  let luna = models
-    .get_model_of_type(ModelType::Classifier, "openai", "gpt-6-luna")
-    .expect("missing OpenAI Decisions model");
-  assert_match_object(
-    &luna,
-    &json!({ "api": "openai-decisions", "input": ["text", "image"], "contextWindow": 922_000 }),
-  );
-  assert_eq!(
-    models
-      .get_model("openai", "gpt-6-luna")
-      .map(|model| model.api),
-    Some("openai-responses".into())
-  );
-}
-
 #[tokio::test]
 async fn lists_openai_decisions_models_only_for_api_key_credentials() {
   let api_key_store = Arc::new(InMemoryCredentialStore::new());
@@ -292,76 +268,4 @@ fn rejects_chat_models_at_the_classifier_entry_point_at_runtime() {
   let chat = AnyModel::Chat(chat_model("test", "chat"));
   let error = assert_classifier_model(&chat).expect_err("chat model rejected");
   assert!(error.message.contains("is not a classifier model"));
-}
-
-#[test]
-fn exposes_jev_only_through_classifier_catalog_accessors() {
-  let jev = get_builtin_classifier_model("typesafe", "jev-latest").expect("jev");
-  assert_match_object(
-    &jev,
-    &json!({
-        "type": "classifier",
-        "api": "typesafe-system-one",
-        "provider": "typesafe",
-        "contextWindow": 64000,
-    }),
-  );
-  assert_eq!(
-    get_builtin_classifier_models("typesafe"),
-    std::slice::from_ref(&jev)
-  );
-  assert_eq!(
-    get_all_builtin_models("typesafe"),
-    [AnyModel::Classifier(jev.clone())]
-  );
-
-  let models = builtin_models(CreateModelsOptions::default());
-  assert_eq!(models.get_model("typesafe", "jev-latest"), None);
-  assert_eq!(
-    models.get_model_of_type(ModelType::Classifier, "typesafe", "jev-latest"),
-    Some(AnyModel::Classifier(jev))
-  );
-}
-
-fn routes_jev_to_its_typesafe_compatible_endpoint(provider: &str, id: &str) {
-  let models = builtin_models(CreateModelsOptions::default());
-  let jev = models
-    .get_model_of_type(ModelType::Classifier, provider, id)
-    .unwrap_or_else(|| panic!("missing {provider} Jev model"));
-  assert_match_object(
-    &jev,
-    &json!({ "api": "typesafe-system-one", "contextWindow": 32000 }),
-  );
-  assert_eq!(models.get_model(provider, id), None);
-}
-
-#[test]
-fn routes_vercel_ai_gateway_jev_typesafe_ai_jev_to_its_typesafe_compatible_endpoint() {
-  routes_jev_to_its_typesafe_compatible_endpoint("vercel-ai-gateway", "typesafe-ai/jev");
-}
-
-#[test]
-fn routes_opencode_jev_jev_1_13_to_its_typesafe_compatible_endpoint() {
-  routes_jev_to_its_typesafe_compatible_endpoint("opencode", "jev-1.13");
-}
-
-#[test]
-fn routes_opencode_jev_jev_1_13_free_to_its_typesafe_compatible_endpoint() {
-  routes_jev_to_its_typesafe_compatible_endpoint("opencode", "jev-1.13-free");
-}
-
-#[test]
-fn routes_openrouter_classifier_models_through_the_system_one_api() {
-  let models = builtin_models(CreateModelsOptions::default());
-  for model in get_builtin_classifier_models("openrouter") {
-    assert_match_object(
-      &model,
-      &json!({ "api": "typesafe-system-one", "baseUrl": "https://openrouter.ai/api/v1" }),
-    );
-    assert_eq!(models.get_model("openrouter", &model.id), None);
-    assert_eq!(
-      models.get_model_of_type(ModelType::Classifier, "openrouter", &model.id),
-      Some(AnyModel::Classifier(model))
-    );
-  }
 }

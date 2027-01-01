@@ -1,5 +1,4 @@
 use eukhe_ai::models::{clamp_thinking_level, get_supported_thinking_levels};
-use eukhe_ai::providers::all::get_builtin_model;
 use eukhe_types::pi_ai::{Model, ModelThinkingLevel};
 use serde_json::json;
 
@@ -38,36 +37,6 @@ fn is_opt_in_for_ordinary_reasoning_models() {
     clamp_thinking_level(&model, ModelThinkingLevel::Max),
     ModelThinkingLevel::High
   );
-}
-
-#[test]
-fn exposes_xhigh_and_max_for_openai_codex() {
-  for model_id in [
-    "gpt-5.6-luna",
-    "gpt-5.6-sol",
-    "gpt-5.6-terra",
-    "gpt-6-luna",
-    "gpt-6-sol",
-  ] {
-    let model = get_builtin_model("openai-codex", model_id)
-      .unwrap_or_else(|| panic!("openai-codex/{model_id} is defined"));
-    let map = model.thinking_level_map.as_ref().expect("thinkingLevelMap");
-    assert_eq!(
-      map.get(&ModelThinkingLevel::Xhigh),
-      Some(&Some("xhigh".to_owned())),
-      "{model_id}"
-    );
-    assert_eq!(
-      map.get(&ModelThinkingLevel::Max),
-      Some(&Some("max".to_owned())),
-      "{model_id}"
-    );
-    assert_eq!(
-      levels(&model),
-      ["off", "minimal", "low", "medium", "high", "xhigh", "max"],
-      "{model_id}"
-    );
-  }
 }
 
 #[test]

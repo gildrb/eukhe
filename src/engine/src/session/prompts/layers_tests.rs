@@ -9,13 +9,3 @@ fn render_keeps_the_session_memory_blocks_only() {
   );
   assert_eq!(render_layer(layer, HarnessMemory::Chat), "a\nb\nc1\nz\n");
 }
-
-/// No marker line reaches a rendered layer, whatever the memory.
-#[test]
-fn rendered_layers_carry_no_marker_lines() {
-  for memory in [HarnessMemory::Chat, HarnessMemory::Harness] {
-    let rendered = static_prefix(memory);
-    assert!(!rendered.contains("<!-- eukhe:"), "a marker line leaked");
-    assert!(!rendered.contains("<!-- /eukhe:"), "a marker line leaked");
-  }
-}

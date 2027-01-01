@@ -1,6 +1,8 @@
 use serde_json::Value;
 
-use super::{ActionUpdate, AgentsViewMode, AgentsViewRow, Composer, DaemonClient, UiInput};
+use super::{
+  ActionUpdate, AgentsViewMode, AgentsViewRow, Composer, DaemonClient, StatusTone, UiInput,
+};
 use crate::agents::agents_view_forest::{RowKind, SessionTarget};
 use crate::input::editor::Editor;
 use eukhe_client::daemon_client::CommandFailed;
@@ -66,7 +68,7 @@ impl AgentsViewMode {
       return;
     };
     let Some((target, name)) = Self::rename_target_of(row) else {
-      self.set_status("This session cannot be renamed");
+      self.set_status_tone("This session cannot be renamed", StatusTone::Warning);
       return;
     };
     let mut editor = Editor::new();
@@ -85,7 +87,7 @@ impl AgentsViewMode {
     }
     match Composer::submitted(&mut rename.editor, key) {
       Some(name) if !name.is_empty() => {
-        self.set_status("Renaming agent...");
+        self.set_status_tone("Renaming agent...", StatusTone::Muted);
         self.pending_rename = Some(Rename {
           target: rename.target,
           name,
@@ -102,7 +104,7 @@ impl AgentsViewMode {
         if matches!(&self.composer, Composer::Reply(reply) if reply.in_flight.is_some()) {
           self.disarm_reply();
         }
-        self.set_status(&format!("Renamed to {}", rename.name));
+        self.set_status_tone(&format!("Renamed to {}", rename.name), StatusTone::Muted);
         if let RenameTarget::Saved { session_path } = rename.target {
           if let Some(saved) = self
             .saved
@@ -118,7 +120,10 @@ impl AgentsViewMode {
         if let Composer::Reply(reply) = &mut self.composer {
           reply.restore_in_flight();
         }
-        self.set_status(&format!("Failed to rename agent: {error}"));
+        self.set_status_tone(
+          &format!("Failed to rename agent: {error}"),
+          StatusTone::Error,
+        );
       }
     }
   }

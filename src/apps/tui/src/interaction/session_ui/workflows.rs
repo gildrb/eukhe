@@ -1,3 +1,4 @@
+use std::sync::Arc;
 use std::time::Duration;
 
 use anyhow::Result;
@@ -10,8 +11,7 @@ use crate::interaction::session_ui::{picker_viewport_rows, UI_REQUEST_TIMEOUT_MS
 use crate::panels::workflow_view::{parse_workflow_runs, WorkflowView, WorkflowViewAction};
 
 pub(crate) struct WorkflowUpdate {
-  session: String,
-  epoch: u64,
+  session: Arc<str>,
   runs: Result<Vec<WorkflowRunSnapshot>, WorkflowFetchError>,
 }
 
@@ -23,11 +23,15 @@ enum WorkflowFetchError {
   Refresh(#[from] super::RefreshError),
 }
 
+struct WorkflowRefresh {
+  session: Arc<str>,
+  task: tokio::task::JoinHandle<()>,
+}
+
 #[derive(Default)]
 pub(crate) struct WorkflowLane {
   pub(crate) runs: Vec<WorkflowRunSnapshot>,
-  in_flight: bool,
-  epoch: u64,
+  in_flight: Option<WorkflowRefresh>,
 }
 
 impl super::SessionUi {
@@ -90,44 +94,62 @@ impl super::SessionUi {
         } else {
           self.toast(&format!("Workflow run {run_id} cancelled"), view);
         }
-        self.spawn_workflow_refresh();
+        self.restart_workflow_refresh();
       }
     }
   }
 
   pub(crate) fn spawn_workflow_refresh(&mut self) {
-    if !self.workflow_activity_supported() || self.workflow_lane.in_flight {
+    if self
+      .workflow_lane
+      .in_flight
+      .as_ref()
+      .is_none_or(|refresh| refresh.session.as_ref() != self.active_session_id)
+    {
+      self.restart_workflow_refresh();
+    }
+  }
+
+  pub(super) fn restart_workflow_refresh(&mut self) {
+    if let Some(previous) = self.workflow_lane.in_flight.take() {
+      previous.task.abort();
+    }
+    if !self.workflow_activity_supported() {
       return;
     }
-    self.workflow_lane.in_flight = true;
-    self.workflow_lane.epoch += 1;
-    let epoch = self.workflow_lane.epoch;
     let client = self.client.clone();
-    let session = self.active_session_id.clone();
+    let session = Arc::<str>::from(self.active_session_id.as_str());
+    let owner = Arc::clone(&session);
     let tx = self.workflow_updates.clone();
-    tokio::spawn(async move {
+    let task = tokio::spawn(async move {
       let request = client.request_ok(DaemonCommand::WorkflowActivity {
         id: None,
-        active_session_id: session.clone(),
+        active_session_id: session.to_string(),
         rest: Map::default(),
       });
       let runs = super::bounded_refresh(Duration::from_millis(UI_REQUEST_TIMEOUT_MS), request)
         .await
         .map_err(WorkflowFetchError::from)
         .and_then(|data| parse_workflow_runs(&data).ok_or(WorkflowFetchError::Malformed));
-      let _ = tx.send(WorkflowUpdate {
-        session,
-        epoch,
-        runs,
-      });
+      let _ = tx.send(WorkflowUpdate { session, runs });
+    });
+    self.workflow_lane.in_flight = Some(WorkflowRefresh {
+      session: owner,
+      task,
     });
   }
 
   pub(crate) fn apply_workflow_update(&mut self, update: WorkflowUpdate, view: &mut AgentView) {
-    self.workflow_lane.in_flight = false;
-    if update.session != self.active_session_id || update.epoch != self.workflow_lane.epoch {
+    if update.session.as_ref() != self.active_session_id
+      || self
+        .workflow_lane
+        .in_flight
+        .as_ref()
+        .is_none_or(|refresh| !Arc::ptr_eq(&refresh.session, &update.session))
+    {
       return;
     }
+    self.workflow_lane.in_flight = None;
     match update.runs {
       Ok(runs) => {
         if let Some(page) = view.workflow_view.as_mut() {

@@ -180,14 +180,6 @@ pub fn create_heartbeat_prompt_message(
 const JOB_OUTPUT_PREVIEW_LINES: usize = 12;
 const JOB_OUTPUT_PREVIEW_BYTES: usize = 1200;
 
-fn preview_line(line: &str) -> Cow<'_, str> {
-  if line.starts_with("$ ") {
-    command_excerpt(line)
-  } else {
-    Cow::Borrowed(line)
-  }
-}
-
 fn preview_byte_edge(chars: impl Iterator<Item = char>, budget: usize) -> String {
   let mut edge = String::new();
   for ch in chars {
@@ -204,9 +196,6 @@ fn preview_job_output(output: &str, lines: usize) -> String {
   const TAIL: usize = 8;
   let bytes = output.len();
   if lines == 1 {
-    if output.starts_with("$ ") {
-      return command_excerpt(output).into_owned();
-    }
     let head = &output[..output.floor_char_boundary(JOB_OUTPUT_PREVIEW_BYTES / 2)];
     let tail = &output[output.ceil_char_boundary(bytes - JOB_OUTPUT_PREVIEW_BYTES / 2)..];
     let omitted = bytes - head.len() - tail.len();
@@ -215,8 +204,8 @@ fn preview_job_output(output: &str, lines: usize) -> String {
 
   let mut remaining = output.lines();
   let mut selected = Vec::with_capacity(HEAD + TAIL + 1);
-  selected.extend(remaining.by_ref().take(HEAD).map(preview_line));
-  selected.extend(remaining.rev().take(TAIL).map(preview_line));
+  selected.extend(remaining.by_ref().take(HEAD));
+  selected.extend(remaining.rev().take(TAIL));
   selected[HEAD..].reverse();
   let earlier = lines - selected.len();
   let size = selected.iter().map(|line| line.len()).sum::<usize>() + selected.len() - 1;
@@ -229,7 +218,7 @@ fn preview_job_output(output: &str, lines: usize) -> String {
     format!("... ({bytes} bytes total)")
   };
   if size + marker.len() < JOB_OUTPUT_PREVIEW_BYTES {
-    selected.insert(HEAD, Cow::Owned(marker));
+    selected.insert(HEAD, &marker);
     return selected.join("\n");
   }
 
@@ -458,11 +447,6 @@ fn multiline_previews_bound_the_marker_and_keep_disjoint_edges() {
     assert_eq!(preview.matches("first").count(), 1);
     assert_eq!(preview.matches("bytes total").count(), 1);
   }
-  let command = format!("first\n$ {}\nlast", "x".repeat(1500));
-  let preview = preview_job_output(&command, command.lines().count());
-  assert_eq!(preview.lines().count(), 3);
-  assert!(preview.starts_with("first\n$ "));
-  assert!(preview.ends_with("\nlast"));
 }
 
 #[cfg(test)]

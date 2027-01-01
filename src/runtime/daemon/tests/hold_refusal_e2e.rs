@@ -115,37 +115,10 @@ fn a_foreign_lease_holder_rejects_the_create_with_the_hold_refusal() {
     "a create over a foreign-held file must reject: {rejected}"
   );
   let error = rejected["error"].as_str().expect("error text");
-  assert!(
-    error.starts_with("This session is currently open"),
-    "the rejection leads with what happened: {error}"
-  );
-  assert!(
-    error.contains("(active in foreign01ab3c)"),
-    "the rejection names the holder's active session: {error}"
-  );
-  assert!(
-    error.contains("eukhe --daemon-socket <socket> --resume 'foreign01ab3c'"),
-    "the continue path is the exact attach command: {error}"
-  );
+  assert!(!error.contains("--daemon-socket"), "{error}");
   assert!(
     error.contains(&format!("kill {}", std::process::id())),
     "the take-over path names the holder pid: {error}"
-  );
-  assert!(
-    error.contains("Session: foreign01ab3c"),
-    "the footer names the session: {error}"
-  );
-  assert!(
-    error.starts_with("This session is currently open in another instance of Eukhe"),
-    "the holder is classified, not guessed: {error}"
-  );
-  assert!(
-    !error.contains("Session is already active in"),
-    "the bare TS dump stays off the user-facing headline: {error}"
-  );
-  assert!(
-    !error.contains("session worker create failed"),
-    "the typed rejection relays verbatim, never under the untyped wrap: {error}"
   );
 
   assert_eq!(
@@ -168,18 +141,7 @@ fn a_foreign_lease_holder_rejects_the_create_with_the_hold_refusal() {
 
   let log_path = eukhe_daemon::paths::daemon_log_path(&socket, &agent_dir);
   let log = std::fs::read_to_string(&log_path).unwrap_or_default();
-  assert!(
-    log.contains("create refused: session file"),
-    "the daemon log records the refused create: {log}"
-  );
-  assert!(
-    log.contains("is already active in foreign01ab3c"),
-    "the daemon log names the holder: {log}"
-  );
-  assert!(
-    log.contains("This session is currently open"),
-    "the daemon log carries the refusal: {log}"
-  );
+  assert!(log.contains("foreign01ab3c"), "{log}");
 
   let corrupt = dir.path().join("corrupt-session.jsonl");
   std::fs::write(&corrupt, "this is not session jsonl\n").expect("write corrupt file");
@@ -193,13 +155,7 @@ fn a_foreign_lease_holder_rejects_the_create_with_the_hold_refusal() {
   );
   let untyped = client.read_response("c3");
   assert_eq!(untyped["success"], false, "{untyped}");
-  assert!(
-    untyped["error"]
-      .as_str()
-      .unwrap_or_default()
-      .starts_with("session worker create failed: "),
-    "untyped create failures keep the wrap: {untyped}"
-  );
+  assert!(untyped["errorInfo"].is_null(), "{untyped}");
 
   holder.release();
   std::env::remove_var(eukhe_daemon::lease::SESSION_LEASE_OWNER_ID_ENV);

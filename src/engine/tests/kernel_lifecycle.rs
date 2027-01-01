@@ -261,6 +261,49 @@ async fn a_boot_only_kernel_snapshot_saves_no_names() {
 }
 
 #[tokio::test]
+async fn host_request_preserves_typed_failures_without_classifying_prose() {
+  use eukhe_ai::utils::stream_failure::ProviderError;
+  use eukhe_core::execution::kernel::shared::host_handler;
+
+  let mut options = test_options(None);
+  options.host_handlers.register(
+    "rlm.run",
+    host_handler(|payload| async move {
+      let error = match payload.data["prompt"].as_str() {
+        Some("typed") => ProviderError::from_http_status_body(
+          400,
+          r#"{"error":{"type":"rate_limit_error"}}"#,
+          HashMap::new(),
+        ),
+        Some("untyped") => ProviderError::Message("rate_limit 429 quota".to_owned()),
+        _ => ProviderError::from_http_status_body(403, "rate_limit", HashMap::new()),
+      };
+      Err(anyhow::Error::new(error).context("spawn"))
+    }),
+  );
+  let manager = started_manager(options).await;
+  let result = execute(
+    &manager,
+    r#"import rlm
+for prompt in ("typed", "untyped", "denied"):
+    try:
+        await rlm.host_request("rlm.run", {"prompt": prompt})
+    except RuntimeError as error:
+        print(getattr(error, "kind", None), str(error).startswith("spawn: "))"#,
+  )
+  .await;
+  assert_eq!(result.status, ExecuteStatus::Ok, "{:?}", result.error);
+  assert_eq!(
+    result.stdout.trim(),
+    "rate_limit True\nNone True\npermission True"
+  );
+  manager
+    .shutdown(KernelShutdownOptions::default())
+    .await
+    .expect("shutdown");
+}
+
+#[tokio::test]
 async fn host_requests_round_trip_to_registered_handlers() {
   let mut handlers = HostRequestHandlers::new();
   handlers.register(

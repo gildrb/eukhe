@@ -1,4 +1,4 @@
-use std::collections::{HashMap, VecDeque};
+use std::collections::HashMap;
 use std::sync::LazyLock;
 
 use fancy_regex::Regex;
@@ -41,15 +41,12 @@ const TRAILING_MARKERS: &[&str] = &[
 
 const TRAILING_SUFFIXES: &[&str] = &["-contributor", "-extra-high", "-none", "-max", "-wm"];
 
-const FAMILY_PREFIXES: &[&str] = &[
-  "claude", "gemini", "gpt", "grok", "glm", "qwen", "deepseek", "kimi", "mimo", "doubao", "ernie",
-  "gemma", "minimax", "step", "command", "jamba", "llama", "o1", "o3", "o4", "o5",
-];
-
-static LEADING_BRACKETED_AFFIX: LazyLock<Regex> =
-  LazyLock::new(|| Regex::new(r"^(?:\s*(?:\[|【)[^\]】]+(?:\]|】)\s*)+").expect("a valid pattern"));
-static TRAILING_BRACKETED_AFFIX: LazyLock<Regex> =
-  LazyLock::new(|| Regex::new(r"(?:\s*(?:\[|【)[^\]】]+(?:\]|】)\s*)+$").expect("a valid pattern"));
+static LEADING_BRACKETED_AFFIX: LazyLock<Regex> = LazyLock::new(|| {
+  Regex::new(r"^(?:(?:\[[^\[\]【】]+\]|【[^\[\]【】]+】)\s*)+").expect("a valid pattern")
+});
+static TRAILING_BRACKETED_AFFIX: LazyLock<Regex> = LazyLock::new(|| {
+  Regex::new(r"(?:\s*(?:\[[^\[\]【】]+\]|【[^\[\]【】]+】))+$").expect("a valid pattern")
+});
 
 static INDEX: LazyLock<ReferenceIndex> = LazyLock::new(|| {
   build_index(
@@ -72,11 +69,13 @@ const fn limits_of(context_window: u64, max_tokens: u64) -> ReferenceLimits {
 }
 
 fn build_index<'a>(models: impl Iterator<Item = (&'a str, ReferenceLimits)>) -> ReferenceIndex {
-  let exact = largest_limits(models.map(|(id, limits)| (id.trim().to_lowercase(), limits)));
+  let exact = largest_limits(models.filter_map(|(id, limits)| {
+    let id = id.trim();
+    (!id.is_empty() && !id.starts_with('@')).then(|| (id.to_lowercase(), limits))
+  }));
   let suffix_alias = largest_limits(exact.iter().filter_map(|(id, &limits)| {
     let (_, suffix) = id.rsplit_once('/')?;
-    let alias = model_like_segments(suffix).into_iter().next()?;
-    Some((alias, limits))
+    (!suffix.is_empty() && !suffix.starts_with('@')).then(|| (suffix.to_owned(), limits))
   }));
   ReferenceIndex {
     exact,
@@ -97,49 +96,7 @@ fn largest_limits(
   by_id
 }
 
-fn normalize_whitespace(value: &str) -> String {
-  value.split_whitespace().collect::<Vec<_>>().join(" ")
-}
-
-fn model_like_segments(lowered: &str) -> Vec<String> {
-  let mut segments: Vec<String> = Vec::new();
-  for segment in
-    lowered.split(|c: char| !(c.is_ascii_lowercase() || c.is_ascii_digit() || ".:-".contains(c)))
-  {
-    if FAMILY_PREFIXES
-      .iter()
-      .any(|prefix| segment.starts_with(prefix))
-      && segment.bytes().any(|byte| byte.is_ascii_digit())
-      && !segments.iter().any(|seen| seen == segment)
-    {
-      segments.push(segment.to_owned());
-    }
-  }
-  segments.sort_by(|left, right| right.len().cmp(&left.len()).then_with(|| left.cmp(right)));
-  segments
-}
-
-fn bracket_stripped(model_id: &str) -> Vec<String> {
-  if !model_id.contains(['[', ']', '【', '】']) {
-    return Vec::new();
-  }
-  let normalized = normalize_whitespace(model_id);
-  let strip = |pattern: &Regex, value: &str| pattern.replace(value, "").into_owned();
-  let stripped_leading = strip(&LEADING_BRACKETED_AFFIX, &normalized);
-  let mut candidates: Vec<String> = Vec::new();
-  for candidate in [
-    normalize_whitespace(&strip(&TRAILING_BRACKETED_AFFIX, &stripped_leading)),
-    normalize_whitespace(&stripped_leading),
-    normalize_whitespace(&strip(&TRAILING_BRACKETED_AFFIX, &normalized)),
-  ] {
-    if !candidate.is_empty() && candidate != normalized && !candidates.contains(&candidate) {
-      candidates.push(candidate);
-    }
-  }
-  candidates
-}
-
-fn strip_trailing_marker<'a>(candidate: &'a str, lower: &str) -> Option<&'a str> {
+fn strip_trailing_marker(lower: &str) -> Option<&str> {
   let marker = TRAILING_MARKERS
     .iter()
     .filter(|marker| {
@@ -153,50 +110,76 @@ fn strip_trailing_marker<'a>(candidate: &'a str, lower: &str) -> Option<&'a str>
     .filter(|suffix| lower.ends_with(*suffix))
     .map(|suffix| suffix.len());
   let length = marker.chain(suffix).max()?;
-  (length < candidate.len() && candidate.is_char_boundary(candidate.len() - length))
-    .then(|| &candidate[..candidate.len() - length])
+  (length < lower.len()).then(|| &lower[..lower.len() - length])
+}
+
+fn lookup(id: &str, index: &ReferenceIndex) -> Option<ReferenceLimits> {
+  let find = |key: &str| {
+    index
+      .exact
+      .get(key)
+      .or_else(|| index.suffix_alias.get(key))
+      .copied()
+  };
+  if let Some(limits) = find(id) {
+    return Some(limits);
+  }
+  let dashed = id.contains(':').then(|| id.replace(':', "-"));
+  let mut candidate = dashed.as_deref().unwrap_or(id);
+  loop {
+    if let Some(limits) = dashed.as_ref().and_then(|_| find(candidate)) {
+      return Some(limits);
+    }
+    candidate = strip_trailing_marker(candidate)?;
+    if let Some(limits) = find(&id[..candidate.len()]) {
+      return Some(limits);
+    }
+  }
 }
 
 fn resolve(model_id: &str, index: &ReferenceIndex) -> Option<ReferenceLimits> {
-  if model_id.starts_with('@') {
+  let id = model_id.trim();
+  if id.starts_with('@') {
     return None;
   }
-  let mut candidates = Vec::new();
-  let mut queue = VecDeque::from([model_id.to_owned()]);
-  while let Some(raw) = queue.pop_front() {
-    let candidate = raw.trim().to_owned();
-    if candidate.is_empty() || candidates.contains(&candidate) {
-      continue;
-    }
-    let lowered = candidate.to_lowercase();
-    if let Some(limits) = index
-      .exact
-      .get(&lowered)
-      .or_else(|| index.suffix_alias.get(&lowered))
-    {
+  let lowered;
+  let mut id = if id.chars().any(char::is_uppercase) {
+    lowered = id.to_lowercase();
+    &lowered[..]
+  } else {
+    id
+  };
+  if id.contains(['[', ']', '【', '】']) {
+    if let Some(limits) = index.exact.get(id) {
       return Some(*limits);
     }
-    queue.extend(bracket_stripped(&candidate));
-    queue.extend(model_like_segments(&lowered));
-    for suffix in [":cloud", "-cloud"] {
-      if lowered.ends_with(suffix) && candidate.is_char_boundary(candidate.len() - suffix.len()) {
-        queue.push_back(candidate[..candidate.len() - suffix.len()].to_owned());
-      }
+    if let Some(label) = LEADING_BRACKETED_AFFIX.find(id).ok()? {
+      id = &id[label.end()..];
     }
-    if let Some((_, bare)) = candidate.rsplit_once('/') {
-      queue.push_back(bare.to_owned());
+    if let Some(label) = TRAILING_BRACKETED_AFFIX.find(id).ok()? {
+      id = &id[..label.start()];
     }
-    if candidate.contains(':') {
-      queue.push_back(candidate.replace(':', "-"));
+    if id.contains(['[', ']', '【', '】']) {
+      return None;
     }
-    let stripped = strip_trailing_marker(&candidate, &lowered);
-    if lowered != candidate {
-      queue.push_back(lowered);
-    }
-    queue.extend(stripped.map(str::to_owned));
-    candidates.push(candidate);
   }
-  None
+  if id.starts_with('@') {
+    return None;
+  }
+  loop {
+    if let Some(limits) = lookup(id, index) {
+      return Some(limits);
+    }
+    let (namespace, rest) = id.split_once('/')?;
+    if namespace.is_empty()
+      || namespace.starts_with('@')
+      || namespace.contains(char::is_whitespace)
+      || lookup(namespace, index).is_some()
+    {
+      return None;
+    }
+    id = rest;
+  }
 }
 
 pub(crate) fn limits(model_id: &str) -> Option<ReferenceLimits> {

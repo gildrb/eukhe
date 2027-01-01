@@ -26,14 +26,6 @@ fn eu_sonnet() -> Model {
   )
 }
 
-#[test]
-fn assigns_eu_central_1_runtime_urls_to_built_in_eu_inference_profiles() {
-  assert_eq!(
-    eu_sonnet().base_url,
-    "https://bedrock-runtime.eu-central-1.amazonaws.com"
-  );
-}
-
 #[tokio::test]
 async fn does_not_pin_standard_aws_endpoints_when_aws_region_is_configured() {
   let _env = EnvGuard::new(&[("AWS_REGION", "us-east-2")]).await;

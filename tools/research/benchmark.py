@@ -46,7 +46,7 @@ SCENARIOS = {
 
 def stage(root: Path) -> Path:
   repo = package_release.ROOT
-  build = repo / "target/release"
+  build = Path(os.environ.get("CARGO_TARGET_DIR", repo / "target")) / "release"
   catalog = root / "catalog"
   bundle_catalog.generate_bundled_catalog_assets(
     bundle_catalog.parse_args(["generate", "--out", str(catalog)])
@@ -134,10 +134,9 @@ def trial(root: Path, binary: Path, profile: bool) -> dict[str, float]:
   return metrics
 
 
-def main() -> None:
+def main(binary: Path) -> None:
   with tempfile.TemporaryDirectory() as tmp:
     root = Path(tmp)
-    binary = stage(root)
     profile = trial(root / "0", binary, True)
     runs = [trial(root / str(i), binary, False) for i in range(1, 4)]
     for key in runs[0]:
@@ -154,4 +153,5 @@ def main() -> None:
 
 
 if __name__ == "__main__":
-  main()
+  with tempfile.TemporaryDirectory() as tmp:
+    main(stage(Path(tmp)))

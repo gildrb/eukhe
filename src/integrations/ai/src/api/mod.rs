@@ -37,9 +37,9 @@ use std::sync::Arc;
 
 use eukhe_types::pi_ai::{
   Api, AssistantImages, AssistantMessage, AssistantMessageEvent, CacheRetention, ClassifierContext,
-  ClassifierModel, ClassifierResult, DeferredHandle, DoneReason, ErrorReason, ImageModel,
-  ImagesContext, JsonValue, Model, ProviderEnv, ProviderResponse, StopReason, TranscriptContext,
-  Usage,
+  ClassifierModel, ClassifierResult, DeferredHandle, DiagnosticKind, DoneReason, ErrorReason,
+  ImageModel, ImagesContext, JsonValue, Model, ProviderEnv, ProviderResponse, StopReason,
+  TranscriptContext, Usage,
 };
 use futures::future::BoxFuture;
 
@@ -47,9 +47,10 @@ use crate::types::{
   ClassifierOptions, DeferredCancelOptions, DeferredFetchOptions, ImagesOptions,
   ProviderRequestOptions, ProviderStreamOptions, SimpleStreamOptions,
 };
-use crate::utils::diagnostics::{ErrorObject, Thrown};
+use crate::utils::diagnostics::{append_assistant_message_diagnostic, ErrorObject, Thrown};
 use crate::utils::event_stream::AssistantMessageEventStream;
 use crate::utils::headers::headers_to_record;
+use crate::utils::models_error::{ModelsError, ModelsErrorCode};
 use crate::utils::provider_env::get_provider_env_value;
 use crate::utils::stream_failure::{record_stream_failure, ProviderError};
 
@@ -117,8 +118,27 @@ pub(crate) fn no_api_key_message(provider: impl std::fmt::Display) -> String {
   format!("No API key for provider: {provider}")
 }
 
-pub(crate) fn no_api_key_error(provider: impl std::fmt::Display) -> Thrown {
-  ErrorObject::new(no_api_key_message(provider)).thrown()
+pub fn no_api_key_error(provider: impl std::fmt::Display) -> Thrown {
+  Arc::new(ModelsError::new(
+    ModelsErrorCode::Auth,
+    no_api_key_message(provider),
+  ))
+}
+
+fn record_credential_failure(output: &mut AssistantMessage, error: &Thrown) {
+  if error
+    .downcast_ref::<ModelsError>()
+    .is_some_and(|error| error.code == ModelsErrorCode::Auth)
+  {
+    append_assistant_message_diagnostic(
+      output,
+      eukhe_types::pi_ai::AssistantMessageDiagnostic {
+        kind: DiagnosticKind::CredentialFailure,
+        error: None,
+        details: None,
+      },
+    );
+  }
 }
 
 fn resolve_cache_retention(

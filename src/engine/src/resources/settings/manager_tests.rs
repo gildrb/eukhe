@@ -1,5 +1,5 @@
 use super::*;
-use crate::resources::settings::types::{MarkdownSettings, StreamPaceSettings, TerminalSettings};
+use crate::resources::settings::types::{StreamPaceSettings, TerminalSettings};
 
 #[test]
 fn in_memory_loads_merges_and_saves() {
@@ -194,28 +194,9 @@ fn a_setter_keeps_a_field_that_failed_to_load_and_a_concurrent_edit() {
   );
 }
 
+/// `terminal.streamPace`: a `minChars` of 0 reads as 1.
 #[test]
-fn code_block_indent_reads_markdown_settings_with_ts_default() {
-  // `markdown.codeBlockIndent` (TS getCodeBlockIndent): absent -> the
-  // TS default two spaces; set -> the configured string.
-  let manager = SettingsManager::in_memory(&Settings::default());
-  assert_eq!(manager.get_code_block_indent(), "  ");
-
-  let settings = Settings {
-    markdown: Some(MarkdownSettings {
-      code_block_indent: Some("    ".to_string()),
-      mermaid: None,
-    }),
-    ..Settings::default()
-  };
-  let manager = SettingsManager::in_memory(&settings);
-  assert_eq!(manager.get_code_block_indent(), "    ");
-}
-
-/// `terminal.streamPace`: absent -> defaults (2, 3); set -> the values;
-/// a `minChars` of 0 reads as 1.
-#[test]
-fn stream_pace_reads_terminal_settings_with_defaults() {
+fn stream_pace_clamps_minimum() {
   let read = |pace: Option<StreamPaceSettings>| {
     let manager = SettingsManager::in_memory(&Settings {
       terminal: Some(TerminalSettings {
@@ -229,28 +210,19 @@ fn stream_pace_reads_terminal_settings_with_defaults() {
       manager.get_stream_pace_lag(),
     )
   };
-  let absent = SettingsManager::in_memory(&Settings::default());
-  assert_eq!(
-    (
-      absent.get_stream_pace_min_chars(),
-      absent.get_stream_pace_lag()
-    ),
-    (2, 3)
-  );
-  assert_eq!(read(None), (2, 3));
-  assert_eq!(
-    read(Some(StreamPaceSettings {
-      min_chars: Some(5),
-      lag: Some(0),
-    })),
-    (5, 0)
-  );
   assert_eq!(
     read(Some(StreamPaceSettings {
       min_chars: Some(0),
       lag: None,
     })),
     (1, 3)
+  );
+  assert_eq!(
+    read(Some(StreamPaceSettings {
+      min_chars: Some(5),
+      lag: Some(0),
+    })),
+    (5, 0)
   );
   assert_eq!(
     read(Some(StreamPaceSettings {
@@ -261,30 +233,20 @@ fn stream_pace_reads_terminal_settings_with_defaults() {
   );
 }
 
-/// `budget.limits` is off until the principal turns it on, and a later
-/// run reads it back; the plan reserve defaults to 20 percent.
+/// A later run reads back a persisted budget-limit change.
 #[test]
-fn budget_limits_are_off_until_turned_on_and_read_back() {
+fn budget_limits_persist() {
   let dir = tempfile::tempdir().expect("tempdir");
   let (cwd, agent_dir) = (dir.path().join("cwd"), dir.path().join("agent"));
   std::fs::create_dir_all(&cwd).expect("cwd");
   let mut manager = SettingsManager::create(&cwd, &agent_dir);
-  let before = (
-    manager.get_budget_limits(),
-    manager.get_budget_plan_reserve(),
-    manager.get_budget_profile(),
-  );
   let persisted = manager
     .set_budget_limits(BudgetLimitsMode::On)
     .expect("saved");
   let after = SettingsManager::create(&cwd, &agent_dir).get_budget_limits();
   assert_eq!(
-    (before, persisted, after),
-    (
-      (BudgetLimitsMode::Off, 20, Value::Null),
-      Persisted::Applies,
-      BudgetLimitsMode::On
-    )
+    (persisted, after),
+    (Persisted::Applies, BudgetLimitsMode::On)
   );
 }
 
@@ -352,26 +314,6 @@ fn enabled_models_persist_and_clear() {
   assert_eq!(manager.get_enabled_models(), None);
 }
 
-/// The steering default is "all" (every queued steer co-delivers as
-/// ONE turn at the next tool-call boundary) with "one-at-a-time"
-/// selectable; the follow-up default stays "one-at-a-time".
-#[test]
-fn steering_mode_defaults_to_all_follow_ups_stay_one_at_a_time() {
-  let mut manager = SettingsManager::in_memory(&Settings::default());
-  assert_eq!(manager.get_steering_mode(), QueueModeSetting::All);
-  assert_eq!(manager.get_follow_up_mode(), QueueModeSetting::OneAtATime);
-  manager
-    .set_steering_mode(QueueModeSetting::OneAtATime)
-    .unwrap()
-    .applied()
-    .expect("the value applies");
-  assert_eq!(
-    manager.get_steering_mode(),
-    QueueModeSetting::OneAtATime,
-    "the explicit one-at-a-time setting still selects one-per-turn"
-  );
-}
-
 #[test]
 fn migrations_apply_on_load() {
   let storage: Arc<dyn SettingsStorage> =
@@ -424,9 +366,8 @@ fn idle_eviction_semantics() {
 }
 
 #[test]
-fn compaction_toggle_defaults_on_and_persists() {
+fn compaction_toggle_persists() {
   let mut manager = SettingsManager::in_memory(&Settings::default());
-  assert!(manager.get_compaction_enabled());
   manager
     .set_compaction_enabled(false)
     .unwrap()

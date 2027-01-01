@@ -21,49 +21,44 @@ const JUDGE: Gauge = Gauge {
 
 #[test]
 fn an_attack_survives_only_when_it_passed_showed_wrong_and_the_judge_agreed() {
-  let run = |ran, passes, replacement, actual, agrees| {
-    outcome(
-      Run {
-        ran,
-        passes,
-        differs: replacement,
-        agrees,
+  for (run, expected) in [
+    (Run::Caught, AttackOutcome::Clean),
+    (Run::Matched, AttackOutcome::Clean),
+    (
+      Run::CurrentMismatch { agrees: Some(true) },
+      AttackOutcome::Fails,
+    ),
+    (
+      Run::ReplacementMismatch { agrees: Some(true) },
+      AttackOutcome::Survived,
+    ),
+    (
+      Run::CurrentMismatch {
+        agrees: Some(false),
       },
-      actual,
-    )
-    .expect("the core answers")
-  };
-  assert_eq!(
-    run(true, true, true, false, Some(true)),
-    AttackOutcome::Survived
-  );
-  assert_eq!(
-    run(true, true, false, false, Some(true)),
-    AttackOutcome::Clean
-  );
-  for differs in [false, true] {
+      AttackOutcome::Clean,
+    ),
+    (
+      Run::ReplacementMismatch {
+        agrees: Some(false),
+      },
+      AttackOutcome::Clean,
+    ),
+    (Run::CurrentMismatch { agrees: None }, AttackOutcome::Unrun),
+    (
+      Run::ReplacementMismatch { agrees: None },
+      AttackOutcome::Unrun,
+    ),
+  ] {
     assert_eq!(
-      run(true, true, differs, true, Some(true)),
-      AttackOutcome::Fails
-    );
-    assert_eq!(
-      run(true, false, true, differs, Some(true)),
-      AttackOutcome::Clean
-    );
-    assert_eq!(
-      run(true, true, true, differs, Some(false)),
-      AttackOutcome::Clean
-    );
-    assert_eq!(run(true, true, true, differs, None), AttackOutcome::Unrun);
-    assert_eq!(
-      run(false, true, true, differs, Some(true)),
-      AttackOutcome::Unrun
+      AttackOutcome::try_from(run).expect("the core answers"),
+      expected
     );
   }
 }
 
 #[test]
-fn a_survivor_takes_done_away_and_two_clean_attacks_certify_judges() {
+fn a_survivor_vetoes_certification_and_clean_attacks_cannot_grant_it() {
   let now = 7;
   let passed = VerifyLabel::Passed;
   assert_eq!(
@@ -92,13 +87,26 @@ fn a_survivor_takes_done_away_and_two_clean_attacks_certify_judges() {
       &[Outcome::Clean, Outcome::Unrun, Outcome::Clean]
     )
     .unwrap(),
-    Label::Passed
+    Label::Uncertified
   );
   let slots = [Slot::Judged {
     verdict: Verdict::Confirmed,
     at: now,
   }];
   assert_eq!(exit(0, now, &slots, &[strong(now)], &[]).unwrap(), 0);
+  let clean = [Outcome::Clean; 8];
+  let waived = Gauge {
+    bar: Bar::Waived,
+    ..JUDGE
+  };
+  for gauge in [JUDGE, waived, strong(now - 1)] {
+    assert_eq!(
+      label(passed, now, &[gauge], &clean).unwrap(),
+      Label::Uncertified
+    );
+    assert_eq!(exit(0, now, &slots, &[gauge], &clean).unwrap(), 3);
+  }
+  assert_eq!(exit(0, now, &slots, &[strong(now)], &clean).unwrap(), 0);
   assert_eq!(
     exit(0, now, &slots, &[strong(now)], &[Outcome::Survived]).unwrap(),
     3

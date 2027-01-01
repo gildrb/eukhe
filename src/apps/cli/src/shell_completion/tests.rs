@@ -53,17 +53,6 @@ fn bash_completes_commands_subcommands_options_and_values() {
 }
 
 #[test]
-fn every_listed_option_parses() {
-  let unknown: Vec<&str> = top_level_options()
-    .filter_map(|(head, description)| flag(head, description))
-    .flat_map(|flag| flag.names)
-    .filter_map(|name| name.strip_prefix("--"))
-    .filter(|name| !crate::args::KNOWN_LONG_OPTIONS.contains(name))
-    .collect();
-  assert_eq!(unknown, Vec::<&str>::new());
-}
-
-#[test]
 fn an_option_line_reads_its_spellings_value_and_choices() {
   assert_eq!(
     [

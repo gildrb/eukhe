@@ -267,6 +267,7 @@ async fn run_interactive_surface(
     }));
     view.quiet_startup = preferences.quiet_startup;
     view.detail = preferences.detail;
+    view.editor.set_vim_enabled(preferences.vim_mode_default);
   }
   apply_startup_chrome(&mut view, &options);
   let mut git_rx = crate::status::git_placement::watch(options.cwd.clone());
@@ -518,10 +519,13 @@ async fn run_interactive_surface(
       );
       if matches!(
         input,
-        UiInput::Key(_) | UiInput::Paste(_) | UiInput::Submit(_)
+        UiInput::Key(_) | UiInput::Paste(_) | UiInput::Submit(_) | UiInput::SubmitAndSettle { .. }
       ) {
         status.user_acted(&session);
         follow_up.cancel();
+      }
+      if matches!(input, UiInput::Submit(_) | UiInput::SubmitAndSettle { .. }) {
+        view.editor.clear_prediction();
       }
       match input {
         UiInput::SubmitAndSettle { text, timeout_ms } => {
@@ -829,12 +833,7 @@ async fn run_interactive_surface(
         Some(update) = chat_view_rx.recv() => session.apply_chat_view(update, &mut view),
         Some(update) = memory_tree_rx.recv() => session.apply_memory_tree_update(update, &mut view),
         Some(outcome) = agent_messages_rx.recv() => session.apply_agents_update(outcome, &mut view),
-        suggestion = follow_up.receive() => {
-            if let Some(text) = suggestion {
-                view.editor.set_prediction(Some(text));
-                session.dirty = true;
-            }
-        }
+        () = follow_up.receive(), if events.is_empty() && ui_rx.is_empty() => {}
         Some(update) = dictation_rx.recv() => session.apply_dictation_update(update, &mut view),
         Some(placement) = git_rx.recv() => {
             if view.chrome.git != placement {

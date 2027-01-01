@@ -9,9 +9,7 @@ use super::openai_codex_oauth;
 use crate::auth::errors::{date_now, js_error};
 use crate::auth::oauth::http::{mock, FetchRequest, FetchResponse};
 use crate::auth::oauth::test_support::{never_aborted_signal, url_param, Events, TestInteraction};
-use crate::auth::types::{
-  AuthEvent, AuthPromptKind, AuthSelectOption, LoginOptions, ModelAuth, OAuthCredential,
-};
+use crate::auth::types::{AuthEvent, AuthPromptKind, LoginOptions, ModelAuth, OAuthCredential};
 use crate::utils::diagnostics::Thrown;
 
 const USER_CODE_URL: &str = "https://auth.openai.com/api/accounts/deviceauth/usercode";
@@ -309,18 +307,14 @@ async fn offers_browser_login_first_and_uses_the_selected_openai_codex_device_co
   assert_eq!(credential.refresh, "refresh-token");
   assert_eq!(credential.extra_str("accountId"), Some("account-456"));
 
-  assert_eq!(
-    *select_prompts
+  assert!(matches!(
+    select_prompts
       .lock()
-      .unwrap_or_else(PoisonError::into_inner),
-    vec![AuthPromptKind::Select {
-      message: "Select OpenAI Codex login method:".to_owned(),
-      options: vec![
-        AuthSelectOption::new("browser", "Browser login (default)"),
-        AuthSelectOption::new("device_code", "Device code login (headless)"),
-      ],
-    }]
-  );
+      .unwrap_or_else(PoisonError::into_inner)
+      .as_slice(),
+    [AuthPromptKind::Select { options, .. }]
+      if options.iter().map(|option| option.id.as_str()).eq(["browser", "device_code"])
+  ));
   assert_eq!(
     device_infos(&events),
     vec![AuthEvent::DeviceCode {

@@ -529,6 +529,92 @@ async fn failover_switches_to_the_sibling_provider_and_restores_the_primary() {
   );
 }
 
+async fn drive_launch(fixture: &Fixture, key: &str) -> AssistantMessage {
+  let mut options = ModelsSimpleStreamOptions::default();
+  let request = &mut options.options.stream.request;
+  request.max_retries = Some(0);
+  request
+    .headers
+    .get_or_insert_with(Default::default)
+    .insert(IDEMPOTENCY_KEY_HEADER.to_owned(), Some(key.to_owned()));
+  fixture
+    .models
+    .stream_simple(
+      &fixture.faux_a.get_model(),
+      PiContext {
+        system_prompt: None,
+        messages: vec![user_message(UserContent::Text("hello".to_owned()))],
+        tools: None,
+      },
+      options,
+    )
+    .result()
+    .await
+}
+
+#[tokio::test]
+async fn durable_limit_without_a_response_status_never_rotates_accounts() {
+  let fixture = fixture(false);
+  two_faux_a_accounts(&fixture);
+  fixture.faux_a.set_responses(vec![quota_step(3_600_000)]);
+  let message = drive_launch(&fixture, "quota-launch").await;
+  assert_eq!(message.error_message.as_deref(), Some("429 rate limit"));
+  assert_eq!(fixture.faux_a.state().call_count, 1);
+  assert_eq!(fixture.faux_b.state().call_count, 0);
+  assert_eq!(fixture.runtime.account_switches(), []);
+}
+
+#[tokio::test]
+async fn durable_stream_drop_ends_the_launch_on_the_provider_that_lost_it() {
+  use eukhe_ai::utils::stream_failure::{
+    record_stream_failure, stream_drop_failure, OpenStreamBlock, ProviderError,
+  };
+
+  for refused in [false, true] {
+    let fixture = fixture(false);
+    let key = format!("launch-{refused}");
+    let sends = Arc::new(Mutex::new(Vec::new()));
+    let attempt = |reject| {
+      let sends = Arc::clone(&sends);
+      FauxResponseStep::factory(move |_, options, _, target| {
+        let request = &options.unwrap().stream.request;
+        let key = request
+          .headers
+          .as_ref()
+          .and_then(|headers| headers.get(IDEMPOTENCY_KEY_HEADER))
+          .and_then(Clone::clone);
+        sends.lock().unwrap().push((key, request.max_retries));
+        let error = if reject {
+          ProviderError::from_http_status_body(429, "Too many requests", HashMap::new())
+        } else {
+          stream_drop_failure(OpenStreamBlock::None).into()
+        };
+        let mut message = terminal_message(target, StopReason::Error, Some(error.to_string()));
+        record_stream_failure(
+          (target.provider.as_str(), &target.id, target.api.as_str()),
+          &mut message,
+          &error,
+        );
+        Ok(message)
+      })
+    };
+    fixture.faux_a.set_responses(vec![attempt(refused)]);
+    fixture.faux_b.set_responses(vec![attempt(false)]);
+    let message = drive_launch(&fixture, &key).await;
+    assert_eq!(fixture.faux_a.state().call_count, 1);
+    assert_eq!(fixture.faux_b.state().call_count, u64::from(refused));
+    assert_eq!(
+      *sends.lock().unwrap(),
+      vec![(Some(key), Some(0)); 1 + usize::from(refused)]
+    );
+    assert_eq!(
+      message.provider.as_str(),
+      if refused { "faux-b" } else { "faux-a" }
+    );
+    assert!(eukhe_ai::utils::retry::is_stream_cut(&message));
+  }
+}
+
 #[tokio::test]
 async fn failover_attempts_keep_the_abort_signal_and_stream_clock() {
   let fixture = fixture(/*text_only*/ false);
@@ -597,16 +683,17 @@ fn two_configured_models() -> serde_json::Value {
 
 #[tokio::test]
 async fn a_failed_model_hands_the_request_to_the_next_configured_model() {
-  check_handoff("503 Service Unavailable", 0).await;
-  check_handoff(CODEX_UNSUPPORTED, 3).await;
+  let outage = "503 Service Unavailable";
+  check_handoff(error_step(outage), outage, 0).await;
+  check_handoff(unsupported_message().into(), CODEX_UNSUPPORTED, 3).await;
 }
 
-async fn check_handoff(error: &str, retries: u32) {
+async fn check_handoff(step: FauxResponseStep, error: &str, retries: u32) {
   let mut settings = two_configured_models();
   settings["retry"]["maxRetries"] = retries.into();
   let fixture = fixture_set(/*text_only*/ false, "solo-1", &settings);
   let model = fixture.faux_a.get_model();
-  fixture.faux_a.set_responses(vec![error_step(error)]);
+  fixture.faux_a.set_responses(vec![step]);
   fixture
     .faux_b
     .set_responses(vec![FauxResponseStep::Message(Box::new(
@@ -765,8 +852,17 @@ async fn a_failed_credential_store_goes_on_with_a_signed_in_providers_default() 
     }),
   );
   let model = fixture.faux_a.get_model();
-  let held = "Credential store modify failed for faux-a: auth.json: Failed to acquire auth storage lock: Lock file is already being held: /agent/auth.json.refresh.lock";
-  fixture.faux_a.set_responses(vec![error_step(held)]);
+  let unreadable = Arc::new(AccountBook::new(fixture.dir.path()));
+  let models = fixture
+    .models
+    .with_credentials(Arc::new(AuthJsonCredentialStore::new(unreadable)));
+  let failure = drive(&models, &model, Vec::new()).await;
+  assert_eq!(failure.stop_reason, StopReason::Error);
+  let held = failure
+    .error_message
+    .clone()
+    .expect("credential store error");
+  fixture.faux_a.set_responses(vec![failure.into()]);
   fixture
     .faux_b
     .set_responses(vec![FauxResponseStep::Message(Box::new(
@@ -799,6 +895,24 @@ async fn a_failed_credential_store_goes_on_with_a_signed_in_providers_default() 
       }],
     )
   );
+}
+
+#[tokio::test]
+async fn quoted_credential_errors_do_not_switch_models_or_expire_accounts() {
+  let fixture = fixture_set(false, "solo-1", &two_configured_models());
+  let model = fixture.faux_a.get_model();
+  for report in [
+    "No API key for provider: another-provider",
+    "Quoted: Credential store modify failed for another-provider",
+    "Quoted: The stored login expired and its refresh failed.",
+  ] {
+    fixture.faux_a.set_responses(vec![error_step(report)]);
+    let response = drive(&fixture.models, &model, Vec::new()).await;
+    assert_eq!(response.provider, model.provider);
+    assert_eq!(response.error_message.as_deref(), Some(report));
+    assert_eq!(fixture.runtime.model_moves(), []);
+    assert_eq!(fixture.runtime.account_switches(), []);
+  }
 }
 
 #[tokio::test]
@@ -1427,6 +1541,10 @@ async fn redispatch_without_credentials_stops_before_transport() {
   assert_eq!(
     message.error_message.as_deref(),
     Some("No API key for provider: faux-a")
+  );
+  assert_eq!(
+    backups::trigger(&message, None),
+    Some(backups::Trigger::AuthRejected)
   );
   assert_eq!(fixture.faux_a.get_pending_response_count(), 1);
 }
@@ -2232,8 +2350,23 @@ async fn every_account_limited_hands_the_request_to_the_model_fallback() {
   );
 }
 
-const CODEX_UNSUPPORTED: &str =
-  "The 'gpt-6.3-astra' model is not supported when using Codex with a ChatGPT account.";
+const CODEX_UNSUPPORTED: &str = "Modelo no disponible en esta cuenta.";
+
+fn unsupported_message() -> AssistantMessage {
+  let mut message = faux_assistant_message("", FauxAssistantMessageOptions::default());
+  message.stop_reason = StopReason::Error;
+  message.error_message = Some(CODEX_UNSUPPORTED.to_owned());
+  message.diagnostics = Some(vec![AssistantMessageDiagnostic {
+    kind: DiagnosticKind::ProviderStreamFailure,
+    error: None,
+    details: Some(JsonObject::from_iter([
+      ("kind".to_owned(), "invalid_request".into()),
+      ("providerErrorType".to_owned(), "model_not_supported".into()),
+      ("status".to_owned(), 400.into()),
+    ])),
+  }]);
+  message
+}
 
 #[path = "provider_astra_tests.rs"]
 mod astra;

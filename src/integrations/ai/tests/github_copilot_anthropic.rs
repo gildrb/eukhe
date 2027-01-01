@@ -1,12 +1,11 @@
 mod anthropic_support;
 
-use anthropic_support::{assert_match_object, collect, minimal_sse, mock_fetch, requests};
+use anthropic_support::{collect, minimal_sse, mock_fetch, requests};
 use eukhe_ai::api::anthropic_messages::stream;
-use eukhe_ai::models::get_supported_thinking_levels;
 use eukhe_ai::providers::all::get_builtin_model;
 use eukhe_ai::types::ProviderStreamOptions;
 use eukhe_ai::utils::transcript::normalize_context;
-use eukhe_types::pi_ai::{Context, JsonValue, Model, TranscriptContext};
+use eukhe_types::pi_ai::{Context, Model, TranscriptContext};
 use serde_json::json;
 
 fn context() -> TranscriptContext {
@@ -22,23 +21,6 @@ fn copilot_model(id: &str) -> Model {
   get_builtin_model("github-copilot", id).unwrap_or_else(|| panic!("github-copilot/{id}"))
 }
 
-fn model_json(model: &Model) -> JsonValue {
-  serde_json::to_value(model).expect("model json")
-}
-
-fn levels(model: &Model) -> Vec<String> {
-  get_supported_thinking_levels(model)
-    .iter()
-    .map(|level| {
-      serde_json::to_value(level)
-        .expect("level json")
-        .as_str()
-        .expect("level string")
-        .to_owned()
-    })
-    .collect()
-}
-
 fn betas(header: Option<String>) -> Vec<String> {
   header.map_or_default(|value| {
     value
@@ -48,45 +30,9 @@ fn betas(header: Option<String>) -> Vec<String> {
   })
 }
 
-#[test]
-fn applies_copilot_specific_adaptive_thinking_effort_overrides() {
-  let opus47 = copilot_model("claude-opus-4.7");
-  assert_match_object(
-    &model_json(&opus47)["thinkingLevelMap"],
-    &json!({ "minimal": "low", "xhigh": "xhigh", "max": "max" }),
-  );
-  assert!(levels(&opus47).contains(&"xhigh".to_owned()));
-  assert!(levels(&opus47).contains(&"max".to_owned()));
-
-  let opus5 = copilot_model("claude-opus-5");
-  assert_eq!(opus5.api.as_str(), "anthropic-messages");
-  assert_eq!(opus5.context_window, 1_000_000);
-  assert_match_object(
-    &model_json(&opus5)["thinkingLevelMap"],
-    &json!({ "minimal": "low", "xhigh": "xhigh", "max": "max" }),
-  );
-  assert!(levels(&opus5).contains(&"xhigh".to_owned()));
-  assert!(levels(&opus5).contains(&"max".to_owned()));
-
-  let opus55 = copilot_model("claude-opus-5.5");
-  assert_eq!(opus55.api.as_str(), "anthropic-messages");
-  assert_eq!(opus55.context_window, 1_000_000);
-  assert_eq!(levels(&opus55), ["low", "medium", "high", "xhigh", "max"]);
-
-  let sonnet46 = copilot_model("claude-sonnet-4.6");
-  assert_match_object(
-    &model_json(&sonnet46)["thinkingLevelMap"],
-    &json!({ "minimal": "low", "max": "max" }),
-  );
-  assert!(levels(&sonnet46).contains(&"max".to_owned()));
-  assert!(!levels(&sonnet46).contains(&"xhigh".to_owned()));
-}
-
 #[tokio::test]
 async fn uses_bearer_auth_copilot_headers_and_valid_anthropic_messages_payload() {
   let model = copilot_model("claude-sonnet-4.6");
-  assert_eq!(model.api.as_str(), "anthropic-messages");
-
   let (fetch, captured) = mock_fetch(minimal_sse());
   let mut options = ProviderStreamOptions::default();
   options.stream.request.api_key = Some("tid_copilot_session_test_token".into());

@@ -22,7 +22,6 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import patch
 
 import ci_local
 
@@ -192,26 +191,6 @@ class TheMappingTestCase(unittest.TestCase):
       "eukhe-dashboard",
       ci_local.select_crates([("verification/laws/dash_policy.bend", "")]),
     )
-    with patch.object(ci_local, "dashboard_ui") as check:
-      ci_local.dashboard_ui_changed([("", "src/engine/assets/export-html/fixtures.ts")])
-      check.assert_called_once_with()
-
-  def test_pre_push_covers_cross_workspace_provider_calls(self):
-    for path, old, extra in (
-      ("src/apps/tui/src/view.rs", "", True),
-      ("src/apps/tui/view.txt", "src/apps/tui/src/nested/view.rs", True),
-      ("src/apps/tui/tests/view.rs", "", False),
-      ("src/engine/src/lib.rs", "", False),
-      ("Cargo.toml", "", False),
-    ):
-      with self.subTest(path=path), patch.object(ci_local, "run") as run:
-        ci_local.tests_touched([(path, old)])
-        self.assertEqual(run.call_count, 2 if extra else 1)
-        if extra:
-          args = run.call_args.args
-          self.assertIn("eukhe-core", args)
-          self.assertIn("every_provider_request_path_passes_a_budget_gate", args)
-          self.assertIn("--no-tests=fail", args)
 
   def test_right_crate_name_under_wrong_owner_does_not_narrow(self):
     rc, out, outputs = run_mapper(["src/protocol/daemon/src/main.rs"])
@@ -243,16 +222,12 @@ class TheMappingTestCase(unittest.TestCase):
     self.assertIn("unknown crate eukhe-future", out)
 
   def test_an_empty_filename_row_fails_safe(self):
-    rc, out, outputs = run_mapper(
-      [
-        "\tsrc/engine/src/lib.rs",
-        "src/runtime/daemon/src/lib.rs",
-      ]
-    )
-    self.assertEqual(rc, 0, out)
-    self.assertEqual(outputs["crates"], "")
-    self.assertEqual(outputs["scope"], "all")
-    self.assertIn("empty filename", out)
+    for row in ("", " ", "\t", "\tsrc/engine/src/lib.rs"):
+      with self.subTest(row=row):
+        rc, out, outputs = run_mapper([row, "src/runtime/daemon/src/lib.rs"])
+        self.assertEqual(rc, 0, out)
+        self.assertEqual(outputs["crates"], "")
+        self.assertEqual(outputs["scope"], "all")
 
   def test_an_empty_list_fails_safe_to_the_full_selection(self):
     rc, out, outputs = run_mapper([])

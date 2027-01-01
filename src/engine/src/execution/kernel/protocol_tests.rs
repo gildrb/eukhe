@@ -238,39 +238,18 @@ fn moved_data_serializes_byte_identically() {
 }
 
 #[test]
-fn invalid_frames_report_exact_reasons() {
-  assert_eq!(
-    parse_event("not json").unwrap_err().to_string(),
-    "unparseable protocol line: not json"
-  );
-  assert_eq!(
-    parse_event("[1,2,3]").unwrap_err().to_string(),
-    "non-object protocol line: [1,2,3]"
-  );
-  assert_eq!(
-    parse_event(r#"{"event":"mystery"}"#)
-      .unwrap_err()
-      .to_string(),
-    r#"unknown protocol event: {"event":"mystery"}"#
-  );
-  assert_eq!(
-    parse_event(r#"{"event":"result"}"#)
-      .unwrap_err()
-      .to_string(),
-    r#"result frame without id: {"event":"result"}"#
-  );
-  assert_eq!(
-    parse_event(r#"{"event":"host_request","data":{}}"#)
-      .unwrap_err()
-      .to_string(),
-    r#"host_request frame without id: {"event":"host_request","data":{}}"#
-  );
-  assert_eq!(
-    parse_event(r#"{"event":"done","status":"ok"}"#)
-      .unwrap_err()
-      .to_string(),
-    r#"done frame without id: {"event":"done","status":"ok"}"#
-  );
+fn malformed_frames_retain_the_rejected_input_for_diagnosis() {
+  for frame in [
+    "not json",
+    "[1,2,3]",
+    r#"{"event":"mystery"}"#,
+    r#"{"event":"result"}"#,
+    r#"{"event":"host_request","data":{}}"#,
+    r#"{"event":"done","status":"ok"}"#,
+  ] {
+    let error = parse_event(frame).unwrap_err();
+    assert!(error.to_string().contains(frame), "{error}");
+  }
 }
 
 /// TS wire parity (`packages/coding-agent/src/core/kernel/repl-manager.ts`,

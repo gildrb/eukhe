@@ -122,6 +122,7 @@ pub const RULES_HELP: &str =
 
 const CANONICAL_BUILTIN_SLASH_COMMANDS: &[BuiltinSlashCommand] = &[
     BuiltinSlashCommand { name: "settings", description: "Open settings menu", execution: SlashCommandExecution::Client, argument_hint: None, aliases: &[], takes_argument: false, subcommands: &[], subcommand_optional: false },
+    BuiltinSlashCommand { name: "vim", description: "Toggle Vim mode for the composer", execution: SlashCommandExecution::Client, argument_hint: None, aliases: &[], takes_argument: false, subcommands: &[], subcommand_optional: false },
     BuiltinSlashCommand { name: "model", description: "Pick a model, then the role(s) it applies to (All roles, the live session, or any role); /model <search> filters the picker; /model refresh adds new provider models", execution: SlashCommandExecution::Client, argument_hint: Some("[search|refresh]"), aliases: &[], takes_argument: true, subcommands: MODEL_SUBCOMMANDS, subcommand_optional: true },
     BuiltinSlashCommand { name: "model-scope", description: "Choose the models Ctrl+P cycles through", execution: SlashCommandExecution::Client, argument_hint: None, aliases: &["scoped"], takes_argument: false, subcommands: &[], subcommand_optional: false },
     BuiltinSlashCommand { name: "memory", description: "Browse the chat memory as a dated, expandable tree", execution: SlashCommandExecution::Client, argument_hint: Some("[view|model]"), aliases: &[], takes_argument: false, subcommands: MEMORY_SUBCOMMANDS, subcommand_optional: true },
@@ -245,17 +246,25 @@ impl SlashCommandRegistry {
     self.get(name).is_some_and(|command| command.takes_argument)
   }
 
+  #[must_use]
+  pub fn submission_text<'a>(&self, text: &'a str) -> &'a str {
+    let text = text.trim_start();
+    let command = split_command(text).and_then(|(name, _)| self.resolve_name(name));
+    submission_tail(command, text)
+  }
+
   /// Parse and resolve a full input line.
   #[must_use]
   pub fn parse(&self, text: &str) -> Option<ResolvedSlashCommand> {
-    let (name, args) = parse_slash_command(text)?;
-    let resolved = self.resolve_name(&name)?;
+    let (name, args) = split_command(text)?;
+    let resolved = self.resolve_name(name)?;
+    let args = submission_tail(Some(resolved), args.trim_start());
     let is_alias = resolved != name;
     Some(ResolvedSlashCommand {
       name: resolved,
-      original_name: name,
+      original_name: name.to_owned(),
       is_alias,
-      args,
+      args: args.to_owned(),
     })
   }
 
@@ -283,19 +292,26 @@ pub struct ResolvedSlashCommand {
   pub args: String,
 }
 
+fn submission_tail<'a>(command: Option<&str>, text: &'a str) -> &'a str {
+  if command == Some("autonomous") {
+    text
+  } else {
+    text.trim_end()
+  }
+}
+
 /// Parse a `/name args` line. A leading `/` is required; the name is the
 /// token up to the first whitespace separator, the rest (trimmed) is the
 /// argument string.
+#[must_use]
 pub fn parse_slash_command(text: &str) -> Option<(String, String)> {
-  if !text.starts_with('/') {
-    return None;
-  }
-  let rest = &text[1..];
-  if let Some((name, args)) = rest.split_once(char::is_whitespace) {
-    Some((name.to_string(), args.trim().to_string()))
-  } else {
-    Some((rest.to_string(), String::new()))
-  }
+  let (name, args) = split_command(text)?;
+  Some((name.to_owned(), args.trim().to_owned()))
+}
+
+fn split_command(text: &str) -> Option<(&str, &str)> {
+  let rest = text.strip_prefix('/')?;
+  Some(rest.split_once(char::is_whitespace).unwrap_or((rest, "")))
 }
 /// One `/skill:<name>` token found in a draft (the token without its
 /// leading slash, as `skill:<name>`).

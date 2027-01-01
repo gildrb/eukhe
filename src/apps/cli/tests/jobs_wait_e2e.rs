@@ -168,7 +168,7 @@ async fn a_detached_build_is_waited_for_and_committed_in_one_turn() {
         answer("Built and committed."),
     ] });
   let (code, events, stderr) = run(home.path(), &script).await;
-  assert_eq!(code, Some(0), "stderr: {stderr}");
+  eukhe::assert_unjudged(code, &stderr);
   let results = texts(&events, "toolResult");
   assert_eq!(results.len(), 3, "{results:?}");
   let notices = job_settled_notices(&events);
@@ -235,7 +235,7 @@ print('CELL-DONE')",
     }
   })
   .await;
-  assert_eq!(code, Some(0), "stderr: {stderr}");
+  eukhe::assert_unjudged(code, &stderr);
   let results = texts(&events, "toolResult");
   assert_eq!(results.len(), 2, "{results:?}");
   assert!(
@@ -255,7 +255,7 @@ async fn a_wait_with_nothing_to_wait_for_is_refused() {
         answer("Nothing ran."),
     ] });
   let (code, events, stderr) = run(home.path(), &script).await;
-  assert_eq!(code, Some(0), "stderr: {stderr}");
+  eukhe::assert_unjudged(code, &stderr);
   let results = texts(&events, "toolResult");
   assert_eq!(results.len(), 1, "{results:?}");
   assert!(

@@ -58,20 +58,21 @@ pub(crate) fn print_json_error(status: &str, reason: &str, message: &str) {
   eprintln!("{}", json_error_line(status, reason, message));
 }
 
-pub(crate) fn json_error_reason(error: &anyhow::Error, message: &str) -> &'static str {
-  if error
-    .downcast_ref::<crate::public_command::UsageError>()
-    .is_some()
-  {
-    if message.starts_with("Unknown") {
-      "unknown_command"
-    } else {
-      "invalid_arguments"
-    }
-  } else if message.starts_with("Timed out") {
+pub(crate) fn json_error_reason(error: &anyhow::Error) -> &'static str {
+  use crate::public_command::UsageError;
+  use eukhe_client::daemon_client::{is_connect_failure, is_daemon_timeout, is_daemon_unreachable};
+
+  if let Some(usage) = error.downcast_ref::<UsageError>() {
+    return match usage {
+      UsageError::UnknownCommand { .. } => "unknown_command",
+      UsageError::InvalidArguments(_) => "invalid_arguments",
+    };
+  }
+  if is_daemon_timeout(error) {
     "timeout"
-  } else if message.starts_with("Failed to connect")
-    || message.starts_with("Connection to the Eukhe daemon closed")
+  } else if error.is::<crate::daemon_command::DaemonClosed>()
+    || is_connect_failure(error)
+    || is_daemon_unreachable(error)
   {
     "network_error"
   } else {
@@ -82,7 +83,7 @@ pub(crate) fn json_error_reason(error: &anyhow::Error, message: &str) -> &'stati
 pub(crate) fn report_failure(error: &anyhow::Error, json: bool) -> i32 {
   if json {
     let message = error.to_string();
-    print_json_error("error", json_error_reason(error, &message), &message);
+    print_json_error("error", json_error_reason(error), &message);
   } else {
     eprintln!("Error: {error:#}");
   }

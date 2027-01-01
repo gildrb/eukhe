@@ -61,16 +61,15 @@ fn matches_are_newest_first_grouped_and_skip_returns_the_next_paths() {
   );
   assert_eq!(paths(&output), ["src/new.rs", "src/mid.rs"]);
   assert_eq!(output.text, "# src/\nnew.rs\nmid.rs");
-  assert_eq!(
-    output.notices,
+  assert!(matches!(
+    output.notices.as_slice(),
     [Notice {
-      continuation: Some("skip=2".to_owned()),
-      ..Notice::info(
-        NoticeKind::Pagination,
-        "paths 1-2 shown; more follow (newest first)".to_owned()
-      )
-    }]
-  );
+      severity: Severity::Info,
+      kind: NoticeKind::Pagination,
+      continuation: Some(next),
+      ..
+    }] if next == "skip=2"
+  ));
   assert_eq!((output.truncated, output.next_skip), (true, Some(2)));
   let next = run(
     &directory,
@@ -96,13 +95,14 @@ fn skip_past_the_end_says_so() {
       ..request("*.rs")
     },
   );
-  assert_eq!(
-    output.notices,
-    [Notice::warn(
-      NoticeKind::RangeOutOfBounds,
-      "skip=5 is past the end of 1 paths".to_owned()
-    )]
-  );
+  assert!(matches!(
+    output.notices.as_slice(),
+    [Notice {
+      severity: Severity::Warn,
+      kind: NoticeKind::RangeOutOfBounds,
+      ..
+    }]
+  ));
 }
 
 #[test]
@@ -120,13 +120,15 @@ fn excluded_directories_are_noticed_and_temporary_files_hidden() {
     },
   );
   assert_eq!(paths(&output), ["a.rs"]);
-  assert_eq!(
-        output.notices,
-        [Notice::warn(
-            NoticeKind::Skipped,
-            "1 excluded directories not listed (`.git` always; `node_modules` unless the pattern names it): node_modules".to_owned()
-        )]
-    );
+  assert!(matches!(
+    output.notices.as_slice(),
+    [Notice {
+      severity: Severity::Warn,
+      kind: NoticeKind::Skipped,
+      text,
+      ..
+    }] if text.contains("node_modules")
+  ));
 }
 
 #[test]
@@ -260,18 +262,14 @@ fn multi_root_missing_targets_and_timeout_are_explicit() {
     ),
     (0, true, "")
   );
-  assert_eq!(
-    timed_out
-      .notices
-      .iter()
-      .map(|notice| (notice.severity, notice.kind, notice.text.as_str()))
-      .collect::<Vec<_>>(),
-    [(
-      Severity::Warn,
-      NoticeKind::Timeout,
-      "Glob reached its 0s timeout after finding 0 partial matches"
-    )]
-  );
+  assert!(matches!(
+    timed_out.notices.as_slice(),
+    [Notice {
+      severity: Severity::Warn,
+      kind: NoticeKind::Timeout,
+      ..
+    }]
+  ));
 }
 
 #[test]

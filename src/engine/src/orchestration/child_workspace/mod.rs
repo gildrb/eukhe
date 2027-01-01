@@ -25,6 +25,7 @@ mod tests;
 pub(crate) use check::PROGRESS_EVERY;
 pub use check::{run_check, CheckConfig, CheckReport, CheckRun};
 pub use eukhe_types::daemon::agent_tree::CheckOutcome;
+pub(crate) use files::clone_file;
 pub use git_view::GitView;
 pub(crate) use stamp::TreeStamp;
 pub use stamp::WorkspaceDrift;

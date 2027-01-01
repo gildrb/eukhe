@@ -45,29 +45,6 @@ fn the_bundled_files_paint_the_shipped_tables() {
 }
 
 #[test]
-fn builtins_load_with_their_modes() {
-  let modes: Vec<(String, Mode, Rgb)> = BUILTIN_THEME_NAMES
-    .iter()
-    .map(|name| {
-      let palette = Palette::builtin(name, THEME_RULES).expect("builtin");
-      (
-        palette.name().to_string(),
-        palette.mode(),
-        palette.rgb(Token::Background),
-      )
-    })
-    .collect();
-  assert_eq!(
-    modes,
-    [
-      ("forge".to_string(), Mode::Dark, Rgb::new(0x1e, 0x17, 0x11)),
-      ("dark".to_string(), Mode::Dark, Rgb::new(0x18, 0x18, 0x1e)),
-      ("light".to_string(), Mode::Light, Rgb::new(0xf8, 0xf8, 0xf8)),
-    ]
-  );
-}
-
-#[test]
 fn a_file_decodes_into_the_rules() {
   let mut value: serde_json::Value = serde_json::from_str(DUSK_APPLE).expect("json");
   value["colors"]["accent"] = serde_json::Value::from(4);

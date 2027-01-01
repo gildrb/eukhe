@@ -259,67 +259,67 @@ fn search_ranks_identity_fields_before_descriptions() {
 }
 
 #[test]
-fn search_scores_match_the_ts_bands() {
-  let data = json!({
-      "connections": [],
-      "services": [
-          {
-              "serviceId": "linear", "label": "Linear",
-              "connectionStatus": "not_connected", "connectable": true,
-              "usesOAuth": true, "source": "catalog", "connectionIds": [],
-              "pasteToken": false, "aliases": [], "description": "linear one"
-          },
-          {
-              "serviceId": "linear-support", "label": "linear-support",
-              "connectionStatus": "not_connected", "connectable": true,
-              "usesOAuth": true, "source": "catalog", "connectionIds": [],
-              "pasteToken": false, "aliases": [], "description": "x"
-          }
-      ]
-  });
-  let view = McpView::from_response(&data, 19);
-  let row = |id: &str| {
-    view
-      .rows
-      .iter()
-      .find(|row| row.target() == id)
-      .expect("row")
-  };
-  assert_eq!(row_search_score(row("linear"), "linear"), Some(SCORE_EXACT));
+fn long_matches_cannot_cross_search_categories() {
+  let padding = "x".repeat(12_000);
+  let data = json!({"services": [
+    {"serviceId": "inside", "description": "timelinearity"},
+    {"serviceId": "hint", "setupHint": "Requires Linear"},
+    {"serviceId": "gaps", "label": format!("lin{padding}ear")},
+    {"serviceId": "embedded", "label": format!("{padding}linear")},
+    {"serviceId": "word", "label": "Team Linear"},
+    {"serviceId": "long", "label": format!("linear{padding}")},
+    {"serviceId": "short", "label": "linear-app"},
+    {"serviceId": "alias", "aliases": ["linear"]},
+    {"serviceId": "linear"}
+  ]});
+  let mut view = McpView::from_response(&data, 19);
+  view.set_search("Linear");
+  let servers: Vec<_> = view
+    .filtered
+    .iter()
+    .map(|&i| view.rows[i].target())
+    .collect();
   assert_eq!(
-    row_search_score(row("linear-support"), "linear"),
-    Some(SCORE_PREFIX + 8.0 * 0.01)
+    servers,
+    ["alias", "linear", "short", "long", "word", "embedded", "gaps", "hint", "inside"]
   );
-  let github = json!({
-      "serviceId": "github", "label": "GitHub", "aliases": [],
-      "description": "timelinearity charts"
-  });
-  let github = McpServiceRow::from_value(&github).expect("row");
-  assert_eq!(
-    row_search_score(&github, "linear"),
-    Some(SCORE_DESCRIPTION_SUBSTRING + 4.0 * 0.01)
-  );
-  let cockroach = json!({
-      "serviceId": "cockroachdb", "label": "CockroachDB", "aliases": [],
-      "description": "the SQL database"
-  });
-  let cockroach = McpServiceRow::from_value(&cockroach).expect("row");
-  let score = row_search_score(&cockroach, "crdb");
-  assert!(score.is_some(), "the tight abbreviation matches");
-  assert_eq!(
-    row_search_score(&cockroach, "cxxx"),
-    None,
-    "the scattered match is rejected"
-  );
-  let notion = json!({
-      "serviceId": "notion", "label": "Notion", "aliases": [],
-      "description": "Notion workflows."
-  });
-  let notion = McpServiceRow::from_value(&notion).expect("row");
-  assert_eq!(
-    row_search_score(&notion, "notion workflows"),
-    Some(SCORE_EXACT + SCORE_DESCRIPTION_WORD_START)
-  );
+}
+
+#[test]
+fn all_identity_matches_beat_a_description_even_with_an_exact_name() {
+  let data = json!({"services": [
+    {"serviceId": "notion", "description": "Notion workflows."},
+    {"serviceId": "both", "label": "MyNotion MyWorkflows"},
+    {"serviceId": "missing", "label": "Notion"}
+  ]});
+  let mut view = McpView::from_response(&data, 19);
+  for query in ["notion workflows", "workflows notion"] {
+    view.set_search(query);
+    assert_eq!(view.selected_server(), Some("both"));
+    view.handle_key("down", &kb());
+    assert_eq!(view.selected_server(), Some("notion"));
+    view.handle_key("down", &kb());
+    assert_eq!(view.selected_server(), Some("notion"));
+  }
+}
+
+#[test]
+fn ordered_abbreviations_rank_by_gaps_without_requiring_adjacent_letters() {
+  let data = json!({"services": [
+    {"serviceId": "scattered", "label": "C-R-D-B"},
+    {"serviceId": "cockroachdb", "label": "CockroachDB"},
+    {"serviceId": "compact", "label": "CR-DB"},
+    {"serviceId": "reversed", "label": "C-R-B-D"}
+  ]});
+  let mut view = McpView::from_response(&data, 19);
+  view.set_search("crdb");
+  assert_eq!(view.selected_server(), Some("compact"));
+  view.handle_key("down", &kb());
+  assert_eq!(view.selected_server(), Some("scattered"));
+  view.handle_key("down", &kb());
+  assert_eq!(view.selected_server(), Some("cockroachdb"));
+  view.handle_key("down", &kb());
+  assert_eq!(view.selected_server(), Some("cockroachdb"));
 }
 
 #[test]
@@ -354,24 +354,21 @@ fn typing_filters_by_label_and_alias() {
 }
 
 #[test]
-fn scoring_measures_utf16_units_like_ts() {
-  assert_eq!(
-    identity_match_score("\u{1f600}\u{1f600}", "\u{1f600}"),
-    Some(SCORE_PREFIX + 2.0 * 0.01),
-    "the prefix remainder counts UTF-16 units"
-  );
-  assert_eq!(
-    identity_match_score("\u{1f600}xy", "y"),
-    Some(SCORE_SUBSTRING + 3.0 * 0.01),
-    "the substring position is a UTF-16 unit index"
-  );
-  let haystack: Vec<u16> = "\u{1f600}x a".encode_utf16().collect();
-  let token: Vec<u16> = "\u{1f600}a".encode_utf16().collect();
-  assert_eq!(
-    subsequence_match_score(&haystack, &token),
-    Some(SCORE_SUBSEQUENCE + 2.0 * 2.0),
-    "the subsequence span counts UTF-16 units (last 4 - first 0 + 1 - len 3 = 2)"
-  );
+fn ties_use_utf16_distances_then_catalog_order() {
+  let data = json!({"services": [
+    {"serviceId": "wide", "label": "ab\u{1f600}", "aliases": ["\u{1f600}xcd", "ef\u{1f600}g"]},
+    {"serviceId": "narrow", "label": "abx", "aliases": ["xxcd", "efxg"]},
+    {"serviceId": "equal", "label": "abxx", "aliases": ["xxxcd", "efxxg"]}
+  ]});
+  let mut view = McpView::from_response(&data, 19);
+  for query in ["ab", "cd", "efg"] {
+    view.set_search(query);
+    assert_eq!(view.selected_server(), Some("narrow"), "{query}");
+    view.handle_key("down", &kb());
+    assert_eq!(view.selected_server(), Some("wide"), "{query}");
+    view.handle_key("down", &kb());
+    assert_eq!(view.selected_server(), Some("equal"), "{query}");
+  }
 }
 
 #[test]

@@ -262,7 +262,7 @@ fn classify_command_failure(rules: IncidentRules, command: &str, error: &str) ->
       tokens: Vec::new(),
     };
   }
-  if err.contains("Session worker is starting") {
+  if error_message(err) == "Session worker is starting" {
     return CommandFailure {
       severity: IncidentSeverity::Warn,
       event_class: EventClass::CommandFailure,
@@ -270,7 +270,7 @@ fn classify_command_failure(rules: IncidentRules, command: &str, error: &str) ->
       tokens: Vec::new(),
     };
   }
-  if err.contains("Session worker is recovering") {
+  if error_message(err) == "Session worker is recovering" {
     return CommandFailure {
       severity: IncidentSeverity::Warn,
       event_class: EventClass::CommandFailure,

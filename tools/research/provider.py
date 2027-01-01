@@ -7,6 +7,7 @@ from http.server import ThreadingHTTPServer
 
 from tools.ci import ram_map
 from tools.ci.startup_bench import Stub, chunk
+from tools.research.turns import workload
 
 
 def check_request(path: str, body: bytes, prompt: str) -> None:
@@ -43,7 +44,8 @@ def measure(home: ram_map.Home) -> dict[str, float]:
   prompt = "Summarize these build results:\n" + "\n".join(
     f"package-{i:04d}: {i + 1} tests passed, 0 failures" for i in range(512)
   )
-  parts = [f"Package {i:03d}: passed.\n" for i in range(256)]
+  rng = workload(home)
+  parts = [f"Package {i:03d}: passed ({rng.randbytes(4).hex()}).\n" for i in range(256)]
   parts[-1] = parts[-1].rstrip()
   frames = [chunk([{"index": 0, "delta": {"role": "assistant"}}]).encode()]
   frames.extend(

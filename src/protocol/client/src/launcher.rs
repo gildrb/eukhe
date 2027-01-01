@@ -10,8 +10,8 @@ use eukhe_types::daemon::timing::DAEMON_STARTUP_TIMEOUT_MS;
 use eukhe_types::daemon::{DaemonCommand, IDLE_SHUTDOWN_CAPABILITY};
 
 use crate::daemon_build::{
-  kept_daemon_notice, older_client_notice, replacement_verdict, Build, Caller, Relation,
-  Replacement, Wire,
+  kept_daemon_notice, older_client_notice, replacement_verdict, Build, Caller,
+  PermanentDaemonError, Relation, Replacement, Wire,
 };
 use crate::daemon_client::{is_foreign_daemon, DaemonClient};
 use crate::saved_sessions::DaemonLauncher;
@@ -287,7 +287,7 @@ impl ProcessLauncher {
             let outcome = match protocol {
               Protocol::Compatible => Ok(DaemonReady::using(client, daemon)),
               Protocol::Incompatible if verdict == Replacement::Keep(Relation::Newer) => {
-                Err(anyhow!("{}", older_client_notice(client, daemon)))
+                Err(PermanentDaemonError(older_client_notice(client, daemon)).into())
               }
               Protocol::Incompatible => Err(self.incompatible("it is not replaced by this start")),
             };
@@ -547,11 +547,12 @@ impl ProcessLauncher {
   }
 
   fn incompatible(&self, why: &str) -> anyhow::Error {
-    anyhow!(
+    PermanentDaemonError(format!(
             "An incompatible Eukhe daemon is running on {} ({why}).\n\nRun:\n  {}\n\nThen retry the original command.",
             self.socket_path.display(),
             self.stop_hint
-        )
+        ))
+    .into()
   }
 
   async fn stop_daemon_if_idle(

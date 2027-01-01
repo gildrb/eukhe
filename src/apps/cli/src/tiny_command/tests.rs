@@ -9,6 +9,36 @@ fn rendered<T>(parsed: Result<T, TinyUsage>) -> Result<T, String> {
 }
 
 #[test]
+fn prediction_requires_a_complete_nonempty_reply() {
+  let mut reply = ChatReply {
+    text: "Revoir le résultat".into(),
+    stop: StopReason::Length,
+  };
+  assert_eq!(parse_prediction(&reply), None);
+  reply.stop = StopReason::Stop;
+  assert_eq!(
+    parse_prediction(&reply).as_deref(),
+    Some("Revoir le résultat")
+  );
+  reply.text = "<next></next>".into();
+  assert_eq!(parse_prediction(&reply), None);
+  reply.stop = StopReason::Eos;
+  for text in [
+    "texte incomplet",
+    "<next>un\ndeux</next>",
+    "<next>fin</next> suite",
+  ] {
+    reply.text = text.into();
+    assert_eq!(parse_prediction(&reply), None);
+  }
+  reply.text = "<next>\nRevoir le résultat</next>".into();
+  assert_eq!(
+    parse_prediction(&reply).as_deref(),
+    Some("Revoir le résultat")
+  );
+}
+
+#[test]
 fn say_arguments_parse() {
   assert_eq!(
     (

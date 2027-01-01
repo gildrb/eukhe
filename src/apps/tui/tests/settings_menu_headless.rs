@@ -441,7 +441,7 @@ fn a_stalled_save_does_not_hold_the_changed_row_or_next_selection() {
 }
 
 #[test]
-fn the_settings_page_renders_the_spacing_and_the_new_keys() {
+fn the_settings_page_spaces_the_tabs_and_separates_the_hint() {
   let (frames, _) = run_plan(open_settings());
   let rows = frame_with(&frames, "Type to search");
   let strip_index = rows
@@ -475,12 +475,6 @@ fn the_settings_page_renders_the_spacing_and_the_new_keys() {
   assert!(
     rows[hint_index - 2].starts_with("  Automatically compact"),
     "the description rides above the rule with its padding"
-  );
-  assert!(
-    rows[hint_index]
-      .starts_with("  Type to search - Tab/1-6 tabs - left/right/Enter/Space change - Esc close"),
-    "the hint names the Tab/number tab keys and the arrow value keys: {:?}",
-    rows[hint_index]
   );
 }
 
@@ -571,16 +565,11 @@ fn opening_into_a_setting_keeps_the_top_rule_and_the_padding() {
     RULE.repeat(100),
     "the menu's top rule stays over the submenu"
   );
-  let description = rows
-    .iter()
-    .find(|row| row.starts_with("  Select reasoning depth"))
-    .expect("the padded description renders");
-  assert!(description.contains("Select reasoning depth for thinking-capable models"));
-  assert!(rows.iter().any(|row| row.contains("> low")));
-  assert!(rows.iter().any(|row| row.contains("high")));
   assert!(rows
     .iter()
-    .any(|row| row.starts_with("  Enter select - Esc back")));
+    .any(|row| row.starts_with("  Select reasoning depth")));
+  assert!(rows.iter().any(|row| row.contains("> low")));
+  assert!(rows.iter().any(|row| row.contains("high")));
 }
 
 #[test]

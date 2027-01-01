@@ -13,7 +13,7 @@ impl DaemonLauncher for OlderLauncher {
   fn ensure(&self) -> impl Future<Output = anyhow::Result<()>> + Send {
     self.attempts.fetch_add(1, Ordering::SeqCst);
     let notice = self.notice.clone();
-    async move { Err(anyhow::anyhow!("{notice}")) }
+    async move { Err(eukhe_client::daemon_build::PermanentDaemonError(notice).into()) }
   }
 }
 
@@ -51,7 +51,7 @@ async fn an_older_client_launcher_error_stops_reconnect_with_its_notice() {
 /// A transient failure still advances the retry and carries its text.
 #[tokio::test]
 async fn a_transient_connect_failure_retries_with_its_text() {
-  let error = anyhow::anyhow!("connection refused");
+  let error = anyhow::anyhow!("connection refused: peer is older than the running daemon");
   match ReconnectLoop::start_lost().fail_connect(&error) {
     FailureAction::Retry { state, notice } => {
       assert_eq!(state.failed_connects, 1);

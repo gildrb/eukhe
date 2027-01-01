@@ -3,7 +3,7 @@ use std::sync::{Arc, PoisonError};
 use std::time::Duration;
 
 use eukhe_ai::api::simple_options::thinking_budget_for_level;
-use eukhe_ai::quirks::service_tier_multiplier;
+use eukhe_ai::quirks::{cache_write_1h_multiplier, service_tier_multiplier};
 use eukhe_ai::types::{ProviderStreamOptions, SimpleStreamOptions, StreamOptions};
 use eukhe_ai::utils::context_tokens::{context_tokens, message_tokens, model_tokenizer};
 use eukhe_ai::utils::event_stream::{
@@ -49,6 +49,7 @@ fn final_time_ms(budget_ms: Option<u64>, longest_ms: Option<u64>) -> u64 {
 pub(super) struct CostFacts<'a> {
   pub cost: &'a ModelCost,
   pub price_multiplier: f64,
+  pub cache_write_1h_multiplier: Option<f64>,
   pub output_extra: u64,
   pub max_output: u64,
   pub final_ms: u64,
@@ -65,6 +66,7 @@ impl CostFacts<'_> {
           billed_input_tokens: input,
           output_cap: output,
           price_multiplier: self.price_multiplier,
+          cache_write_1h_multiplier: self.cache_write_1h_multiplier,
         },
       ),
       tokens: input.saturating_add(output),
@@ -91,6 +93,7 @@ pub(super) fn least_first(
   let facts = CostFacts {
     cost: &ModelCost::default(),
     price_multiplier: 1.0,
+    cache_write_1h_multiplier: None,
     output_extra: 0,
     max_output: u64::MAX,
     final_ms: final_time_ms(limits.time_ms, longest_ms),
@@ -161,6 +164,7 @@ pub(super) fn failed_spend(
         billed_input_tokens: full.tokens,
         output_cap: missing,
         price_multiplier: 1.0,
+        cache_write_1h_multiplier: None,
       },
     )),
     tokens: spend.tokens.saturating_add(missing),
@@ -697,6 +701,7 @@ impl<O: GatedOptions> Request<O> {
         .service_tier()
         .and_then(|tier| service_tier_multiplier(model.into(), tier))
         .unwrap_or(1.0),
+      cache_write_1h_multiplier: cache_write_1h_multiplier(&model.id),
       output_extra: options.output_extra(model),
       max_output: self.max_output(),
       final_ms: final_time_ms(budget_ms, self.gate.longest_request_ms()),

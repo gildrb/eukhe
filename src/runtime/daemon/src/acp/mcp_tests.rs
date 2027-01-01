@@ -180,17 +180,27 @@ fn header_identity_is_case_insensitive() {
 }
 
 #[test]
-fn tool_names_follow_the_tighter_limit() {
-  let long = "a".repeat(51);
-  let servers = resolve_acp_mcp_servers(&[stdio(&long)], Path::new("/tmp")).unwrap();
-  let err = acp_mcp_tool_names(&servers).unwrap_err().to_string();
-  assert_eq!(err, format!("Invalid ACP MCP server name: {long}"));
-  let servers = resolve_acp_mcp_servers(&[stdio("demo")], Path::new("/tmp")).unwrap();
+fn server_and_tool_name_boundaries_reject_at_the_correct_stage() {
+  let cwd = Path::new("/tmp");
+  let longest = "aB-_".repeat(12);
+  let servers = resolve_acp_mcp_servers(&[stdio(&longest)], cwd).unwrap();
   assert_eq!(
     acp_mcp_tool_names(&servers).unwrap(),
-    vec![
-      "mcp_list_tools_demo".to_string(),
-      "mcp_call_demo".to_string()
+    [
+      format!("mcp_list_tools_{longest}"),
+      format!("mcp_call_{longest}")
     ]
   );
+  for length in [49, 64] {
+    let server = "x".repeat(length);
+    let servers = resolve_acp_mcp_servers(&[stdio(&server)], cwd).unwrap();
+    assert!(matches!(
+      acp_mcp_tool_names(&servers),
+      Err(AcpMcpToolNameError::InvalidName { name }) if name == server
+    ));
+  }
+  assert!(matches!(
+    resolve_acp_mcp_servers(&[stdio(&"x".repeat(65))], cwd),
+    Err(AcpMcpConfigError::InvalidServerName)
+  ));
 }

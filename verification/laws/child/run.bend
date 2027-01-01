@@ -1,5 +1,7 @@
 import Base
 import ../../bend/child.bend as Ch
+import ../../bend/ffi_child.bend as FCh
+import ./entry.bend as Entry
 
 def chr_open(s: Ch.St) -> Bool:
   match s:
@@ -273,3 +275,115 @@ law child_read_stands_for_a_missing_submission:
   for +inbox: List<&2, Ch.Sub>
   for missing: {chr_newest_is(inbox, n) == False{} : Bool}
   {chr_on(cfg, Ch.Owing{k, n}, cut, open, inbox, Ch.Collect{}) == Ch.Sub{n, Ch.Read{}} <> inbox : List<&2, Ch.Sub>}
+
+type ChrLedger is Data:
+  Monitoring{w: Ch.W}
+  Debt{k: Ch.Report, prior: Nat, current: Maybe<&2, Ch.Fate>}
+  SilentEnd{}
+  Receipted{prior: Nat, placed: Bool}
+
+def chr_archive(n: Nat) -> List<&2, Ch.Sub>:
+  match n:
+    case 0n:
+      Nil{}
+    case 1n++p:
+      Ch.Sub{1n+p, Ch.Withdrawn{}} <> chr_archive(p)
+
+def chr_attempt(+n: Nat, f: Maybe<&2, Ch.Fate>) -> List<&2, Ch.Sub>:
+  match f:
+    case None{}:
+      chr_archive(n)
+    case Some{x}:
+      Ch.Sub{1n+n, x} <> chr_archive(n)
+
+def chr_receipt(+n: Nat, placed: Bool) -> List<&2, Ch.Sub>:
+  match placed:
+    case True{}:
+      chr_attempt(n, Some{Ch.Placed{}})
+    case False{}:
+      chr_attempt(n, Some{Ch.Read{}})
+
+def chr_snapshot(l: ChrLedger, cut: Maybe<&2, Bool>, open: Bool) -> Ch.St:
+  match l:
+    case Monitoring{w}:
+      Ch.St{Ch.Watching{w}, cut, open, Nil{}}
+    case Debt{k, +n, f}:
+      Ch.St{Ch.Owing{k, 1n+n}, cut, open, chr_attempt(n, f)}
+    case SilentEnd{}:
+      Ch.St{Ch.Ended{}, cut, open, Nil{}}
+    case Receipted{+n, placed}:
+      Ch.St{Ch.Ended{}, cut, open, chr_receipt(n, placed)}
+
+def chr_placed(f: Maybe<&2, Ch.Fate>) -> Bool:
+  match f:
+    case Some{Ch.Placed{}}:
+      True{}
+    case _:
+      False{}
+
+def chr_final(l: ChrLedger, deleted: Bool) -> List<&2, Ch.Sub>:
+  match l:
+    case Monitoring{w}:
+      match deleted:
+        case True{}:
+          chr_receipt(0n, False{})
+        case False{}:
+          Nil{}
+    case Debt{k, +n, f}:
+      chr_receipt(n, chr_placed(f))
+    case SilentEnd{}:
+      Nil{}
+    case Receipted{+n, placed}:
+      chr_receipt(n, placed)
+
+def chr_due(l: ChrLedger, deleted: Bool) -> Ch.Ph:
+  match l:
+    case Monitoring{w}:
+      match deleted:
+        case True{}:
+          Ch.Owing{Ch.Cancelled{}, 1n}
+        case False{}:
+          Ch.Ended{}
+    case Debt{k, n, f}:
+      Ch.Owing{k, 1n+n}
+    case SilentEnd{}:
+      Ch.Ended{}
+    case Receipted{n, placed}:
+      Ch.Ended{}
+
+def chr_sealed(+cfg: Ch.Cfg, +s: Ch.St, +later: List<&2, Ch.Ev>, open: Bool, +xs: List<&2, Ch.Sub>) -> Type:
+  {s == Ch.St{Ch.Ended{}, None{}, open, xs} : Ch.St} &
+  {Ch.St.ph(Ch.run(later, cfg, s)) == Ch.Ended{} : Ch.Ph} &
+  {Ch.St.inbox(Ch.run(later, cfg, s)) == xs : List<&2, Ch.Sub>}
+
+def chr_close(+cfg: Ch.Cfg, +s: Ch.St, +l: ChrLedger, +deleted: Bool, +open: Bool, dt: Nat, obs: Ch.Obs, later: List<&2, Ch.Ev>) -> Type:
+  {s == Ch.St{chr_due(l, deleted), None{}, open, Ch.St.inbox(chr_snapshot(l, None{}, open))} : Ch.St} &
+  {Ch.run([Ch.Collect{}], cfg, s) == Ch.St{chr_due(l, deleted), None{}, open, chr_final(l, deleted)} : Ch.St} &
+  chr_sealed(cfg, Ch.run([Ch.Collect{}, Ch.Poll{dt, obs}], cfg, s), later, open, chr_final(l, deleted))
+
+def chr_no_resubmit(xs: List<&2, Ch.Sub>) -> Type:
+  match xs:
+    case Nil{}:
+      Unit
+    case Ch.Sub{n, f} <> rest:
+      +q = {FCh.AskMove{Some{f}, n} : FCh.Req}
+      @fits:{Entry.ch_req_fits(q) == True{} : Bool} -> {FCh.ffi(Entry.ch_spell_req(q, "")) == "3," : String}
+
+def chr_safety(+cfg: Ch.Cfg, +s: Ch.St, +del: Bool, dt: Nat, obs: Ch.Obs, ack: Nat, reply: Ch.Obs, later: List<&2, Ch.Ev>) -> Type:
+  +deleted = Bool.or(chr_deletes(chr_cut(s)), del)
+  +ph = Ch.St.ph(s)
+  (&l:ChrLedger -> {s == chr_snapshot(l, chr_cut(s), chr_open(s)) : Ch.St} &
+    chr_close(cfg, Ch.run([Ch.Cut{del}, Ch.Poll{dt, obs}], cfg, s), l, deleted, chr_open(s), ack, reply, later) &
+    chr_no_resubmit(chr_final(l, deleted)) &
+    (@fits:{Entry.wire_ph_fits(ph) == True{} : Bool} -> {FCh.ffi(Entry.ch_spell_req(FCh.AskAbort{ph, deleted}, "")) == Entry.ch_spell_ph(chr_due(l, deleted), "") : String}))
+
+law child_settlement_safety:
+  for +cfg: Ch.Cfg
+  for +prefix: List<&2, Ch.Ev>
+  for +del: Bool
+  for dt: Nat
+  for obs: Ch.Obs
+  for ack: Nat
+  for reply: Ch.Obs
+  for later: List<&2, Ch.Ev>
+  chr_safety(cfg, Ch.run(prefix, cfg, Ch.St.init(cfg)), del, dt, obs, ack, reply, later)

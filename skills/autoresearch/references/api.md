@@ -13,7 +13,7 @@ Opens or reconfigures the session of this branch and turns the loop on.
 - `max_iterations`: logged runs per segment; at the cap the loop stops.
 - `new_segment=True`: a fresh baseline; needed to change the metric or the direction.
 
-The first init needs `autoresearch.sh` in the repository root. Off an `autoresearch/*` branch it creates `autoresearch/<up to four words of the goal>-<YYYYMMDD>` (clean tree only; `-2` when the name is taken); on it, it normally commits the harness changes and keeps the branch name. Returns `branch`, `git`, and the state fields below.
+The first init needs `autoresearch.sh` in the repository root. Off an `autoresearch/*` branch it creates `autoresearch/<short baseline commit>-<YYYYMMDD>` (date only before the first commit; clean tree only; `-2` when the name is taken); on it, it normally commits the harness changes and keeps the branch name. Returns `branch`, `git`, and the state fields below.
 
 Code simplification uses `autoresearch/erasure-…` or an exact branch registered by the operator in local Git config `erasure.protectBranch`. Protected init and re-init require clean HEAD and an already committed harness. The experiment cannot supply or edit its verifier.
 

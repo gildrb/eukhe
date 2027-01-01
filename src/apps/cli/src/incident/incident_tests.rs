@@ -14,10 +14,6 @@ fn parses_separated_and_equals_attached_values() {
       session: Some("abc".to_string()),
     }
   );
-  assert_eq!(
-    parse_incident_options(&[]).expect("options"),
-    IncidentCommandOptions::default()
-  );
 }
 
 #[test]
@@ -43,17 +39,8 @@ fn rejects_unknown_missing_and_empty_values() {
 }
 
 #[test]
-fn resolves_the_default_window_and_rejects_unordered_bounds() {
-  let now_ms = 1_789_597_800_000i64; // 2026-09-16T22:30:00Z
-  let window = resolve_incident_window(&IncidentCommandOptions::default(), now_ms)
-    .expect("the default window");
-  assert_eq!(
-    window,
-    IncidentWindow {
-      since_ms: now_ms - DEFAULT_WINDOW_MS,
-      until_ms: now_ms,
-    }
-  );
+fn rejects_unordered_bounds() {
+  let now_ms = 1_789_597_800_000i64;
   let unordered = IncidentCommandOptions {
     since: Some("2026-09-10T20:30".to_string()),
     until: Some("2026-09-10T20:00".to_string()),

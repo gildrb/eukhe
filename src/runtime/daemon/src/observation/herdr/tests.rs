@@ -36,9 +36,6 @@ fn the_config_requires_the_pane_env() {
   .expect("a pane env resolves");
   assert_eq!(config.socket_path, "/tmp/h.sock");
   assert_eq!(config.pane_id, "w1:p1");
-  // The tuning defaults (250ms idle debounce, 2500ms retry grace).
-  assert_eq!(config.idle_debounce, Duration::from_millis(250));
-  assert_eq!(config.retry_grace, Duration::from_millis(2500));
   // The tuning env overrides; invalid values fall back.
   let tuned = HerdrConfig::from_env(&env(&[
     ("HERDR_ENV", "1"),
@@ -58,8 +55,8 @@ fn the_config_requires_the_pane_env() {
     ("HERDR_PI_RETRY_GRACE_MS", "later"),
   ]))
   .expect("invalid tuning falls back to the defaults");
-  assert_eq!(invalid.idle_debounce, Duration::from_millis(250));
-  assert_eq!(invalid.retry_grace, Duration::from_millis(2500));
+  assert_eq!(invalid.idle_debounce, config.idle_debounce);
+  assert_eq!(invalid.retry_grace, config.retry_grace);
 }
 
 #[test]
@@ -127,26 +124,35 @@ fn a_run_absorbed_during_a_write_leaves_the_newest_state_queued() {
 }
 
 #[test]
-fn the_resume_argv_rides_only_valid_targets() {
-  let argv = valid_resume_argv(Some("019e71ec-e08a-75a9-b573-000000000001.jsonl"));
+fn unrepresentable_resume_paths_keep_the_session_reference_without_an_invalid_command() {
+  for path in [
+    "/home/O'Brien/chat.jsonl",
+    "id'; rm -rf /",
+    "id\u{0007}",
+    "id\n",
+  ] {
+    let session = HerdrSessionRef::new(Some(path.into()), Some("other".into()));
+    let report = report_request("w1:p1", PaneState::Idle, None, &session, 1);
+    assert_eq!(report["params"]["agent_session_path"], path);
+    assert!(report["params"].get("resume_argv").is_none());
+  }
+}
+
+#[test]
+fn resume_argv_respects_the_wire_byte_budget_and_rejects_empty_targets() {
+  let target = "é".repeat((8192 - b"eukhe\0--resume\0\0".len()) / 2);
   assert_eq!(
-    argv,
-    Some(vec![
-      "eukhe".to_string(),
-      "--resume".to_string(),
-      "019e71ec-e08a-75a9-b573-000000000001.jsonl".to_string(),
-    ])
+    valid_resume_argv(Some(&target)),
+    Some(["eukhe", "--resume", target.as_str()])
   );
+  assert_eq!(valid_resume_argv(Some(&format!("{target}x"))), None);
   assert_eq!(
     valid_resume_argv(Some("  trimmed-id  ")),
-    Some(vec!["eukhe".into(), "--resume".into(), "trimmed-id".into()])
+    Some(["eukhe", "--resume", "trimmed-id"])
   );
-  // Missing, empty, or hostile targets carry no resume command.
   assert_eq!(valid_resume_argv(None), None);
   assert_eq!(valid_resume_argv(Some("")), None);
   assert_eq!(valid_resume_argv(Some("   ")), None);
-  assert_eq!(valid_resume_argv(Some("id'; rm -rf /")), None);
-  assert_eq!(valid_resume_argv(Some("id\u{0007}")), None);
 }
 
 #[test]
@@ -793,15 +799,4 @@ async fn a_dropped_reporter_stays_silent_without_releasing() {
   );
   drop(successor);
   server.abort();
-}
-
-#[test]
-fn the_noop_reporter_is_inert() {
-  let noop = HerdrReporter::default();
-  assert!(!noop.enabled());
-  // Every boundary call is a no-op (no task, no channel).
-  noop.session_started(true, HerdrSessionRef::default());
-  noop.run_started();
-  noop.run_ended(None, false);
-  noop.retry_started();
 }

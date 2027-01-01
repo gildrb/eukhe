@@ -266,7 +266,7 @@ async fn send_attempt(
     return Ok(Attempt::Retry);
   }
 
-  let info = parse_error_response(&error_text, status, "");
+  let info = parse_error_response(&error_text, status, "", &model.id);
   Err(thrown(CodexHttpError {
     message: info.friendly_message.unwrap_or(info.message),
     status,

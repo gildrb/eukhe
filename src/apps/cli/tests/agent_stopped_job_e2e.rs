@@ -95,7 +95,7 @@ fn a_bash_command_the_agent_killed_does_not_wake_the_session() {
         answer(WOKEN),
     ] });
   let (code, events, stderr) = run(home.path(), &script);
-  assert_eq!(code, Some(0), "stderr: {stderr}");
+  eukhe::assert_unjudged(code, &stderr);
   assert_eq!(texts(&events, "assistant"), vec![ANSWER.to_owned()]);
   assert_eq!(resume_prompts(&events), Vec::<String>::new());
 }
@@ -111,7 +111,7 @@ fn a_job_the_agent_cancelled_sends_no_notice() {
         answer(WOKEN),
     ] });
   let (code, events, stderr) = run(home.path(), &script);
-  assert_eq!(code, Some(0), "stderr: {stderr}");
+  eukhe::assert_unjudged(code, &stderr);
   let results = texts(&events, "toolResult");
   assert_eq!(results.len(), 2, "{results:?}");
   assert_eq!(results[1], "killed\n", "{results:?}");

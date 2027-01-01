@@ -157,6 +157,7 @@ impl ClientSettings for CliClientSettings {
       budget_limits: settings.get_budget_limits(),
       quiet_startup: settings.get_quiet_startup(),
       detail: eukhe_tui::chat::Detail::from_wire_name(&settings.get_chat_detail()),
+      vim_mode_default: settings.get_vim_mode_default(),
     })
   }
 

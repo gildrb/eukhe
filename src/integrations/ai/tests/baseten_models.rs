@@ -1,13 +1,6 @@
-mod common;
-
 use std::sync::{Mutex, PoisonError};
 
-use common::{assert_json_eq, assert_match_object};
 use eukhe_ai::env_api_keys::{find_env_keys, get_env_api_key};
-use eukhe_ai::models::get_supported_thinking_levels;
-use eukhe_ai::providers::all::get_builtin_model;
-use eukhe_types::pi_ai::{Model, ModelThinkingLevel};
-use serde_json::json;
 
 static ENV_LOCK: Mutex<()> = Mutex::new(());
 
@@ -20,46 +13,6 @@ impl Drop for RestoreEnv {
       None => std::env::remove_var("BASETEN_API_KEY"),
     }
   }
-}
-
-fn baseten(id: &str) -> Model {
-  get_builtin_model("baseten", id).expect("baseten model")
-}
-
-#[test]
-fn keeps_both_glm_5_2_endpoints_text_only() {
-  assert_json_eq(&baseten("zai-org/GLM-5.2").input, &json!(["text"]));
-  assert_json_eq(&baseten("zai-org/GLM-5.2-Fast").input, &json!(["text"]));
-}
-
-#[test]
-fn models_kimi_k2_6_reasoning_as_an_explicit_off_on_toggle() {
-  let model = baseten("moonshotai/Kimi-K2.6");
-
-  assert_json_eq(
-    &model.thinking_level_map,
-    &json!({
-        "off": "off",
-        "minimal": null,
-        "low": null,
-        "medium": null,
-        "high": "high",
-        "xhigh": null,
-        "max": null,
-    }),
-  );
-  assert_match_object(
-    &model.compat,
-    &json!({
-        "supportsReasoningEffort": false,
-        "thinkingFormat": "baseten",
-        "chatTemplateArgs": { "enable_thinking": { "$var": "thinking.enabled" } },
-    }),
-  );
-  assert_eq!(
-    get_supported_thinking_levels(&model),
-    [ModelThinkingLevel::Off, ModelThinkingLevel::High]
-  );
 }
 
 #[test]

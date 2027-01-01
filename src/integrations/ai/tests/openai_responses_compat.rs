@@ -25,10 +25,6 @@ fn with_fields(base: &Model, patch: &JsonValue) -> Model {
   serde_json::from_value(value).expect("patched model")
 }
 
-fn compat_field(model: &Model, key: &str) -> JsonValue {
-  serde_json::to_value(model).expect("model json")["compat"][key].clone()
-}
-
 fn context(value: JsonValue) -> TranscriptContext {
   normalize_context(serde_json::from_value::<Context>(value).expect("context"))
 }
@@ -224,7 +220,6 @@ async fn sets_strict_mode_explicitly_for_cloudflare_openai_responses_tools() {
   )
   .await;
 
-  assert_eq!(compat_field(&model, "supportsStrictMode"), json!(true));
   let tools = request.body["tools"].as_array().expect("tools");
   assert_eq!(tools.len(), 2);
   assert_eq!(
@@ -407,10 +402,6 @@ async fn uses_openai_no_session_format_for_opencode_responses_models() {
   let (captured, payload) =
     capture_openai_response_headers(session_options("session-opencode"), &model).await;
 
-  assert_eq!(
-    compat_field(&model, "sessionAffinityFormat"),
-    json!("openai-nosession")
-  );
   assert_eq!(captured.session_id, None);
   assert_eq!(
     captured.client_request_id.as_deref(),

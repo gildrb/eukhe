@@ -1,6 +1,6 @@
 use super::{
   ancestor_session_ids, scope_ancestors, AgentsViewMode, Line, OpenedRow, PathBuf, RowKind,
-  SessionSelection, Value, ANCHOR_LOADING_HINT,
+  SessionSelection, Status, StatusKind, StatusTone, Value, ANCHOR_LOADING_HINT,
 };
 use crate::agents::agents_view_forest::{ancestor_rows, SessionTarget};
 use crate::agents::agents_view_state::UnifiedRecord;
@@ -85,7 +85,10 @@ impl AgentsViewMode {
   pub(super) fn open_selected(&mut self) {
     const UNAVAILABLE: &str = "Cannot open agent without an active runtime or saved session file";
     if self.anchor_selection_pending && self.options.scope.is_none() {
-      self.set_status(ANCHOR_LOADING_HINT);
+      self.status = Some(Status::transient(
+        ANCHOR_LOADING_HINT,
+        StatusKind::AnchorLoading,
+      ));
       return;
     }
     let Some(row) = self.rows.get(self.selected) else {
@@ -104,7 +107,7 @@ impl AgentsViewMode {
           let Some(root) =
             ancestor_rows(&self.rows, parent).find(|parent| parent.kind == RowKind::Agent)
           else {
-            return self.set_status(UNAVAILABLE);
+            return self.set_status_tone(UNAVAILABLE, StatusTone::Warning);
           };
           self.status = None;
           status_message =
@@ -116,7 +119,7 @@ impl AgentsViewMode {
       RowKind::Code => return,
     };
     let Some(session) = SessionTarget::from_summary(&target.summary) else {
-      return self.set_status(UNAVAILABLE);
+      return self.set_status_tone(UNAVAILABLE, StatusTone::Warning);
     };
     let selection = match session {
       SessionTarget::Live(active) => SessionSelection::Attach(active.to_string()),
@@ -150,7 +153,10 @@ impl AgentsViewMode {
 
   pub(super) fn cycle_program_for_selected(&mut self) {
     let Some(target) = self.program_target().map(str::to_string) else {
-      self.set_status("No program recorded for these subagents");
+      self.set_status_tone(
+        "No program recorded for these subagents",
+        StatusTone::Warning,
+      );
       return;
     };
     self.expanded_parents.insert(target.clone());

@@ -147,7 +147,7 @@ fn a_pending_catalog_accepts_search_but_cannot_overwrite_the_scope() {
 }
 
 #[test]
-fn renders_rows_and_hint() {
+fn renders_unavailable_models_and_updates_the_enabled_count() {
   let theme = Theme::builtin("forge", ColorMode::TrueColor);
   let mut selector = ScopedModelsSelector::new(
     catalog(),
@@ -172,10 +172,6 @@ fn renders_rows_and_hint() {
   let rows = text(&selector);
   assert_eq!(rows[0], " Scoped models  1/3 enabled, 1 unavailable");
   assert_eq!(
-    rows[1],
-    " Applies to this session; Ctrl+S saves it to settings."
-  );
-  assert_eq!(
     rows[5],
     format!("> [x] GPT-6 Sol{}openai-codex", " ".repeat(53))
   );
@@ -188,7 +184,6 @@ fn renders_rows_and_hint() {
     format!("  [ ] Claude Haiku 5.5{}anthropic", " ".repeat(49))
   );
   assert_eq!(rows[9], "  openai-codex/gpt-6-sol");
-  assert!(rows[10].starts_with(" Enter toggle - "), "{}", rows[10]);
   selector.handle_key("down", &kb());
   selector.handle_key("down", &kb());
   selector.handle_key("enter", &kb());

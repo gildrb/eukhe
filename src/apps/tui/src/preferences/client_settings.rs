@@ -84,6 +84,7 @@ pub struct StartupPreferences {
   pub budget_limits: BudgetLimitsMode,
   pub quiet_startup: bool,
   pub detail: crate::transcript::chat::Detail,
+  pub vim_mode_default: bool,
 }
 
 pub trait ClientSettings: Send + Sync {
@@ -101,7 +102,12 @@ pub trait ClientSettings: Send + Sync {
       },
       quiet_startup: self.quiet_startup(),
       detail: crate::transcript::chat::Detail::from_wire_name(&self.chat_detail()),
+      vim_mode_default: self.vim_mode_default(),
     }
+  }
+
+  fn vim_mode_default(&self) -> bool {
+    false
   }
 
   fn predict_follow_up(&self, _user: String, _answer: String) -> Prediction {

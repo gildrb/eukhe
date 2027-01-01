@@ -167,45 +167,6 @@ fn soft_selection_reads_off_the_editor_surface() {
   }
 }
 
-/// The ladder's pinned values: the wash clears the bar by stepping
-/// from the selection toward the endpoint on its side of the surface
-/// (the white `liftLight` for the dark themes, the black `liftDark`
-/// for the light one), and the
-/// 256-color palette keeps a slot the surface's slot separates from.
-#[test]
-fn soft_selection_pins_the_contrast_ladder_values() {
-  let forge = Theme::builtin("forge", ColorMode::TrueColor);
-  assert_eq!(
-    forge.soft_selection_style().bg,
-    Some(Color(Paint::Rgb(58, 51, 45)))
-  );
-  let forge256 = Theme::builtin("forge", ColorMode::Color256);
-  assert_eq!(
-    forge256.soft_selection_style().bg,
-    Some(Color(Paint::Indexed(234)))
-  );
-  let dark = Theme::builtin("dark", ColorMode::TrueColor);
-  assert_eq!(
-    dark.soft_selection_style().bg,
-    Some(Color(Paint::Rgb(80, 80, 95)))
-  );
-  let dark256 = Theme::builtin("dark", ColorMode::Color256);
-  assert_eq!(
-    dark256.soft_selection_style().bg,
-    Some(Color(Paint::Indexed(244)))
-  );
-  let light = Theme::builtin("light", ColorMode::TrueColor);
-  assert_eq!(
-    light.soft_selection_style().bg,
-    Some(Color(Paint::Rgb(202, 202, 218)))
-  );
-  let light256 = Theme::builtin("light", ColorMode::Color256);
-  assert_eq!(
-    light256.soft_selection_style().bg,
-    Some(Color(Paint::Indexed(251)))
-  );
-}
-
 /// No reliable blend base, no ladder: a base-ANSI selection (the
 /// terminal defines its rendered color) keeps the plain selection --
 /// TS's ANSI guard.

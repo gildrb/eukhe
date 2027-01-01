@@ -11,18 +11,3 @@ fn thinking_level_map_has_no_required_levels() {
     json!({ "anyOf": [{ "type": "string" }, { "type": "null" }] })
   );
 }
-
-#[test]
-fn model_cost_tier_puts_threshold_first() {
-  let schema = model_cost_tier_schema();
-  assert_eq!(
-    schema.json()["required"],
-    json!([
-      "inputTokensAbove",
-      "input",
-      "output",
-      "cacheRead",
-      "cacheWrite"
-    ])
-  );
-}

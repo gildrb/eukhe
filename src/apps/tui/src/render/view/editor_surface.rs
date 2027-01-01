@@ -25,13 +25,20 @@ pub(crate) fn render(
   let plain = Style::default();
   let dim = theme.fg_style(ThemeColor::Dim);
   let bash_prompt = editor.bash_prompt_prefix();
-  let prompt = bash_prompt.unwrap_or("> ");
+  let vim_mode = editor.vim_mode_label();
+  let prompt = if let Some(label) = vim_mode {
+    format!("-- {label} -- ")
+  } else {
+    bash_prompt.unwrap_or("> ").to_string()
+  };
   let prompt_style = if bash_prompt.is_some() {
     theme.fg_style(ThemeColor::BashMode)
+  } else if vim_mode.is_some() {
+    dim
   } else {
     plain
   };
-  let prompt_width = str_width(prompt);
+  let prompt_width = str_width(&prompt);
   let input_width = width.saturating_sub(prompt_width).max(1);
   let (visible, scroll_offset, _hidden_above, hidden_below) =
     editor.visible_window(input_width, terminal_rows);

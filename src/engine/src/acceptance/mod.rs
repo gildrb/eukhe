@@ -1,5 +1,6 @@
 mod command;
 mod defaults;
+mod delivery;
 mod discovery;
 mod docs;
 mod evidence;
@@ -22,6 +23,7 @@ use eukhe_durable::harness::types::Extension;
 
 pub(crate) use command::{bend_check, parse_accept_command, AcceptCommand, ACCEPT_USAGE};
 pub use command::{format_acceptance_status, uncertified_line};
+pub use delivery::delivery_evidence;
 #[cfg(test)]
 pub(crate) use docs::ACCEPTANCE_DOC;
 pub use evidence::{Judge, JudgeQuestion, JudgeReply, JudgeRequest};

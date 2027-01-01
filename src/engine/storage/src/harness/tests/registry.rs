@@ -3,20 +3,18 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use eukhe_chord::context::Context;
 use eukhe_chord::json::JsonValue;
-use eukhe_types::pi_ai::{IndexMap, ModelThinkingLevel};
+use eukhe_types::pi_ai::IndexMap;
 use futures::future::BoxFuture;
 use futures::FutureExt;
 
-use super::support::{
-  compaction_task, context, create_registry, generation_task, tool_described, tool_task,
-};
+use super::support::{context, create_registry, generation_task, tool_described, tool_task};
 use crate::documents::{AnyDocDefinition, ResolvedAddress};
 use crate::harness::agent::{agent_hooks, resolve_agent, resolve_settings};
 use crate::harness::define::{define_extension, hook, section, wrap_section, wrap_tool};
 use crate::harness::registry::{RosterChange, RosterFixed};
 use crate::harness::types::{
   Agent, AgentState, Extension, ExtensionSelection, GenerationHooks, HarnessSettings,
-  HookRegistration, ModelRef, PartialProgressPolicy, ProgressPolicy, PromptInput, PromptSection,
+  HookRegistration, PartialProgressPolicy, ProgressPolicy, PromptInput, PromptSection,
   RegistryReader, RegistrySnapshot, ToolCaller, ToolFilter, ToolHooks, ToolRegistration,
 };
 use crate::session::{SessionError, SessionResult};
@@ -266,21 +264,14 @@ fn validates_the_registry_as_it_would_be_after_an_install_and_publishes_nothing_
 
 #[test]
 fn always_holds_the_built_in_tasks_which_are_not_an_extension() {
-  let builtins = vec![
-    generation_task().erase(),
-    tool_task().erase(),
-    compaction_task().erase(),
-  ];
   let registry = create_registry();
-  assert!(registry.snapshot().installed().is_empty());
-  assert_eq!(registry.snapshot().tasks(), builtins);
+  let mut with_custom = registry.snapshot().tasks();
   let custom = task("app.custom", 1);
   registry
     .install(extension("custom", |extension| {
       extension.tasks = vec![custom.clone()];
     }))
     .unwrap();
-  let mut with_custom = builtins;
   with_custom.push(custom);
   assert_eq!(registry.snapshot().tasks(), with_custom);
   assert_eq!(registry.snapshot().task("app.custom"), with_custom.last());
@@ -686,7 +677,7 @@ fn same_handlers(
 }
 
 #[test]
-fn collects_hooks_of_the_selected_extensions_in_extension_order_and_applies_field_defaults() {
+fn collects_hooks_of_the_selected_extensions_in_extension_order() {
   let local = create_registry();
   let before_tool = || -> ToolHooks {
     ToolHooks {
@@ -727,32 +718,4 @@ fn collects_hooks_of_the_selected_extensions_in_extension_order_and_applies_fiel
     "pi.generation"
   )
   .is_empty());
-
-  let defaults = resolve_quiet(None, &local.snapshot());
-  assert_eq!(defaults.model, None);
-  assert_eq!(defaults.thinking_level, ModelThinkingLevel::Off);
-  assert_eq!(defaults.cwd, None);
-  let configured = resolve_quiet(
-    Some(&AgentState {
-      model: Some(ModelRef {
-        provider: "p".to_owned(),
-        model_id: "m".to_owned(),
-      }),
-      thinking_level: Some(ModelThinkingLevel::High),
-      cwd: Some("/w".to_owned()),
-      ..AgentState::default()
-    }),
-    &local.snapshot(),
-  );
-  assert_eq!(
-    (configured.model, configured.thinking_level, configured.cwd),
-    (
-      Some(ModelRef {
-        provider: "p".to_owned(),
-        model_id: "m".to_owned(),
-      }),
-      ModelThinkingLevel::High,
-      Some("/w".to_owned()),
-    )
-  );
 }

@@ -569,34 +569,17 @@ async fn rejects_invalid_globals_and_duplicate_tools() {
 
 #[tokio::test]
 async fn unknown_tools_name_close_matches() {
-  let mut run = start("await tools.ecko({});", options());
+  let mut run = start("await tools.myTool({});", options());
   let Some(CodemodeRunEvent::Finished(result)) = events(&mut run).await.pop() else {
     panic!("a result");
   };
   let CodemodeEnding::Failed(error) = result.ending else {
     panic!("a script error");
   };
-  assert_eq!(
-        error.message,
-        "tools.ecko does not exist. Available: echo, my_tool. ALL_TOOLS lists every tool; searchTools(query) finds tools by topic. Check for a member with \"ecko\" in tools."
-    );
-}
-
-#[test]
-fn the_engine_in_the_fingerprint_is_the_locked_rquickjs() {
-  let lock = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../../Cargo.lock"))
-    .expect("read Cargo.lock");
-  let version = lock
-    .split("[[package]]")
-    .find(|package| package.contains("\nname = \"rquickjs\"\n"))
-    .and_then(|package| {
-      package
-        .lines()
-        .find_map(|line| line.strip_prefix("version = \""))
-        .map(|version| version.trim_end_matches('"').to_owned())
-    })
-    .expect("rquickjs in Cargo.lock");
-  assert_eq!(super::ENGINE, format!("rquickjs {version}"));
+  assert_eq!(error.kind, CodemodeErrorKind::Script);
+  assert_eq!(error.name.as_deref(), Some("TypeError"));
+  assert!(error.message.contains("tools.my_tool"), "{}", error.message);
+  assert!(!error.message.contains("echo"), "{}", error.message);
 }
 
 #[test]

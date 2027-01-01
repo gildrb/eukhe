@@ -20,7 +20,6 @@ import copy
 import json
 import math
 import os
-import re
 import stat
 import sys
 import time
@@ -93,70 +92,56 @@ def _slug(raw: str, fallback: str) -> str:
   return (normalized or fallback)[:80]
 
 
-_CJK_TERM_CHARS = re.compile(
-  r"[\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\uac00-\ud7af"
-  r"\U00020000-\U0002a6df\U0002a700-\U0002b73f\U0002b740-\U0002b81f"
-  r"\U0002b820-\U0002ceaf\U0002ceb0-\U0002ebef\U0002ebf0-\U0002ee5f"
-  r"\U0002f800-\U0002fa1f\U00030000-\U0003134f\U00031350-\U000323af"
-  r"\U000323b0-\U0003347f]"
-)
+def _search_runs(text: str) -> Iterator[tuple[bool, str]]:
+  """Keep marks with their base, never with punctuation or a preceding gap.
 
-
-def _harness_query_runs(text: str) -> list[str]:
-  """Split lowercase text into word runs.
-
-  Letters, digits, and combining marks of any script share a run;
-  punctuation and symbols end it. Runs break only at CJK boundaries:
-  accented Latin stays whole (naïve) while spacing-free CJK is cut
-  apart from adjacent words it would otherwise swallow (修复login).
+  Unicode other letters (Lo) include scripts written without word spaces.
+  Separate them from cased words and numbers so a neighboring identifier
+  remains searchable even when the text has no separator.
   """
-  runs: list[str] = []
-  run: list[str] = []
-  run_is_cjk = False
-  for ch in text:
-    if unicodedata.category(ch).startswith("M") or ch.isalnum():
-      ch_is_cjk = bool(_CJK_TERM_CHARS.match(ch))
-      if run and ch_is_cjk != run_is_cjk:
-        runs.append("".join(run))
-        run = []
-      run_is_cjk = ch_is_cjk
-      run.append(ch)
-    elif run:
-      runs.append("".join(run))
-      run = []
-  if run:
-    runs.append("".join(run))
-  return runs
+  start = None
+  uncased = False
+  for index, ch in enumerate(text):
+    category = unicodedata.category(ch)
+    if category.startswith("M"):
+      continue
+    if start is not None and (not ch.isalnum() or uncased != (category == "Lo")):
+      yield uncased, text[start:index]
+      start = None
+    if start is None and ch.isalnum():
+      start = index
+      uncased = category == "Lo"
+  if start is not None:
+    yield uncased, text[start:]
 
 
-def _harness_query_terms(query: str) -> list[str]:
-  """Tokenize a search query into lowercase substring terms.
+def _search_units(run: str, *, include_singles: bool) -> Iterator[str]:
+  """Adjacent bases with their marks, retaining a lone base as a term."""
+  previous = None
+  current = 0
+  for index, ch in enumerate(run):
+    if index and ch.isalnum():
+      if include_singles:
+        yield run[current:index]
+      if previous is not None:
+        yield run[previous:index]
+      previous, current = current, index
+  if previous is not None:
+    yield run[previous:]
+  if previous is None or include_singles:
+    yield run[current:]
 
-  Letters and digits of every script form terms; punctuation and symbols
-  only separate them, so ``worktree?`` never ranks entries by question
-  marks. CJK runs carry no spaces between words, so each run becomes
-  overlapping bigrams: ``修复登录`` yields ``修复``/``复登``/``登录`` and
-  still matches an entry containing ``登录故障``. Each term counts once.
-  Minimum lengths stay below the digest builder's four-character cut
-  because ``search`` tokenizes explicit queries, not mined conversation:
-  three ASCII characters keep real terms (rlm, api, cli), two characters
-  keep short words of other scripts (мир), and single characters are
-  terms only for CJK, where one character is a word.
-  """
-  terms: list[str] = []
-  seen: set[str] = set()
-  for run in _harness_query_runs(query.lower()):
-    if _CJK_TERM_CHARS.search(run):
-      candidates = [run[i : i + 2] for i in range(len(run) - 1)] or [run]
-    elif run.isascii():
-      candidates = [run] if len(run) >= 3 else []
+
+def _harness_query_terms(query: str) -> tuple[set[str], set[str]]:
+  """Search explicit terms of every length; never mine all substrings."""
+  words: set[str] = set()
+  units: set[str] = set()
+  for uncased, run in _search_runs(unicodedata.normalize("NFC", query.casefold())):
+    if uncased:
+      units.update(_search_units(run, include_singles=False))
     else:
-      candidates = [run] if len(run) >= 2 else []
-    for term in candidates:
-      if term not in seen:
-        seen.add(term)
-        terms.append(term)
-  return terms
+      words.add(run)
+  return words, units
 
 
 def _agent_dir() -> Path:
@@ -1376,49 +1361,50 @@ class HarnessState:
       raise TypeError(f"query must be str, got {type(query).__name__}")
     if not isinstance(limit, int) or isinstance(limit, bool) or limit < 1:
       raise TypeError("limit must be a positive int")
-    terms = _harness_query_terms(query)
-    if not terms:
+    words, units = _harness_query_terms(query)
+    if not words and not units:
       return []
 
     entries = (
       self.list(kind, **kwargs) if kind is not None else self.list(None, **kwargs)
     )
 
-    matches: dict[str, int] = {term: 0 for term in terms}
+    def field_terms(text: str) -> set[str]:
+      text = unicodedata.normalize("NFC", text.casefold())
+      hits = {word for word in words if word in text}
+      if units:
+        for uncased, run in _search_runs(text):
+          if uncased:
+            for unit in _search_units(run, include_singles=True):
+              if unit in units:
+                hits.add(unit)
+      return hits
+
+    matches: dict[str, int] = {}
+    candidates: list[tuple[HarnessEntry, dict[str, int]]] = []
     for entry in entries:
-      title = entry.title.lower()
-      content = entry.content.lower()
-      path_and_id = f"{entry.path} {entry.id}".lower()
-      for term in terms:
-        if term in title or term in content or term in path_and_id:
-          matches[term] += 1
+      fields: dict[str, int] = {}
+      for text in (entry.title, entry.content, f"{entry.path} {entry.id}"):
+        for term in field_terms(text):
+          fields[term] = fields.get(term, 0) + 1
+      if fields:
+        candidates.append((entry, fields))
+        for term in fields:
+          matches[term] = matches.get(term, 0) + 1
     term_idf = {
-      term: math.log(1 + len(entries) / count)
-      for term, count in matches.items()
-      if count > 0
+      term: math.log(1 + len(entries) / count) for term, count in matches.items()
     }
 
-    def score(entry: HarnessEntry) -> float:
-      title = entry.title.lower()
-      content = entry.content.lower()
-      path_and_id = f"{entry.path} {entry.id}".lower()
-      total = 0.0
-      for term, idf in term_idf.items():
-        fields = (
-          (1 if term in title else 0)
-          + (1 if term in content else 0)
-          + (1 if term in path_and_id else 0)
-        )
-        if fields:
-          total += idf * (1 + (fields - 1) * 0.5)
-      return total
+    def score(fields: dict[str, int]) -> float:
+      return math.fsum(
+        term_idf[term] * (1 + (count - 1) * 0.5) for term, count in fields.items()
+      )
 
     def recency(entry: HarnessEntry) -> str:
       return entry.updated_at if isinstance(entry.updated_at, str) else ""
 
-    ranked = sorted(entries, key=lambda e: (score(e), recency(e)), reverse=True)
-    ranked = [e for e in ranked if score(e) > 0]
-    return ranked[:limit]
+    candidates.sort(key=lambda hit: (score(hit[1]), recency(hit[0])), reverse=True)
+    return [entry for entry, _ in candidates[:limit]]
 
   def snapshot(self, *, global_: bool = False, **kwargs: Any) -> dict[str, Any]:
     if target := self._global_target(global_, kwargs):

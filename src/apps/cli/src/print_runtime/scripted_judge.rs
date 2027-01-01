@@ -6,33 +6,24 @@ use eukhe_core::acceptance::{Judge, JudgeReply, JudgeRequest};
 use futures::future::BoxFuture;
 use futures::FutureExt;
 
-pub(super) enum ScriptedJudge {
-  Passing,
-  Scripted(Mutex<VecDeque<String>>),
-}
+pub(super) struct ScriptedJudge(Result<Mutex<VecDeque<String>>, serde_json::Error>);
 
 impl ScriptedJudge {
   pub(super) fn from_script(script: &str) -> Self {
-    let replies = serde_json::from_str::<serde_json::Value>(script)
-      .ok()
-      .and_then(|script| script.get("judge").cloned());
-    match replies {
-      Some(serde_json::Value::Array(replies)) => Self::Scripted(Mutex::new(
-        replies
-          .iter()
-          .filter_map(|reply| reply.as_str().map(str::to_owned))
-          .collect(),
-      )),
-      Some(_) | None => Self::Passing,
+    #[derive(serde::Deserialize)]
+    struct Script {
+      judge: VecDeque<String>,
     }
+
+    Self(serde_json::from_str::<Script>(script).map(|script| Mutex::new(script.judge)))
   }
 }
 
 impl Judge for ScriptedJudge {
   fn judge(&self, _request: JudgeRequest, _cx: &Context) -> BoxFuture<'_, JudgeReply> {
-    let reply = match self {
-      Self::Passing => JudgeReply::Text("PASS".to_owned()),
-      Self::Scripted(replies) => replies
+    let reply = match &self.0 {
+      Err(error) => JudgeReply::Unavailable(format!("invalid faux judge script: {error}")),
+      Ok(replies) => replies
         .lock()
         .unwrap_or_else(PoisonError::into_inner)
         .pop_front()

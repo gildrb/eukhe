@@ -168,9 +168,13 @@ impl Inner {
   pub(crate) async fn send_host_reply(&self, request_id: &str, reply: anyhow::Result<Value>) {
     let data = reply.map_or_else(
       |error| {
-        let error = format!("{error:#}");
-        self.append_diagnostic(&format!("host request failed for {request_id}: {error}"));
-        json!({ "status": "error", "error": error })
+        let message = format!("{error:#}");
+        self.append_diagnostic(&format!("host request failed for {request_id}: {message}"));
+        let mut reply = json!({ "status": "error", "error": message });
+        if let Some(kind) = crate::execution::kernel::shared::host_failure_kind(&error) {
+          reply["errorKind"] = json!(kind);
+        }
+        reply
       },
       |result| json!({ "status": "ok", "result": result }),
     );

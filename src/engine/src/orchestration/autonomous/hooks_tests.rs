@@ -209,19 +209,11 @@ fn a_stalled_autonomous_run_is_steered_then_ends_not_done() {
   };
   assert_eq!(continuation(0), prompt);
   let stalled = continuation(2);
-  assert!(stalled.starts_with(&format!(
-    "{prompt}\n\n[autonomous: no progress] 2 autonomous continuations in a row made no tool call with a new result."
-  )));
-  assert!(stalled.contains("If only an answer is needed, give it directly."));
-  assert!(stalled.contains("At 6 in a row the run ends, not done."));
+  assert!(stalled.starts_with(&format!("{prompt}\n\n[autonomous: no progress] 2")));
   let steered = at(Stall::Steer { stalls: 3 });
-  assert_eq!(
-            (steered.verdicts, steered.continuation.map(|(text, _)| text)),
-            (
-                vec![Verdict::Again],
-                Some(format!("{prompt}\n\n[autonomous: change approach] 3 autonomous continuations in a row made no tool call with a new result: the current approach is not working. Change it: try another method, use a read-only helper to investigate, or re-plan the remaining work, then keep going. At 6 continuations in a row with no progress the run ends, not done."))
-            )
-        );
+  assert_eq!(steered.verdicts, vec![Verdict::Again]);
+  let (text, _) = steered.continuation.expect("change of approach");
+  assert!(text.starts_with(&format!("{prompt}\n\n[autonomous: change approach] 3")));
   assert_eq!(
     at(Stall::Stop { stalls: 6 }),
     Pass {

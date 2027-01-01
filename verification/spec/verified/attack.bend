@@ -14,15 +14,6 @@ def survives(o: At.Outcome) -> Bool:
     case At.Unrun{}:
       False{}
 
-def clean(o: At.Outcome) -> Bool:
-  match o:
-    case At.Survived{}:
-      False{}
-    case At.Clean{}:
-      True{}
-    case At.Unrun{}:
-      False{}
-
 def survivors(os: List<&2, At.Outcome>) -> Nat:
   match os:
     case Nil{}:
@@ -30,15 +21,8 @@ def survivors(os: List<&2, At.Outcome>) -> Nat:
     case Con{o, t}:
       Nat.add(S.bit(survives(o)), survivors(t))
 
-def cleans(os: List<&2, At.Outcome>) -> Nat:
-  match os:
-    case Nil{}:
-      0n
-    case Con{o, t}:
-      Nat.add(S.bit(clean(o)), cleans(t))
-
-def certified(+now: Nat, +gs: List<&2, St.Gauge>, +os: List<&2, At.Outcome>) -> Bool:
-  Bool.and(Nat.is_eq(survivors(os), 0n), Bool.and(Nat.is_eq(S.blockers(now, gs), 0n), Bool.or(Bool.not(Nat.is_eq(S.strongs(now, gs), 0n)), Nat.is_le(2n, cleans(os)))))
+def certified(now: Nat, gs: List<&2, St.Gauge>, os: List<&2, At.Outcome>) -> Bool:
+  Bool.and(Nat.is_eq(survivors(os), 0n), S.certified(now, gs))
 
 def label(l: V.Label, +now: Nat, +gs: List<&2, St.Gauge>, +os: List<&2, At.Outcome>) -> St.Label:
   match l:

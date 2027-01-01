@@ -585,7 +585,7 @@ pub fn render_assistant_blocks(
       width,
     ));
     if !message.aborted {
-      if let Some(report) = crate::transcript::error_summary::failure_report(error, None) {
+      if let Some(report) = crate::transcript::error_summary::failure_report(error) {
         out.extend(step_marked(
           crate::transcript::error_summary::render_collapsible_error(
             &report,

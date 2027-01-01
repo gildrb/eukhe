@@ -53,42 +53,17 @@ fn classify_from(exe: Option<&Path>, own_exe: Option<&Path>) -> HolderFlavor {
   let Some(exe) = exe else {
     return HolderFlavor::AnotherProcess;
   };
-  if let Some(own) = own_exe {
-    if exe == own || in_own_cargo_profile(exe, own) {
-      return HolderFlavor::ThisBuild;
-    }
-  }
-  let components: Vec<String> = exe
-    .components()
-    .map(|component| component.as_os_str().to_string_lossy().to_lowercase())
-    .collect();
-  let name = components
-    .last()
-    .map_or_default(|last| last.trim_end_matches(" (deleted)"));
-  if name == "eukhe" {
+  if own_exe == Some(exe) {
     return HolderFlavor::ThisBuild;
   }
-  if let Some(index) = components
-    .iter()
-    .position(|component| component == "target")
-  {
-    let profile = components.get(index + 1).map_or_default(String::as_str);
-    if matches!(profile, "debug" | "release" | "bench" | "test") {
-      return HolderFlavor::ThisBuild;
-    }
+  let Some(image) = exe.file_name().and_then(std::ffi::OsStr::to_str) else {
+    return HolderFlavor::AnotherProcess;
+  };
+  let name = image.strip_suffix(" (deleted)").unwrap_or(image);
+  if name.eq_ignore_ascii_case("eukhe") || name.eq_ignore_ascii_case(env!("CARGO_PKG_NAME")) {
+    return HolderFlavor::ThisBuild;
   }
   HolderFlavor::AnotherProcess
-}
-
-fn in_own_cargo_profile(exe: &Path, own: &Path) -> bool {
-  let Some(profile_dir) = own.parent() else {
-    return false;
-  };
-  let is_profile = profile_dir
-    .file_name()
-    .map(|name| name.to_string_lossy().to_lowercase())
-    .is_some_and(|name| matches!(name.as_str(), "debug" | "release" | "bench" | "test"));
-  is_profile && exe.starts_with(profile_dir)
 }
 
 #[must_use]

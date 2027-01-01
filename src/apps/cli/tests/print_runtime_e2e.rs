@@ -229,7 +229,7 @@ fn print_mode_json_streams_only_the_model_call_of_a_codemode_script() {
     &["--mode", "json", "-p", "run the script"],
     &script,
   );
-  assert_eq!(status, 0, "stderr: {stderr}");
+  eukhe::assert_unjudged(Some(status), &stderr);
   let events: Vec<serde_json::Value> = stdout
     .lines()
     .map(serde_json::from_str)
@@ -1284,11 +1284,37 @@ fn a_plain_answer_is_never_judged() {
 }
 
 #[test]
+fn unfinished_work_without_a_valid_judge_script_never_counts_as_done() {
+  for judge in [
+    None,
+    Some(serde_json::json!("PASS")),
+    Some(serde_json::json!([null, "PASS"])),
+  ] {
+    let mut script = serde_json::json!({
+      "responses": [write_file(), { "text": "W1 done. W2 remains blocked." }],
+    });
+    if let Some(judge) = judge {
+      script["judge"] = judge;
+    }
+    let (stdout, stderr, code) = run(&["--mode", "json", "-p", "do W1 and W2"], &script);
+    eukhe::assert_unjudged(Some(code), &stderr);
+    let last: serde_json::Value =
+      serde_json::from_str(stdout.lines().last().expect("a record")).unwrap();
+    assert_eq!(last["type"], "task_unjudged", "{last}");
+    assert!(stdout.contains("W2 remains blocked."), "{stdout}");
+  }
+}
+
+#[test]
 fn an_unjudged_answer_exits_three() {
   for (judge, reason) in [
     (
       serde_json::json!(["maybe"]),
-      "the judge's reply starts with neither PASS nor FAIL: maybe",
+      "expected one verdict, PASS or FAIL alone on the first line: maybe",
+    ),
+    (
+      serde_json::json!(["PASS\nFAIL"]),
+      "expected one verdict, PASS or FAIL alone on the first line: PASS",
     ),
     (
       serde_json::json!([]),

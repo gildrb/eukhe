@@ -1,0 +1,15 @@
+tools
+.cargo
+Cargo.toml
+Cargo.lock
+rust-toolchain.toml
+src/engine/Cargo.toml
+src/engine/examples
+src/engine/src/orchestration/optchat/tests
+src/engine/src/orchestration/optchat/tests.rs
+src/apps/tui/Cargo.toml
+src/apps/tui/src/bin
+src/apps/dashboard/ui/public
+src/apps/dashboard/web
+src/runtime/kernel/pyproject.toml
+src/runtime/kernel/uv.lock

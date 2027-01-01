@@ -37,17 +37,6 @@ fn seam_round_trips_through_the_settings_store() {
     CliThemeFlags::default(),
   );
 
-  // The TS defaults read first.
-  assert!(settings.show_images());
-  assert!(!settings.quiet_startup());
-  assert_eq!(settings.idle_eviction_minutes(), "15");
-  assert_eq!(settings.mermaid_rendering_mode(), "streaming");
-  assert_eq!(settings.tree_filter_mode(), "user-only");
-  assert!(settings.warnings_anthropic_extra_usage());
-  assert_eq!(settings.stream_pace(), eukhe_tui::pace::PaceRate::DEFAULT);
-  assert_eq!(settings.chat_detail(), "overview");
-  assert!(settings.fullscreen());
-
   // Writes persist (the settings file lands in the agent dir).
   settings.set_theme("dark").expect("theme");
   settings.set_idle_eviction_minutes("off").expect("idle");

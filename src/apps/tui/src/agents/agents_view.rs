@@ -51,7 +51,7 @@ use reply::{
 };
 
 mod status;
-use status::{Status, StatusTone};
+use status::{Status, StatusKind, StatusTone};
 
 #[derive(Debug, Clone)]
 pub struct AgentsViewOptions {
@@ -131,8 +131,6 @@ const SAVED_CATALOG_RECONCILE_INTERVAL_MS: u64 = 75;
 
 const ANCHOR_LOADING_HINT: &str =
   "Still loading sessions -- press down or up to pick a session now.";
-
-const SAVED_CATALOG_UNAVAILABLE_PREFIX: &str = "Saved sessions unavailable";
 
 enum UiInput {
   Key(String),
@@ -311,7 +309,7 @@ impl AgentsViewMode {
       }
       ActionUpdate::RenameResult { rename, outcome } => self.rename_result(rename, outcome),
       ActionUpdate::HeadlineResult { key, result } => self.headline_result(&key, result),
-      ActionUpdate::ReplyProgress(text) => self.set_status(&text),
+      ActionUpdate::ReplyProgress(text) => self.set_status_tone(&text, StatusTone::Muted),
       ActionUpdate::ReplyResult { key, outcome } => self.reply_result(&key, outcome),
       ActionUpdate::KillResult { key, outcome } => self.kill_result(&key, outcome),
     }
@@ -322,7 +320,12 @@ impl AgentsViewMode {
     let query = options.query.take().unwrap_or_default();
     let (status, notice) = match options.status_message.take() {
       Some(message) if message.contains('\n') => (None, Some(message)),
-      status => (status.as_deref().map(Status::transient), None),
+      status => (
+        status
+          .as_deref()
+          .map(|text| Status::transient(text, StatusKind::Message(StatusTone::Muted))),
+        None,
+      ),
     };
     let pending_ancestors = (!options.expanded_ancestors.is_empty())
       .then(|| std::mem::take(&mut options.expanded_ancestors));
@@ -615,7 +618,10 @@ async fn run_agents_view_surface(
             });
             return None;
           }
-          mode.set_status("timed out waiting for the headless render condition");
+          mode.set_status_tone(
+            "timed out waiting for the headless render condition",
+            StatusTone::Error,
+          );
           redraw = true;
         }
         render_wait = None;
@@ -698,23 +704,10 @@ async fn run_agents_view_surface(
         UiInput::SavedLoaded { sessions } => {
           settle_saved_request(&mut mode, &mut saved_flush, &mut catalog_request);
           mode.apply_saved_loaded(sessions);
-          if mode
-            .status_text()
-            .is_some_and(|status| status.starts_with(SAVED_CATALOG_UNAVAILABLE_PREFIX))
-          {
-            mode.status = None;
-          }
-          mode.rebuild_rows();
-          mode.end_anchor_wait();
         }
         UiInput::SavedFailed { error } => {
           settle_saved_request(&mut mode, &mut saved_flush, &mut catalog_request);
-          mode.settle_anchor_wait_on_saved_failure();
-          mode.saved_fetch_failed = true;
-          mode.set_status_tone(
-            &format!("{SAVED_CATALOG_UNAVAILABLE_PREFIX}: {error}"),
-            StatusTone::Error,
-          );
+          mode.apply_saved_failed(&error);
         }
         UiInput::HeartbeatsLoaded {
           generation,

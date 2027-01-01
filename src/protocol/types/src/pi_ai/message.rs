@@ -63,6 +63,8 @@ pub struct DiagnosticErrorInfo {
 open_string_enum! {
     pub enum DiagnosticKind {
         Retry => "retry",
+        CredentialFailure => "credential_failure",
+        LoginExpired => "login_expired",
         ProviderStreamFailure => "provider_stream_failure",
         ProviderQuotaPark => "provider_quota_park",
         ProviderQuotaResume => "provider_quota_resume",

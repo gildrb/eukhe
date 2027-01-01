@@ -102,6 +102,7 @@ fn the_bend_check_runs_the_proofs_and_protects_every_law_and_the_lock() {
       protect: vec![
         "LAWS.bend".to_owned(),
         "LAWS.lock".to_owned(),
+        "PROOF.bend".to_owned(),
         "laws/a.bend".to_owned()
       ],
       strength: Some(90),
@@ -110,10 +111,7 @@ fn the_bend_check_runs_the_proofs_and_protects_every_law_and_the_lock() {
   assert!(bend_check(root, Some("MISSING.bend"), None).is_err());
   std::fs::remove_file(root.join("laws/a.bend")).expect("remove");
   std::fs::remove_file(root.join("LAWS.bend")).expect("remove");
-  assert_eq!(
-    bend_check(root, Some("PROOF.bend"), None),
-    Err("/accept bend: no .bend file holds a `law` block".to_owned())
-  );
+  assert!(bend_check(root, Some("PROOF.bend"), None).is_err());
 }
 
 #[test]
@@ -130,26 +128,40 @@ fn bend_discovers_verification_without_redirecting_explicit_entries() -> std::io
   ] {
     std::fs::write(root.join(path), "")?;
   }
+  std::fs::write(
+    root.join("verification/PROOF.bend"),
+    "import ./LAWS.bend as L",
+  )?;
+  std::fs::write(
+    root.join("verification/LAWS.bend"),
+    "import ./laws/a.bend as A",
+  )?;
   std::fs::write(root.join("verification/laws/a.bend"), "law a_holds:\n")?;
-  let expected = |entry| {
+  let expected = |entry: &str| {
+    let mut protect = vec![
+      "LAWS.bend".to_owned(),
+      "LAWS.lock".to_owned(),
+      "verification/LAWS.bend".to_owned(),
+      "verification/LAWS.lock".to_owned(),
+      "verification/laws/a.bend".to_owned(),
+      entry.to_owned(),
+    ];
+    protect.sort_unstable();
     Ok(CheckSpec::Command {
       command: format!("bend {entry}"),
       expect: 0,
       timeout_ms: None,
-      protect: vec![
-        "LAWS.bend".to_owned(),
-        "LAWS.lock".to_owned(),
-        "verification/LAWS.bend".to_owned(),
-        "verification/LAWS.lock".to_owned(),
-        "verification/laws/a.bend".to_owned(),
-      ],
+      protect,
       strength: None,
     })
   };
   let nested = "verification/PROOF.bend";
   assert_eq!(bend_check(root, None, None), expected(nested));
   assert!(bend_check(root, Some("PROOF.bend"), None).is_err());
-  std::fs::write(root.join("PROOF.bend"), "")?;
+  std::fs::write(
+    root.join("PROOF.bend"),
+    "import ./verification/LAWS.bend as L",
+  )?;
   assert_eq!(bend_check(root, None, None), expected("PROOF.bend"));
   assert_eq!(bend_check(root, Some(nested), None), expected(nested));
   Ok(())

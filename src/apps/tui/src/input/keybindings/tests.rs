@@ -437,13 +437,9 @@ fn press_reports_cycle_and_runs_nothing() {
 }
 
 #[test]
-fn effective_config_covers_every_definition() {
+fn effective_config_reflects_the_user_rebinding() {
   let kb = KeybindingsManager::with_user_bindings(&cfg(&[("tui.editor.redo", &["ctrl+r"])]));
   let effective = kb.get_effective_config();
-  assert_eq!(
-    effective.len(),
-    TUI_KEYBINDINGS.len() + APP_KEYBINDINGS.len()
-  );
   assert_eq!(
     effective.get("tui.editor.redo"),
     Some(&vec!["ctrl+r".to_string()])

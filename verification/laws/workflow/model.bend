@@ -2,6 +2,7 @@ import Base
 import ../../bend/ffi_workflow.bend as FW
 import ../../bend/wire.bend as Wr
 import ../../bend/workflow.bend as W
+import ../../bend/workflow_admission.bend as A
 import ../base.bend as LawsBase
 
 def wf_answered(s: W.Sts) -> Bool:
@@ -501,6 +502,52 @@ law wf_resume_exact:
   for +cache: List<&2, Nat>
   for keys: List<&2, Nat>
   {W.member(k, cache) == wf_cached(k, cache) : Bool} & {W.cost(k, cache) == wf_cost(k, cache) : Nat} & {W.resumed(cache, keys) == wf_resumed(cache, keys) : Nat}
+
+type WfCall is Data:
+  WfCall{prior: Maybe<&2, W.Sts>, key: Nat}
+
+def wf_record_spawn(a: W.Admit, k: Nat, tail: List<&2, Nat>) -> List<&2, Nat>:
+  match a:
+    case W.Spawn{}:
+      k <> tail
+    case _:
+      tail
+
+def wf_spawn_keys(+rows: List<&2, W.Row>, calls: List<&2, WfCall>) -> List<&2, Nat>:
+  match calls:
+    case Nil{}:
+      Nil{}
+    case WfCall{prior, +k} <> rest:
+      wf_record_spawn(A.admit(prior, k, rows), k, wf_spawn_keys(rows, rest))
+
+def wf_fresh_keys(calls: List<&2, WfCall>) -> List<&2, Nat>:
+  match calls:
+    case Nil{}:
+      Nil{}
+    case WfCall{Some{s}, k} <> rest:
+      wf_fresh_keys(rest)
+    case WfCall{None{}, k} <> rest:
+      k <> wf_fresh_keys(rest)
+
+def wf_answer_keys(rows: List<&2, W.Row>) -> List<&2, Nat>:
+  match rows:
+    case Nil{}:
+      Nil{}
+    case W.Row{k, s} <> rest:
+      List.filter.put(Nat, k, wf_answer_keys(rest), wf_answered(s))
+
+def wf_outstanding(+rows: List<&2, W.Row>, keys: List<&2, Nat>) -> List<&2, Nat>:
+  match keys:
+    case Nil{}:
+      Nil{}
+    case +k <> rest:
+      List.filter.put(Nat, k, wf_outstanding(rows, rest), Bool.not(wf_has(rows, k)))
+
+law wf_replay_safety:
+  for +rows: List<&2, W.Row>
+  for +calls: List<&2, WfCall>
+  {wf_spawn_keys(rows, calls) == wf_outstanding(rows, wf_fresh_keys(calls)) : List<&2, Nat>} &
+  {W.resumed(wf_answer_keys(rows), wf_fresh_keys(calls)) == List.length(&2, Nat, wf_outstanding(rows, wf_fresh_keys(calls))) : Nat}
 
 def wf_result(o: W.Out) -> Maybe<&2, Nat>:
   match o:

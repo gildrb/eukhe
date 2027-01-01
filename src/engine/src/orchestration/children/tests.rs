@@ -105,7 +105,7 @@ struct FakeState {
   paused: HashSet<String>,
   commands: Vec<RlmChildCommandRequest>,
   verdicts: HashMap<String, RlmChildVerdict>,
-  spawn_error: Option<String>,
+  spawn_error: Option<eukhe_ai::utils::stream_failure::ProviderError>,
   items: HashMap<String, ItemAccount>,
 }
 
@@ -200,10 +200,10 @@ impl RlmSubagentHost for FakeHost {
     };
     let mut fake = lock(&self.state);
     let spawned = match &fake.spawn_error {
-      Some(error) => Err(anyhow::anyhow!(
-        "spawn RLM child session {}: {error}",
+      Some(error) => Err(anyhow::Error::new(error.clone()).context(format!(
+        "spawn RLM child session {}",
         request.child.rlm_child_id
-      )),
+      ))),
       None => Ok(session),
     };
     fake.spawns.push(request);
@@ -573,6 +573,7 @@ struct Staged {
   request: String,
   data: Value,
   replies: Vec<String>,
+  failure_kind: Option<eukhe_types::pi_ai::StreamFailureKind>,
 }
 
 fn request_tool(requests: HostRequestRegistry, staged: Arc<Mutex<Staged>>) -> Arc<Extension> {
@@ -598,11 +599,18 @@ fn request_tool(requests: HostRequestRegistry, staged: Arc<Mutex<Staged>>) -> Ar
           signal: None,
         })
         .await;
-        let text = match reply {
+        let text = match &reply {
           Ok(value) => value.to_string(),
           Err(error) => format!("error: {error:#}"),
         };
-        lock(&staged).replies.push(text.clone());
+        {
+          let mut staged = lock(&staged);
+          staged.failure_kind = reply
+            .as_ref()
+            .err()
+            .and_then(crate::execution::kernel::shared::host_failure_kind);
+          staged.replies.push(text.clone());
+        }
         Ok(ToolExecutionResult {
           output: Some(vec![UserContentBlock::Text(TextContent::new(text))]),
           ..ToolExecutionResult::default()
@@ -1380,6 +1388,34 @@ async fn a_child_run_ended_by_a_provider_error_reports_a_typed_failure() {
             row.session_name
         )]
     );
+  opened.harness.close(cx()).await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn spawn_refusal_keeps_the_provider_cause_through_durable_rollback() {
+  use eukhe_ai::utils::stream_failure::ProviderError;
+  use eukhe_types::pi_ai::StreamFailureKind;
+
+  let setup = setup();
+  let host = FakeHost::new();
+  let opened = open(Arc::new(MemoryStorage::new()), &setup, Arc::clone(&host)).await;
+  for (error, expected) in [
+    (
+      ProviderError::from_http_status_body(429, "", HashMap::new()),
+      Some(StreamFailureKind::RateLimit),
+    ),
+    (
+      ProviderError::Message("rate_limit: quota-429.txt".into()),
+      None,
+    ),
+    (ProviderError::Aborted, None),
+  ] {
+    let message = error.to_string();
+    lock(&host.state).spawn_error = Some(error);
+    let reply = spawn_turn(&opened, &setup, PROMPT, json!({ "name": "retry" })).await;
+    assert!(reply.contains(&message), "{reply}");
+    assert_eq!(lock(&opened.staged).failure_kind, expected);
+  }
   opened.harness.close(cx()).await.unwrap();
 }
 

@@ -94,7 +94,7 @@ declarations! {
     COMPACTION_KEEP_RECENT_TOKENS: "compaction.keepRecentTokens" Local [persist] Nat(40_000);
     COMPACTION_AGENT_CALLABLE: "compaction.agentCallable" Local [persist] Bool(true);
     COMPACTION_PROVIDER_TOKEN_COUNT: "compaction.providerTokenCount" Local [persist] Bool(false);
-    COMPACTION_MAX_REQUEST_MS: "compaction.maxRequestMs" Local [persist] Nat(300_000);
+    COMPACTION_MAX_REQUEST_MS: "compaction.maxRequestMs" Local [persist] Nat(eukhe_durable::harness::types::DEFAULT_REQUEST_MILLIS as u64);
     MEMORY_CHAT: "memory.chat" Local [persist] Bool(true);
     MEMORY_MODEL: "memory.model" Global [replicate] Text("");
     MEMORY_THINKING: "memory.thinking" Global [] Choice(THINKING_LEVELS, "medium");
@@ -143,6 +143,7 @@ declarations! {
     TERMINAL_CLEAR_ON_SHRINK: "terminal.clearOnShrink" Local [persist, replicate] Bool(false);
     TERMINAL_SHOW_TERMINAL_PROGRESS: "terminal.showTerminalProgress" Local [persist, replicate] Bool(false);
     TERMINAL_SHOW_SPEED: "terminal.showSpeed" Local [persist, replicate] Bool(true);
+    TERMINAL_VIM_MODE_DEFAULT: "terminal.vimModeDefault" Local [persist, replicate] Bool(false);
     PRIVACY_ANONYMIZE_REMOTE: "privacy.anonymizeRemote" Global [persist, replicate] Bool(false);
     PRIVACY_TERMS: "privacy.terms" Global [persist, replicate] List;
     TERMINAL_FULLSCREEN: "terminal.fullscreen" Local [persist, replicate] Bool(true);

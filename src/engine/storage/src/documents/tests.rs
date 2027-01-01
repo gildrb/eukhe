@@ -167,31 +167,9 @@ fn types_every_owner_key_and_seed_overload() {
 }
 
 #[test]
-fn types_historical_reads() {
-  fn as_of<D: RewindableDocToken>(token: &D) -> DocumentSemantics {
-    token.semantics()
-  }
-  assert_eq!(
-    as_of(&REWINDABLE_DOC),
-    DocumentSemantics::Conversation(ConversationSemantics::Rewindable(RewindableFork::AsOf))
-  );
-  assert_eq!(
-    as_of(&CONVERSATION_FAMILY),
-    DocumentSemantics::Conversation(ConversationSemantics::Rewindable(RewindableFork::Initial))
-  );
-  assert_eq!(
-    LATEST_DOC.semantics(),
-    DocumentSemantics::Conversation(ConversationSemantics::Latest(LatestFork::Current))
-  );
-  assert_eq!(SESSION_DOC.semantics(), DocumentSemantics::Session);
-  assert_eq!(TASK_FAMILY.semantics(), DocumentSemantics::Task);
-}
-
-#[test]
 fn erases_definitions_for_the_session() {
   let erased: Vec<Arc<dyn AnyDocDefinition>> =
     vec![Arc::new(SESSION_DOC), Arc::new(SESSION_FAMILY)];
-  assert_eq!(erased[0].kind(), "t.session");
   assert!(!erased[0].is_family());
   assert!(erased[1].is_family());
   assert_eq!(

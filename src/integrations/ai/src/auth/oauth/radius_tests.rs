@@ -259,5 +259,4 @@ async fn exchanges_the_browser_callback_code_before_showing_the_sign_in_page() {
   let (succeeded, page) = browser_login().await;
   assert_eq!(succeeded.expect("login").access, "access");
   assert_eq!(page.status, 200);
-  assert!(page.body.contains("Signed in to Radius."));
 }

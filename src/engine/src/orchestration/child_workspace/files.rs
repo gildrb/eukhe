@@ -92,7 +92,7 @@ fn gone(error: &io::Error) -> bool {
 }
 
 #[cfg(target_os = "linux")]
-fn clone_file(from: &Path, to: &Path, meta: &fs::Metadata) -> io::Result<()> {
+pub(crate) fn clone_file(from: &Path, to: &Path, meta: &fs::Metadata) -> io::Result<()> {
   let source = fs::File::open(from)?;
   let target = fs::OpenOptions::new()
     .write(true)
@@ -118,7 +118,7 @@ fn destination(to: &Path) -> io::Result<(&Path, &OsStr)> {
 }
 
 #[cfg(target_os = "macos")]
-fn clone_file(from: &Path, to: &Path, _meta: &fs::Metadata) -> io::Result<()> {
+pub(crate) fn clone_file(from: &Path, to: &Path, _meta: &fs::Metadata) -> io::Result<()> {
   let (dir, name) = destination(to)?;
   let source = fs::File::open(from)?;
   let dir = fs::File::open(dir)?;
@@ -127,7 +127,7 @@ fn clone_file(from: &Path, to: &Path, _meta: &fs::Metadata) -> io::Result<()> {
 }
 
 #[cfg(not(any(target_os = "linux", target_os = "macos")))]
-fn clone_file(_from: &Path, _to: &Path, _meta: &fs::Metadata) -> io::Result<()> {
+pub(crate) fn clone_file(_from: &Path, _to: &Path, _meta: &fs::Metadata) -> io::Result<()> {
   Err(io::Error::new(
     io::ErrorKind::Unsupported,
     "no extent clone on this platform",

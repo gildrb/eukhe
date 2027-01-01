@@ -69,13 +69,8 @@ fn a_damaged_file_is_an_error_without_its_text() {
     "{:#}",
     pairing_token(&path, Rotation::Keep).expect_err("damaged")
   );
-  assert_eq!(
-    error,
-    format!(
-      "{} holds no pairing token: run `eukhe dashboard --rotate-token` to make a new one",
-      path.display()
-    )
-  );
+  assert!(error.contains(path.to_string_lossy().as_ref()));
+  assert!(!error.contains("secret-but-not-a-token"));
 }
 
 /// Each socket's gate pairs only on the file's token and ends at the
@@ -100,34 +95,20 @@ async fn a_socket_runs_only_while_its_token_is_the_files() {
   let mut old = Gate::open();
   let mut junk = Gate::open();
   let mut fresh = Gate::open();
-  let wrong =
-    "this pairing link is not valid any more: open the link that `eukhe dashboard` prints";
+  let stale = old.first(&First::Pair(first.secret_hex()), &Disk::read(&path).await);
+  let malformed = junk.first(&First::Pair("x".to_owned()), &Disk::read(&path).await);
+  assert!(matches!(none, Verdict::Refuse(_)));
+  assert!(matches!(stale, Verdict::Refuse(_)));
+  assert_ne!(none, stale);
+  assert_eq!(malformed, stale);
+  assert_eq!(run, [Verdict::Paired, Verdict::Run, stale, Verdict::Closed]);
+  assert_eq!(junk.frame(&Disk::read(&path).await), Verdict::Closed);
   assert_eq!(
-    (
-      none,
-      run,
-      old.first(&First::Pair(first.secret_hex()), &Disk::read(&path).await),
-      junk.first(&First::Pair("x".to_owned()), &Disk::read(&path).await),
-      junk.frame(&Disk::read(&path).await),
-      fresh.first(
-        &First::Pair(second.secret_hex().to_uppercase()),
-        &Disk::read(&path).await
-      ),
-      fresh.frame(&Disk::read(&path).await),
+    fresh.first(
+      &First::Pair(second.secret_hex().to_uppercase()),
+      &Disk::read(&path).await
     ),
-    (
-      Verdict::Refuse("the dashboard has no pairing token: restart `eukhe dashboard`".to_owned()),
-      vec![
-        Verdict::Paired,
-        Verdict::Run,
-        Verdict::Refuse(wrong.to_owned()),
-        Verdict::Closed
-      ],
-      Verdict::Refuse(wrong.to_owned()),
-      Verdict::Refuse(wrong.to_owned()),
-      Verdict::Closed,
-      Verdict::Paired,
-      Verdict::Run,
-    )
+    Verdict::Paired
   );
+  assert_eq!(fresh.frame(&Disk::read(&path).await), Verdict::Run);
 }

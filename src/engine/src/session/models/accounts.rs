@@ -7,7 +7,7 @@ use eukhe_ai::types::RequestAccount;
 use eukhe_bend::rules::account::{self as rules, Choice, Mark};
 use eukhe_bend::rules::config;
 use eukhe_bend::{expect_core, Entry};
-use eukhe_types::pi_ai::AssistantMessage;
+use eukhe_types::pi_ai::{AssistantMessage, DiagnosticKind};
 use serde::Deserialize;
 use serde_json::{Map, Value};
 
@@ -55,15 +55,12 @@ impl AccountFailure {
     if super::backups::unsupported_model(message) {
       return Some(Self::Unsupported);
     }
-    let login = message
+    if message
       .diagnostics
       .iter()
       .flatten()
-      .any(|diagnostic| diagnostic.kind.as_str() == super::provider::LOGIN_EXPIRED_DIAGNOSTIC)
-      || message.error_message.as_deref().is_some_and(|error| {
-        error.contains(crate::providers::models::registry::LOGIN_EXPIRED_REPORT)
-      });
-    if login {
+      .any(|diagnostic| diagnostic.kind == DiagnosticKind::LoginExpired)
+    {
       return Some(Self::Login);
     }
     is_quota_block_failure(message).then(|| Self::Limit {

@@ -1,34 +1,39 @@
 use super::*;
 
-/// The judge's answer is its reply's first word; anything else is
-/// unreadable, never a pass.
 #[test]
-fn a_judges_answer_is_its_first_word() {
-  let text = |reply: &str| read_answer(&JudgeReply::Text(reply.to_owned()));
+fn only_a_single_verdict_on_the_first_line_decides_the_answer() {
+  for reply in [
+    "",
+    "\nPASS",
+    "pass",
+    "  PASS.",
+    "FAIL: the output shows 2 failures",
+    "PASSING is not shown",
+    "The condition holds. PASS",
+    "PASS / FAIL",
+    "PASS2",
+    "PASS — not verified",
+    "PASS\nThe result was mixed.\n FAIL ",
+    "FAIL\nPASS",
+    "PASS\r\nPASS",
+  ] {
+    assert_eq!(read_text_answer(reply), Answer::Unreadable, "{reply:?}");
+  }
+  assert_eq!(read_text_answer("PASS"), Answer::Yes);
+  assert_eq!(read_text_answer("FAIL"), Answer::No);
   assert_eq!(
-    [
-      text("PASS\nThe tests ran green."),
-      text("  pass."),
-      text("FAIL: the output shows 2 failures"),
-      text("Fail"),
-      text("PASSING is not shown"),
-      text("The condition holds. PASS"),
-      text(""),
-      read_answer(&JudgeReply::Unavailable("no model".to_owned())),
-      read_answer(&JudgeReply::Stopped),
-    ],
-    [
-      Answer::Yes,
-      Answer::Yes,
-      Answer::No,
-      Answer::No,
-      Answer::Unreadable,
-      Answer::Unreadable,
-      Answer::Unreadable,
-      Answer::Unavailable,
-      Answer::Stopped,
-    ]
+    read_text_answer(" PASS \r\nThe invalid input produced FAIL as required."),
+    Answer::Yes
   );
+  assert_eq!(
+    read_text_answer("FAIL\nPASS was expected but not observed."),
+    Answer::No
+  );
+  assert_eq!(
+    read_answer(&JudgeReply::Unavailable("no model".to_owned())),
+    Answer::Unavailable
+  );
+  assert_eq!(read_answer(&JudgeReply::Stopped), Answer::Stopped);
 }
 
 #[test]

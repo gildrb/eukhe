@@ -37,21 +37,12 @@ pub fn format_inline_login_recovery_message(text: &str) -> Option<String> {
 
 const MISSING_KEY_PREFIX: &str = "No API key for provider: ";
 
-const PARKED_MARKER: &str = " parked until ";
+const PARKED_MARKER: &str = "Session parked until ";
 
 const RUN_LIMIT_MARKER: &str = "(maxToolRounds)";
 
-fn is_login_check_fault(normalized: &str) -> bool {
-  normalized
-    .to_ascii_lowercase()
-    .contains("credential validation")
-    && normalized
-      .split(|c: char| !c.is_ascii_digit())
-      .any(|digits| digits.len() == 3 && digits.starts_with('5'))
-}
-
 #[must_use]
-pub fn failure_report(error: &str, provider: Option<&str>) -> Option<String> {
+pub fn failure_report(error: &str) -> Option<String> {
   let normalized = normalize_error_details(error);
   if normalized.contains(LOGIN_EXPIRED_REPORT)
     || normalized.contains(LOGIN_FIX)
@@ -59,29 +50,18 @@ pub fn failure_report(error: &str, provider: Option<&str>) -> Option<String> {
   {
     return None;
   }
-  if normalized.contains(PARKED_MARKER) {
-    return Some("The turn goes on by itself at the reset.".to_string());
+  if let Some((_, park)) = normalized.split_once(PARKED_MARKER) {
+    return park
+      .split_once(" (retry.provider.waitForUsage.pauseUntilReset):")
+      .filter(|(wake, _)| wake.ends_with(" and will resume automatically"))
+      .map(|_| "The turn goes on by itself at the reset.".to_string());
   }
-  if is_login_check_fault(&normalized) {
-    let provider = provider
-      .map(str::trim)
-      .filter(|provider| !provider.is_empty())
-      .unwrap_or("The provider");
-    return Some(format!(
-      "{provider} could not check the login: a fault on its side."
-    ));
-  }
-  let provider = normalized
+  normalized
     .split_once(MISSING_KEY_PREFIX)
     .and_then(|(_, rest)| rest.split_whitespace().next())
     .map(|provider| provider.trim_end_matches(['.', ',', ';', '"', '\'']))
-    .filter(|provider| !provider.is_empty());
-  Some(match provider {
-    Some(provider) => {
-      format!("{provider} has no credentials, and no other configured model took the turn.")
-    }
-    None => "No other configured model took the turn.".to_string(),
-  })
+    .filter(|provider| !provider.is_empty())
+    .map(|provider| format!("{provider} has no API key."))
 }
 
 fn starts_stack_context(line: &str) -> bool {

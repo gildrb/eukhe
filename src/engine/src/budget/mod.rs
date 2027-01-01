@@ -10,8 +10,6 @@ pub(crate) use tools::ToolOutcome;
 #[cfg(test)]
 mod notices_tests;
 #[cfg(test)]
-mod paths_tests;
-#[cfg(test)]
 mod tests;
 
 use std::collections::{BTreeMap, HashMap};

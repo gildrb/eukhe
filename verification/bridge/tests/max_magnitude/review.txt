@@ -1,0 +1,10 @@
+call FF
+call FT
+call TF
+call TT
+refuse {MAX}T
+refuse T{MAX}
+refuse F
+refuse FTF
+refuse XF
+refuse FX

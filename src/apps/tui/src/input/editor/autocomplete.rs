@@ -127,7 +127,6 @@ impl Editor {
   pub(crate) fn inline_hint(&self) -> Option<std::borrow::Cow<'_, str>> {
     self
       .prediction_hint()
-      .map(std::borrow::Cow::Borrowed)
       .or_else(|| self.command_hint().map(std::borrow::Cow::Owned))
   }
 

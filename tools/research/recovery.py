@@ -3,17 +3,24 @@ import time
 
 from tools.ci import ram_map
 
-from tools.research.turns import text, transcript
+from tools.research.turns import text, transcript, workload
 
 
 def measure(home: ram_map.Home) -> dict[str, float]:
   home.start()
-  user = "Recover this exact user payload: durable round trip 7f3a."
-  answer = "Recovered assistant payload: 91b7c2 durable close and resume."
+  rng = workload(home)
+  user = (
+    f"Recover this exact user payload: durable round trip {rng.randbytes(8).hex()}."
+  )
+  answer = (
+    f"Recovered assistant payload: {rng.randbytes(8).hex()} durable close and resume."
+  )
   original = home.create("recovery", [{"text": answer}])
   home.turn(original, user)
   state = home.client.call({"type": "get_state", "activeSessionId": original})
   home.client.call({"type": "kill", "activeSessionId": original})
+  home.stop()
+  home.start()
   config = {
     "cwd": home.cwd,
     "sessionDir": os.path.join(home.agent_dir, "sessions"),

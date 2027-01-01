@@ -14,9 +14,9 @@ Default: work alone. Use `rlm.query(prompt, context)` for a tool-free function o
 
 ## Integrate
 
-- The harness applies each child's writes inside its scope to your workspace when the child settles. Writes outside its scope are conflicts: never applied; the report lists them, the child's version stays under the workspace's `conflicts/`. Resolve them in your own scope.
+- A checked child needs a passing verdict before automatic handback. Only scoped writes apply. Out-of-scope writes stay under `conflicts/`; resolve them in your own scope.
 - Results arrive as agent messages. When only their results remain, `await jobs.wait()`; a user message ends the wait first. Never poll; never end the turn while children run.
-- After each result: run the check, then report.
+- Verify the real caller with inputs the writer did not choose. Keep only algorithmic logic, boundary I/O and integration tests. Delete the rest in scope. If a canned answer could pass, the check is insufficient.
 - A failed child runs once more on its own; a second failure reaches you with its partial work. Absorb it (do that scope yourself) or leave it.
 
 ## Refusals

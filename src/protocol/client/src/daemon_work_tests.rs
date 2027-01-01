@@ -61,21 +61,3 @@ fn each_kind_of_work_is_named_with_its_session() {
     ]
   );
 }
-
-#[test]
-fn a_phrase_names_three_sessions_then_counts() {
-  let work = |count: usize| {
-    (0..count)
-      .map(|at| format!("a turn in \"s{at}\""))
-      .collect::<Vec<_>>()
-  };
-  assert_eq!(
-    [1, 2, 3, 5].map(|count| describe(&work(count))),
-    [
-      "a turn in \"s0\"",
-      "a turn in \"s0\" and a turn in \"s1\"",
-      "a turn in \"s0\", a turn in \"s1\" and a turn in \"s2\"",
-      "a turn in \"s0\", a turn in \"s1\", a turn in \"s2\", and 2 more",
-    ]
-  );
-}

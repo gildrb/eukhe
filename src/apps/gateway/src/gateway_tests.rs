@@ -20,7 +20,7 @@ impl DaemonLauncher for FixedLauncher {
     async move {
       if attempt > self.fail_after {
         if let Some(error) = error {
-          return Err(anyhow::anyhow!("{error}"));
+          return Err(eukhe_client::daemon_build::PermanentDaemonError(error).into());
         }
       }
       Ok(())
@@ -96,13 +96,10 @@ async fn an_incompatible_daemon_on_recovery_stops_without_spinning() {
   let server = tokio::spawn(serve_greetings(listener, &[Build::THIS.version]));
   let attempts = Arc::new(AtomicUsize::new(0));
   let launcher = FixedLauncher {
-            attempts: Arc::clone(&attempts),
-            error: Some(
-                "An incompatible Eukhe daemon is running on /tmp/other.sock (it is not replaced by this start)"
-                    .to_string(),
-            ),
-            fail_after: 1,
-        };
+    attempts: Arc::clone(&attempts),
+    error: Some("incompatible daemon".to_string()),
+    fail_after: 1,
+  };
   let (_stop, shutdown) = watch::channel(false);
   let mut link = Link::connect(socket.clone(), launcher, shutdown)
     .await
@@ -158,17 +155,15 @@ async fn restart_prepares_the_target_or_says_why_not() {
     version: "1.2.4".to_string(),
     identity: None,
   };
+  assert!(prepared(&RestartSupport::Unavailable).await.is_err());
+  let reason = "the install is read-only";
+  let error = prepared(&fixed(Err(reason.to_string())))
+    .await
+    .expect_err("preparation failed");
+  assert!(error.contains(reason));
   assert_eq!(
-    [
-      prepared(&RestartSupport::Unavailable).await,
-      prepared(&fixed(Err("the install is read-only".to_string()))).await,
-      prepared(&fixed(Ok(target.clone()))).await,
-    ],
-    [
-      Err("/restart is not available here".to_string()),
-      Err("Cannot restart: the install is read-only".to_string()),
-      Ok((target, Duration::from_secs(2))),
-    ]
+    prepared(&fixed(Ok(target.clone()))).await,
+    Ok((target, Duration::from_secs(2)))
   );
 }
 

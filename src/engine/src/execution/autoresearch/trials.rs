@@ -2,6 +2,7 @@ mod sandbox;
 
 use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Mutex;
 use std::time::Duration;
 
 use anyhow::{ensure, Context as _, Result};
@@ -17,7 +18,7 @@ use sha2::{Digest as _, Sha256};
 use super::runner::{self, Harness};
 use super::score::Spec;
 use super::trial_tree::{Edit, TrialTree};
-use super::{git, Autoresearch};
+use super::{git, Autoresearch, Session};
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -28,6 +29,11 @@ struct Batch {
   timeout_s: u64,
 }
 
+enum ConstraintWatch<'a> {
+  Watching(&'a mut Session),
+  Drifted,
+}
+
 struct Inputs<'a> {
   root: &'a Path,
   excluded: Vec<&'a Path>,
@@ -35,10 +41,40 @@ struct Inputs<'a> {
   config: &'a Config,
   policy: &'a PathPolicy,
   spec: Spec,
+  constraints: Option<String>,
+  watch: Mutex<ConstraintWatch<'a>>,
   next_sample: AtomicU64,
 }
 
 impl Inputs<'_> {
+  fn constraints_current(&self, workspace: Option<&git::Workspace>) -> Result<bool> {
+    let mut watch = self
+      .watch
+      .lock()
+      .map_err(|_| anyhow::anyhow!("trial constraint observation failed"))?;
+    let ConstraintWatch::Watching(session) = &mut *watch else {
+      return Ok(false);
+    };
+    if workspace.is_some() {
+      session.opened()?.store.verified_prefix()?;
+    }
+    let current = workspace.is_none_or(|workspace| session.workspace == *workspace)
+      && session.trial_constraints()? == self.constraints;
+    if !current {
+      *watch = ConstraintWatch::Drifted;
+    }
+    Ok(current)
+  }
+
+  async fn rules_current(&self, lab: &Autoresearch, protected: bool) -> Result<bool> {
+    let workspace = git::Workspace::of(&lab.cwd).await?;
+    Ok(
+      self.constraints_current(Some(&workspace))?
+        && (lab.gate)().paths == *self.policy
+        && workspace.protected().await? == protected,
+    )
+  }
+
   async fn prepare(&self, edits: &[Edit]) -> Result<TrialTree> {
     let changed: Vec<_> = edits.iter().map(|edit| edit.path.clone()).collect();
     ensure!(
@@ -80,11 +116,9 @@ impl Inputs<'_> {
         } else {
           (candidate, &mut after)
         };
-        let run = sandbox::SampleSteps {
-          steps,
-          id: self.next_sample.fetch_add(1, Ordering::Relaxed),
-        };
-        let sample = sandbox::sample(tree, self.harness, self.policy, &run, &self.spec).await;
+        let id = self.next_sample.fetch_add(1, Ordering::Relaxed);
+        let sample = sandbox::sample(tree, self.harness, self.policy, steps, id, &self.spec).await;
+        self.constraints_current(None)?;
         match sample {
           Ok(value) => samples.push(value),
           Err(error) if !control && error.is::<sandbox::InvalidSample>() => {
@@ -108,9 +142,10 @@ impl Inputs<'_> {
     steps: &impl Steps,
     width: usize,
   ) -> Result<(Value, bool)> {
-    let mut results = Vec::new();
-    let mut best: Option<(usize, f64)> = None;
-    let mut tied = false;
+    use eukhe_bend::rules::trial_winner::Selection;
+
+    let mut results = Vec::with_capacity(batch.proposals.len());
+    let mut selection = Selection::default();
     for wave in batch.proposals.chunks(width) {
       let candidates = try_join_all(wave.iter().map(|edits| self.prepare(edits))).await?;
       let comparisons = try_join_all(
@@ -121,21 +156,12 @@ impl Inputs<'_> {
       .await;
       try_join_all(candidates.into_iter().map(TrialTree::close)).await?;
       for (report, gain) in comparisons? {
-        let index = results.len();
+        selection.observe(results.len(), gain)?;
         results.push(report);
-        if let Some(gain) = gain {
-          if best.is_none_or(|(_, previous)| gain > previous) {
-            best = Some((index, gain));
-            tied = false;
-          } else if best.is_some_and(|(_, previous)| gain.total_cmp(&previous).is_eq()) {
-            tied = true;
-          }
-        }
       }
     }
-    let mut winner = None;
-    let mut confirmation = None;
-    if let Some((index, _)) = best.filter(|_| !tied) {
+    let (confirmation, winner) = if let Some(target) = selection.finish()? {
+      let index = target.index();
       let fresh = self.prepare(&[]).await?;
       ensure!(fresh.identity() == base.identity(), "trial base changed");
       let candidate = self.prepare(&batch.proposals[index]).await?;
@@ -143,9 +169,13 @@ impl Inputs<'_> {
       candidate.close().await?;
       fresh.close().await?;
       let (report, gain) = measured?;
-      confirmation = Some(json!({"index": index, "result": report}));
-      winner = gain.map(|_| index);
-    }
+      (
+        Some(json!({"index": index, "result": report})),
+        target.winner(gain)?,
+      )
+    } else {
+      (None, None)
+    };
     let current = self.prepare(&[]).await?;
     let unchanged = current.identity() == base.identity();
     current.close().await?;
@@ -201,6 +231,7 @@ impl Autoresearch {
     let snapshot = session.snapshot()?;
     let config = snapshot
       .config
+      .as_ref()
       .context("initialize autoresearch before screening trials")?;
     ensure!(
       spec.objective == config.metric && spec.direction == config.direction,
@@ -240,22 +271,32 @@ impl Autoresearch {
       "freeze {} explicitly",
       harness.path
     );
+    let protected = session
+      .protected_measurement(&snapshot, Some(harness))
+      .await?;
+    let branch = session.workspace.branch.clone();
     let inputs = Inputs {
       root,
       excluded,
       harness,
-      config: &config,
+      config,
       policy: &gate.paths,
       spec,
+      constraints,
+      watch: Mutex::new(ConstraintWatch::Watching(&mut session)),
       next_sample: AtomicU64::new(0),
     };
     let base = inputs.prepare(&[]).await?;
     let contract = serde_json::to_vec(&(
       base.identity(),
+      root.as_os_str().as_encoded_bytes(),
+      branch,
+      harness.path,
+      &protected,
       &batch.spec,
       batch.timeout_s,
-      &config,
-      &constraints,
+      config,
+      &inputs.constraints,
       snapshot.segment,
     ))?;
     let key = format!("{:x}", Sha256::digest(contract));
@@ -267,7 +308,8 @@ impl Autoresearch {
       let prepared = inputs.prepare(&[]).await?;
       let source_matches = prepared.identity() == base.identity();
       prepared.close().await?;
-      let action = request.decide(source_matches, session.trial_constraints()? == constraints)?;
+      let rules_current = inputs.rules_current(self, protected.is_some()).await?;
+      let action = request.decide(source_matches, rules_current)?;
       let (report, source_current) = match action {
         TrialDecision::Freeze => (json!({"baseline": key, "source":base.identity(), "harness":harness.path, "unit":config.unit}), source_matches),
         TrialDecision::Stale => anyhow::bail!("missing or stale frozen trial baseline"),
@@ -279,11 +321,16 @@ impl Autoresearch {
           (report, unchanged)
         }
       };
-      let rules_current = session.trial_constraints()? == constraints;
+      let rules_current = inputs.rules_current(self, protected.is_some()).await?;
       ensure!(request.decide(source_current, rules_current)? == action, "trial base or constraints changed during measurement");
       Ok(report)
     }.await;
     base.close().await?;
-    measured
+    let report = measured?;
+    drop(inputs);
+    if let Some(evidence) = protected {
+      evidence.unchanged(&session.workspace).await?;
+    }
+    Ok(report)
   }
 }

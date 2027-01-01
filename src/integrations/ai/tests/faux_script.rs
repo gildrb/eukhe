@@ -55,25 +55,7 @@ async fn complete(models: &Models, faux: &FauxScriptProvider) -> AssistantMessag
 }
 
 #[test]
-fn parses_the_model_keys_with_defaults() {
-  let defaults = parse_faux_script("{}").expect("script parses");
-  assert_eq!(
-    defaults.model,
-    FauxModelDefinition {
-      id: "faux-1".into(),
-      name: Some("Faux Model".into()),
-      reasoning: Some(false),
-      input: Some(vec![Modality::Text, Modality::Image]),
-      input_limits: None,
-      cost: None,
-      context_window: Some(128_000),
-      max_tokens: Some(16_384),
-    }
-  );
-  assert_eq!(defaults.tokens_per_second, None);
-  assert!(defaults.responses.is_empty());
-  assert!(!defaults.repeat_last_response);
-
+fn parses_the_model_keys() {
   let custom = parse_faux_script_value(&json!({
       "modelId": "faux-custom",
       "modelName": "Custom",
@@ -294,20 +276,6 @@ async fn echoes_the_system_prompt() {
     (without_prompt.content, without_prompt.stop_reason),
     (vec![faux_text("")], StopReason::Length)
   );
-}
-
-#[tokio::test]
-async fn registers_under_the_faux_identity() {
-  let (models, faux) = scripted(&json!({ "modelId": "faux-x" }));
-  let model = models
-    .get_model("faux", "faux-x")
-    .expect("the scripted model is in the collection");
-  assert_eq!(model, faux.get_model());
-  assert_eq!(
-    (model.api.as_str(), model.provider.as_str()),
-    ("faux", "faux")
-  );
-  assert_eq!(faux.provider().id, "faux");
 }
 
 #[tokio::test]

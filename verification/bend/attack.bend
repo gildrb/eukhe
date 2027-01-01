@@ -47,13 +47,15 @@ def outcome(r: Run) -> Outcome:
         case False{}:
           Unrun{}
 
-def finding.real(o: Outcome) -> Finding:
-  match o:
-    case Survived{}:
+def finding.real(ran: Bool, agrees: Maybe<&2, Bool>) -> Finding:
+  match ran agrees:
+    case True{} Some{True{}}:
       Counterexample{}
-    case Clean{}:
+    case True{} Some{False{}}:
       Tested{Clean{}}
-    case Unrun{}:
+    case True{} None{}:
+      Tested{Unrun{}}
+    case False{} _:
       Tested{Unrun{}}
 
 def finding(real: Bool, r: Run) -> Finding:
@@ -62,8 +64,8 @@ def finding(real: Bool, r: Run) -> Finding:
       Tested{outcome(r)}
     case True{}:
       match r:
-        case Run{ran, passes, replacement, agrees}:
-          finding.real(outcome(Run{ran, passes, True{}, agrees}))
+        case Run{ran, _, _, agrees}:
+          finding.real(ran, agrees)
 
 def is_survived(o: Outcome) -> Bool:
   match o:
@@ -74,15 +76,6 @@ def is_survived(o: Outcome) -> Bool:
     case Unrun{}:
       False{}
 
-def is_clean(o: Outcome) -> Bool:
-  match o:
-    case Survived{}:
-      False{}
-    case Clean{}:
-      True{}
-    case Unrun{}:
-      False{}
-
 def survived(os: List<&2, Outcome>) -> Bool:
   match os:
     case Nil{}:
@@ -90,29 +83,8 @@ def survived(os: List<&2, Outcome>) -> Bool:
     case Con{o, t}:
       Bool.or(is_survived(o), survived(t))
 
-def cleans.add(clean: Bool, rest: Nat) -> Nat:
-  match clean:
-    case True{}:
-      1n+rest
-    case False{}:
-      rest
-
-def cleans(os: List<&2, Outcome>) -> Nat:
-  match os:
-    case Nil{}:
-      0n
-    case Con{o, t}:
-      cleans.add(is_clean(o), cleans(t))
-
-def needed() -> Nat:
-  2n
-
-def certified(+now: Nat, +gs: List<&2, St.Gauge>, +os: List<&2, Outcome>) -> Bool:
-  Bool.and(
-    Bool.not(survived(os)),
-    Bool.or(
-      St.certified(now, gs),
-      Bool.and(St.clear(now, gs), Nat.is_le(needed(), cleans(os)))))
+def certified(now: Nat, gs: List<&2, St.Gauge>, os: List<&2, Outcome>) -> Bool:
+  Bool.and(Bool.not(survived(os)), St.certified(now, gs))
 
 def label(+l: V.Label, +now: Nat, +gs: List<&2, St.Gauge>, +os: List<&2, Outcome>) -> St.Label:
   St.label.pass(St.passes(l), certified(now, gs, os), l)

@@ -101,18 +101,16 @@ fn the_run_report_goes_to_stderr_and_the_json_stream() {
   for (_, report) in &mut reports {
     report["ran"][0]["atMs"] = Value::Null;
   }
+  eukhe::assert_unjudged(text.status.code(), &text_stderr);
+  eukhe::assert_unjudged(json_run.status.code(), &json_stderr);
   assert_eq!(
     (
-      text.status.code(),
       text_stderr.contains(&report),
-      json_run.status.code(),
       json_stderr.contains(&report),
       reports,
     ),
     (
-      Some(0),
       true,
-      Some(0),
       true,
       vec![(
         true,

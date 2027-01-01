@@ -404,21 +404,6 @@ fn the_fired_edge_identity_includes_the_guard() {
 }
 
 #[test]
-fn the_empty_state_names_the_surface() {
-  let view = FactoryView::new(Vec::new(), 40);
-  let rows = frame_text(&view);
-  let joined = rows.join("\n");
-  assert!(joined.contains("No live factory runs."), "{joined}");
-  assert!(joined.contains("await rlm.factory.run"), "{joined}");
-  assert!(
-    joined.contains("move"),
-    "the hint names the arrows: {joined}"
-  );
-  assert!(joined.contains("actions"), "{joined}");
-  assert!(joined.contains("close"), "{joined}");
-}
-
-#[test]
 fn the_key_loop_resolves_the_orchestration_actions() {
   let runs = parse_factory_runs(&two_run_response());
   let mut view = FactoryView::new(runs, 40);

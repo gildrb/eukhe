@@ -170,8 +170,6 @@ impl AuthContext for OverlayEnvAuthContext {
 const DEFAULT_OAUTH_MINIMUM_VALIDITY_MS: f64 = 5.0 * 60.0 * 1000.0;
 const DEFAULT_OAUTH_REFRESH_TIMEOUT_MS: u64 = 15_000;
 
-pub const CREDENTIAL_STORE_FAILED: &str = "Credential store modify failed for ";
-
 /// # Errors
 pub async fn refresh_stored_oauth_credential<F>(
   credentials: &dyn CredentialStore,
@@ -245,7 +243,7 @@ where
       signal.throw_if_aborted()?;
       Err(models_error(
         ModelsErrorCode::Auth,
-        format!("{CREDENTIAL_STORE_FAILED}{provider_id}"),
+        format!("Credential store modify failed for {provider_id}"),
         error,
       ))
     }

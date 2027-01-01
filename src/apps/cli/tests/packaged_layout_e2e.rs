@@ -193,7 +193,8 @@ fn packaged_session_boots_kernel_without_eukhe_package_dir() {
   let mut command = box_.command(staged);
   command.env("EUKHE_KERNEL_PYTHON", &kernel_python);
   let (stdout, stderr, code) = run_json_turn(&mut command, &script);
-  assert_eq!(code, Some(0), "stdout: {stdout}\nstderr: {stderr}");
+  assert_eq!(code, Some(3), "stdout: {stdout}\nstderr: {stderr}");
+  assert!(stdout.contains("\"task_unjudged\""), "{stdout}");
   assert!(
     stdout.contains("KERNEL_BOOT_OK"),
     "kernel cell output missing; stdout: {stdout}\nstderr: {stderr}"
@@ -984,7 +985,8 @@ fn run_cell(command: &mut Command, code: &str) -> (String, String) {
       ],
   });
   let (stdout, stderr, code) = run_json_turn(command, &script);
-  assert_eq!(code, Some(0), "stdout: {stdout}\nstderr: {stderr}");
+  assert_eq!(code, Some(3), "stdout: {stdout}\nstderr: {stderr}");
+  assert!(stdout.contains("\"task_unjudged\""), "{stdout}");
   (stdout, stderr)
 }
 

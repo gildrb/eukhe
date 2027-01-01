@@ -165,9 +165,7 @@ async fn reports_the_setup_url_when_meta_issues_no_key() {
     )
     .await
     .expect_err("no key");
-  assert!(error
-    .to_string()
-    .contains("Complete setup at https://dev.meta.ai/billing"));
+  assert!(error.to_string().contains("https://dev.meta.ai/billing"));
 }
 
 #[tokio::test]

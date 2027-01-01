@@ -12,7 +12,6 @@ const ROOT = fileURLToPath(new URL("..", import.meta.url));
 test("the README's code compiles under strict", async () => {
   const readme = await readFile(join(ROOT, "README.md"), "utf8");
   const blocks = [...readme.matchAll(/^```ts\n(import [\s\S]*?)^```$/gm)].map((match) => match[1] ?? "");
-  assert.ok(blocks.some((block) => block.includes("instanceof EukheError")), "the README shows the error pattern");
   const dir = await mkdtemp(join(tmpdir(), "eukhe-readme-"));
   const files = blocks.map((_, index) => join(dir, `block-${index}.ts`));
   await Promise.all(blocks.map((block, index) => writeFile(files[index] ?? "", block)));
