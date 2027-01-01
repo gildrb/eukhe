@@ -1,5 +1,5 @@
 use super::{headless::wait_idle_holds, AgentView, InteractiveOptions, SessionUi};
-use crate::preferences::client_settings::Prediction;
+use crate::preferences::client_settings::{ClientSettings, Prediction};
 use crate::terminal::terminal_status::{blocked, RunEnd};
 use crate::transcript::chat::ChatEntry;
 use std::time::Duration;
@@ -8,12 +8,49 @@ use std::time::Duration;
 pub(super) struct FollowUp {
   session: String,
   seen: u64,
-  pending: Option<Prediction>,
+  pending: Pending,
+}
+
+#[derive(Default)]
+enum Pending {
+  #[default]
+  Idle,
+  Settling,
+  Predicting(Prediction),
 }
 
 impl FollowUp {
   pub(super) fn cancel(&mut self) {
-    self.pending = None;
+    self.pending = Pending::Idle;
+  }
+
+  fn ready(&mut self, ends: u64, active: bool, submits: usize, view: &AgentView) -> bool {
+    if self.seen != ends {
+      self.seen = ends;
+      self.pending = Pending::Settling;
+    }
+    if matches!(self.pending, Pending::Idle) {
+      return false;
+    }
+    let busy = wait_idle_holds(active, &view.queued, submits)
+      || view.working.is_some()
+      || view.compaction.is_some();
+    if active
+      || (busy && matches!(self.pending, Pending::Predicting(_)))
+      || view.side_pane.is_some()
+      || view.retry.is_some()
+      || view.chrome.dictation.is_some()
+      || blocked(view).is_some()
+      || !view.editor.is_empty()
+    {
+      self.cancel();
+      return false;
+    }
+    if busy || !matches!(self.pending, Pending::Settling) {
+      return false;
+    }
+    self.cancel();
+    true
   }
 
   pub(super) fn observe(
@@ -28,56 +65,42 @@ impl FollowUp {
       view.editor.set_prediction(None);
       self.seen = session.run_ends();
     }
-    let settled = session.run_ends() != self.seen;
-    if !settled && self.pending.is_none() {
-      return;
-    }
-    self.seen = session.run_ends();
-    if wait_idle_holds(
+    if !self.ready(
+      session.run_ends(),
       session.turn_active,
-      &view.queued,
       session.prompt_submits_in_flight(),
-    ) || view.working.is_some()
-      || view.compaction.is_some()
-      || view.side_pane.is_some()
-      || view.retry.is_some()
-      || view.chrome.dictation.is_some()
-      || blocked(view).is_some()
-      || !view.editor.is_empty()
-    {
-      self.cancel();
-      return;
-    }
-    if !settled {
-      return;
-    }
-    self.cancel();
-    if !matches!(session.last_run_end(), Some(RunEnd::Answered(_)))
+      view,
+    ) || !matches!(session.last_run_end(), Some(RunEnd::Answered(_)))
       || options.session_rlm_depth.unwrap_or_default() > 0
     {
       return;
     }
+    session.dirty |= self.predict(view, options.client_settings.as_deref());
+  }
+
+  fn predict(&mut self, view: &mut AgentView, settings: Option<&dyn ClientSettings>) -> bool {
     let Some((user, answer)) = exchange(&view.chat) else {
-      return;
+      return false;
     };
-    if let Some(next) = continuation(view.editor.get_history(), user) {
-      view.editor.set_prediction(Some(next));
-      session.dirty = true;
-      return;
+    let local = continuation(view.editor.get_history(), user).or_else(|| offered_action(answer));
+    view.editor.set_prediction(local);
+    if view.editor.prediction_hint().is_some() {
+      return true;
     }
-    if let Some(settings) = &options.client_settings {
+    if let Some(settings) = settings {
       let request = settings.predict_follow_up(tail(user, 512), tail(answer, 1024));
-      self.pending = Some(Box::pin(async move {
+      self.pending = Pending::Predicting(Box::pin(async move {
         tokio::time::timeout(Duration::from_secs(5), request)
           .await
           .ok()
           .flatten()
       }));
     }
+    false
   }
 
   pub(super) async fn receive(&mut self) -> Option<String> {
-    let Some(request) = &mut self.pending else {
+    let Pending::Predicting(request) = &mut self.pending else {
       return std::future::pending().await;
     };
     let result = request.await;
@@ -108,6 +131,28 @@ fn continuation(history: &[String], user: &str) -> Option<String> {
   })
 }
 
+fn offered_action(answer: &str) -> Option<String> {
+  let question = answer
+    .strip_suffix('?')?
+    .rsplit(['.', '!', '?', '\n'])
+    .next()?
+    .trim();
+  let action = [
+    "Would you like me to ",
+    "Want me to ",
+    "Should I ",
+    "Shall I ",
+  ]
+  .iter()
+  .find_map(|prefix| question.strip_prefix(prefix))?;
+  if !action.contains(' ') || action.contains(" or ") {
+    return None;
+  }
+  let mut prompt = clean(action)?;
+  prompt.get_mut(..1)?.make_ascii_uppercase();
+  Some(prompt)
+}
+
 fn exchange(chat: &[ChatEntry]) -> Option<(&str, &str)> {
   let mut answer = None;
   for entry in chat.iter().rev() {
@@ -118,7 +163,7 @@ fn exchange(chat: &[ChatEntry]) -> Option<(&str, &str)> {
       continue;
     }
     if let ChatEntry::Assistant(message) = entry {
-      if message.aborted || message.error.is_some() {
+      if message.aborted || message.error.is_some() || message.has_tool_calls || message.streaming {
         return None;
       }
       answer = crate::transcript::chat::last_text_block(&message.blocks)

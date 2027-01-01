@@ -185,9 +185,12 @@ impl Predictions {
           return Some(Completion::History { index, offset });
         }
       }
+      if let Some(completion) = self.phrase(draft, history) {
+        return Some(completion);
+      }
     }
     let typed = draft.rsplit([' ', '\n']).next()?;
-    if typed.chars().nth(1).is_none() || !typed.chars().all(letter) {
+    if !typed.chars().all(letter) {
       return None;
     }
     let folded = if draft.is_ascii() && !draft.bytes().any(|byte| byte.is_ascii_uppercase()) {
@@ -197,16 +200,53 @@ impl Predictions {
     };
     let prefix = folded.rsplit([' ', '\n']).next()?;
     let before = &folded[..folded.len() - prefix.len()];
-    let word = if let Some(word) = self.word_suffix(before, prefix, history) {
+    let short = typed.chars().nth(1).is_none();
+    let word = if let Some(word) = vocabulary::continuation(before, prefix) {
+      Cow::Borrowed(word)
+    } else if short {
+      return None;
+    } else if let Some(word) = self.word_suffix(before, prefix, history) {
       Cow::Owned(word)
     } else {
       Cow::Borrowed(vocabulary::suffix(before, prefix).filter(|word| !word.is_empty())?)
     };
-    Some(Completion::Word(if typed.chars().all(char::is_uppercase) {
-      Cow::Owned(word.to_uppercase())
-    } else {
-      word
-    }))
+    Some(Completion::Word(
+      if !short && typed.chars().all(char::is_uppercase) {
+        Cow::Owned(word.to_uppercase())
+      } else {
+        word
+      },
+    ))
+  }
+
+  fn phrase(&self, draft: &str, history: &[String]) -> Option<Completion> {
+    let (before, typed) = draft.rsplit_once(' ')?;
+    let mut previous = before.rsplit(' ');
+    let last = previous.next()?;
+    let last_start = before.len() - last.len();
+    let pair = previous
+      .next()
+      .map(|word| (word, last_start - 1 - word.len()));
+    let strong = last.chars().nth(3).is_some()
+      || typed.chars().nth(1).is_some()
+      || vocabulary::starts_phrase(last);
+    for (anchor, start) in pair.into_iter().chain(strong.then_some((last, last_start))) {
+      let Some(hits) = self.words.get(&anchor.to_lowercase()) else {
+        continue;
+      };
+      for hit in hits.iter().rev() {
+        let index = self.prompt - hit.prompt;
+        let prompt = &history[index];
+        let Some(end) = prefix_end(&prompt[hit.offset..], &draft[start..], false) else {
+          continue;
+        };
+        let offset = hit.offset + end;
+        if !prompt.contains('\n') && suffix(prompt, offset).is_some() {
+          return Some(Completion::History { index, offset });
+        }
+      }
+    }
+    None
   }
 
   fn word_suffix(&self, before: &str, prefix: &str, history: &[String]) -> Option<String> {

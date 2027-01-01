@@ -46,7 +46,46 @@ const PHRASES: &[&str] = &[
   "help me understand",
   "step by step",
   "hello world",
+  "please review the changes",
+  "please run the tests",
+  "explain the error",
+  "check the logs",
+  "show me how",
+  "tell me about",
+  "add a test",
+  "help me with",
+  "how do I",
+  "what does this mean",
+  "is there a way",
+  "i want to",
+  "i need help",
+  "i would like to",
+  "let us know",
+  "take a look",
 ];
+
+pub(super) fn starts_phrase(word: &str) -> bool {
+  word.len() >= 3
+    && PHRASES.iter().any(|phrase| {
+      phrase
+        .split_once(' ')
+        .is_some_and(|(first, _)| first.eq_ignore_ascii_case(word))
+    })
+}
+
+pub(super) fn continuation(before: &str, prefix: &str) -> Option<&'static str> {
+  if !before.ends_with(' ') {
+    return None;
+  }
+  PHRASES.iter().find_map(|phrase| {
+    let tail = phrase.strip_prefix(before)?;
+    tail
+      .split_ascii_whitespace()
+      .next()?
+      .strip_prefix(prefix)
+      .filter(|word| !word.is_empty())
+  })
+}
 
 pub(super) fn suffix(before: &str, prefix: &str) -> Option<&'static str> {
   let first = prefix.bytes().next()?.checked_sub(b'a')?;

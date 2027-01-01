@@ -35,6 +35,80 @@ fn fresh_prompt_completes_in_context_without_submitting_or_stealing_motion() {
 }
 
 #[test]
+fn next_word_tracks_real_keys_in_the_composed_prompt() {
+  use crate::input::keys::key_event_to_id;
+  use crate::preferences::theme::{ColorMode, Theme};
+  use crate::render::view::AgentView;
+  use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+
+  let mut view = AgentView::new(Theme::builtin("forge", ColorMode::TrueColor));
+  let press = |view: &mut AgentView, code| {
+    let event = KeyEvent::new(code, KeyModifiers::NONE);
+    let id = key_event_to_id(&event).expect("prompt key");
+    view.editor.handle_input(&id);
+    view.editor.materialize_autocomplete();
+  };
+  for ch in "run the".chars() {
+    press(&mut view, KeyCode::Char(ch));
+  }
+  for (key, draft, visible) in [
+    (KeyCode::Char(' '), "run the ", "> run the tests"),
+    (KeyCode::Char('t'), "run the t", "> run the tests"),
+    (KeyCode::Esc, "run the t", "> run the t"),
+    (KeyCode::Right, "run the t", "> run the t"),
+    (KeyCode::Char('e'), "run the te", "> run the tests"),
+    (KeyCode::Tab, "run the tests", "> run the tests"),
+  ] {
+    press(&mut view, key);
+    let frame = view.compose(80, 24);
+    let cursor = frame.cursor.expect("prompt cursor");
+    let row: String = frame.live[cursor.row]
+      .iter()
+      .map(|s| s.content.as_str())
+      .collect();
+    assert_eq!(row.trim_end(), visible, "{key:?}");
+    assert_eq!(view.editor.get_text(), draft, "{key:?}");
+  }
+}
+
+#[test]
+fn history_continues_the_most_specific_phrase_without_replacing_the_lead() {
+  let mut editor = chat();
+  editor.restore_prompt_history(
+    [
+      "Please review the token: cardinal",
+      "Please review the changes\nthen continue",
+      "Find the latest issue",
+      "Please review the café changes, please!",
+      "Please review the older branch",
+    ]
+    .into_iter(),
+  );
+  for ch in "now review the ".chars() {
+    editor.handle_input(&ch.to_string());
+  }
+  assert_eq!(
+    editor.ghost_hint().as_deref(),
+    Some("café changes, please!")
+  );
+  editor.handle_input("c");
+  assert_eq!(editor.ghost_hint().as_deref(), Some("afé changes, please!"));
+  editor.take_events();
+  editor.handle_input("right");
+  assert!(
+    matches!(editor.take_events().as_slice(), [EditorEvent::Changed(text)] if text == "now review the café changes, please!")
+  );
+  editor.handle_input("ctrl+-");
+  assert_eq!(editor.get_text(), "now review the c");
+  editor.handle_input("escape");
+  assert_eq!(editor.ghost_hint(), None);
+  for weak in ["the ", "unrelated the ", "unrelated the c", "review\nthe "] {
+    editor.set_text(weak);
+    assert_eq!(editor.ghost_hint(), None, "{weak}");
+  }
+}
+
+#[test]
 fn matching_prompt_continues_across_spaces_and_accepts_the_latest_tail_as_one_edit() {
   let mut editor = chat();
   editor.add_to_history("Review the old branch");
