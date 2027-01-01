@@ -1,4 +1,5 @@
 import json
+import math
 import subprocess
 import time
 from pathlib import Path
@@ -112,7 +113,14 @@ def measure(home: ram_map.Home) -> dict[str, float]:
     raise RuntimeError(f"Expected eight history passes, got {len(lines)}")
   times: list[float] = []
   for i, line in enumerate(lines):
-    fields = dict(token.split("=", 1) for token in line.split() if "=" in token)
+    fields = {}
+    for token in line.split():
+      key, sep, value = token.partition("=")
+      if not sep:
+        continue
+      if key in fields:
+        raise RuntimeError(f"History pass {i} repeated {key}")
+      fields[key] = value
     expected = {
       "pass": str(i),
       "parity": "exact",
@@ -120,7 +128,13 @@ def measure(home: ram_map.Home) -> dict[str, float]:
     }
     if not expected.items() <= fields.items():
       raise RuntimeError(f"History pass {i} failed parity or cache oracle: {line}")
-    times.append(float(fields["elapsed_ms"]))
+    try:
+      elapsed = float(fields["elapsed_ms"])
+    except (KeyError, ValueError) as error:
+      raise RuntimeError(f"History pass {i} has no valid elapsed_ms") from error
+    if not math.isfinite(elapsed) or elapsed < 0:
+      raise RuntimeError(f"History pass {i} has invalid elapsed_ms: {elapsed}")
+    times.append(elapsed)
 
   start = time.perf_counter()
   frame = run("eukhe-tui-replay", "--frame", "120x40")

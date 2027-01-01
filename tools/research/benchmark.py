@@ -1,3 +1,4 @@
+import math
 import os
 import signal
 import statistics
@@ -23,19 +24,24 @@ from tools.research import (
   turns,
 )
 
-SCENARIOS = (
-  interactive,
-  turns,
-  mutation,
-  parallel,
-  children,
-  recovery,
-  acp,
-  provider,
-  history,
-  gateway,
-  dashboard,
-)
+SCENARIOS = {
+  interactive: (
+    "first_echo_ms",
+    "first_turn_ms",
+    "interactive_pss_mib",
+    "interactive_anon_mib",
+  ),
+  turns: ("kernel_turn_ms", "warm_turns_ms", "export_ms"),
+  mutation: ("mutation_ms",),
+  parallel: ("parallel_ms",),
+  children: ("children_ms",),
+  recovery: ("resume_ms",),
+  acp: ("acp_ms",),
+  provider: ("provider_ms",),
+  history: ("history_ms", "cached_history_ms", "render_ms"),
+  gateway: ("gateway_ms",),
+  dashboard: ("dashboard_ms", "dashboard_refresh_ms"),
+}
 
 
 def stage(root: Path) -> Path:
@@ -68,10 +74,33 @@ def sample_peak(stop: threading.Event, baseline: set[int]) -> int:
       return peak
 
 
+def _record(metrics: dict[str, float], key: str, value: float) -> None:
+  if key in metrics:
+    raise RuntimeError(f"duplicate metric: {key}")
+  if type(value) not in (float, int) or not math.isfinite(value) or value < 0:
+    raise RuntimeError(f"invalid measurement: {key}")
+  metrics[key] = value
+
+
+def _collect(
+  metrics: dict[str, float],
+  name: str,
+  expected: tuple[str, ...],
+  values: dict[str, float],
+) -> None:
+  required = set(expected)
+  if values.keys() != required:
+    raise RuntimeError(
+      f"{name}: missing {required - values.keys()}, unexpected {values.keys() - required}"
+    )
+  for key, value in values.items():
+    _record(metrics, key, value)
+
+
 def trial(root: Path, binary: Path, profile: bool) -> dict[str, float]:
   metrics: dict[str, float] = {}
   python = Path(os.environ["UV_PROJECT_ENVIRONMENT"]) / "bin/python"
-  for scenario in SCENARIOS:
+  for scenario, expected in SCENARIOS.items():
     name = scenario.__name__.rsplit(".", 1)[1]
     home = ram_map.Home(str(root / name), str(binary), str(python))
     home.env.update(EUKHE_OFFLINE="1", UV_OFFLINE="1", TZ="UTC", PYTHONHASHSEED="0")
@@ -82,23 +111,26 @@ def trial(root: Path, binary: Path, profile: bool) -> dict[str, float]:
         with ThreadPoolExecutor(max_workers=1) as pool:
           sampler = pool.submit(sample_peak, stop, set(ram_map.parents()))
           try:
-            metrics.update(scenario.measure(home))
+            values = scenario.measure(home)
           finally:
             stop.set()
           peak = sampler.result()
           if not peak:
             raise RuntimeError(f"no PSS samples for {name}")
-          metrics[f"{name}_sampled_peak_mib"] = peak / ram_map.KB
+          _record(metrics, f"{name}_sampled_peak_mib", peak / ram_map.KB)
       else:
-        metrics.update(scenario.measure(home))
+        values = scenario.measure(home)
+      _collect(metrics, name, expected, values)
       if scenario in (turns, parallel, children, acp):
-        metrics.update(turns.resident(home, name))
+        resident = (f"{name}_pss_mib", f"{name}_anon_mib")
+        _collect(metrics, name, resident, turns.resident(home, name))
     finally:
       home.stop()
       signal.alarm(0)
-  metrics["workload_ms"] = sum(
+  workload = sum(
     v for k, v in metrics.items() if k.endswith("_ms") and k != "first_echo_ms"
   )
+  _record(metrics, "workload_ms", workload)
   return metrics
 
 
