@@ -34,7 +34,9 @@ impl InlineOutput {
     for span in &mut *spans {
       span.style = span.style.add_modifier(Modifier::UNDERLINED);
     }
-    if crate::render::hyperlinks::hyperlinks_enabled() {
+    if crate::render::hyperlinks::hyperlinks_enabled()
+      && spans.iter().any(|span| !span.content.trim().is_empty())
+    {
       let href = crate::render::hyperlinks::resolve_link_href(url);
       spans[0]
         .content
@@ -42,8 +44,7 @@ impl InlineOutput {
       spans[spans.len() - 1]
         .content
         .push_str(crate::render::hyperlinks::OSC8_CLOSE);
-    }
-    if label != url && url.strip_prefix("mailto:") != Some(label) {
+    } else if label != url && url.strip_prefix("mailto:") != Some(label) {
       let shown = crate::render::hyperlinks::sanitize_control_bytes(url.to_owned());
       self.url_slots.push(self.spans.len());
       self

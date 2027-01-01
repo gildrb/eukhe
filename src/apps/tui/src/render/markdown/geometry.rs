@@ -1,10 +1,12 @@
 use super::BlockKind;
+use crate::render::hyperlinks::OSC8_CLOSE;
 use crate::render::style::Style;
 use crate::{Line, Span};
 
 pub(super) struct WrapOutput<'a> {
   output: &'a mut Vec<Line>,
   current: Line,
+  continuation: Option<String>,
   pub(super) has_content: bool,
 }
 
@@ -13,6 +15,7 @@ impl<'a> WrapOutput<'a> {
     Self {
       output,
       current: Vec::new(),
+      continuation: None,
       has_content: false,
     }
   }
@@ -30,6 +33,22 @@ impl<'a> WrapOutput<'a> {
         .is_some_and(|span| span.content.trim().is_empty())
       {
         self.current.pop();
+      }
+    }
+    if let Some(first) = self.current.first_mut() {
+      if let Some(open) = self.continuation.take() {
+        first.content.insert_str(0, &open);
+      }
+    }
+    let last_link = self.current.iter().rev().find_map(|span| {
+      let start = span.content.rfind("\x1b]8;;")?;
+      let tail = &span.content[start..];
+      Some(&tail[..crate::render::width::escape_len(tail)?])
+    });
+    if let Some(open) = last_link.filter(|seq| !matches!(*seq, OSC8_CLOSE | "\x1b]8;;\x07")) {
+      self.continuation = Some(open.to_owned());
+      if let Some(last) = self.current.last_mut() {
+        last.content.push_str(OSC8_CLOSE);
       }
     }
     self.output.push(std::mem::take(&mut self.current));

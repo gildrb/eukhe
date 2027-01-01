@@ -216,15 +216,16 @@ fn heading_link_wraps_keeps_the_affordance_and_counts() {
   let label = &lines[0][0];
   assert!(label.style.add_modifier.contains(Modifier::UNDERLINED));
   assert_eq!(label.style.fg, style.heading.fg);
-  let bracket = lines[0].last().expect("bracket span");
-  assert_eq!(bracket.style.fg, style.link_url.fg);
+  assert_eq!(lines[0].len(), 1);
   let visible: String = lines[0]
     .iter()
     .map(|s| crate::render::hyperlinks::strip_osc8_content(&s.content))
     .collect();
-  assert_eq!(visible, "docs [https://x.dev/a]");
+  assert_eq!(visible, "docs");
+  crate::render::hyperlinks::set_hyperlinks_override(Some(false));
   let rows = render_markdown("# [docs](https://x.dev/a)", 20, &style);
   assert_eq!(rows.len(), 2, "rows: {rows:?}");
+  assert_eq!(rows[1][0].style.fg, style.link_url.fg);
   let visible: Vec<String> = rows
     .iter()
     .map(|l| {
@@ -237,7 +238,8 @@ fn heading_link_wraps_keeps_the_affordance_and_counts() {
     visible,
     vec!["docs".to_string(), "[https://x.dev/a]".to_string()]
   );
-  let ranges = crate::render::hyperlinks::frame_link_ranges(&rows);
+  assert_eq!(crate::render::hyperlinks::frame_link_ranges(&rows), []);
+  let ranges = crate::render::hyperlinks::frame_link_ranges(&lines);
   assert_eq!(ranges.len(), 1, "one clickable region: {ranges:?}");
   assert_eq!(
     (ranges[0].row, ranges[0].start_col, ranges[0].end_col),
@@ -516,7 +518,7 @@ fn legacy_link_row_is_underlined_and_shows_the_url() {
 }
 
 #[test]
-fn osc8_gated_link_row_wraps_the_label_in_a_hyperlink_and_shows_the_url() {
+fn osc8_link_row_only_shows_the_clickable_label() {
   crate::render::hyperlinks::set_hyperlinks_override(Some(true));
   let style = MarkdownStyle::default();
   let spans = render_inline("see [docs](https://x.dev/a)", &style);
@@ -524,7 +526,7 @@ fn osc8_gated_link_row_wraps_the_label_in_a_hyperlink_and_shows_the_url() {
   assert_eq!(
     joined,
     format!(
-      "see {}docs{} [https://x.dev/a]",
+      "see {}docs{}",
       crate::render::hyperlinks::osc8_open("https://x.dev/a"),
       crate::render::hyperlinks::OSC8_CLOSE
     )
@@ -533,8 +535,8 @@ fn osc8_gated_link_row_wraps_the_label_in_a_hyperlink_and_shows_the_url() {
     spans[1].style.add_modifier.contains(Modifier::UNDERLINED),
     "the label underlines: {joined}"
   );
-  assert_eq!(spans[2].style.fg, style.link_url.fg);
-  assert_eq!(str_width(&joined), str_width("see docs [https://x.dev/a]"));
+  assert_eq!(spans.len(), 2);
+  assert_eq!(str_width(&joined), str_width("see docs"));
   crate::render::hyperlinks::set_hyperlinks_override(None);
 }
 
@@ -556,17 +558,14 @@ fn balanced_parens_in_a_link_destination_stay_intact() {
   let spans = render_inline(&format!("[math]({url})"), &style);
   assert_eq!(
     spans,
-    vec![
-      Span::styled(
-        format!(
-          "{}math{}",
-          crate::render::hyperlinks::osc8_open(url),
-          crate::render::hyperlinks::OSC8_CLOSE
-        ),
-        style.body.add_modifier(Modifier::UNDERLINED),
+    vec![Span::styled(
+      format!(
+        "{}math{}",
+        crate::render::hyperlinks::osc8_open(url),
+        crate::render::hyperlinks::OSC8_CLOSE
       ),
-      Span::styled(format!(" [{url}]"), style.link_url),
-    ]
+      style.body.add_modifier(Modifier::UNDERLINED),
+    ),]
   );
   crate::render::hyperlinks::set_hyperlinks_override(None);
 }
@@ -595,6 +594,12 @@ fn the_url_bracket_scrubs_terminal_control_bytes() {
   let style = MarkdownStyle::default();
   let url = "https://x.dev/\u{1b}]52;c;base64";
   let spans = render_inline(&format!("[a]({url})"), &style);
+  assert_eq!(
+    spans[0].content,
+    "\x1b]8;;https://x.dev/%1B]52;c;base64\x1b\\a\x1b]8;;\x1b\\"
+  );
+  crate::render::hyperlinks::set_hyperlinks_override(Some(false));
+  let spans = render_inline(&format!("[a]({url})"), &style);
   let bracket = spans.last().expect("bracket span");
   assert_eq!(bracket.content, " [https://x.dev/%1B]52;c;base64]");
   let www = render_inline("www.x.dev/\u{1b}]52;c=base64", &style);
@@ -609,7 +614,7 @@ fn the_url_bracket_scrubs_terminal_control_bytes() {
 
 #[test]
 fn link_url_bracket_wraps_like_text() {
-  crate::render::hyperlinks::set_hyperlinks_override(Some(true));
+  crate::render::hyperlinks::set_hyperlinks_override(Some(false));
   let style = MarkdownStyle::default();
   let text = "see [docs](https://x.dev/a) tail";
   let rows = render_markdown(text, 18, &style);
@@ -634,12 +639,50 @@ fn link_url_bracket_wraps_like_text() {
 }
 
 #[test]
-fn long_link_url_wraps_without_breaking_the_clickable_region() {
+fn palette_labels_keep_their_own_targets_on_every_terminal_row() {
+  use crate::render::hyperlinks::{frame_link_ranges, set_hyperlinks_override, strip_osc8_content};
+
+  let base = "https://server.example.test:5173/create#v%3D1%26p%3D";
+  let palettes = format!("{base}c8b9df%3ALilac%26p%3Dc8bde4%3AMist%26p%3Dbeb3da%3AStill%2BViolet%26p%3Db3a9ce%3ADusk%26active%3D2%26compare%3D26193f%26surface%3Dui");
+  let night = format!("{base}26193f%3ANight%26compare%3Dbeb3da%26surface%3Dui");
+  let md = format!("[Open the four Empero palettes]({palettes}) · [Night variant]({night})");
+  set_hyperlinks_override(Some(true));
+  for width in [48, 16, 6] {
+    let rows = render_markdown(&md, width, &MarkdownStyle::default());
+    let mut visible = String::new();
+    let mut linked = [String::new(), String::new()];
+    for row in &rows {
+      let raw: String = row.iter().map(|s| s.content.as_str()).collect();
+      let text = strip_osc8_content(&raw);
+      assert!(str_width(&text) <= width);
+      visible.push_str(&text);
+      assert_eq!(
+        raw.matches("\x1b]8;;").count(),
+        2 * raw.matches(crate::render::hyperlinks::OSC8_CLOSE).count()
+      );
+      for range in frame_link_ranges(std::slice::from_ref(row)) {
+        let index = usize::from(range.url == night);
+        assert_eq!(range.url, [&palettes, &night][index].as_str());
+        linked[index].extend(text.chars().take(range.end_col).skip(range.start_col));
+      }
+    }
+    if width == 48 {
+      assert_eq!(rows.len(), 1);
+      assert_eq!(visible, "Open the four Empero palettes · Night variant");
+    }
+    assert_eq!(linked[0].replace(' ', ""), "OpenthefourEmperopalettes");
+    assert_eq!(linked[1].replace(' ', ""), "Nightvariant");
+  }
+  set_hyperlinks_override(None);
+}
+
+#[test]
+fn long_destination_only_wraps_when_the_terminal_needs_plain_text() {
   crate::render::hyperlinks::set_hyperlinks_override(Some(true));
   let style = MarkdownStyle::default();
   let url = format!("https://x.dev/{}", "a".repeat(40));
   let rows = render_markdown(&format!("[docs]({url})"), 12, &style);
-  assert!(rows.len() >= 4, "rows: {rows:?}");
+  assert_eq!(rows.len(), 1);
   for row in &rows {
     let joined: String = row.iter().map(|s| s.content.as_str()).collect();
     assert!(str_width(&joined) <= 12, "row over the width: {joined:?}");
@@ -650,6 +693,12 @@ fn long_link_url_wraps_without_breaking_the_clickable_region() {
   assert_eq!(ranges[0].start_col, 0);
   assert_eq!(ranges[0].end_col, str_width("docs"));
   assert_eq!(ranges[0].url, url);
+  crate::render::hyperlinks::set_hyperlinks_override(Some(false));
+  let rows = render_markdown(&format!("[docs]({url})"), 12, &style);
+  assert!(rows.len() >= 4);
+  assert!(rows
+    .iter()
+    .all(|row| crate::render::width::line_width(row) <= 12));
   let visible: String = rows
     .iter()
     .flat_map(|l| l.iter())
@@ -728,7 +777,7 @@ fn bare_url_autolink_forms() {
 }
 
 #[test]
-fn www_autolink_gains_scheme_and_shows_the_url_in_both_forms() {
+fn www_autolink_gains_scheme_without_duplicating_a_clickable_address() {
   let style = MarkdownStyle::default();
   crate::render::hyperlinks::set_hyperlinks_override(Some(false));
   let spans = render_inline("www.example.com/path", &style);
@@ -749,7 +798,7 @@ fn www_autolink_gains_scheme_and_shows_the_url_in_both_forms() {
   assert_eq!(
     joined,
     format!(
-      "{}www.example.com/path{} [http://www.example.com/path]",
+      "{}www.example.com/path{}",
       crate::render::hyperlinks::osc8_open("http://www.example.com/path"),
       crate::render::hyperlinks::OSC8_CLOSE
     )
@@ -758,7 +807,7 @@ fn www_autolink_gains_scheme_and_shows_the_url_in_both_forms() {
     spans[0].style.add_modifier.contains(Modifier::UNDERLINED),
     "the OSC 8 autolink label underlines"
   );
-  assert_eq!(spans[1].style.fg, style.link_url.fg);
+  assert_eq!(spans.len(), 1);
   crate::render::hyperlinks::set_hyperlinks_override(None);
 }
 
