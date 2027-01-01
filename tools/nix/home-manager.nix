@@ -177,6 +177,7 @@ in
             ExecStart = "${lib.getExe cfg.package} --mode daemon";
             Environment = [ "PATH=${daemonPath}" ];
             Restart = "on-failure";
+            OOMPolicy = lib.mkDefault "continue";
           };
           Install.WantedBy = [ "default.target" ];
         };
@@ -224,6 +225,7 @@ in
         ++ lib.mapAttrsToList (name: value: "${name}=${value}") cfg.gateway.environment;
         Restart = "always";
         RestartSec = 5;
+        OOMPolicy = lib.mkDefault "continue";
         KillMode = "process";
       };
       Install.WantedBy = [ "default.target" ];
