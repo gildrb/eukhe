@@ -865,13 +865,19 @@ async fn shows_a_late_joiner_a_compaction_that_is_summarizing() {
   chat.harness.close(context()).await.unwrap();
 }
 
+async fn history_just_inside_the_window(chat: &super::Chat) {
+  for _ in 0..3 {
+    turn(chat, &text("user", 46), &text("answer", 46)).await;
+  }
+}
+
 async fn treats_silent_overflow_as_an_ordinary_answer(responses: Vec<AssistantMessage>) {
   let chat = open(OpenOptions {
     context_window: Some(300),
     ..OpenOptions::default()
   })
   .await;
-  history(&chat).await;
+  history_just_inside_the_window(&chat).await;
   chat.set_policy(CompactionPolicy {
     enabled: true,
     reserve_tokens: -100_000.0,
@@ -884,7 +890,7 @@ async fn treats_silent_overflow_as_an_ordinary_answer(responses: Vec<AssistantMe
   for response in responses {
     chat.faux.agent(response);
   }
-  let input = submit(&chat, "go").await;
+  let input = submit(&chat, "go now").await;
   assert_eq!(
     input.wait(context()).await.unwrap().state.status(),
     SubmissionStatus::Done
@@ -898,7 +904,7 @@ async fn treats_silent_overflow_as_an_ordinary_answer(responses: Vec<AssistantMe
   else {
     panic!("an assistant entry");
   };
-  assert!(message.usage.input >= 300);
+  assert!(message.usage.input > 300, "{}", message.usage.input);
   assert!(chat.faux.summary_requests().is_empty());
   chat.harness.close(context()).await.unwrap();
 }
@@ -915,7 +921,7 @@ async fn a_length_stop_that_fills_a_window_too_small_to_compact_fails_with_its_r
     ..OpenOptions::default()
   })
   .await;
-  history(&chat).await;
+  history_just_inside_the_window(&chat).await;
   chat.set_policy(CompactionPolicy {
     enabled: true,
     reserve_tokens: -100_000.0,

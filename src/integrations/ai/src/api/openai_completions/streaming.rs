@@ -1,6 +1,7 @@
 mod leaked_thinking;
 
 use std::collections::HashMap;
+use std::num::NonZeroU64;
 use std::sync::Arc;
 
 use crate::types::IndexMap;
@@ -12,9 +13,9 @@ use crate::api::constrained_sampling::{GrammarInputClose, GrammarToolInputJson};
 use crate::models::calculate_cost;
 use crate::types::{
   AssistantContentBlock, AssistantMessage, AssistantMessageEvent, JsonValue, Model, Partial,
-  PromptProgress, StopReason, StreamingPartial, TextContent, ThinkingContent, ToolCall, Usage,
-  UsageCost,
+  PromptProgress, StopReason, StreamingPartial, TextContent, ThinkingContent, ToolCall,
 };
+use crate::utils::context_tokens::context_from_components;
 use crate::utils::diagnostics::{thrown, Thrown};
 use crate::utils::event_stream::AssistantMessageEventStream;
 use crate::utils::js::{js_truthy, json_stringify};
@@ -123,21 +124,6 @@ pub(crate) fn map_stop_reason(reason: &str) -> (StopReason, Option<String>) {
   }
 }
 
-fn count_or_zero(value: Option<&JsonValue>) -> f64 {
-  value
-    .and_then(JsonValue::as_f64)
-    .filter(|count| !count.is_nan())
-    .unwrap_or(0.0)
-}
-
-fn first_count(values: &[Option<&JsonValue>]) -> f64 {
-  values
-    .iter()
-    .find_map(|value| value.filter(|value| !value.is_null()))
-    .and_then(JsonValue::as_f64)
-    .unwrap_or(0.0)
-}
-
 // Token counts are whole JS numbers far below 2^53.
 #[allow(
   clippy::cast_possible_truncation,
@@ -146,37 +132,6 @@ fn first_count(values: &[Option<&JsonValue>]) -> f64 {
 )]
 fn tokens(value: f64) -> u64 {
   value.max(0.0) as u64
-}
-
-pub(crate) fn parse_chunk_usage(raw_usage: &JsonValue, model: &Model) -> Usage {
-  let details = raw_usage.get("prompt_tokens_details");
-  let prompt_tokens = count_or_zero(raw_usage.get("prompt_tokens"));
-  let cache_read_tokens = first_count(&[
-    details.and_then(|details| details.get("cached_tokens")),
-    raw_usage.get("prompt_cache_hit_tokens"),
-    raw_usage.get("cached_tokens"),
-  ]);
-  let cache_write_tokens =
-    count_or_zero(details.and_then(|details| details.get("cache_write_tokens")));
-  let input = (prompt_tokens - cache_read_tokens - cache_write_tokens).max(0.0);
-  let output_tokens = count_or_zero(raw_usage.get("completion_tokens"));
-  let reasoning = count_or_zero(
-    raw_usage
-      .get("completion_tokens_details")
-      .and_then(|details| details.get("reasoning_tokens")),
-  );
-  let mut usage = Usage {
-    input: tokens(input),
-    output: tokens(output_tokens),
-    cache_read: tokens(cache_read_tokens),
-    cache_write: tokens(cache_write_tokens),
-    cache_write_1h: None,
-    reasoning: Some(tokens(reasoning)),
-    total_tokens: tokens(input + output_tokens + cache_read_tokens + cache_write_tokens),
-    cost: UsageCost::default(),
-  };
-  calculate_cost(model, &mut usage);
-  usage
 }
 
 pub(crate) fn parse_prompt_progress(raw: &JsonValue) -> Option<PromptProgress> {
@@ -194,6 +149,8 @@ pub(crate) struct StreamState<'a> {
   stream: &'a AssistantMessageEventStream,
   writer: StreamingPartial,
   model: &'a Model,
+  prompt_tokens: u64,
+  reported_total: Option<NonZeroU64>,
   grammar_tool_input_properties: &'a IndexMap<String, String>,
   text_block: Option<usize>,
   thinking_block: Option<usize>,
@@ -219,6 +176,8 @@ impl<'a> StreamState<'a> {
       output,
       stream,
       model,
+      prompt_tokens: 0,
+      reported_total: None,
       grammar_tool_input_properties,
       text_block: None,
       thinking_block: None,
@@ -411,6 +370,38 @@ impl<'a> StreamState<'a> {
     index
   }
 
+  fn parse_chunk_usage(&mut self, raw: &JsonValue) {
+    let count = |key: &str| raw.get(key).and_then(JsonValue::as_u64);
+    let detail = |key: &str| raw.get("prompt_tokens_details")?.get(key)?.as_u64();
+    self.prompt_tokens = count("prompt_tokens").unwrap_or(self.prompt_tokens);
+    self.reported_total = count("total_tokens")
+      .and_then(NonZeroU64::new)
+      .or(self.reported_total);
+
+    let usage = &mut self.output.usage;
+    usage.cache_read = detail("cached_tokens")
+      .or_else(|| count("prompt_cache_hit_tokens"))
+      .or_else(|| count("cached_tokens"))
+      .unwrap_or(usage.cache_read);
+    usage.cache_write = detail("cache_write_tokens").unwrap_or(usage.cache_write);
+    usage.input = self
+      .prompt_tokens
+      .saturating_sub(usage.cache_read)
+      .saturating_sub(usage.cache_write);
+    usage.output = count("completion_tokens").unwrap_or(usage.output);
+    usage.reasoning = raw
+      .get("completion_tokens_details")
+      .and_then(|details| details.get("reasoning_tokens"))
+      .and_then(JsonValue::as_u64)
+      .or(usage.reasoning)
+      .or(Some(0));
+    usage.total_tokens = self.reported_total.map_or_else(
+      || context_from_components(usage, self.prompt_tokens > 0),
+      NonZeroU64::get,
+    );
+    calculate_cost(self.model, usage);
+  }
+
   /// # Errors
   // One linear body mirroring the TS chunk loop.
   #[allow(clippy::too_many_lines)]
@@ -446,28 +437,27 @@ impl<'a> StreamState<'a> {
       .and_then(JsonValue::as_str)
       .map(str::to_owned)
       .or(previous_tier);
-    let chunk_usage = chunk.get("usage").filter(|usage| js_truthy(usage));
-    if let Some(usage) = chunk_usage {
-      self.output.usage = parse_chunk_usage(usage, self.model);
+    let choice = chunk
+      .get("choices")
+      .and_then(JsonValue::as_array)
+      .and_then(|choices| choices.first())
+      .filter(|choice| js_truthy(choice));
+    if let Some(usage) = choice
+      .and_then(|choice| choice.get("usage"))
+      .filter(|usage| usage.is_object())
+    {
+      self.parse_chunk_usage(usage);
+    }
+    if let Some(usage) = chunk.get("usage").filter(|usage| usage.is_object()) {
+      self.parse_chunk_usage(usage);
     }
     if let Some(progress) = chunk.get("prompt_progress").and_then(parse_prompt_progress) {
       self.emit(|partial| AssistantMessageEvent::PromptProgress { progress, partial });
     }
 
-    let Some(choice) = chunk
-      .get("choices")
-      .and_then(JsonValue::as_array)
-      .and_then(|choices| choices.first())
-      .filter(|choice| js_truthy(choice))
-    else {
+    let Some(choice) = choice else {
       return Ok(());
     };
-
-    if chunk_usage.is_none() {
-      if let Some(usage) = choice.get("usage").filter(|usage| js_truthy(usage)) {
-        self.output.usage = parse_chunk_usage(usage, self.model);
-      }
-    }
 
     if let Some(finish_reason) = nonempty(choice.get("finish_reason")) {
       self.output.raw_stop_reason = Some(finish_reason.to_owned());

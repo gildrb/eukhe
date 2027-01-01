@@ -3,12 +3,15 @@ use std::sync::PoisonError;
 use serde_json::json;
 
 use super::support::{collect, model, payload_recorder, sse_fetch, stop_chunks, user_context};
+use super::tool_choice::{run_simple, simple_options};
 use crate::api::openai_completions::stream_simple;
 use crate::types::{
-  JsonValue, Model, ProviderRequestOptions, SimpleStreamOptions, StreamOptions, ThinkingLevel,
-  TranscriptContext,
+  AssistantMessage, JsonValue, Message, Model, ProviderRequestOptions, SimpleStreamOptions,
+  StopReason, StreamOptions, ThinkingLevel, TranscriptContext,
 };
-use crate::utils::context_tokens::{model_tokenizer, output_cap_prompt_tokens};
+use crate::utils::context_tokens::{
+  calculate_context_tokens, context_tokens, model_tokenizer, output_cap_prompt_tokens,
+};
 
 fn prompt_tokens(model: &Model, context: &TranscriptContext) -> u64 {
   output_cap_prompt_tokens(&model_tokenizer(model), context.messages())
@@ -235,4 +238,175 @@ async fn a_host_rule_lifts_the_64000_ceiling() {
       (Some(64_000), None)
     ]
   );
+}
+
+async fn reply(model: &Model, usage: JsonValue) -> AssistantMessage {
+  let chunks = vec![
+    json!({"choices": [{"delta": {"content": "ok"}, "finish_reason": "stop"}]}),
+    json!({"choices": [], "usage": usage}),
+  ];
+  let (_, _, message) = run_simple(model, &user_context("hi"), simple_options(), chunks).await;
+  assert_eq!(message.stop_reason, StopReason::Stop);
+  message
+}
+
+#[tokio::test]
+async fn usage_anchor_preserves_the_reported_total_without_inventing_cost() {
+  let model = custom_model(
+    LOCAL,
+    8192,
+    4096,
+    json!({"cost": {"input": 1_000_000, "output": 1_000_000, "cacheRead": 0, "cacheWrite": 0}}),
+  );
+  let tokenizer = model_tokenizer(&model);
+  for total in [105, 7, u64::MAX - 1] {
+    let response = reply(
+      &model,
+      json!({"prompt_tokens": 60, "cached_tokens": 40, "completion_tokens": 5, "total_tokens": total}),
+    )
+    .await;
+    assert_eq!(response.usage.total_tokens, total);
+    assert_eq!(response.usage.input, 20);
+    assert_eq!(response.usage.cost.total.to_bits(), 25_f64.to_bits());
+    assert_eq!(
+      output_cap_prompt_tokens(&tokenizer, &[Message::Assistant(response)]),
+      total
+    );
+  }
+}
+
+#[tokio::test]
+async fn usage_anchor_requires_more_than_output_alone() {
+  let model = custom_model(LOCAL, 8192, 4096, json!({}));
+  let response = reply(&model, json!({"completion_tokens": 5})).await;
+  assert_eq!(response.usage.output, 5);
+  assert_eq!(calculate_context_tokens(&response.usage), 0);
+  let tokenizer = model_tokenizer(&model);
+  let mut messages = user_context(&"word ".repeat(200)).messages().to_vec();
+  messages.push(Message::Assistant(response));
+  assert_eq!(context_tokens(&tokenizer, &messages).last_usage_index, None);
+  assert!(output_cap_prompt_tokens(&tokenizer, &messages) >= 200);
+}
+
+#[tokio::test]
+async fn usage_anchor_requires_prompt_evidence_even_when_cache_is_billed() {
+  let model = custom_model(
+    LOCAL,
+    8192,
+    4096,
+    json!({"cost": {"input": 0, "output": 0, "cacheRead": 1_000_000, "cacheWrite": 2_000_000}}),
+  );
+  let tokenizer = model_tokenizer(&model);
+  let response = reply(
+    &model,
+    json!({"prompt_tokens_details": {"cached_tokens": 1}}),
+  )
+  .await;
+  assert_eq!(response.usage.cache_read, 1);
+  assert_eq!(response.usage.cost.total.to_bits(), 1_f64.to_bits());
+  assert_eq!(response.usage.total_tokens, 0);
+  let mut messages = user_context(&"word ".repeat(200)).messages().to_vec();
+  messages.push(Message::Assistant(response));
+  assert_eq!(context_tokens(&tokenizer, &messages).last_usage_index, None);
+  assert!(output_cap_prompt_tokens(&tokenizer, &messages) >= 200);
+
+  let chunks = vec![
+    json!({"choices": [{"delta": {"content": "ok"}, "finish_reason": "stop"}]}),
+    json!({"usage": {"prompt_tokens_details": {"cached_tokens": 60, "cache_write_tokens": 40}}}),
+    json!({"usage": {"prompt_tokens": 100, "completion_tokens": 5}}),
+  ];
+  let (_, _, response) = run_simple(&model, &user_context("hi"), simple_options(), chunks).await;
+  assert_eq!(response.usage.input, 0);
+  assert_eq!(response.usage.cost.total.to_bits(), 140_f64.to_bits());
+  assert_eq!(calculate_context_tokens(&response.usage), 105);
+}
+
+#[tokio::test]
+async fn usage_anchor_merges_partial_snapshots_without_adding_duplicates() {
+  let model = custom_model(LOCAL, 8192, 4096, json!({}));
+  let chunks = vec![
+    json!({"choices": [{"delta": {"content": "ok"}, "usage": {
+      "prompt_tokens_details": {"cached_tokens": 50}, "total_tokens": 90
+    }}]}),
+    json!({"choices": [{"delta": {}, "finish_reason": "stop", "usage": {
+      "completion_tokens": 4, "completion_tokens_details": {"reasoning_tokens": 3}
+    }}], "usage": {"prompt_tokens": 100, "completion_tokens": 5, "total_tokens": 7}}),
+    json!({"usage": {"prompt_tokens": 100, "prompt_tokens_details": {"cache_write_tokens": 30}}}),
+    json!({"usage": {"prompt_tokens": -1, "completion_tokens": 2.5, "cached_tokens": "4", "total_tokens": 0}}),
+    json!({"usage": {"total_tokens": 8.5}}),
+  ];
+  let (_, _, response) = run_simple(&model, &user_context("hi"), simple_options(), chunks).await;
+  let usage = response.usage;
+  assert_eq!(
+    (usage.input, usage.cache_read, usage.cache_write),
+    (20, 50, 30)
+  );
+  assert_eq!(
+    (usage.output, usage.reasoning, usage.total_tokens),
+    (5, Some(3), 7)
+  );
+}
+
+#[tokio::test]
+async fn usage_anchor_fallback_is_exact_and_saturating() {
+  let model = custom_model(LOCAL, 8192, 4096, json!({}));
+  for (output, total) in [(5, u64::MAX - 1), (10, u64::MAX)] {
+    let response = reply(
+      &model,
+      json!({
+        "prompt_tokens": u64::MAX - 6, "completion_tokens": output,
+        "prompt_tokens_details": {"cached_tokens": -1}, "prompt_cache_hit_tokens": 4,
+        "total_tokens": 1e30
+      }),
+    )
+    .await;
+    assert_eq!(response.usage.input, u64::MAX - 10);
+    assert_eq!(response.usage.cache_read, 4);
+    assert_eq!(response.usage.total_tokens, total);
+  }
+}
+
+#[tokio::test]
+async fn usage_anchor_does_not_cross_a_model_switch_even_when_switching_back() {
+  let model = custom_model(LOCAL, 8192, 4096, json!({}));
+  let first = reply(&model, json!({"prompt_tokens": 500})).await;
+  let tokenizer = model_tokenizer(&model);
+  let other = custom_model(LOCAL, 8192, 4096, json!({"id": "other"}));
+  let second = reply(&other, json!({})).await;
+  let third = reply(&model, json!({})).await;
+  let messages = [first, second, third].map(Message::Assistant);
+  assert_eq!(context_tokens(&tokenizer, &messages[..1]).usage_tokens, 500);
+  assert_eq!(context_tokens(&tokenizer, &messages).last_usage_index, None);
+}
+
+#[tokio::test]
+async fn usage_anchor_recounts_before_dispatch_to_a_different_reader() {
+  let model = custom_model(LOCAL, 8192, 8192, json!({}));
+  let mut response = reply(&model, json!({"total_tokens": 9})).await;
+  let transcript = |reply: &AssistantMessage| {
+    super::support::context(json!({"messages": [
+      {"role": "user", "content": "word ".repeat(2000), "timestamp": 1},
+      reply,
+      {"role": "user", "content": "next", "timestamp": reply.timestamp + 1}
+    ]}))
+  };
+  let anchored = transcript(&response);
+  response.usage.total_tokens = 0;
+  let unmeasured = transcript(&response);
+  assert!(prompt_tokens(&model, &anchored) < prompt_tokens(&model, &unmeasured));
+  for overrides in [
+    json!({"id":"other"}),
+    json!({"provider":"other"}),
+    json!({"api":"openai-responses"}),
+  ] {
+    let active = custom_model(LOCAL, 8192, 8192, overrides);
+    let recounted = prompt_tokens(&active, &unmeasured);
+    assert_eq!(prompt_tokens(&active, &anchored), recounted);
+    if active.api == model.api {
+      assert_eq!(
+        caps(&capture(&active, &anchored, None).await),
+        (None, Some(8192 - recounted - 64))
+      );
+    }
+  }
 }

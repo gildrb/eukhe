@@ -398,7 +398,7 @@ fn a_compaction_counts_pastes_exactly_and_keeps_the_context_within_the_target() 
     &EUKHE,
     WINDOW,
     tokens,
-    last_turn_tokens(&view),
+    last_turn_tokens(&view, None),
     &tokenizer,
   );
   assert_eq!(
@@ -418,6 +418,88 @@ fn a_compaction_counts_pastes_exactly_and_keeps_the_context_within_the_target() 
 }
 
 #[test]
+fn smaller_provider_count_cannot_hide_growth_before_compaction() {
+  let tokenizer = Tokenizer::unknown_model();
+  let mut ids = Ids(0);
+  let entries = vec![
+    ids.entry("pi.assistant", vec![counted_answer("full", 983_812)], None),
+    ids.entry("pi.user", vec![user(text("paste", 18_000))], None),
+    ids.entry("pi.assistant", vec![counted_answer("short", 680_392)], None),
+  ];
+  let view = view(entries, None);
+  assert!(context_tokens(&view, &[], &tokenizer) >= 1_001_812);
+}
+
+#[test]
+fn a_model_switch_starts_a_new_high_water_mark_even_when_switching_back() {
+  use eukhe_types::pi_ai::{Api, ProviderId};
+
+  let tokenizer = Tokenizer::unknown_model();
+  for (api, provider, model) in [
+    ("faux", "faux", "faux-2"),
+    ("faux", "other", "faux-1"),
+    ("other", "faux", "faux-1"),
+  ] {
+    let mut ids = Ids(0);
+    let first = ids.entry("pi.assistant", vec![counted_answer("first", 90_000)], None);
+    let mut assistant = faux_assistant_message("switched", FauxAssistantMessageOptions::default());
+    assistant.usage.total_tokens = 40_000;
+    assistant.api = Api::parse(api);
+    assistant.provider = ProviderId::parse(provider);
+    assistant.model = Arc::from(model);
+    let second = ids.entry("pi.assistant", vec![Message::Assistant(assistant)], None);
+    let third = ids.entry("pi.assistant", vec![counted_answer("back", 30_000)], None);
+    let changed = view(vec![first.clone(), second.clone()], None);
+    let returned = view(vec![first, second, third], None);
+    assert_eq!(context_tokens(&changed, &[], &tokenizer), 40_000);
+    assert_eq!(last_turn_tokens(&returned, None), 30_000);
+  }
+}
+
+#[test]
+fn preflight_recounts_before_the_first_reply_on_a_new_model_or_fork() {
+  use eukhe_ai::providers::faux::{faux_provider, RegisterFauxProviderOptions};
+
+  let mut model = faux_provider(RegisterFauxProviderOptions::default()).get_model();
+  let mut ids = Ids(0);
+  let mut reply = faux_assistant_message("parent", FauxAssistantMessageOptions::default());
+  reply.api = model.api.clone();
+  reply.provider = model.provider.clone();
+  reply.model = model.id.clone();
+  reply.usage.total_tokens = 90_000;
+  let parent = ids.entry("pi.assistant", vec![Message::Assistant(reply)], None);
+  let id = parent.conversation_id;
+  let view = view(vec![parent], None);
+  let tokenizer = Tokenizer::unknown_model();
+  let check = |conversation, model: &eukhe_types::pi_ai::Model, expected| {
+    let active = Some((conversation, model));
+    assert_eq!(last_turn_tokens(&view, active), expected);
+    assert_eq!(
+      super::measured_context(&view, [].iter(), &tokenizer, active).1,
+      expected
+    );
+  };
+  check(id, &model, 90_000);
+  check(ConversationId::from_number(2), &model, 0);
+  model.id = "another-model".into();
+  check(id, &model, 0);
+}
+
+#[test]
+fn a_fork_counts_inherited_messages_without_inheriting_the_parent_measurement() {
+  let tokenizer = Tokenizer::unknown_model();
+  let mut ids = Ids(0);
+  let parent = ids.entry("pi.assistant", vec![counted_answer("parent", 90_000)], None);
+  let mut child = ids.entry("pi.user", vec![user("child")], None);
+  child.conversation_id = ConversationId::from_number(2);
+  let fork = view(vec![parent, child], None);
+  assert_eq!(
+    super::measured_context(&fork, [].iter(), &tokenizer, None),
+    (2, 0)
+  );
+}
+
+#[test]
 fn zero_usage_answer_does_not_replace_the_preceding_measured_turn() {
   let tokenizer = Tokenizer::unknown_model();
   let mut ids = Ids(0);
@@ -432,7 +514,7 @@ fn zero_usage_answer_does_not_replace_the_preceding_measured_turn() {
   let view = view(entries, None);
   let extra = [user(text("planned", 11))];
   assert_eq!(
-    super::measured_context(&view, extra.iter(), &tokenizer),
+    super::measured_context(&view, extra.iter(), &tokenizer, None),
     (19 + 7 + 11, 19)
   );
 }
@@ -453,7 +535,7 @@ fn after_turn(last: u64, paste: usize) -> super::range::Plan {
     &EUKHE,
     WINDOW,
     tokens,
-    last_turn_tokens(&view),
+    last_turn_tokens(&view, None),
     &tokenizer,
   )
 }

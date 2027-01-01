@@ -25,10 +25,18 @@ pub fn model_tokenizer(model: &Model) -> Arc<Tokenizer> {
 
 #[must_use]
 pub fn calculate_context_tokens(usage: &Usage) -> u64 {
-  if usage.total_tokens == 0 {
+  if usage.total_tokens > 0 {
+    usage.total_tokens
+  } else {
+    context_from_components(usage, usage.input > 0)
+  }
+}
+
+pub(crate) fn context_from_components(usage: &Usage, has_prompt: bool) -> u64 {
+  if has_prompt {
     usage.component_tokens()
   } else {
-    usage.total_tokens
+    0
   }
 }
 
@@ -55,14 +63,25 @@ pub fn message_tokens(tokenizer: &Tokenizer, message: &Message) -> u64 {
   ])
 }
 
-fn get_last_assistant_usage_info(messages: &[Message]) -> Option<(usize, u64)> {
+fn get_last_assistant_usage_info(
+  tokenizer: &Tokenizer,
+  messages: &[Message],
+) -> Option<(usize, u64)> {
   let mut latest = 0;
   let mut measured = None;
+  let mut previous_model = None;
   for (index, message) in messages.iter().enumerate() {
     latest = latest.max(message.timestamp());
     let Some(assistant) = message.as_assistant() else {
       continue;
     };
+    let model = (&assistant.api, &assistant.provider, &assistant.model);
+    if previous_model
+      .replace(model)
+      .is_some_and(|previous| previous != model)
+    {
+      measured = None;
+    }
     if assistant.timestamp < latest
       || matches!(
         assistant.stop_reason,
@@ -76,15 +95,23 @@ fn get_last_assistant_usage_info(messages: &[Message]) -> Option<(usize, u64)> {
       measured = Some((index, tokens));
     }
   }
-  measured
+  let anchor = measured?;
+  let (api, provider, id) = previous_model?;
+  let reader = Tokenizer::for_model(ModelRef {
+    api: api.as_str(),
+    provider: provider.as_str(),
+    id,
+  });
+  std::ptr::eq(tokenizer, reader.as_ref()).then_some(anchor)
 }
 
 #[must_use]
 pub fn context_tokens(tokenizer: &Tokenizer, messages: &[Message]) -> ContextTokens {
-  let (usage_tokens, last_usage_index, trailing) = get_last_assistant_usage_info(messages)
-    .map_or((0, None, messages), |(index, tokens)| {
-      (tokens, Some(index), &messages[index + 1..])
-    });
+  let (usage_tokens, last_usage_index, trailing) =
+    get_last_assistant_usage_info(tokenizer, messages)
+      .map_or((0, None, messages), |(index, tokens)| {
+        (tokens, Some(index), &messages[index + 1..])
+      });
   let trailing_tokens = trailing
     .iter()
     .map(|message| message_tokens(tokenizer, message))

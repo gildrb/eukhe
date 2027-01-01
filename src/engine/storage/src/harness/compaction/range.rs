@@ -4,10 +4,11 @@ use std::sync::Arc;
 use eukhe_ai::utils::context_tokens::{calculate_context_tokens, message_tokens};
 use eukhe_bend::rules::infer_threshold::{whole, Compaction, Over, Range};
 use eukhe_tokens::Tokenizer;
-use eukhe_types::pi_ai::{AssistantMessage, Message};
+use eukhe_types::pi_ai::{AssistantMessage, Message, Model};
 
 use crate::harness::context::order_tool_results;
 use crate::harness::types::{CompactionPolicy, ContextView};
+use crate::types::ConversationId;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Plan {
@@ -149,16 +150,17 @@ pub fn summarized_messages(view: &ContextView, cut: usize) -> Vec<Message> {
 
 #[must_use]
 pub fn context_tokens(view: &ContextView, extra: &[Message], tokenizer: &Tokenizer) -> u64 {
-  measured_context(view, extra.iter(), tokenizer).0
+  measured_context(view, extra.iter(), tokenizer, None).0
 }
 
 pub(crate) fn measured_context<'a>(
   view: &'a ContextView,
   extra: impl Iterator<Item = &'a Message>,
   tokenizer: &Tokenizer,
+  active: Option<(ConversationId, &Model)>,
 ) -> (u64, u64) {
   let (counted, trailing) =
-    last_turn(view).map_or((0, view.messages.as_slice()), |(measured, tokens)| {
+    last_turn(view, active).map_or((0, view.messages.as_slice()), |(measured, tokens)| {
       let from = view
         .messages
         .iter()
@@ -175,24 +177,51 @@ pub(crate) fn measured_context<'a>(
   (tokens, counted)
 }
 
-pub(crate) fn last_turn_tokens(view: &ContextView) -> u64 {
-  last_turn(view).map_or(0, |(_, tokens)| tokens)
+pub(crate) fn last_turn_tokens(
+  view: &ContextView,
+  active: Option<(ConversationId, &Model)>,
+) -> u64 {
+  last_turn(view, active).map_or(0, |(_, tokens)| tokens)
 }
 
-fn last_turn(view: &ContextView) -> Option<(&AssistantMessage, u64)> {
+fn last_turn<'a>(
+  view: &'a ContextView,
+  active: Option<(ConversationId, &Model)>,
+) -> Option<(&'a AssistantMessage, u64)> {
+  let conversation = view.entries.last()?.conversation_id;
   let after = view.head.as_ref().map(|head| head.id);
-  view
+  let mut assistants = view
     .entries
     .iter()
     .zip(&view.contributions)
     .rev()
-    .filter(|(entry, _)| after.is_none_or(|after| entry.id > after))
+    .take_while(|(entry, _)| {
+      entry.conversation_id == conversation && after.is_none_or(|after| entry.id > after)
+    })
     .flat_map(|(_, contribution)| contribution.iter().rev())
     .filter_map(|message| message.as_assistant())
-    .find_map(|assistant| {
+    .peekable();
+  let latest = *assistants.peek()?;
+  if let Some((id, model)) = active {
+    if id != conversation
+      || model.api != latest.api
+      || model.provider != latest.provider
+      || model.id.as_ref() != latest.model.as_ref()
+    {
+      return None;
+    }
+  }
+  assistants
+    .take_while(|assistant| {
+      assistant.api == latest.api
+        && assistant.provider == latest.provider
+        && assistant.model == latest.model
+    })
+    .filter_map(|assistant| {
       let tokens = calculate_context_tokens(&assistant.usage);
       (tokens > 0).then_some((assistant, tokens))
     })
+    .reduce(|newer, older| if older.1 > newer.1 { older } else { newer })
 }
 
 #[cfg(test)]

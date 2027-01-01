@@ -6,7 +6,7 @@ use eukhe_core::session::HostDeps;
 use eukhe_durable::entries::COMPACTION_ENTRY;
 use eukhe_durable::errors::ConversationBusy;
 use eukhe_durable::harness::agent::resolve_settings;
-use eukhe_durable::harness::compaction::{context_tokens, select_cut};
+use eukhe_durable::harness::compaction::select_cut;
 use eukhe_durable::harness::types::{
   CompactionResult, ContextView, InputSubmissionDraft, WhenBusy,
 };
@@ -21,6 +21,7 @@ use eukhe_types::input_origin::InputOrigin;
 use eukhe_types::pi_ai::UserContent;
 
 use crate::worker::durable_host::bridge::{inbox_previews, stop_turn, QueuedInput};
+use crate::worker::durable_host::wire_messages::assistant_context_tokens;
 
 pub(crate) const TOO_SHORT_TO_COMPACT: &str =
   "Session is too short to compact -- try again once it grows";
@@ -82,7 +83,12 @@ pub(crate) async fn run_manual_compaction(
     .compact(instructions, cx)
     .await
     .map_err(|error| ManualCompactionError::session(&error))?;
-  let tokens_before = context_tokens(&view, &[], &tokenizer);
+  let tokens_before = view
+    .entries
+    .iter()
+    .rev()
+    .find_map(|entry| assistant_context_tokens(entry))
+    .unwrap_or(0);
   let settled = harness
     .wait_for_task(task, cx)
     .await

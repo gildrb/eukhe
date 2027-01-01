@@ -18,24 +18,26 @@ use std::collections::HashSet;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, LazyLock, Mutex, PoisonError};
 
+use eukhe_ai::api::simple_options::build_base_options;
 use eukhe_ai::capabilities::CapabilityOptions;
 use eukhe_ai::models::ModelsCapabilityOptions;
 use eukhe_ai::types::{
   DeferredCancelOptions, DeferredFetchOptions, DeferredRequest, DeferredWindow,
-  ProviderRequestOptions,
+  ProviderRequestOptions, SimpleStreamOptions,
 };
-use eukhe_ai::utils::context_tokens::model_tokenizer;
+use eukhe_ai::utils::context_tokens::{message_tokens, model_tokenizer};
 use eukhe_ai::utils::transcript::get_current_tools;
 use eukhe_bend::rules::infer_force::{self, Offer};
 use eukhe_bend::rules::infer_threshold::Over;
 use eukhe_bend::rules::once::Mode;
+use eukhe_bend::rules::overflow;
 use eukhe_chord::context::{create_context_key, Context, ContextKey};
 use eukhe_chord::delta::Draft;
 use eukhe_chord::json::{to_json, JsonValue};
 use eukhe_platform::kill_point::kill_point;
 use eukhe_types::pi_ai::{
-  DeferredHandle, Message, Model, ModelThinkingLevel, ProviderHeaders, StopReason, ToolChoice,
-  UserContent, UserMessage,
+  DeferredHandle, KnownApi, Message, Model, ModelThinkingLevel, ProviderHeaders, StopReason,
+  ToolChoice, TranscriptContext, UserContent, UserMessage,
 };
 use serde::{Deserialize, Serialize};
 use tokio::sync::OnceCell;
@@ -53,7 +55,7 @@ use self::round::{
 };
 use self::stream::{request_context, stream_response, Monitors};
 use crate::entries::SYSTEM_ENTRY;
-use crate::harness::compaction::{last_turn_tokens, measured_context, plan};
+use crate::harness::compaction::{last_turn_tokens, measured_context, plan, select_cut};
 use crate::harness::effects::note_unknown;
 use crate::harness::inbox::{
   apply_boundary, has_queued_reset, has_queued_summary, prepare_boundary, Boundary, BoundaryAt,
@@ -62,7 +64,7 @@ use crate::harness::inbox::{
 use crate::harness::live::run::{convert_partial, create_compaction, timestamp, CompactionInput};
 use crate::harness::live::{end_run, run_task_id, LiveGeneration, LIVE_DOC};
 use crate::harness::prompt::{
-  next_system_entries, replay_sections, system_cache_breakpoint, SystemDraft,
+  next_system_entries, plan_system_entries, replay_sections, system_cache_breakpoint, SystemDraft,
 };
 use crate::harness::provider::ensure_provider_session_id;
 use crate::harness::tool::{append_tool_result, harness_error, ToolResultMeta};
@@ -87,6 +89,17 @@ pub struct GenerationInput {
   pub(crate) rounds: Rounds,
   #[serde(default, skip_serializing_if = "Option::is_none")]
   feedback: Option<EntryId>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum RequestRebase {
+  Waiting {
+    child: TaskId<CompactionResult>,
+    overflow: String,
+    suffix: Arc<[Message]>,
+  },
+  Ready(Arc<[Message]>),
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -129,6 +142,8 @@ pub enum GenerationCheckpoint {
     sends: u32,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     key: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    rebase: Option<RequestRebase>,
   },
   #[serde(rename_all = "camelCase")]
   Retry {
@@ -474,8 +489,8 @@ async fn prepare(task: Current, runtime: Runtime, cx: Context) -> SessionResult<
     shown,
     read: Arc::new(runtime.clone()),
   };
-  let entries =
-    next_system_entries(&input, &view, &report, timestamp(runtime.now()?)?, &cx).await?;
+  let now = timestamp(runtime.now()?)?;
+  let entries = next_system_entries(&input, &view, &report, now, &cx).await?;
   let at = Counts {
     attempt,
     notes: note.as_ref().map_or(0, |note| note.spent),
@@ -487,27 +502,62 @@ async fn prepare(task: Current, runtime: Runtime, cx: Context) -> SessionResult<
   let threshold = if at.compacted || !policy.enabled || resolved.context_window == 0 {
     Over::Under
   } else {
+    let first = task.input.rounds.is_first();
+    let instructions: Vec<_> = request_instructions(
+      note.as_ref().filter(|_| !visible || !first),
+      settings.max_tool_rounds.get(),
+      task.input.rounds.count,
+      None,
+      None,
+    )
+    .map(|text| {
+      Message::User(UserMessage {
+        content: UserContent::Text(text),
+        timestamp: now,
+      })
+    })
+    .collect();
+    let extra = planned_messages(&entries).chain(&instructions);
     let counted = match policy.token_count {
       ThresholdTokens::Local => None,
       ThresholdTokens::Provider => {
-        provider_tokens(&runtime, &resolved, &settings.stream, &view, &entries).await
+        provider_tokens(&runtime, &resolved, &settings.stream, &view, extra.clone()).await
       }
     };
     // Only the first request reads the previous turn's threshold. Later
     // requests guard the window without rewriting the active turn.
-    let first = task.input.rounds.is_first();
+    let active = Some((conversation_id, &resolved));
     let (tokens, last) = counted.map_or_else(
       || {
-        let (tokens, last) = measured_context(&view, planned_messages(&entries), &tokenizer);
+        let (tokens, last) = measured_context(&view, extra.clone(), &tokenizer, active);
         (tokens, if first { last } else { 0 })
       },
-      |tokens| (tokens, if first { last_turn_tokens(&view) } else { 0 }),
+      |tokens| {
+        (
+          tokens,
+          if first {
+            last_turn_tokens(&view, active)
+          } else {
+            0
+          },
+        )
+      },
     );
+    let options = settings.stream.simple_stream_options();
+    let headroom = output_headroom(&resolved, &options, || {
+      view
+        .messages
+        .iter()
+        .map(AsRef::as_ref)
+        .chain(extra)
+        .cloned()
+        .collect()
+    });
     plan(
       &view,
       policy,
       resolved.context_window,
-      tokens,
+      tokens.saturating_add(headroom),
       last,
       &tokenizer,
     )
@@ -628,10 +678,135 @@ async fn prepare(task: Current, runtime: Runtime, cx: Context) -> SessionResult<
             streams,
             sends: 0,
             key: None,
+            rebase: None,
           },
         }))
       },
       &cx,
+    )
+    .await
+}
+
+async fn compact_request(
+  runtime: &Runtime,
+  overflow: String,
+  suffix: Arc<[Message]>,
+  force: Option<Forcing>,
+  cx: &Context,
+) -> SessionResult<()> {
+  let conversation_id = runtime.conversation_id();
+  let compaction = runtime.registry().builtins().compaction.clone();
+  let task_id = runtime.task_id().erase();
+  runtime
+    .commit(
+      move |tx, mut current| async move {
+        let GenerationCheckpoint::Request {
+          stream_options,
+          sends,
+          rebase,
+          ..
+        } = &mut current.checkpoint
+        else {
+          return Err(phase_mismatch("request"));
+        };
+        tx.doc(&LIVE_DOC, conversation_id)
+          .await?
+          .delete("generation")?;
+        let child = create_compaction(
+          &tx,
+          &compaction,
+          conversation_id,
+          CompactionInput {
+            reason: CompactionReason::Overflow,
+            instructions: None,
+          },
+          Some(task_id),
+        )
+        .await?;
+        stream_options.force_tool = force.map(|force| force.forced);
+        *sends = 0;
+        *rebase = Some(RequestRebase::Waiting {
+          child,
+          overflow,
+          suffix,
+        });
+        Ok(Some(Next::Waiting {
+          checkpoint: current.checkpoint,
+          on: vec![child.erase()],
+          policy: JoinPolicy::AllSettled,
+        }))
+      },
+      cx,
+    )
+    .await
+}
+
+async fn rebase_request(
+  runtime: &Runtime,
+  original: EntryId,
+  child: TaskId<CompactionResult>,
+  overflow: String,
+  suffix: Arc<[Message]>,
+  cx: &Context,
+) -> SessionResult<()> {
+  let outcomes = runtime.outcomes(&[child], cx).await?;
+  runtime
+    .signal()
+    .throw_if_aborted()
+    .map_err(SessionError::Aborted)?;
+  let (ended, _) = compaction_end(outcomes.first());
+  if after_compaction(Compaction::Overflow, ended).is_err() {
+    return fail_model_error(runtime, overflow, cx).await;
+  }
+  let Some(TaskOutcome::Completed {
+    result: CompactionResult {
+      entry_id: Some(head),
+      ..
+    },
+  }) = outcomes.first()
+  else {
+    return Err(SessionError::error("Compaction returned no entry"));
+  };
+  let head = *head;
+  let conversation_id = runtime.conversation_id();
+  let before = runtime
+    .context(conversation_id, cx, ContextOptions { at: Some(original) })
+    .await?;
+  let after = runtime
+    .context(conversation_id, cx, ContextOptions { at: Some(head) })
+    .await?;
+  let entries = plan_system_entries(
+    &after,
+    &replay_sections(&before.messages),
+    &get_current_tools(&before.messages),
+    timestamp(runtime.now()?)?,
+  );
+  runtime
+    .commit(
+      move |tx, mut current| async move {
+        let GenerationCheckpoint::Request {
+          cutoff,
+          compacted,
+          rebase,
+          ..
+        } = &mut current.checkpoint
+        else {
+          return Err(phase_mismatch("request"));
+        };
+        *cutoff = head;
+        for entry in entries {
+          *cutoff = tx
+            .append_typed_entry(&SYSTEM_ENTRY, conversation_id, entry)
+            .await?
+            .id;
+        }
+        *compacted = Some(child);
+        *rebase = Some(RequestRebase::Ready(suffix));
+        Ok(Some(Next::Running {
+          checkpoint: current.checkpoint,
+        }))
+      },
+      cx,
     )
     .await
 }
@@ -654,10 +829,19 @@ async fn request(task: Current, runtime: Runtime, cx: Context) -> SessionResult<
     streams,
     sends,
     key,
+    rebase,
   } = task.checkpoint
   else {
     return Err(phase_mismatch("request"));
   };
+  if let Some(RequestRebase::Waiting {
+    child,
+    overflow,
+    suffix,
+  }) = rebase
+  {
+    return rebase_request(&runtime, cutoff, child, overflow, suffix, &cx).await;
+  }
   if sends == 0 {
     kill_point("request", "intended");
   }
@@ -689,7 +873,6 @@ async fn request(task: Current, runtime: Runtime, cx: Context) -> SessionResult<
     }
   }
   let history = RequestHistory::new(&runtime, cutoff);
-  let mut monitors = Monitors::open(&history, task.input, &cx).await?;
   let provider_session = ensure_provider_session_id(&runtime, &cx).await?;
   let key =
     key.unwrap_or_else(|| resend::key(&provider_session, runtime.task_id().erase(), attempt));
@@ -706,6 +889,7 @@ async fn request(task: Current, runtime: Runtime, cx: Context) -> SessionResult<
     streams,
     sends: sends.saturating_add(1),
     key: Some(key.clone()),
+    rebase: rebase.clone(),
   };
   let conversation_id = runtime.conversation_id();
   runtime
@@ -726,40 +910,56 @@ async fn request(task: Current, runtime: Runtime, cx: Context) -> SessionResult<
     return fail_no_model(&runtime, Some(&reference), &cx).await;
   };
   let view = history.view(&cx).await?;
-  let shaped = Mutex::new(RequestMessages {
-    messages: view.messages.clone(),
-    force_tool: stream_options.force_tool.clone(),
-  });
-  let api = runtime.hook_api();
-  let hooked = runtime
-    .hooks()
-    .each_required(
-      |hooks: &GenerationHooks| hooks.before_request.clone(),
-      |hook| {
-        let current = shaped
-          .lock()
-          .unwrap_or_else(PoisonError::into_inner)
-          .clone();
-        let pending = hook(&current, &api, &cx);
-        let shaped = &shaped;
-        async move {
-          if let Some(replaced) = pending.await? {
-            *shaped.lock().unwrap_or_else(PoisonError::into_inner) = replaced;
-          }
-          Ok(())
-        }
-      },
-    )
-    .await;
-  if let HookFlow::Ended = finish_hooks(&runtime, hooked, "request", &cx).await? {
-    return Ok(());
-  }
-  let RequestMessages {
-    messages,
-    force_tool,
-  } = shaped.into_inner().unwrap_or_else(PoisonError::into_inner);
-  let mut messages: Vec<Message> = messages.into_iter().map(Arc::unwrap_or_clone).collect();
   let mut options = stream_options.simple_stream_options();
+  let (mut messages, force_tool): (Vec<Message>, _) =
+    if let Some(RequestRebase::Ready(suffix)) = rebase {
+      let messages = view
+        .messages
+        .iter()
+        .map(AsRef::as_ref)
+        .chain(suffix.iter())
+        .cloned()
+        .collect();
+      (messages, stream_options.force_tool)
+    } else {
+      let shaped = Mutex::new(RequestMessages {
+        messages: view.messages.clone(),
+        force_tool: stream_options.force_tool.clone(),
+      });
+      let api = runtime.hook_api();
+      let hooked = runtime
+        .hooks()
+        .each_required(
+          |hooks: &GenerationHooks| hooks.before_request.clone(),
+          |hook| {
+            let current = shaped
+              .lock()
+              .unwrap_or_else(PoisonError::into_inner)
+              .clone();
+            let pending = hook(&current, &api, &cx);
+            let shaped = &shaped;
+            async move {
+              if let Some(replaced) = pending.await? {
+                *shaped.lock().unwrap_or_else(PoisonError::into_inner) = replaced;
+              }
+              Ok(())
+            }
+          },
+        )
+        .await;
+      if let HookFlow::Ended = finish_hooks(&runtime, hooked, "request", &cx).await? {
+        return Ok(());
+      }
+      let RequestMessages {
+        messages,
+        force_tool,
+      } = shaped.into_inner().unwrap_or_else(PoisonError::into_inner);
+      (
+        messages.into_iter().map(Arc::unwrap_or_clone).collect(),
+        force_tool,
+      )
+    };
+  let shaped_len = messages.len();
   options.stream.request.signal = Some(runtime.signal());
   options
     .stream
@@ -783,14 +983,7 @@ async fn request(task: Current, runtime: Runtime, cx: Context) -> SessionResult<
     other => other,
   };
   let checkpoint = replies == Some(Replies::Checkpoint);
-  let reminder = replies.and_then(Replies::instruction);
-  let ends = note
-    .iter()
-    .filter(|_| !checkpoint)
-    .map(RetryNote::text)
-    .chain(stop::rounds_note(max, done))
-    .chain(reminder.map(str::to_owned));
-  for text in ends.chain(force.iter().map(|force| soft_prompt(&force.forced.tool))) {
+  for text in request_instructions(note.as_ref(), max, done, replies, force.as_ref()) {
     messages.push(Message::User(UserMessage {
       content: UserContent::Text(text),
       timestamp: timestamp(runtime.now()?)?,
@@ -816,6 +1009,55 @@ async fn request(task: Current, runtime: Runtime, cx: Context) -> SessionResult<
   {
     options.stream.request.stream_idle_timeout_ms = Some(ms_f64(idle_after_stall(*idle_ms)));
   }
+  let overflow = request_overflow(&runtime, &model, view, &messages, &options);
+  runtime
+    .signal()
+    .throw_if_aborted()
+    .map_err(SessionError::Aborted)?;
+  if let Some(overflow) = overflow {
+    let at = Counts {
+      attempt,
+      notes: note.as_ref().map_or(0, |note| note.spent),
+      streams,
+      waited: 0,
+      compacted: compacted.is_some(),
+    };
+    let settings = runtime.settings();
+    let cut = settings.compaction.enabled
+      && sends == 0
+      && messages[..shaped_len]
+        .iter()
+        .take(view.messages.len())
+        .eq(view.messages.iter().map(AsRef::as_ref))
+      && select_cut(
+        view,
+        &settings.compaction,
+        model.context_window,
+        &model_tokenizer(&model),
+      )
+      .is_some_and(|cut| {
+        view.contributions[..cut]
+          .iter()
+          .flat_map(|messages| messages.iter())
+          .any(|message| matches!(message.as_ref(), Message::Assistant(_)))
+      });
+    if decide::after_reply(
+      at,
+      decide::Reply::<()>::Overflow { cut },
+      false,
+      &limits(&settings, 0),
+    ) != decide::Step::Compact
+    {
+      return fail_model_error(&runtime, overflow, &cx).await;
+    }
+    let suffix = messages.drain(view.messages.len()..shaped_len).collect();
+    return compact_request(&runtime, overflow, suffix, force, &cx).await;
+  }
+  let mut monitors = Monitors::open(&history, task.input, &cx).await?;
+  runtime
+    .signal()
+    .throw_if_aborted()
+    .map_err(SessionError::Aborted)?;
   let window = if let Some(DeferredRequest::Window(Some(window))) = stream_options.deferred {
     window
   } else {
@@ -1097,25 +1339,104 @@ fn compaction_end(outcome: Option<&TaskOutcome<CompactionResult>>) -> (Compacted
   }
 }
 
-fn planned_messages(planned: &[SystemDraft]) -> impl Iterator<Item = &Message> {
+fn request_instructions(
+  note: Option<&RetryNote>,
+  max: u32,
+  done: u32,
+  replies: Option<Replies>,
+  force: Option<&Forcing>,
+) -> impl Iterator<Item = String> {
+  note
+    .filter(|_| replies != Some(Replies::Checkpoint))
+    .map(RetryNote::text)
+    .into_iter()
+    .chain(stop::rounds_note(max, done))
+    .chain(replies.and_then(Replies::instruction).map(str::to_owned))
+    .chain(force.map(|force| soft_prompt(&force.forced.tool)))
+}
+
+fn output_headroom(
+  model: &Model,
+  options: &SimpleStreamOptions,
+  messages: impl FnOnce() -> Vec<Message>,
+) -> u64 {
+  if KnownApi::parse(model.api.as_str()).is_none() {
+    return options.stream.max_tokens.unwrap_or_default();
+  }
+  let transcript = TranscriptContext::from_normalized_messages(messages());
+  build_base_options(model, &transcript, Some(options), None)
+    .max_tokens
+    .unwrap_or_default()
+}
+
+fn request_overflow(
+  runtime: &Runtime,
+  model: &Model,
+  view: &ContextView,
+  messages: &[Message],
+  options: &SimpleStreamOptions,
+) -> Option<String> {
+  let window = model.context_window;
+  if window == 0 {
+    return None;
+  }
+  let tokenizer = model_tokenizer(model);
+  let active = Some((runtime.conversation_id(), model));
+  let (measured, _) = measured_context(view, std::iter::empty(), &tokenizer, active);
+  let common = view
+    .messages
+    .iter()
+    .zip(messages)
+    .take_while(|(old, new)| old.as_ref() == *new)
+    .count();
+  let local = |message: &Message| message_tokens(&tokenizer, message);
+  let prefix = messages[..common]
+    .iter()
+    .map(local)
+    .fold(0, u64::saturating_add);
+  let replaced = view.messages[common..]
+    .iter()
+    .map(|message| local(message))
+    .fold(0, u64::saturating_add);
+  let base = prefix.max(measured.saturating_sub(replaced));
+  let input = messages[common..]
+    .iter()
+    .map(local)
+    .fold(base, u64::saturating_add);
+  let output = output_headroom(model, options, || messages.to_vec());
+  let projected = overflow::Reply {
+    stop: overflow::Stop::Stop,
+    message: "",
+    provider: model.provider.as_str(),
+    window,
+    input: input.saturating_add(output),
+    cache_read: 0,
+    output: 0,
+  };
+  overflow::is_overflow(&projected).then(|| format!(
+    "Request exceeds the context window of {window} tokens for {}/{} ({input} input, {output} output)", model.provider, model.id
+  ))
+}
+
+fn planned_messages(planned: &[SystemDraft]) -> impl Iterator<Item = &Message> + Clone {
   planned
     .iter()
     .flat_map(|entry| entry.model.iter().flatten())
 }
 
 #[tracing::instrument(skip_all, fields(provider = %model.provider, model = %model.id))]
-async fn provider_tokens(
+async fn provider_tokens<'a>(
   runtime: &Runtime,
   model: &Model,
   stream: &ConversationStreamOptions,
-  view: &ContextView,
-  planned: &[SystemDraft],
+  view: &'a ContextView,
+  extra: impl Iterator<Item = &'a Message>,
 ) -> Option<u64> {
   let messages = view
     .messages
     .iter()
     .map(AsRef::as_ref)
-    .chain(planned_messages(planned))
+    .chain(extra)
     .cloned()
     .collect();
   let messages = if runtime.settings().privacy_anonymize_remote

@@ -1,23 +1,31 @@
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use eukhe_ai::providers::faux::faux_tool_call;
 use eukhe_chord::json::{to_json, JsonValue};
-use eukhe_types::pi_ai::{JsonObject as PiJsonObject, Message, StopReason};
+use eukhe_types::pi_ai::{
+  JsonObject as PiJsonObject, Message, StopReason, TextContent, UserContent, UserContentBlock,
+  UserMessage,
+};
 use futures::FutureExt;
 
 use super::{
   answer, compact, compaction_tasks, fails_before_the_request, failure, first_user_text, gated,
   history, kinds, live, open, result, step, submission, submission_id, submit, summary, text,
-  text_tool, turn, user_text, with_stop, Chat, OpenOptions, BACKGROUND, BLOCKING, MANUAL, OVERFLOW,
+  text_tool, tool_with, turn, user_text, with_stop, Chat, OpenOptions, BACKGROUND, BLOCKING,
+  MANUAL, OVERFLOW,
 };
 use crate::harness::events::{watch_events, AgentEvent};
 use crate::harness::live::CompactionStatus;
 use crate::harness::tests::chat_support::{all_entries, tools_named, wait_for};
-use crate::harness::tests::support::{add_hooks, add_section, add_tool, compaction_task, context};
+use crate::harness::tests::support::{
+  add_hooks, add_section, add_tool, compaction_task, context, generation_task,
+};
 use crate::harness::tests::task_support::deferred;
 use crate::harness::types::{
   AgentChange, BackgroundMargin, CompactionDecision, CompactionHooks, CompactionPolicy,
-  CompactionReason, CompactionResult, ConversationAbortOptions, FieldChange, ToolsChange,
+  CompactionReason, CompactionResult, ConversationAbortOptions, FieldChange, GenerationHooks,
+  ToolsChange,
 };
 use crate::types::{AnyTaskRecord, SubmissionStatus, TaskId, TaskOutcome, TaskState};
 
@@ -445,6 +453,277 @@ async fn compacts_at_the_next_run_never_between_the_requests_of_a_run() {
   turn(&chat, &text("u4", 50), "a4").await;
   assert_eq!((within_the_run, chat.faux.summary_requests().len()), (0, 1));
   assert!(first_user_text(&chat.faux.last_agent_messages()).contains("SUMMARY"));
+  chat.harness.close(context()).await.unwrap();
+}
+
+async fn install_large_read(chat: &Chat) -> Arc<AtomicUsize> {
+  let tools = Arc::new(AtomicUsize::new(0));
+  let calls = Arc::clone(&tools);
+  add_tool(
+    &chat.setup.registry,
+    tool_with("read", move || {
+      calls.fetch_add(1, Ordering::Relaxed);
+      async {
+        vec![UserContentBlock::Text(TextContent::new(text(
+          "result", 1800,
+        )))]
+      }
+    }),
+    None,
+  )
+  .unwrap();
+  chat
+    .root
+    .configure(
+      AgentChange {
+        tools: FieldChange::Set(ToolsChange::Exactly(tools_named(&chat.setup, &["read"]))),
+        ..AgentChange::default()
+      },
+      context(),
+    )
+    .await
+    .unwrap();
+  tools
+}
+
+fn install_retry_hook(chat: &Chat, hook_tokens: usize) -> Arc<AtomicUsize> {
+  let hooks = Arc::new(AtomicUsize::new(0));
+  let requests = Arc::clone(&hooks);
+  add_hooks(
+    &chat.setup.registry,
+    generation_task(),
+    GenerationHooks {
+      before_request: Some(Arc::new(move |messages, _, _| {
+        let replacement = (requests.fetch_add(1, Ordering::Relaxed) == 2).then(|| {
+          let mut shaped = messages.clone();
+          shaped.messages.push(Arc::new(Message::User(UserMessage {
+            content: UserContent::Text(text("hook", hook_tokens)),
+            timestamp: 1,
+          })));
+          shaped
+        });
+        futures::future::ready(Ok(replacement)).boxed()
+      })),
+      ..GenerationHooks::default()
+    },
+    None,
+  )
+  .unwrap();
+  hooks
+}
+
+async fn post_hook_retry(hook_tokens: usize) -> Chat {
+  retry_with_history(hook_tokens, None).await
+}
+
+async fn retry_with_history(hook_tokens: usize, compacted: Option<&str>) -> Chat {
+  let chat = open(OpenOptions {
+    context_window: Some(3000),
+    policy: Some(CompactionPolicy {
+      trigger_tokens: Some(1500.0),
+      keep_recent_tokens: 10_000.0,
+      ..BLOCKING
+    }),
+    ..OpenOptions::default()
+  })
+  .await;
+  let tools = install_large_read(&chat).await;
+  if let Some(content) = compacted {
+    history(&chat).await;
+    chat.set_policy(CompactionPolicy {
+      trigger_tokens: Some(2900.0),
+      keep_recent_tokens: 1900.0,
+      ..BLOCKING
+    });
+    chat.faux.summary(summary(content));
+  }
+  let prior = chat.faux.agent_requests().len();
+  let hooks = install_retry_hook(&chat, hook_tokens);
+  chat.faux.agent(with_stop(
+    vec![faux_tool_call("read", PiJsonObject::new(), None)],
+    StopReason::ToolUse,
+  ));
+  chat.faux.agent(with_stop(Vec::new(), StopReason::Stop));
+  chat.faux.agent(answer("done"));
+  let input = submit(&chat, "go").await;
+  let (status, reason, detail) = settled_input(&input).await;
+  assert_eq!(tools.load(Ordering::Relaxed), 1);
+  assert_eq!(hooks.load(Ordering::Relaxed), 3);
+  let payloads = chat.faux.agent_requests();
+  let payloads = &payloads[prior..];
+  assert!(payloads[1]
+    .messages
+    .iter()
+    .any(|message| matches!(message, Message::ToolResult(_))));
+  assert_eq!(
+    chat.faux.summary_requests().len(),
+    usize::from(compacted.is_some())
+  );
+  if status == SubmissionStatus::Done && compacted.is_some() {
+    let messages = &payloads[2].messages;
+    assert!(first_user_text(messages).contains("RECOVERED"));
+    assert_eq!(
+      sections_of(&messages[0]),
+      sections_of(&payloads[1].messages[0])
+    );
+    let Message::System(system) = &messages[0] else {
+      panic!("missing system")
+    };
+    assert!(system
+      .tools_added
+      .iter()
+      .flatten()
+      .any(|tool| tool.name == "read"));
+    assert!(messages
+      .iter()
+      .any(|message| matches!(message, Message::ToolResult(_))));
+  }
+  if status == SubmissionStatus::Done {
+    assert_eq!(payloads.len(), 3);
+    assert_eq!(
+      payloads[2].options.as_ref().unwrap().stream.max_tokens,
+      payloads[1].options.as_ref().unwrap().stream.max_tokens
+    );
+    let messages = &payloads[2].messages;
+    let tokenizer = eukhe_tokens::Tokenizer::unknown_model();
+    let counts: Vec<_> = messages
+      .iter()
+      .map(|message| eukhe_ai::utils::context_tokens::message_tokens(&tokenizer, message))
+      .collect();
+    assert!(counts.iter().sum::<u64>() <= 3000, "{counts:?}");
+    assert_eq!(
+      user_text(messages.get(messages.len() - 2)),
+      text("hook", hook_tokens)
+    );
+    assert!(user_text(messages.last()).contains("no text and no tool call"));
+  } else {
+    assert!(detail
+      .as_ref()
+      .and_then(JsonValue::as_str)
+      .is_some_and(|text| text.contains("context window")));
+    assert_eq!(
+      (status, reason.as_deref()),
+      (SubmissionStatus::Unanswered, Some("model_error"))
+    );
+  }
+  chat
+}
+
+#[tokio::test]
+async fn post_hook_retry_compacts_once_and_rebases_without_rerunning_effects() {
+  for hook_tokens in [525, 650] {
+    let chat = retry_with_history(hook_tokens, Some("RECOVERED")).await;
+    assert_eq!(chat.faux.agent_requests().len(), 6);
+    chat.harness.close(context()).await.unwrap();
+  }
+}
+
+#[tokio::test]
+async fn post_hook_retry_stops_if_the_rebased_summary_still_overflows() {
+  let chat = retry_with_history(650, Some(&text("too large", 1000))).await;
+  assert_eq!(chat.faux.agent_requests().len(), 5);
+  chat.harness.close(context()).await.unwrap();
+}
+
+#[tokio::test]
+async fn faux_never_receives_oversized_post_hook_retry() {
+  let chat = post_hook_retry(1300).await;
+  assert_eq!(chat.faux.agent_requests().len(), 2);
+  chat.harness.close(context()).await.unwrap();
+}
+
+#[tokio::test]
+async fn faux_receives_unchanged_fitting_post_hook_retry() {
+  let chat = post_hook_retry(30).await;
+  assert_eq!(chat.faux.agent_requests().len(), 3);
+  chat.harness.close(context()).await.unwrap();
+}
+
+#[tokio::test]
+async fn post_hook_retry_counts_provider_usage_and_the_note_at_the_window_boundary() {
+  use eukhe_ai::utils::context_tokens::message_tokens;
+
+  let probe = post_hook_retry(30).await;
+  let messages = probe.faux.last_agent_messages();
+  let tokenizer = eukhe_tokens::Tokenizer::unknown_model();
+  let accounted = |messages: &[Message]| {
+    let (index, assistant) = messages
+      .iter()
+      .enumerate()
+      .find_map(|(i, m)| m.as_assistant().map(|assistant| (i, assistant)))
+      .unwrap();
+    assistant.usage.total_tokens
+      + messages[index + 1..]
+        .iter()
+        .map(|message| message_tokens(&tokenizer, message))
+        .sum::<u64>()
+  };
+  let usage = accounted(&messages);
+  let local: u64 = messages
+    .iter()
+    .map(|message| message_tokens(&tokenizer, message))
+    .sum();
+  assert!(usage > local);
+  let at_limit = usize::try_from(3000 - usage).unwrap() + 30;
+  probe.harness.close(context()).await.unwrap();
+
+  let fits = post_hook_retry(at_limit).await;
+  assert_eq!(fits.faux.agent_requests().len(), 3);
+  let final_messages = fits.faux.last_agent_messages();
+  assert_eq!(accounted(&final_messages), 3000);
+  fits.harness.close(context()).await.unwrap();
+
+  let over = post_hook_retry(at_limit + 1).await;
+  assert_eq!(over.faux.agent_requests().len(), 2);
+  over.harness.close(context()).await.unwrap();
+}
+
+#[tokio::test]
+async fn refuses_an_oversized_summary_without_sending_or_recompacting() {
+  let chat = open(OpenOptions {
+    context_window: Some(1000),
+    ..OpenOptions::default()
+  })
+  .await;
+  history(&chat).await;
+  chat.set_policy(BLOCKING);
+  chat.faux.summary(summary(&text("summary", 1000)));
+  chat.faux.agent(answer("unsafe"));
+  let input = submit(&chat, &text("next", 200)).await;
+  let (status, reason, _) = settled_input(&input).await;
+  assert_eq!(
+    (status, reason.as_deref()),
+    (SubmissionStatus::Unanswered, Some("model_error"))
+  );
+  assert_eq!(chat.faux.agent_requests().len(), 3);
+  assert_eq!(chat.faux.summary_requests().len(), 1);
+  assert_eq!(
+    kinds(&chat.root)
+      .await
+      .iter()
+      .filter(|kind| *kind == "pi.compaction")
+      .count(),
+    1
+  );
+  chat.harness.close(context()).await.unwrap();
+}
+
+#[tokio::test]
+async fn refuses_an_oversized_first_request_without_auto_compaction() {
+  let chat = open(OpenOptions {
+    context_window: Some(300),
+    ..OpenOptions::default()
+  })
+  .await;
+  chat.faux.agent(answer("unsafe"));
+  let input = submit(&chat, &text("prompt", 301)).await;
+  let (status, reason, _) = settled_input(&input).await;
+  assert_eq!(
+    (status, reason.as_deref()),
+    (SubmissionStatus::Unanswered, Some("model_error"))
+  );
+  assert!(chat.faux.agent_requests().is_empty());
+  assert_eq!(compaction_tasks(&chat).await.len(), 0);
   chat.harness.close(context()).await.unwrap();
 }
 
