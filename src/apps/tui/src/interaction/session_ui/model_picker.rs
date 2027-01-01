@@ -4,6 +4,7 @@ use super::{
   UI_REQUEST_TIMEOUT_MS,
 };
 use crate::panels::model_hub::{local_choice_items, HubTarget, ModelHub, ModelHubAction, RoleRow};
+use crate::panels::model_picker::PickerState;
 use crate::preferences::client_settings::{all_roles_note, ModelRoleSource};
 use eukhe_types::ai::{CatalogModel, ModelInput, ModelThinkingLevel};
 use eukhe_types::model_roles::{ModelRole, ModelRoleGroup};
@@ -76,11 +77,9 @@ impl SessionUi {
       picker_viewport_rows(view.terminal_rows()),
     ));
     if let Some(target) = target {
-      self.open_role_models(target, view).await;
+      self.open_role_models(target, view);
     } else {
-      let mut picker = self
-        .role_picker(HubTarget::Role(ModelRole::Chat), view)
-        .await;
+      let mut picker = self.role_picker(HubTarget::Role(ModelRole::Chat), view);
       if !query.is_empty() {
         picker.set_query(query);
       }
@@ -95,6 +94,10 @@ impl SessionUi {
       picker.waiting_for_catalog = self.model_catalog.is_empty() && self.catalog_in_flight;
     }
     self.dirty = true;
+    if matches!(target, None | Some(HubTarget::Role(ModelRole::Chat))) {
+      tokio::task::yield_now().await;
+      self.apply_picker_state(view);
+    }
   }
 
   fn session_model_selector(view: &AgentView) -> String {
@@ -138,13 +141,13 @@ impl SessionUi {
     rows
   }
 
-  async fn open_role_models(&mut self, target: HubTarget, view: &mut AgentView) {
+  fn open_role_models(&mut self, target: HubTarget, view: &mut AgentView) {
     let local = match target {
       HubTarget::Role(role) if role.group() == ModelRoleGroup::Local => Some(role),
       _ => None,
     };
     let Some(role) = local else {
-      let picker = self.role_picker(target, view).await;
+      let picker = self.role_picker(target, view);
       if let Some(hub) = view.model_hub.as_mut() {
         hub.open_models(target, picker);
       }
@@ -186,54 +189,56 @@ impl SessionUi {
     .and_then(|value| value.selector)
   }
 
-  async fn role_picker(&mut self, target: HubTarget, view: &mut AgentView) -> ModelPicker {
+  fn role_picker(&self, target: HubTarget, view: &AgentView) -> ModelPicker {
     // One row of the viewport carries the hub's title.
     let viewport_rows = picker_viewport_rows(view.terminal_rows())
       .saturating_sub(1)
       .max(1);
     if target == HubTarget::Role(ModelRole::Chat) {
-      let current = self.current_model(view);
-      let state = self.connection_state(view).await;
-      let thinking_level = self.picker_initial_thinking_level(view, state.as_ref());
-      let scoped_models: Vec<String> = state
-        .as_ref()
-        .and_then(|state| state.get("scopedModels"))
-        .and_then(Value::as_array)
-        .map_or_default(|entries| {
-          entries
-            .iter()
-            .filter_map(|entry| {
-              let model = entry.get("model")?;
-              Some(ModelPicker::model_key_provider(
-                model.get("provider")?.as_str()?,
-                model.get("id")?.as_str()?,
-              ))
-            })
-            .collect()
-        });
-      return ModelPicker::new(ModelPickerOptions {
+      let entry = self.current_model_entry(view);
+      let current = entry.map(current_model_from_entry);
+      let reasoning = entry.is_some_and(|entry| entry.model.reasoning);
+      let thinking_level = if reasoning {
+        view
+          .chrome
+          .thinking_suffix
+          .as_deref()
+          .and_then(ModelThinkingLevel::parse)
+      } else {
+        self
+          .default_thinking_level
+          .as_deref()
+          .and_then(ModelThinkingLevel::parse)
+          .or(Some(ModelThinkingLevel::Medium))
+      };
+      let mut picker = ModelPicker::new(ModelPickerOptions {
         models: self.model_catalog.clone(),
         current,
         configured_providers: self.model_configured_providers.clone(),
         recent_models: self.model_recent_models.clone(),
         thinking_level,
-        scoped_models,
+        scoped_models: Vec::new(),
         viewport_rows,
       })
       .with_runtime_perf(self.model_perf.clone());
+      self.spawn_picker_state(&mut picker, reasoning, thinking_level);
+      return picker;
     }
+    let value = self
+      .client_settings
+      .as_ref()
+      .and_then(|settings| match target {
+        HubTarget::Role(role) => settings.model_role(role, &Self::session_model_selector(view)),
+        HubTarget::AllRoles => settings.all_roles_model(),
+      });
     let thinking = match target {
-      HubTarget::Role(role) => self
-        .client_settings
-        .as_ref()
-        .and_then(|settings| settings.model_role(role, &Self::session_model_selector(view)))
-        .and_then(|value| value.thinking),
+      HubTarget::Role(_) => value.as_ref().and_then(|value| value.thinking),
       HubTarget::AllRoles => None,
     };
     ModelPicker::new(ModelPickerOptions {
       models: role_catalog(target, &self.model_catalog),
-      current: self
-        .target_selector(target, view)
+      current: value
+        .and_then(|value| value.selector)
         .as_deref()
         .and_then(current_model_from_selector),
       configured_providers: self.model_configured_providers.clone(),
@@ -266,9 +271,13 @@ impl SessionUi {
     view: &mut AgentView,
   ) {
     match action {
-      ModelHubAction::None => {}
+      ModelHubAction::None => {
+        self.apply_picker_state(view);
+        self.dirty = true;
+        return;
+      }
       ModelHubAction::Close => view.model_hub = None,
-      ModelHubAction::Choose(target) => self.open_role_models(target, view).await,
+      ModelHubAction::Choose(target) => self.open_role_models(target, view),
       ModelHubAction::Clear(target) => self.clear_model_role(target, view),
       ModelHubAction::Assign { target, selection } => {
         self.assign_model_role(target, &selection, view).await;
@@ -434,11 +443,7 @@ impl SessionUi {
   }
 
   fn current_model(&self, view: &AgentView) -> Option<CurrentModel> {
-    let entry = self.current_model_entry(view)?;
-    Some(CurrentModel {
-      provider: entry.model.provider.clone(),
-      model_id: entry.model.id.to_string(),
-    })
+    self.current_model_entry(view).map(current_model_from_entry)
   }
 
   pub(super) fn model_refresh_due(&self) -> bool {
@@ -452,6 +457,7 @@ impl SessionUi {
     self.model_catalog = update.models;
     self.model_configured_providers = update.configured_providers;
     self.models_fetched_at = Some(std::time::Instant::now());
+    self.apply_picker_state(view);
     let target = view.model_hub.as_ref().and_then(ModelHub::step_target);
     match target {
       Some(HubTarget::Role(role)) if role.group() == ModelRoleGroup::Local => {
@@ -477,25 +483,55 @@ impl SessionUi {
     self.dirty = true;
   }
 
-  fn picker_initial_thinking_level(
+  fn spawn_picker_state(
     &self,
-    view: &AgentView,
-    state: Option<&Value>,
-  ) -> Option<eukhe_types::ai::ModelThinkingLevel> {
-    if self
-      .current_model_entry(view)
-      .is_some_and(|entry| entry.model.reasoning)
-    {
-      return state
-        .and_then(|state| state.get("thinkingLevel"))
-        .and_then(Value::as_str)
-        .and_then(eukhe_types::ai::ModelThinkingLevel::parse);
+    picker: &mut ModelPicker,
+    reasoning: bool,
+    thinking_level: Option<ModelThinkingLevel>,
+  ) {
+    let mut sender = picker.request_state();
+    let client = self.client.clone();
+    let command = DaemonCommand::GetConnectionState {
+      id: None,
+      active_session_id: self.active_session_id.clone(),
+      rest: Map::default(),
+    };
+    let landings = self.catalog_updates.clone();
+    tokio::spawn(async move {
+      let result = tokio::select! {
+        () = sender.closed() => return,
+        result = client.request_ok_with_timeout(command, UI_REQUEST_TIMEOUT_MS) => result,
+      };
+      let result = result.map(|state| PickerState {
+        scoped_models: scoped_models(&state),
+        thinking_level: if reasoning {
+          state
+            .get("thinkingLevel")
+            .and_then(Value::as_str)
+            .and_then(ModelThinkingLevel::parse)
+        } else {
+          thinking_level
+        },
+      });
+      if sender.send(result).is_ok() {
+        let _ = landings.send(super::CatalogLanding::PickerState);
+      }
+    });
+  }
+
+  pub(super) fn apply_picker_state(&mut self, view: &mut AgentView) {
+    let Some(result) = view
+      .model_hub
+      .as_mut()
+      .and_then(ModelHub::picker_mut)
+      .and_then(|(_, picker)| picker.apply_pending_state())
+    else {
+      return;
+    };
+    if let Err(error) = result {
+      self.note(&format!("{error:#}"), view);
     }
-    self
-      .default_thinking_level
-      .as_deref()
-      .and_then(eukhe_types::ai::ModelThinkingLevel::parse)
-      .or(Some(eukhe_types::ai::ModelThinkingLevel::Medium))
+    self.dirty = true;
   }
 
   pub(super) async fn try_set_model(
@@ -704,6 +740,31 @@ impl SessionUi {
     }
     self.update_model_eligibility_filters(view);
     self.dirty = true;
+  }
+}
+
+fn scoped_models(state: &Value) -> Vec<String> {
+  state
+    .get("scopedModels")
+    .and_then(Value::as_array)
+    .map_or_default(|entries| {
+      entries
+        .iter()
+        .filter_map(|entry| {
+          let model = entry.get("model")?;
+          Some(ModelPicker::model_key_provider(
+            model.get("provider")?.as_str()?,
+            model.get("id")?.as_str()?,
+          ))
+        })
+        .collect()
+    })
+}
+
+fn current_model_from_entry(entry: &CatalogModel) -> CurrentModel {
+  CurrentModel {
+    provider: entry.model.provider.clone(),
+    model_id: entry.model.id.to_string(),
   }
 }
 

@@ -129,6 +129,10 @@ pub fn char_width(c: char) -> usize {
 }
 
 pub(crate) fn escape_len(s: &str) -> Option<usize> {
+  escape_len_with_tabs(s, false)
+}
+
+fn escape_len_with_tabs(s: &str, expand_tabs: bool) -> Option<usize> {
   let mut chars = s.char_indices();
   let (_, first) = chars.next()?;
   if first != '\x1b' {
@@ -146,7 +150,7 @@ pub(crate) fn escape_len(s: &str) -> Option<usize> {
         if (0x30..=0x3f).contains(&byte) && !has_intermediate {
           continue;
         }
-        if (0x20..=0x2f).contains(&byte) {
+        if (0x20..=0x2f).contains(&byte) || (expand_tabs && c == '\t') {
           has_intermediate = true;
           continue;
         }
@@ -194,24 +198,25 @@ pub(crate) fn capped_width(s: &str, cap: usize) -> usize {
   if s.as_bytes()[..end].iter().copied().all(printable_ascii) {
     return end;
   }
-  if let Some(width) = width_cache().lock().unwrap().get(s) {
-    return (*width).min(cap);
+  if let Some(width) = cached_width(s) {
+    return width.min(cap);
   }
-  let expanded;
-  let measured = if s.contains('\t') {
-    expanded = s.replace('\t', "   ");
-    expanded.as_str()
-  } else {
-    s
-  };
-  let mut width = 0;
-  let mut rest = measured;
-  loop {
-    if let Some(len) = escape_len(rest) {
+  let mut width = 0usize;
+  let mut rest = s;
+  while width < cap && !rest.is_empty() {
+    if let Some(len) = escape_len_with_tabs(rest, true) {
       rest = &rest[len..];
       continue;
     }
-    let ascii = rest.bytes().take_while(|&b| printable_ascii(b)).count();
+    let remaining = cap - width;
+    let ascii = rest
+      .bytes()
+      .take(remaining)
+      .take_while(|&b| printable_ascii(b))
+      .count();
+    if ascii == remaining {
+      return cap;
+    }
     if ascii > 1 {
       width += ascii - 1;
       rest = &rest[ascii - 1..];
@@ -219,23 +224,112 @@ pub(crate) fn capped_width(s: &str, cap: usize) -> usize {
     let Some(g) = rest.graphemes(true).next() else {
       break;
     };
-    width += grapheme_width(g);
+    let start = s.len() - rest.len();
+    width = width.saturating_add(measured_grapheme_width(s, start, g));
     rest = &rest[g.len()..];
   }
-  let mut cache = width_cache().lock().unwrap();
-  if cache.len() >= WIDTH_CACHE_SIZE {
-    let _ = cache.extract_if(|_, _| true).next();
+  if rest.is_empty() {
+    cache_width(s, width);
   }
-  cache.insert(s.to_string().into_boxed_str(), width);
   width.min(cap)
 }
 
-const WIDTH_CACHE_SIZE: usize = 512;
+fn measured_grapheme_width(text: &str, start: usize, g: &str) -> usize {
+  use unicode_segmentation::UnicodeSegmentation;
+  if g.len() == 1 {
+    return grapheme_width(g);
+  }
+  let end = start + g.len();
+  let left = usize::from(text[..start].ends_with('\t'));
+  let right = usize::from(text[end..].starts_with('\t'));
+  if left + right == 0 {
+    return grapheme_width(g);
+  }
+  let padded = text[start - left..end + right].replace('\t', " ");
+  let cells: usize = padded.graphemes(true).map(grapheme_width).sum();
+  cells - left - right
+}
 
-fn width_cache() -> &'static std::sync::Mutex<std::collections::HashMap<Box<str>, usize>> {
-  static CACHE: std::sync::OnceLock<std::sync::Mutex<std::collections::HashMap<Box<str>, usize>>> =
-    std::sync::OnceLock::new();
-  CACHE.get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()))
+#[cfg(test)]
+fn measure_width(s: &str) -> usize {
+  use unicode_segmentation::UnicodeSegmentation;
+  let expanded = s.replace('\t', "   ");
+  let mut rest = expanded.as_str();
+  let mut width = 0;
+  while let Some(g) = rest.graphemes(true).next() {
+    if let Some(len) = escape_len(rest) {
+      rest = &rest[len..];
+    } else {
+      width += grapheme_width(g);
+      rest = &rest[g.len()..];
+    }
+  }
+  width
+}
+
+const WIDTH_CACHE_SLOTS: usize = 64;
+const WIDTH_CACHE_KEY: usize = 64;
+
+#[derive(Clone, Copy)]
+struct WidthCacheSlot {
+  key: [u8; WIDTH_CACHE_KEY],
+  len: usize,
+  width: usize,
+}
+
+impl WidthCacheSlot {
+  const EMPTY: Self = Self {
+    key: [0; WIDTH_CACHE_KEY],
+    len: 0,
+    width: 0,
+  };
+
+  fn matches(&self, bytes: &[u8]) -> bool {
+    self.len != 0 && self.len == bytes.len() && &self.key[..self.len] == bytes
+  }
+
+  fn store(&mut self, bytes: &[u8], width: usize) {
+    self.key[..bytes.len()].copy_from_slice(bytes);
+    self.len = bytes.len();
+    self.width = width;
+  }
+}
+
+thread_local! {
+  static WIDTH_CACHE: std::cell::RefCell<[WidthCacheSlot; WIDTH_CACHE_SLOTS]> =
+    std::cell::RefCell::new(std::array::from_fn(|_| WidthCacheSlot::EMPTY));
+}
+
+fn width_cache_index(bytes: &[u8]) -> usize {
+  let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+  for &byte in bytes {
+    hash ^= u64::from(byte);
+    hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+  }
+  (hash as usize) & (WIDTH_CACHE_SLOTS - 1)
+}
+
+fn cached_width(s: &str) -> Option<usize> {
+  let bytes = s.as_bytes();
+  if bytes.is_empty() || bytes.len() > WIDTH_CACHE_KEY {
+    return None;
+  }
+  WIDTH_CACHE.with(|cache| {
+    let cache = cache.borrow();
+    let slot = &cache[width_cache_index(bytes)];
+    slot.matches(bytes).then_some(slot.width)
+  })
+}
+
+fn cache_width(s: &str, width: usize) {
+  let bytes = s.as_bytes();
+  if bytes.is_empty() || bytes.len() > WIDTH_CACHE_KEY {
+    return;
+  }
+  WIDTH_CACHE.with(|cache| {
+    let mut cache = cache.borrow_mut();
+    cache[width_cache_index(bytes)].store(bytes, width);
+  });
 }
 
 fn is_invisible(c: char) -> bool {
@@ -572,3 +666,24 @@ fn slice_line_by_column_is_grapheme_level() {
 }
 #[cfg(test)]
 mod uni4_probe_tests;
+
+#[test]
+fn capped_prefix_does_not_cache_partial_width() {
+  let text = "界\x1b[32mabc\x1b[0m\t終";
+  for cap in [1, 2, 4, 5, 6, 8] {
+    assert_eq!(capped_width(text, cap), cap);
+    assert_eq!(cached_width(text), None);
+  }
+  assert_eq!(capped_width(text, 9), 9);
+  assert_eq!(str_width(text), 10);
+  assert_eq!(cached_width(text), Some(10));
+}
+
+#[test]
+fn capped_tabs_match_expansion_across_graphemes_and_escapes() {
+  let text = "\u{111c2}\t\u{0e33}\t\u{ff9e}\x1b[1\tm界\x1b]title\t\x07\tA".repeat(3);
+  let expected = measure_width(&text);
+  for cap in 0..=expected + 1 {
+    assert_eq!(capped_width(&text, cap), expected.min(cap), "cap {cap}");
+  }
+}

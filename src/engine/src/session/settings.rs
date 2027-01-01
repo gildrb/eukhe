@@ -26,6 +26,20 @@ use crate::resources::settings::{
 use crate::session::cvar_agent::{AgentState, CvarAgent};
 use crate::session::deps::{HostDeps, OpenedSession, ServiceStop};
 
+struct Snapshot {
+  stamps: Vec<Option<FileStamp>>,
+  manager: SettingsManager,
+}
+
+impl Snapshot {
+  fn read(cwd: &Path, agent_dir: &Path, paths: &[PathBuf]) -> Self {
+    Self {
+      stamps: paths.iter().map(|path| stamp(path)).collect(),
+      manager: SettingsManager::create(cwd, agent_dir),
+    }
+  }
+}
+
 struct Loaded {
   stamps: Vec<Option<FileStamp>>,
   manager: Arc<SettingsManager>,
@@ -94,12 +108,23 @@ pub struct EukheSettings {
 impl EukheSettings {
   #[must_use]
   pub fn new(cwd: impl Into<PathBuf>, agent_dir: impl Into<PathBuf>) -> Self {
-    Self::open(cwd.into(), agent_dir.into(), CvarAgent::Root, false)
+    Self::open(cwd.into(), agent_dir.into(), CvarAgent::Root, |_| false)
   }
 
   #[must_use]
   pub fn chat_memory_root(cwd: impl Into<PathBuf>, agent_dir: impl Into<PathBuf>) -> Self {
-    Self::open(cwd.into(), agent_dir.into(), CvarAgent::Root, true)
+    Self::open(cwd.into(), agent_dir.into(), CvarAgent::Root, |_| true)
+  }
+
+  pub(crate) fn configured_chat_root(cwd: &Path, agent_dir: &Path) -> (Self, bool) {
+    let settings = Self::open(
+      cwd.to_owned(),
+      agent_dir.to_owned(),
+      CvarAgent::Root,
+      SettingsManager::get_memory_chat,
+    );
+    let chat_memory = settings.follow_ups_at_once;
+    (settings, chat_memory)
   }
 
   #[must_use]
@@ -108,10 +133,15 @@ impl EukheSettings {
     agent_dir: impl Into<PathBuf>,
     agent: CvarAgent,
   ) -> Self {
-    Self::open(cwd.into(), agent_dir.into(), agent, false)
+    Self::open(cwd.into(), agent_dir.into(), agent, |_| false)
   }
 
-  fn open(cwd: PathBuf, agent_dir: PathBuf, agent: CvarAgent, follow_ups_at_once: bool) -> Self {
+  fn open(
+    cwd: PathBuf,
+    agent_dir: PathBuf,
+    agent: CvarAgent,
+    follow_ups_at_once: impl FnOnce(&SettingsManager) -> bool,
+  ) -> Self {
     let project = project_root(&cwd, &agent_dir).join(CONFIG_DIR_NAME);
     let mut paths = vec![
       agent_dir.join("settings.json"),
@@ -129,7 +159,9 @@ impl EukheSettings {
       agent,
       state: AgentState::default(),
     };
-    let loaded = load(&cwd, &agent_dir, &paths, &agent, follow_ups_at_once);
+    let snapshot = Snapshot::read(&cwd, &agent_dir, &paths);
+    let follow_ups_at_once = follow_ups_at_once(&snapshot.manager);
+    let loaded = load(snapshot, &agent, follow_ups_at_once);
     let mut notices = Notices::default();
     notices.note(&loaded.manager);
     Self {
@@ -183,15 +215,28 @@ impl EukheSettings {
 
   pub fn set_agent_state(&self, state: AgentState) {
     let mut guard = self.lock();
+    if guard.agent.state == state && self.files_unchanged(&guard.loaded) {
+      return;
+    }
     guard.agent.state = state;
+    self.reload(&mut guard);
+  }
+
+  fn files_unchanged(&self, loaded: &Loaded) -> bool {
+    self
+      .paths
+      .iter()
+      .map(|path| stamp(path))
+      .eq(loaded.stamps.iter().copied())
+  }
+
+  fn reload(&self, guard: &mut State) {
     let loaded = load(
-      &self.cwd,
-      &self.agent_dir,
-      &self.paths,
+      Snapshot::read(&self.cwd, &self.agent_dir, &self.paths),
       &guard.agent,
       self.follow_ups_at_once,
     );
-    self.install(&mut guard, loaded);
+    self.install(guard, loaded);
   }
 
   /// # Errors
@@ -222,9 +267,7 @@ impl EukheSettings {
     let written = SettingsManager::create(&self.cwd, &self.agent_dir).run_global(commands);
     let agent = self.lock().agent.clone();
     let loaded = load(
-      &self.cwd,
-      &self.agent_dir,
-      &self.paths,
+      Snapshot::read(&self.cwd, &self.agent_dir, &self.paths),
       &agent,
       self.follow_ups_at_once,
     );
@@ -280,16 +323,8 @@ impl EukheSettings {
 
   fn refresh(&self) -> std::sync::MutexGuard<'_, State> {
     let mut guard = self.lock();
-    let stamps: Vec<_> = self.paths.iter().map(|path| stamp(path)).collect();
-    if stamps != guard.loaded.stamps {
-      let loaded = load(
-        &self.cwd,
-        &self.agent_dir,
-        &self.paths,
-        &guard.agent,
-        self.follow_ups_at_once,
-      );
-      self.install(&mut guard, loaded);
+    if !self.files_unchanged(&guard.loaded) {
+      self.reload(&mut guard);
     }
     guard
   }
@@ -384,15 +419,11 @@ async fn submit_row(main: &Conversation, text: String) -> bool {
   }
 }
 
-fn load(
-  cwd: &Path,
-  agent_dir: &Path,
-  paths: &[PathBuf],
-  agent: &Agent,
-  follow_ups_at_once: bool,
-) -> Loaded {
-  let stamps = paths.iter().map(|path| stamp(path)).collect();
-  let mut manager = SettingsManager::create(cwd, agent_dir);
+fn load(snapshot: Snapshot, agent: &Agent, follow_ups_at_once: bool) -> Loaded {
+  let Snapshot {
+    stamps,
+    mut manager,
+  } = snapshot;
   let (profile, profile_aliases, errors) = manager.read_profile(&agent.agent.profile_files());
   manager.push_errors(errors);
   let (own_aliases, alias_errors) = agent.state.alias_table();
@@ -503,6 +534,50 @@ pub fn carried_thinking_level(
   } else {
     default()
   }
+}
+
+#[test]
+fn chat_memory_uses_the_base_setting_before_agent_profiles() -> std::io::Result<()> {
+  let dir = tempfile::tempdir()?;
+  let agent = dir.path();
+  let cwd = agent.join("cwd");
+  std::fs::create_dir(agent.join("agents"))?;
+  std::fs::write(
+    agent.join("settings.json"),
+    r#"{"followUpMode":"one-at-a-time"}"#,
+  )?;
+  for (base, profile) in [(true, false), (false, true)] {
+    std::fs::write(
+      agent.join("config.cfg"),
+      format!("set memory.chat {base}\n"),
+    )?;
+    std::fs::write(
+      agent.join("agents/main.cfg"),
+      format!("set memory.chat {profile}\n"),
+    )?;
+    let (settings, enabled) = EukheSettings::configured_chat_root(&cwd, agent);
+    assert_eq!(enabled, base);
+    assert_eq!(settings.manager().get_memory_chat(), profile);
+    assert_eq!(
+      settings.harness().follow_up_mode == Some(QueueMode::All),
+      base
+    );
+  }
+  Ok(())
+}
+
+#[test]
+fn unchanged_agent_state_reuses_settings_until_a_file_changes() -> std::io::Result<()> {
+  let dir = tempfile::tempdir()?;
+  let settings = EukheSettings::new(dir.path().join("cwd"), dir.path());
+  let manager = settings.manager();
+  settings.set_agent_state(AgentState::default());
+  assert!(Arc::ptr_eq(&manager, &settings.manager()));
+  std::fs::write(dir.path().join("settings.json"), r#"{"theme":"light"}"#)?;
+  settings.set_agent_state(AgentState::default());
+  let guard = settings.lock();
+  assert_eq!(guard.loaded.manager.get_theme().as_deref(), Some("light"));
+  Ok(())
 }
 
 #[cfg(test)]

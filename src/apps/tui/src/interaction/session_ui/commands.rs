@@ -11,6 +11,19 @@ use eukhe_types::model_roles::ModelRole;
 use eukhe_types::slash_commands::MODELS_REFRESH_SUBCOMMAND;
 use eukhe_types::workflow::WorkflowSize;
 
+fn effort_levels(state: &Value) -> Vec<String> {
+  state
+    .get("availableThinkingLevels")
+    .and_then(Value::as_array)
+    .map_or_default(|levels| {
+      levels
+        .iter()
+        .filter_map(Value::as_str)
+        .map(str::to_owned)
+        .collect()
+    })
+}
+
 impl SessionUi {
   pub(super) fn apply_workflow_size(&mut self, size: WorkflowSize, view: &mut AgentView) {
     let Some(settings) = &self.client_settings else {
@@ -303,32 +316,14 @@ impl SessionUi {
         }
       }
       "model-scope" => self.open_scoped_models(view).await,
+      "effort" if resolved.args.trim().is_empty() => self.open_effort(view),
       "effort" => {
         let Some(state) = self.connection_state(view).await else {
           return Ok(());
         };
-        let levels: Vec<String> = state
-          .get("availableThinkingLevels")
-          .and_then(Value::as_array)
-          .map_or_default(|levels| {
-            levels
-              .iter()
-              .filter_map(Value::as_str)
-              .map(str::to_string)
-              .collect()
-          });
-        // TS `getAvailableThinkingLevels`: an "off"-only list is
-        // no thinking surface.
-        let levels: Vec<String> = if levels.len() == 1 && levels[0] == "off" {
-          Vec::new()
-        } else {
-          levels
-        };
-        let current = state
-          .get("thinkingLevel")
-          .and_then(Value::as_str)
-          .map(str::to_string);
-        match effort_picker::effort_command(&levels, current.as_deref(), &resolved.args) {
+        let levels = effort_levels(&state);
+        let current = state.get("thinkingLevel").and_then(Value::as_str);
+        match effort_picker::effort_command(&levels, current, &resolved.args) {
           effort_picker::EffortCommandOutcome::Open(picker) => {
             view.effort_picker = Some(picker);
           }
@@ -380,17 +375,17 @@ impl SessionUi {
         }
       }
       // `/tree` (TS `showTreeSelector`): the session-tree navigator.
-      "tree" => self.open_tree_selector(view, None).await?,
+      "tree" => self.open_tree_selector(view, None),
       // `/fork` (TS `showUserMessageSelector`): fork from a user
       // message into a new session.
-      "fork" => self.open_fork_selector(view).await?,
+      "fork" => self.open_fork_selector(view),
       // `/clone` (TS `handleCloneCommand`): duplicate the session at
       // the current position.
       "duplicate" => self.handle_clone_command(view).await?,
       "copy" => self.handle_copy_command(view).await?,
       "login" => {
         if resolved.args.is_empty() {
-          self.open_provider_auth(AuthSelectorKind::Login, view).await;
+          self.open_provider_auth(AuthSelectorKind::Login, view);
         } else if resolved.args.contains(char::is_whitespace) {
           self.usage_error(
             &format!("/{} {}", resolved.original_name, resolved.args),
@@ -403,9 +398,7 @@ impl SessionUi {
       }
       "logout" => {
         if resolved.args.is_empty() {
-          self
-            .open_provider_auth(AuthSelectorKind::Logout, view)
-            .await;
+          self.open_provider_auth(AuthSelectorKind::Logout, view);
         } else {
           self.logout_account(&resolved.args, view).await;
         }
@@ -483,9 +476,9 @@ impl SessionUi {
           self.note(message, view);
         }
       }
-      "mcp" => self.handle_mcp_command(resolved, view).await,
+      "mcp" => self.handle_mcp_command(resolved, view),
       "plugins" => {
-        self.open_mcp_view("/plugins", view, "").await;
+        self.open_mcp_view("/plugins", view, "");
         let search = resolved.args.trim();
         if !search.is_empty() {
           if let Some(mcp) = view.mcp_view.as_mut() {
@@ -797,6 +790,70 @@ impl SessionUi {
       Vec::new()
     };
     view.editor.set_autocomplete_skill_commands(skills);
+    self.dirty = true;
+  }
+
+  fn open_effort(&mut self, view: &mut AgentView) {
+    if let Some(model) = self.current_model_entry(view) {
+      let levels: Vec<_> = model
+        .thinking_levels
+        .iter()
+        .map(|level| level.wire_name().to_owned())
+        .collect();
+      let outcome =
+        effort_picker::effort_command(&levels, view.chrome.thinking_suffix.as_deref(), "");
+      self.show_effort(outcome, view);
+      return;
+    }
+    view.effort_picker = Some(effort_picker::EffortPicker::new(&[], None));
+    let client = self.client.clone();
+    let command = DaemonCommand::GetConnectionState {
+      id: None,
+      active_session_id: self.active_session_id.clone(),
+      rest: Map::default(),
+    };
+    self.load_menu(async move {
+      Ok(super::menu_load::MenuUpdate::Effort(
+        client
+          .request_ok_with_timeout(command, UI_REQUEST_TIMEOUT_MS)
+          .await,
+      ))
+    });
+  }
+
+  pub(super) fn finish_effort(&mut self, result: Result<Value>, view: &mut AgentView) {
+    if !view
+      .effort_picker
+      .as_ref()
+      .is_some_and(|picker| picker.levels().is_empty())
+    {
+      return;
+    }
+    match result {
+      Ok(state) => {
+        let current = state.get("thinkingLevel").and_then(Value::as_str);
+        self.show_effort(
+          effort_picker::effort_command(&effort_levels(&state), current, ""),
+          view,
+        );
+      }
+      Err(error) => {
+        view.effort_picker = None;
+        self.note(&format!("{error:#}"), view);
+      }
+    }
+  }
+
+  fn show_effort(&mut self, outcome: effort_picker::EffortCommandOutcome, view: &mut AgentView) {
+    if let effort_picker::EffortCommandOutcome::Open(mut picker) = outcome {
+      if let Some(pending) = view.effort_picker.take() {
+        picker.take_search(pending);
+      }
+      view.effort_picker = Some(picker);
+    } else {
+      view.effort_picker = None;
+      self.note("Current model does not support thinking", view);
+    }
     self.dirty = true;
   }
 

@@ -1,6 +1,6 @@
 use super::{
   describe_failure, lock, Arc, CaptureFreshness, Duration, ExecuteOptions, ExecuteStatus, Inner,
-  Instant, KernelState, ManifestStat, MemoSlot, Request, RestoreResult, RestoredNamespaceSkip,
+  KernelState, ManifestStat, MemoSlot, Request, RestoreResult, RestoredNamespaceSkip,
   SnapshotResult, SnapshotSkip, Value, DEFAULT_SNAPSHOT_DEBOUNCE_MS, DEFAULT_SNAPSHOT_MAX_BYTES,
   DEFAULT_SNAPSHOT_MAX_VARIABLE_BYTES, REPAIR_STEP_TIMEOUT_MS, RESTORE_EXECUTION_TIMEOUT_MS,
   SNAPSHOT_EXECUTION_TIMEOUT_MS,
@@ -353,18 +353,11 @@ impl Inner {
       if lock(&self.guarded).active_execution.is_some() {
         let _ = self.interrupt(None).await;
       }
-      let deadline = Instant::now() + Duration::from_millis(SNAPSHOT_EXECUTION_TIMEOUT_MS);
-      let drained = loop {
-        if let Ok(guard) = self.execution_queue.try_lock() {
-          drop(guard);
-          break true;
-        }
-        if Instant::now() >= deadline {
-          break false;
-        }
-        tokio::time::sleep(Duration::from_millis(10)).await;
-      };
-      if !drained {
+      let timeout = Duration::from_millis(SNAPSHOT_EXECUTION_TIMEOUT_MS);
+      if tokio::time::timeout(timeout, self.execution_queue.lock())
+        .await
+        .is_err()
+      {
         return;
       }
       self
@@ -373,6 +366,46 @@ impl Inner {
     }
     .await;
     lock(&self.guarded).flushing_snapshot_for_dispose = false;
+  }
+}
+
+#[cfg(test)]
+#[tokio::test(start_paused = true)]
+async fn dispose_drains_on_release_or_at_the_snapshot_deadline() {
+  use super::{KernelManagerOptions, ReplKernelManager};
+  use crate::execution::kernel::shared::KernelSnapshotConfig;
+
+  let manager = ReplKernelManager::new(KernelManagerOptions {
+    snapshot: Some(KernelSnapshotConfig {
+      path: "snapshot".into(),
+      manifest_path: "manifest".into(),
+      max_bytes: None,
+      max_variable_bytes: None,
+      debounce_ms: None,
+    }),
+    ..Default::default()
+  });
+  let inner = &manager.inner;
+  let timeout = Duration::from_millis(SNAPSHOT_EXECUTION_TIMEOUT_MS);
+  let tick = Duration::from_millis(1);
+  for release in [true, false] {
+    lock(&inner.guarded).state = KernelState::Running;
+    let held = inner.execution_queue.lock().await;
+    let flush = inner.flush_snapshot_for_dispose();
+    tokio::pin!(flush);
+    assert!(futures::poll!(&mut flush).is_pending());
+    assert!(lock(&inner.guarded).flushing_snapshot_for_dispose);
+    if release {
+      tokio::time::advance(tick).await;
+      lock(&inner.guarded).state = KernelState::Idle;
+      drop(held);
+    } else {
+      tokio::time::advance(timeout.saturating_sub(tick)).await;
+      assert!(futures::poll!(&mut flush).is_pending());
+      tokio::time::advance(tick).await;
+    }
+    assert!(futures::poll!(&mut flush).is_ready());
+    assert!(!lock(&inner.guarded).flushing_snapshot_for_dispose);
   }
 }
 

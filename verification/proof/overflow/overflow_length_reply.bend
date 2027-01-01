@@ -264,7 +264,7 @@ def olr.div(x: Nat, +w: Nat) -> {Nat.is_le(x, Nat.div(w, 100n)) == Nat.is_le(Nat
         case 99n:
           {==}
         case 100n++v:
-          %Equal.sym(Nat, Pair.fst(Nat, Nat, Nat.divmod.go(v, 99n, 1n, 0n)), 1n+Pair.fst(Nat, Nat, Nat.divmod.go(v, 99n, 0n, 0n)), LPair.wn_dm_fst(v, 99n, 0n, 0n)) : {Nat.is_le(1n+xp, _) == Nat.is_le(Nat.mul(1n+xp, 100n), 100n+v) : Bool}
+          %Equal.sym(Nat, Nat.div.go(Nat.divmod.go(v, 99n, 1n, 0n)), 1n+Nat.div.go(Nat.divmod.go(v, 99n, 0n, 0n)), LPair.wn_dm_fst(v, 99n, 0n, 0n)) : {Nat.is_le(1n+xp, _) == Nat.is_le(Nat.mul(1n+xp, 100n), 100n+v) : Bool}
           olr.div(xp, v)
 
 def olr.main(+w: Nat, +u: Nat) -> {Nat.is_le(Nat.sub(w, Nat.div(w, 100n)), u) == Nat.is_le(Nat.mul(Nat.sub(w, u), 100n), w) : Bool}:

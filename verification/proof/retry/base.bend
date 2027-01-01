@@ -23,7 +23,7 @@ def rp.add_none(+s: Nat, +x: Nat, e: {x == 0n : Nat}) -> {Nat.add(s, x) == s : N
   %Equal.sym(Nat, x, 0n, e) : {Nat.add(s, _) == s : Nat}
   rp.add_zero(s)
 
-def rx.dm_snd(n: Nat, +m: Nat, +d: Nat, +e: Nat, +r: Nat) -> {Pair.snd(Nat, Nat, Nat.divmod.go(n, m, d, r)) == Pair.snd(Nat, Nat, Nat.divmod.go(n, m, e, r)) : Nat}:
+def rx.dm_snd(n: Nat, +m: Nat, +d: Nat, +e: Nat, +r: Nat) -> {Nat.mod.go(Nat.divmod.go(n, m, d, r)) == Nat.mod.go(Nat.divmod.go(n, m, e, r)) : Nat}:
   match n:
     case 0n:
       {==}
@@ -42,17 +42,17 @@ def rx.dm_wrap(m: Nat, x: Nat, +d: Nat, +r: Nat) -> {Nat.divmod.go(Nat.add(1n+m,
       %LNat.add_succ(mp, r) : {Nat.divmod.go(Nat.add(1n+mp, x), mp, d, 1n+r) == Nat.divmod.go(x, _, 1n+d, 0n) : Nat & Nat}
       rx.dm_wrap(mp, x, d, 1n+r)
 
-def rx.dm_small(j: Nat, m: Nat, +d: Nat, +r: Nat, h: {Nat.is_le(j, m) == True{} : Bool}) -> {Pair.snd(Nat, Nat, Nat.divmod.go(j, m, d, r)) == Nat.add(j, r) : Nat}:
+def rx.dm_small(j: Nat, m: Nat, +d: Nat, +r: Nat, h: {Nat.is_le(j, m) == True{} : Bool}) -> {Nat.mod.go(Nat.divmod.go(j, m, d, r)) == Nat.add(j, r) : Nat}:
   match j m:
     case 0n m:
       {==}
     case 1n+jp 0n:
-      LLogicLogic.absurd({Pair.snd(Nat, Nat, Nat.divmod.go(1n+jp, 0n, d, r)) == Nat.add(1n+jp, r) : Nat}, h)
+      LLogicLogic.absurd({Nat.mod.go(Nat.divmod.go(1n+jp, 0n, d, r)) == Nat.add(1n+jp, r) : Nat}, h)
     case 1n++jp 1n+mp:
-      %LNat.add_succ(jp, r) : {Pair.snd(Nat, Nat, Nat.divmod.go(jp, mp, d, 1n+r)) == _ : Nat}
+      %LNat.add_succ(jp, r) : {Nat.mod.go(Nat.divmod.go(jp, mp, d, 1n+r)) == _ : Nat}
       rx.dm_small(jp, mp, d, 1n+r, h)
 
-def rx.dm_below(n: Nat, m: Nat, +d: Nat, +r: Nat, +p: Nat, e: {Nat.add(m, r) == p : Nat}) -> {Nat.is_le(Pair.snd(Nat, Nat, Nat.divmod.go(n, m, d, r)), p) == True{} : Bool}:
+def rx.dm_below(n: Nat, m: Nat, +d: Nat, +r: Nat, +p: Nat, e: {Nat.add(m, r) == p : Nat}) -> {Nat.is_le(Nat.mod.go(Nat.divmod.go(n, m, d, r)), p) == True{} : Bool}:
   match n:
     case 0n:
       %e : {Nat.is_le(r, _) == True{} : Bool}
@@ -65,12 +65,12 @@ def rx.dm_below(n: Nat, m: Nat, +d: Nat, +r: Nat, +p: Nat, e: {Nat.add(m, r) == 
           rx.dm_below(np, mp, d, 1n+r, p, Equal.trans(Nat, Nat.add(mp, 1n+r), 1n+Nat.add(mp, r), p, LNat.add_succ(mp, r), e))
 
 def rx.mod_small(+j: Nat, +p: Nat, h: {Nat.is_le(j, p) == True{} : Bool}) -> {Nat.mod(j, 1n+p) == j : Nat}:
-  Equal.trans(Nat, Pair.snd(Nat, Nat, Nat.divmod.go(j, p, 0n, 0n)), Nat.add(j, 0n), j, rx.dm_small(j, p, 0n, 0n, h), LNat.add_zero(j))
+  Equal.trans(Nat, Nat.mod.go(Nat.divmod.go(j, p, 0n, 0n)), Nat.add(j, 0n), j, rx.dm_small(j, p, 0n, 0n, h), LNat.add_zero(j))
 
 def rx.mod_period(+p: Nat, +x: Nat) -> {Nat.mod(Nat.add(1n+p, x), 1n+p) == Nat.mod(x, 1n+p) : Nat}:
-  +w = Equal.cong(Nat & Nat, Nat, q => Pair.snd(Nat, Nat, q), Nat.divmod.go(Nat.add(1n+p, x), p, 0n, 0n), Nat.divmod.go(x, Nat.add(p, 0n), 1n, 0n), rx.dm_wrap(p, x, 0n, 0n))
-  +z = Equal.cong(Nat, Nat, k => Pair.snd(Nat, Nat, Nat.divmod.go(x, k, 1n, 0n)), Nat.add(p, 0n), p, LNat.add_zero(p))
-  Equal.trans(Nat, Pair.snd(Nat, Nat, Nat.divmod.go(Nat.add(1n+p, x), p, 0n, 0n)), Pair.snd(Nat, Nat, Nat.divmod.go(x, Nat.add(p, 0n), 1n, 0n)), Pair.snd(Nat, Nat, Nat.divmod.go(x, p, 0n, 0n)), w, Equal.trans(Nat, Pair.snd(Nat, Nat, Nat.divmod.go(x, Nat.add(p, 0n), 1n, 0n)), Pair.snd(Nat, Nat, Nat.divmod.go(x, p, 1n, 0n)), Pair.snd(Nat, Nat, Nat.divmod.go(x, p, 0n, 0n)), z, rx.dm_snd(x, p, 1n, 0n, 0n)))
+  +w = Equal.cong(Nat & Nat, Nat, Nat.mod.go, Nat.divmod.go(Nat.add(1n+p, x), p, 0n, 0n), Nat.divmod.go(x, Nat.add(p, 0n), 1n, 0n), rx.dm_wrap(p, x, 0n, 0n))
+  +z = Equal.cong(Nat, Nat, k => Nat.mod.go(Nat.divmod.go(x, k, 1n, 0n)), Nat.add(p, 0n), p, LNat.add_zero(p))
+  Equal.trans(Nat, Nat.mod.go(Nat.divmod.go(Nat.add(1n+p, x), p, 0n, 0n)), Nat.mod.go(Nat.divmod.go(x, Nat.add(p, 0n), 1n, 0n)), Nat.mod.go(Nat.divmod.go(x, p, 0n, 0n)), w, Equal.trans(Nat, Nat.mod.go(Nat.divmod.go(x, Nat.add(p, 0n), 1n, 0n)), Nat.mod.go(Nat.divmod.go(x, p, 1n, 0n)), Nat.mod.go(Nat.divmod.go(x, p, 0n, 0n)), z, rx.dm_snd(x, p, 1n, 0n, 0n)))
 
 def rx.mod_below(+x: Nat, +p: Nat) -> {Nat.is_le(Nat.mod(x, 1n+p), p) == True{} : Bool}:
   rx.dm_below(x, p, 0n, 0n, p, LNat.add_zero(p))

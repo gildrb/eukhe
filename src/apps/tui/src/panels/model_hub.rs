@@ -129,14 +129,14 @@ pub fn local_choice_items(
       format!("{} (not installed)", model.title)
     },
   });
-  let remote = remote
-    .iter()
-    .filter(|_| choices.takes_remote)
-    .map(|(provider, model_id)| ChoiceItem {
-      provider: provider.clone(),
-      model_id: model_id.clone(),
-      detail: provider.clone(),
-    });
+  if !choices.takes_remote {
+    return local.collect();
+  }
+  let remote = remote.iter().map(|(provider, model_id)| ChoiceItem {
+    provider: provider.clone(),
+    model_id: model_id.clone(),
+    detail: provider.clone(),
+  });
   local.chain(remote).collect()
 }
 
@@ -144,6 +144,7 @@ pub fn local_choice_items(
 #[derive(Debug)]
 struct List {
   search: SearchInput,
+  search_texts: Option<Vec<String>>,
   /// Positions of the matching entries, in list order.
   filtered: Vec<usize>,
   selected: usize,
@@ -153,19 +154,24 @@ impl List {
   fn new(len: usize) -> Self {
     List {
       search: SearchInput::new(),
+      search_texts: None,
       filtered: (0..len).collect(),
       selected: 0,
     }
   }
 
-  fn refilter(&mut self, texts: &[String]) {
-    let all: Vec<usize> = (0..texts.len()).collect();
+  fn refilter(&mut self, all: Vec<usize>, texts: impl FnOnce() -> Vec<String>) {
     self.filtered = if self.search.value().trim().is_empty() {
       all
     } else {
+      let texts = self.search_texts.get_or_insert_with(texts);
       crate::input::fuzzy::fuzzy_filter(&all, self.search.value(), |at| texts[*at].as_str())
     };
     self.selected = self.selected.min(self.filtered.len().saturating_sub(1));
+  }
+
+  fn refilter_choices(&mut self, items: &[ChoiceItem]) {
+    self.refilter((0..items.len()).collect(), || choice_texts(items));
   }
 
   fn current(&self) -> Option<usize> {
@@ -304,15 +310,13 @@ impl ModelHub {
   /// The hub on its roles, the first selected.
   #[must_use]
   pub fn new(rows: Vec<RoleRow>, viewport_rows: usize) -> Self {
-    let mut hub = ModelHub {
+    ModelHub {
       roles: List::new(rows.len()),
       rows,
       role_tab: RoleTab::All,
       step: Step::Roles,
       viewport_rows,
-    };
-    hub.refresh_roles();
-    hub
+    }
   }
 
   /// The rows, in hub order.
@@ -325,28 +329,23 @@ impl ModelHub {
   pub fn set_rows(&mut self, rows: Vec<RoleRow>) {
     let selected = self.selected_target();
     self.rows = rows;
+    self.roles.search_texts = None;
     self.refresh_roles();
     if let Some(target) = selected {
       self.select_target(target);
     }
   }
   fn refresh_roles(&mut self) {
-    let texts = self.role_texts();
     let candidates: Vec<usize> = (0..self.rows.len())
       .filter(|&at| self.role_tab.matches(self.rows[at].target))
       .collect();
-    if self.roles.search.value().trim().is_empty() {
-      self.roles.filtered = candidates;
-    } else {
-      self.roles.filtered =
-        crate::input::fuzzy::fuzzy_filter(&candidates, self.roles.search.value(), |at| {
-          texts[*at].as_str()
-        });
-    }
-    self.roles.selected = self
-      .roles
-      .selected
-      .min(self.roles.filtered.len().saturating_sub(1));
+    self.roles.refilter(candidates, || {
+      self
+        .rows
+        .iter()
+        .map(|row| format!("{} {}", row.target.id(), row.target.label()))
+        .collect()
+    });
   }
 
   /// Select `target`'s row.
@@ -410,7 +409,8 @@ impl ModelHub {
     {
       if *open == target {
         let selected = list.current().map(|at| &previous[at]);
-        list.refilter(&choice_texts(&items));
+        list.search_texts = None;
+        list.refilter_choices(&items);
         if let Some(at) = selected.and_then(|selected| {
           items.iter().position(|item| {
             item.provider == selected.provider && item.model_id == selected.model_id
@@ -424,10 +424,15 @@ impl ModelHub {
     }
     self.select_target(target);
     let mut list = List::new(items.len());
-    if let Some(at) =
-      current.and_then(|current| items.iter().position(|item| item.selector() == current))
-    {
-      list.select(at);
+    if let Some(at) = current.and_then(|selector| {
+      items.iter().position(|item| {
+        selector
+          .strip_prefix(&item.provider)
+          .and_then(|suffix| suffix.strip_prefix('/'))
+          == Some(item.model_id.as_str())
+      })
+    }) {
+      list.selected = at;
     }
     self.step = Step::Choices {
       target,
@@ -451,7 +456,7 @@ impl ModelHub {
       Step::Models { picker, .. } => picker.paste(text),
       Step::Choices { items, list, .. } => {
         list.search.paste(text);
-        list.refilter(&choice_texts(items));
+        list.refilter_choices(items);
       }
     }
   }
@@ -489,7 +494,6 @@ impl ModelHub {
         ModelPickerAction::Apply(selection) if pick_target_after => {
           self.role_tab = RoleTab::All;
           self.roles = List::new(self.rows.len());
-          self.refresh_roles();
           (
             Step::Targets {
               selection: *selection,
@@ -606,7 +610,7 @@ impl ModelHub {
           let before = list.search.value().to_owned();
           list.search.handle_key(key, kb);
           if list.search.value() != before {
-            list.refilter(&choice_texts(&items));
+            list.refilter_choices(&items);
           }
           (
             Step::Choices {
@@ -672,14 +676,6 @@ impl ModelHub {
       self.refresh_roles();
     }
     ModelHubAction::None
-  }
-
-  fn role_texts(&self) -> Vec<String> {
-    self
-      .rows
-      .iter()
-      .map(|row| format!("{} {}", row.target.id(), row.target.label()))
-      .collect()
   }
 
   /// The list rows the viewport leaves after the frame's fixed rows
@@ -885,7 +881,7 @@ fn heading_row(theme: &Theme, width: usize, title: &str) -> Line {
 fn choice_texts(items: &[ChoiceItem]) -> Vec<String> {
   items
     .iter()
-    .map(|item| format!("{} {}", item.selector(), item.detail))
+    .map(|item| format!("{}/{} {}", item.provider, item.model_id, item.detail))
     .collect()
 }
 

@@ -620,3 +620,57 @@ law slash_args_auto_errors_example:
 
 law slash_args_words_example:
   {[Sa.words("a \"b c\" 'd e' \"\""), Sa.words("  "), Sa.words("a'b'c d")] == [["a", "b c", "d e", ""], [], ["abc", "d"]] : List<&2, List<&2, String>>}
+
+def sa_skip.at(skip: Bool, c: Char, t: String, rest: String) -> String:
+  match skip:
+    case True{}:
+      rest
+    case False{}:
+      SCon{c, t}
+
+def sa_skip(s: String, +white: Bool) -> String:
+  match s:
+    case SNil{}:
+      SNil{}
+    case SCon{+c, +t}:
+      match white:
+        case True{}:
+          sa_skip.at(sa_white(c), c, t, sa_skip(t, True{}))
+        case False{}:
+          sa_skip.at(Bool.not(sa_white(c)), c, t, sa_skip(t, False{}))
+
+def sa_tail(s: String) -> String:
+  sa_skip(sa_skip(sa_skip(s, True{}), False{}), True{})
+
+def sa_command_strict(ws: List<&2, String>) -> Bool:
+  match ws:
+    case Nil{}:
+      True{}
+    case w <> Nil{}:
+      True{}
+    case w <> +x <> t:
+      Bool.or(Bool.not(sa_on(String.to_lower(w))), Bool.and(String.starts_with(x, "-"), Bool.or(Bool.not(String.eq(x, "--")), List.is_empty(&2, String, t))))
+
+law slash_args_command_prompt:
+  for +s: String
+  for +w: String
+  for +x: String
+  for +t: List<&2, String>
+  for ws: {Sa.words(s) == w <> x <> t : List<&2, String>}
+  for on: {sa_on(String.to_lower(w)) == True{} : Bool}
+  for plain: {String.starts_with(x, "-") == False{} : Bool}
+  {Sa.auto_command(s) == Sa.ATask{sa_tail(s)} : Sa.Auto}
+
+law slash_args_command_literal:
+  for +s: String
+  for +w: String
+  for +x: String
+  for +t: List<&2, String>
+  for ws: {Sa.words(s) == w <> "--" <> x <> t : List<&2, String>}
+  for on: {sa_on(String.to_lower(w)) == True{} : Bool}
+  {Sa.auto_command(s) == Sa.ATask{sa_tail(sa_tail(s))} : Sa.Auto}
+
+law slash_args_command_strict:
+  for +s: String
+  for strict: {sa_command_strict(Sa.words(s)) == True{} : Bool}
+  {Sa.auto_command(s) == Sa.auto(s) : Sa.Auto}

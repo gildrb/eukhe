@@ -81,7 +81,7 @@ def at_patch.dm(n: Nat, +d: Nat) -> {Nat.divmod.go(n, 1n, d, 0n) == (Nat.add(at_
           Equal.trans(Nat & Nat, Nat.divmod.go(q, 1n, 1n+d, 0n), (Nat.add(at_patch.h(q), 1n+d), at_patch.par(q)), (1n+Nat.add(at_patch.h(q), d), at_patch.par(q)), at_patch.dm(q, 1n+d), Equal.cong(Nat, Nat & Nat, x => (x, at_patch.par(q)), Nat.add(at_patch.h(q), 1n+d), 1n+Nat.add(at_patch.h(q), d), Equal.sym(Nat, 1n+Nat.add(at_patch.h(q), d), Nat.add(at_patch.h(q), 1n+d), at_patch.add_succ_r(at_patch.h(q), d))))
 
 def at_patch.div2(+m: Nat) -> {T.half(m) == at_patch.h(m) : Nat}:
-  %Equal.sym(Nat & Nat, Nat.divmod.go(m, 1n, 0n, 0n), (Nat.add(at_patch.h(m), 0n), at_patch.par(m)), at_patch.dm(m, 0n)) : {Pair.fst(Nat, Nat, _) == at_patch.h(m) : Nat}
+  %Equal.sym(Nat & Nat, Nat.divmod.go(m, 1n, 0n, 0n), (Nat.add(at_patch.h(m), 0n), at_patch.par(m)), at_patch.dm(m, 0n)) : {Nat.div.go(_) == at_patch.h(m) : Nat}
   at_patch.add0(at_patch.h(m))
 
 def at_patch.le_succ_r(a: Nat, b: Nat, h: {Nat.is_le(a, b) == True{} : Bool}) -> {Nat.is_le(a, 1n+b) == True{} : Bool}:

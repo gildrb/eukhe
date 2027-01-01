@@ -929,3 +929,427 @@ fn malformed_budget_facts_are_not_an_unlimited_allotment() {
     .is_err());
   }
 }
+
+mod throughput {
+  use std::collections::BTreeMap;
+  use std::sync::Arc;
+  use std::time::{Duration, Instant};
+
+  use eukhe_ai::providers::faux_script::{create_faux_script_models, parse_faux_script};
+  use eukhe_bend::rules::agent_tree::Patch;
+  use eukhe_chord::context::BACKGROUND_CONTEXT;
+  use eukhe_durable::harness::types::InputSubmissionDraft;
+  use eukhe_durable::harness::ConversationEntryQuery;
+  use eukhe_types::budget::RunKind;
+  use eukhe_types::input_origin::ChildFailure;
+  use eukhe_types::pi_ai::{Message, StreamFailureKind, UserContent};
+  use eukhe_types::workflow::{WorkflowAgentStatus, WorkflowRunState, WorkflowSize};
+  use serde_json::json;
+  use tokio::sync::watch;
+
+  use super::super::{read_runs, run_task_id};
+  use crate::orchestration::child_workspace::ScopedHandback;
+  use crate::orchestration::children::{
+    HandbackChecks, NoRlmChildren, RlmChildCancelRequest, RlmChildCheckRequest,
+    RlmChildCommandRequest, RlmChildDeleteRequest, RlmChildHandbackRequest, RlmChildListing,
+    RlmChildObservation, RlmChildOutcome, RlmChildPauseRequest, RlmChildPromptRequest,
+    RlmChildSession, RlmChildSpawnRequest, RlmChildWaitRequest, RlmHostFuture, RlmRenameRequest,
+    RlmSubagentHost,
+  };
+  use crate::session::cvar_agent::CvarAgent;
+  use crate::session::{
+    classify_session_command, execute_session_command, open_session, ModelRequest, PromptConfig,
+    SessionConfig, SessionHost, SessionRole, SessionStorage, StoredWork,
+  };
+
+  const SCRIPT: &str = r"export const meta = { name: 'squares', description: 'Square inputs', phases: [] };
+const results = await parallel(Array.from({ length: 12 }, (_, i) =>
+  () => agent(`Square ${i + 1}`, { label: `item ${i + 1}` })));
+return JSON.stringify(results);";
+
+  #[derive(Default, Debug)]
+  struct Load {
+    pending: BTreeMap<String, u32>,
+    started: usize,
+    peak_outstanding: usize,
+    serving: usize,
+    peak_service: usize,
+  }
+
+  struct Provider {
+    gate: Option<usize>,
+    load: watch::Sender<Load>,
+  }
+
+  impl RlmSubagentHost for Provider {
+    fn spawn(&self, request: RlmChildSpawnRequest) -> RlmHostFuture<'_, RlmChildSession> {
+      Box::pin(async move {
+        Ok(RlmChildSession {
+          active_session_id: request.child.session_id.clone(),
+          session_id: request.child.session_id,
+          session_name: request.name,
+          session_dir: "/children".to_owned(),
+          model: "faux/faux-1".to_owned(),
+        })
+      })
+    }
+
+    fn prompt(&self, request: RlmChildPromptRequest) -> RlmHostFuture<'_, ()> {
+      Box::pin(async move {
+        let (_, number) = request.prompt.rsplit_once("Square ").expect("square task");
+        let number = number.trim().parse::<u32>()?;
+        self.load.send_modify(|load| {
+          assert!(load.pending.insert(request.session_id, number).is_none());
+          load.started += 1;
+          load.peak_outstanding = load.peak_outstanding.max(load.pending.len());
+        });
+        Ok(())
+      })
+    }
+
+    fn wait_settled(&self, request: RlmChildWaitRequest) -> RlmHostFuture<'_, RlmChildObservation> {
+      Box::pin(async move {
+        if let Some(width) = self.gate {
+          self
+            .load
+            .subscribe()
+            .wait_for(|load| load.started >= width)
+            .await?;
+        }
+        let n = self.load.borrow().pending[&request.session_id];
+        self.load.send_modify(|load| {
+          load.serving += 1;
+          load.peak_service = load.peak_service.max(load.serving);
+        });
+        tokio::time::sleep(Duration::from_millis(if n == 1 { 150 } else { 100 })).await;
+        self.load.send_modify(|load| {
+          load.serving -= 1;
+          assert_eq!(load.pending.remove(&request.session_id), Some(n));
+        });
+        let state = if matches!(n, 3 | 11) {
+          RlmChildOutcome::Failed {
+            failure: ChildFailure::Provider {
+              kind: StreamFailureKind::Refusal,
+            },
+            error: format!("refused input {n}"),
+            progress: None,
+            paused: false,
+            acceptance: None,
+            items: None,
+          }
+        } else {
+          RlmChildOutcome::Answered {
+            answer: Some((n * n).to_string()),
+            answer_preview: None,
+            progress: None,
+            paused: false,
+            acceptance: None,
+            items: None,
+          }
+        };
+        Ok(RlmChildObservation { state, usage: None })
+      })
+    }
+
+    fn cancel(&self, request: RlmChildCancelRequest) -> RlmHostFuture<'_, ()> {
+      NoRlmChildren.cancel(request)
+    }
+
+    fn stop(&self, request: RlmChildCancelRequest) -> RlmHostFuture<'_, ()> {
+      NoRlmChildren.stop(request)
+    }
+
+    fn delete(&self, request: RlmChildDeleteRequest) -> RlmHostFuture<'_, ()> {
+      NoRlmChildren.delete(request)
+    }
+
+    fn list(&self) -> RlmHostFuture<'_, Vec<RlmChildListing>> {
+      NoRlmChildren.list()
+    }
+
+    fn rename(&self, request: RlmRenameRequest) -> RlmHostFuture<'_, ()> {
+      NoRlmChildren.rename(request)
+    }
+
+    fn hand_back(
+      &self,
+      request: RlmChildHandbackRequest,
+    ) -> RlmHostFuture<'_, Option<ScopedHandback>> {
+      NoRlmChildren.hand_back(request)
+    }
+
+    fn check(&self, request: RlmChildCheckRequest) -> RlmHostFuture<'_, Option<HandbackChecks>> {
+      NoRlmChildren.check(request)
+    }
+
+    fn close(&self, request: RlmChildHandbackRequest) -> RlmHostFuture<'_, ()> {
+      NoRlmChildren.close(request)
+    }
+
+    fn measure(&self, request: RlmChildHandbackRequest) -> RlmHostFuture<'_, Option<Patch>> {
+      NoRlmChildren.measure(request)
+    }
+
+    fn pause(&self, request: RlmChildPauseRequest) -> RlmHostFuture<'_, ()> {
+      NoRlmChildren.pause(request)
+    }
+
+    fn session_command(&self, request: RlmChildCommandRequest) -> RlmHostFuture<'_, ()> {
+      NoRlmChildren.session_command(request)
+    }
+  }
+
+  fn config(dir: &std::path::Path, provider: Provider) -> anyhow::Result<SessionConfig> {
+    let agent_dir = dir.join("agent");
+    let cwd = dir.join("project");
+    std::fs::create_dir(&agent_dir)?;
+    std::fs::create_dir(&cwd)?;
+    let responses = json!({"responses": [
+      {"content": [{"type":"toolCall", "name":"workflow", "arguments":{"script": SCRIPT}}]},
+      "started", "received"
+    ]});
+    let (models, _) = create_faux_script_models(parse_faux_script(&responses.to_string())?);
+    Ok(SessionConfig {
+      agent_dir,
+      cwd,
+      session_id: "0192a000-0000-7000-8000-0000000000c1".to_owned(),
+      storage: SessionStorage::Memory,
+      role: SessionRole::default(),
+      cvar_agent: CvarAgent::Root,
+      model: Some(ModelRequest {
+        provider: Some("faux".to_owned()),
+        pattern: "faux-1".to_owned(),
+      }),
+      models: Some(models),
+      children: Some(Arc::new(provider)),
+      prompt: PromptConfig::default(),
+      host: SessionHost::Resident,
+      stored_work: StoredWork::Resume,
+      run_kind: RunKind::Interactive,
+      thinking: None,
+      memory: None,
+      summary_delta: None,
+      mcp: None,
+      now: None,
+      admission: None,
+      admission_state: None,
+      cron: None,
+      extra_host_handlers: None,
+      late_agent_message: None,
+      progress_note: None,
+      job_settled: None,
+      editor_permission: None,
+      ran_effect_relay: None,
+      run_report: None,
+      prewarm_kernel: false,
+      kernel_python: None,
+      #[cfg(feature = "desktop")]
+      desktop: crate::execution::computer::DesktopPort::System,
+    })
+  }
+
+  enum Trial {
+    Gated,
+    Timed,
+  }
+
+  async fn trial(width: usize, mode: Trial) -> anyhow::Result<()> {
+    let cx = &BACKGROUND_CONTEXT;
+    let dir = tempfile::tempdir()?;
+    let load = watch::Sender::new(Load::default());
+    let gate = match mode {
+      Trial::Gated => Some(width),
+      Trial::Timed => None,
+    };
+    let config = config(
+      dir.path(),
+      Provider {
+        gate,
+        load: load.clone(),
+      },
+    )?;
+    let session = open_session(config, cx).await?;
+    let root = session.main();
+    for text in [format!("/swarm size {width}"), "/swarm on".to_owned()] {
+      let command = classify_session_command(&text).expect("swarm session command");
+      if let Some(error) = execute_session_command(&session, &root, &command, cx)
+        .await
+        .error
+      {
+        return Err(error.into());
+      }
+    }
+
+    let start = gate.is_none().then(Instant::now);
+    root
+      .submit(InputSubmissionDraft::new("square 1 to 12"), cx)
+      .await?
+      .wait(cx)
+      .await?;
+    let harness = session.harness();
+    let runs = read_runs(harness, root.id(), cx).await?;
+    assert_eq!(runs.runs.len(), 1);
+    let (id, run) = runs.runs.first().expect("one workflow");
+    assert_eq!(run.size, WorkflowSize::Large);
+    assert_eq!(run.concurrency as usize, width);
+    tokio::time::timeout(
+      Duration::from_secs(30),
+      harness.wait_for_task(run_task_id(id)?, cx),
+    )
+    .await
+    .unwrap_or_else(|_| panic!("stalled width {width}: {:?}", load.borrow()))?;
+    let elapsed = start.map(|start| start.elapsed());
+    let runs = read_runs(harness, root.id(), cx).await?;
+    let run = &runs.runs[id];
+    let entries = root
+      .entries(ConversationEntryQuery::default(), 100, None, cx)
+      .await?;
+    session.close(cx).await?;
+
+    let load = load.borrow();
+    assert_eq!(load.started, 12);
+    if gate.is_some() {
+      assert_eq!(load.peak_outstanding, width);
+    } else {
+      assert!(load.peak_outstanding <= width);
+    }
+    assert_eq!(load.serving, 0);
+    assert!((1..=load.peak_outstanding).contains(&load.peak_service));
+    assert!(load.pending.is_empty());
+    assert!(matches!(run.state, WorkflowRunState::Failed { .. }));
+    assert_eq!(run.agents.len(), 12);
+    let expected = json!(["1", "4", null, "16", "25", "36", "49", "64", "81", "100", null, "144"]);
+    for (n, row) in &run.agents {
+      if matches!(n, 3 | 11) {
+        assert_eq!(row.status, WorkflowAgentStatus::Failed);
+        assert!(row.result.is_none());
+      } else {
+        assert_eq!(row.status, WorkflowAgentStatus::Done);
+        assert_eq!(row.result.as_ref(), expected.get((*n - 1) as usize));
+      }
+    }
+    let reports: Vec<_> = entries
+      .items
+      .iter()
+      .filter_map(|entry| {
+        let Message::User(message) = entry.model.as_ref()?.first()? else {
+          return None;
+        };
+        let UserContent::Text(text) = &message.content else {
+          return None;
+        };
+        text
+          .starts_with("[job-settled job:workflow-")
+          .then_some(text)
+      })
+      .collect();
+    assert_eq!(reports.len(), 1);
+    let report = reports[0];
+    assert!(report.contains("status:error]"), "{report}");
+    assert!(report.contains("refused input 3"), "{report}");
+    assert!(report.contains("refused input 11"), "{report}");
+    assert!(report.contains(&expected.to_string()), "{report}");
+    if let Some(elapsed) = elapsed {
+      eprintln!(
+        "width={width} peak_outstanding={} peak_service={} tasks={} elapsed={elapsed:?}",
+        load.peak_outstanding, load.peak_service, load.started
+      );
+    }
+    Ok(())
+  }
+
+  #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+  async fn swarm_toggle_composes_with_inline_autonomous_and_research_tasks() -> anyhow::Result<()> {
+    let cx = &BACKGROUND_CONTEXT;
+    for (task, stop) in [
+      ("/autonomous on square 1 to 12", "/autonomous off"),
+      ("/autoresearch square 1 to 12", "/autoresearch off"),
+    ] {
+      let dir = tempfile::tempdir()?;
+      let load = watch::Sender::new(Load::default());
+      let provider = Provider {
+        gate: Some(3),
+        load: load.clone(),
+      };
+      let session = open_session(config(dir.path(), provider)?, cx).await?;
+      let root = session.main();
+      let harness = session.harness();
+      for (text, width) in [
+        ("/swarm size 3", None),
+        ("/swarm on", Some(3)),
+        ("/swarm status", Some(3)),
+        ("/swarm off", None),
+        ("/swarm on", Some(3)),
+        (task, Some(3)),
+      ] {
+        let command =
+          classify_session_command(text).ok_or_else(|| anyhow::anyhow!("unknown {text}"))?;
+        if let Some(error) = execute_session_command(&session, &root, &command, cx)
+          .await
+          .error
+        {
+          return Err(error.into());
+        }
+        let mode = super::super::swarm::state(harness, root.id(), cx).await?;
+        assert_eq!(mode.width(), width, "{text}");
+      }
+      let mut observer = load.subscribe();
+      drop(
+        tokio::time::timeout(
+          Duration::from_secs(10),
+          observer.wait_for(|state| state.started >= 3),
+        )
+        .await??,
+      );
+      for text in ["/swarm off", stop] {
+        let command =
+          classify_session_command(text).ok_or_else(|| anyhow::anyhow!("unknown {text}"))?;
+        if let Some(error) = execute_session_command(&session, &root, &command, cx)
+          .await
+          .error
+        {
+          return Err(error.into());
+        }
+      }
+      assert_eq!(
+        super::super::swarm::state(harness, root.id(), cx)
+          .await?
+          .width(),
+        None
+      );
+      let runs = read_runs(harness, root.id(), cx).await?;
+      assert_eq!(runs.runs.len(), 1);
+      let (id, run) = runs
+        .runs
+        .first()
+        .ok_or_else(|| anyhow::anyhow!("no run for {task}"))?;
+      assert_eq!(run.concurrency, 3);
+      harness.wait_for_task(run_task_id(id)?, cx).await?;
+      let entries = root
+        .entries(ConversationEntryQuery::default(), 100, None, cx)
+        .await?;
+      let goals = entries.items.iter().flat_map(|entry| entry.model.iter().flatten()).filter(|message| {
+        matches!(message, Message::User(message) if matches!(&message.content, UserContent::Text(text) if text == "square 1 to 12"))
+      }).count();
+      assert_eq!(goals, 1, "{task}");
+      session.close(cx).await?;
+      assert_eq!(load.borrow().started, 12);
+      assert_eq!(load.borrow().peak_outstanding, 3);
+      eprintln!("{task}: one goal, 12 jobs, width 3 retained after /swarm off");
+    }
+    Ok(())
+  }
+
+  #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+  async fn swarm_width_fills_slots_and_preserves_order_and_failures() -> anyhow::Result<()> {
+    for width in [1, 3, 10, 12] {
+      trial(width, Trial::Gated).await?;
+    }
+    for order in [[1, 3, 10, 12], [12, 10, 3, 1], [3, 12, 1, 10]] {
+      for width in order {
+        trial(width, Trial::Timed).await?;
+      }
+    }
+    Ok(())
+  }
+}

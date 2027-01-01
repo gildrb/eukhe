@@ -276,9 +276,10 @@ fn main_impl(args: &[String], runtime: &dyn mode::Runtime) -> Result<i32, CliErr
   }
 
   let agent_dir = crate::config::get_agent_dir();
+  let settings = eukhe_core::resources::settings::SettingsManager::create(&cwd, &agent_dir);
   let session_dir = eukhe_core::resources::settings::resolve_session_dir(
     parsed.session_dir.as_deref().map(std::path::Path::new),
-    &eukhe_core::resources::settings::SettingsManager::create(&cwd, &agent_dir),
+    &settings,
     &agent_dir,
   )
   .map_err(CliError::SessionDir)?;
@@ -298,8 +299,7 @@ fn main_impl(args: &[String], runtime: &dyn mode::Runtime) -> Result<i32, CliErr
   let (file_text, initial_images) = if parsed.file_args.is_empty() {
     (None, Vec::new())
   } else {
-    let auto_resize = eukhe_core::resources::settings::SettingsManager::create(&cwd, &agent_dir)
-      .get_image_auto_resize();
+    let auto_resize = settings.get_image_auto_resize();
     match file_processor::process_file_arguments(&parsed.file_args, &cwd, auto_resize) {
       Ok(processed) => (
         Some(processed.text).filter(|text| !text.is_empty()),
@@ -311,6 +311,7 @@ fn main_impl(args: &[String], runtime: &dyn mode::Runtime) -> Result<i32, CliErr
       }
     }
   };
+  drop(settings);
   let initial_message = initial_message::build_initial_message(
     &mut parsed.messages,
     file_text.as_deref(),

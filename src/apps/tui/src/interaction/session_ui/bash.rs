@@ -125,27 +125,6 @@ impl SessionUi {
     Ok(())
   }
 
-  pub(super) async fn fetch_bash_activities(&mut self) {
-    if !self.kernel_bash_supported() {
-      return;
-    }
-    self.bash_list_epoch += 1;
-    let Ok(data) = self
-      .bounded_request(
-        Duration::from_millis(UI_REQUEST_TIMEOUT_MS),
-        DaemonCommand::ListKernelBash {
-          id: None,
-          active_session_id: self.active_session_id.clone(),
-          rest: Map::default(),
-        },
-      )
-      .await
-    else {
-      return;
-    };
-    self.bash_activities = data;
-  }
-
   pub(crate) fn kernel_bash_supported(&self) -> bool {
     self.advertises("kernel_bash_activity")
   }
@@ -415,16 +394,20 @@ impl SessionUi {
         pane.bash = Some(bash);
       }
     }
-    let Some(card_id) = self.user_bash_card.clone() else {
+    let Some(card_id) = self.user_bash_card.as_deref() else {
       return;
     };
-    if let Some(card) = view.pending_bash.iter_mut().find(|card| card.id == card_id) {
+    if let Some(card) = view
+      .pending_bash
+      .iter_mut()
+      .rfind(|card| card.id == card_id)
+    {
       let taken = std::mem::take(card);
       *card = taken.append_output(chunk);
     } else if let Some(index) = view
       .chat
       .iter()
-      .position(|entry| matches!(entry, ChatEntry::BashExecution(card) if card.id == card_id))
+      .rposition(|entry| matches!(entry, ChatEntry::BashExecution(card) if card.id == card_id))
     {
       if let Some(ChatEntry::BashExecution(card)) = view.chat.get_mut(index) {
         let taken = std::mem::take(&mut **card);
@@ -488,7 +471,7 @@ impl SessionUi {
       let mounted = view
         .chat
         .iter()
-        .position(|entry| matches!(entry, ChatEntry::BashExecution(card) if card.id == card_id));
+        .rposition(|entry| matches!(entry, ChatEntry::BashExecution(card) if card.id == card_id));
       let card = if let Some(index) = mounted {
         if let Some(ChatEntry::BashExecution(card)) = view.chat.get_mut(index) {
           Some(&mut **card)
@@ -496,7 +479,10 @@ impl SessionUi {
           None
         }
       } else {
-        view.pending_bash.iter_mut().find(|card| card.id == card_id)
+        view
+          .pending_bash
+          .iter_mut()
+          .rfind(|card| card.id == card_id)
       };
       if let Some(card) = card {
         let taken = std::mem::take(card);

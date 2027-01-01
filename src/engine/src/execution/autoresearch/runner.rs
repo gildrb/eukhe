@@ -58,7 +58,10 @@ struct Lines {
 }
 
 impl Lines {
-  async fn send(&self, bytes: &[u8]) -> bool {
+  async fn send(&self, stream: Stream, bytes: &[u8]) -> bool {
+    if stream != Stream::Stdout {
+      return true;
+    }
     let bytes = bytes.strip_suffix(b"\r").unwrap_or(bytes);
     self
       .sender
@@ -93,14 +96,14 @@ impl Sink for Lines {
         return;
       }
       if complete.is_some() && buffer.is_empty() {
-        if !self.send(data).await {
+        if !self.send(stream, data).await {
           return;
         }
         continue;
       }
       buffer.extend_from_slice(data);
       if complete.is_some() {
-        if !self.send(buffer).await {
+        if !self.send(stream, buffer).await {
           return;
         }
         buffer.clear();
@@ -109,8 +112,8 @@ impl Sink for Lines {
   }
 
   async fn end(&self, _step: u64, _status: i32) {
-    for (_, rest) in self.partial.lock().await.drain() {
-      if !rest.is_empty() && !self.send(&rest).await {
+    for (stream, rest) in self.partial.lock().await.drain() {
+      if !rest.is_empty() && !self.send(stream, &rest).await {
         return;
       }
     }
@@ -123,11 +126,13 @@ pub(super) async fn run(
   steps: Arc<impl Steps + Send + 'static>,
   root: PathBuf,
   harness: Harness,
-  log: &Path,
+  log: &super::store::Artifact<'_>,
   timeout: Duration,
   mut on_line: impl FnMut(String) -> anyhow::Result<()>,
 ) -> anyhow::Result<RunEnd> {
-  let file = File::create(log).with_context(|| format!("could not create {}", log.display()))?;
+  let file = log
+    .create()
+    .with_context(|| format!("could not create {}", log.path().display()))?;
   let (sender, mut receiver) = mpsc::channel(16);
   let lines = Arc::new(Lines {
     log: Mutex::new(file),
@@ -163,7 +168,7 @@ pub(super) async fn run(
   }
   lock(&lines.log)
     .sync_data()
-    .with_context(|| format!("could not sync {}", log.display()))?;
+    .with_context(|| format!("could not sync {}", log.path().display()))?;
   let ran = match ran {
     Some(Ok(ran)) => ran,
     Some(Err(error)) => anyhow::bail!("the benchmark's task failed: {error}"),

@@ -1,8 +1,11 @@
 use super::{AgentView, DaemonCommand, Map, ModelCatalogUpdate, SessionUi};
 
-pub(crate) struct CatalogLanding {
-  epoch: u64,
-  result: Result<(ModelCatalogUpdate, Vec<String>), String>,
+pub(crate) enum CatalogLanding {
+  Catalog {
+    epoch: u64,
+    result: Result<(ModelCatalogUpdate, Option<String>), String>,
+  },
+  PickerState,
 }
 
 impl SessionUi {
@@ -33,25 +36,37 @@ impl SessionUi {
     let landings = self.catalog_updates.clone();
     tokio::spawn(async move {
       let fetch = matches!(command, DaemonCommand::GetModelCatalog { .. });
-      let result = match client.request_ok(command).await {
-        Ok(answer) => Ok(ModelCatalogUpdate::of_answer(answer)),
+      let reply = tokio::select! {
+        biased;
+        () = landings.closed() => return,
+        reply = client.request_ok(command) => reply,
+      };
+      let result = match reply {
+        Ok(answer) => {
+          let (catalog, lines) = ModelCatalogUpdate::of_answer(answer);
+          Ok((catalog, (!lines.is_empty()).then(|| lines.join("\n"))))
+        }
         Err(error) if fetch => Err(format!("Could not load model catalog: {error:#}")),
         Err(error) => Err(format!("{error:#}")),
       };
-      let _ = landings.send(CatalogLanding { epoch, result });
+      let _ = landings.send(CatalogLanding::Catalog { epoch, result });
     });
   }
 
   pub(crate) fn apply_catalog_landing(&mut self, landing: CatalogLanding, view: &mut AgentView) {
-    if landing.epoch != self.catalog_epoch {
+    let CatalogLanding::Catalog { epoch, result } = landing else {
+      self.apply_picker_state(view);
+      return;
+    };
+    if epoch != self.catalog_epoch {
       return;
     }
     self.catalog_in_flight = false;
-    match landing.result {
-      Ok((catalog, lines)) => {
+    match result {
+      Ok((catalog, report)) => {
         self.apply_model_catalog(catalog, view);
-        for line in lines {
-          self.note(&line, view);
+        if let Some(report) = report {
+          self.note(&report, view);
         }
       }
       Err(error) => {

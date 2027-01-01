@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use anyhow::Result;
 
-use super::{Claims, NOTICE_BYTES};
+use super::{ClaimState, Claims, NOTICE_BYTES};
 
 fn replies(children: &mut [Child]) -> io::Result<Vec<u8>> {
   let mut bytes = vec![0; children.len()];
@@ -141,5 +141,50 @@ fn notice_is_local_escaped_and_bounded() -> Result<()> {
   assert!(notice.len() <= NOTICE_BYTES && notice.contains("omitted"));
   a.release();
   assert_eq!(b.notice(&cwd)?, None);
+  Ok(())
+}
+
+#[test]
+fn claim_state_consumes_previous_state_and_folds_lease_replacement() -> Result<()> {
+  let dir = tempfile::tempdir()?;
+  let owner = Arc::new(Claims::new(dir.path(), "owner"));
+  assert!(matches!(*owner.state(), ClaimState::Idle));
+  let job = owner.hold();
+  assert!(matches!(
+    &*owner.state(),
+    ClaimState::Holding {
+      lease: None,
+      jobs: 1
+    }
+  ));
+  owner.claim(&[dir.path().join("first")])?;
+  assert!(matches!(
+    &*owner.state(),
+    ClaimState::Holding {
+      lease: Some(_),
+      jobs: 1
+    }
+  ));
+  owner.claim(&[dir.path().join("second")])?;
+  match &*owner.state() {
+    ClaimState::Holding {
+      lease: Some(lease),
+      jobs: 1,
+    } => assert_eq!(lease.paths.len(), 2),
+    _ => panic!("expected a holding lease"),
+  }
+  owner.release();
+  assert!(matches!(
+    &*owner.state(),
+    ClaimState::Releasing { jobs: 1, .. }
+  ));
+  owner.begin();
+  assert!(matches!(
+    &*owner.state(),
+    ClaimState::Holding { jobs: 1, .. }
+  ));
+  owner.release();
+  drop(job);
+  assert!(matches!(*owner.state(), ClaimState::Idle));
   Ok(())
 }

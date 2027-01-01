@@ -1,7 +1,7 @@
 use super::*;
+use crate::schema::EntryDefect;
 use crate::transports;
 use serde_json::json;
-
 fn asset(models: impl AsRef<[serde_json::Value]>) -> String {
   serde_json::to_string_pretty(&json!({"schemaVersion": 1, "models": models.as_ref()})).unwrap()
 }
@@ -48,15 +48,15 @@ fn damaged_asset_reports_its_defect() {
     BundledModelsDefect::InvalidJson(json_error).to_string()
   );
   let damaged = asset(vec![json!({"id": "broken"})]);
-  let schema_error = parse_model_catalog(
-    &serde_json::from_str(&damaged).unwrap(),
-    InvalidEntries::Reject,
-  )
-  .unwrap_err();
-  assert_eq!(
-    load_bundled_models(&damaged, &PinnedTemplates::from_compiled())
-      .unwrap_err()
-      .to_string(),
-    BundledModelsDefect::InvalidCatalog(schema_error).to_string()
+  let BundledModelsDefect::InvalidCatalog(ModelCatalogError::InvalidEntry(EntryDefect::Schema(
+    error,
+  ))) = load_bundled_models(&damaged, &PinnedTemplates::from_compiled())
+    .expect_err("damaged entry rejects")
+  else {
+    panic!("the damaged entry reports its schema defect");
+  };
+  assert!(
+    error.to_string().contains("missing field `name`"),
+    "{error}"
   );
 }

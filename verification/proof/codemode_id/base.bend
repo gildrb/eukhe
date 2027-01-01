@@ -179,43 +179,19 @@ def ci_u32_refl(x: U32) -> {U32.cmp(x, x) == EQ{} : Cmp}:
     case U32{w}:
       ci_word_refl(32n, w)
 
-def ci_go_lt(a: String, b: String) -> {String.order.go(a, b, LT{}) == LT{} : Cmp}:
-  match a b:
-    case SNil{} SNil{}:
-      {==}
-    case SNil{} SCon{h, t}:
-      {==}
-    case SCon{h, t} SNil{}:
-      {==}
-    case SCon{Chr{x}, t1} SCon{Chr{y}, t2}:
-      {==}
-
-def ci_go_gt(a: String, b: String) -> {String.order.go(a, b, GT{}) == GT{} : Cmp}:
-  match a b:
-    case SNil{} SNil{}:
-      {==}
-    case SNil{} SCon{h, t}:
-      {==}
-    case SCon{h, t} SNil{}:
-      {==}
-    case SCon{Chr{x}, t1} SCon{Chr{y}, t2}:
-      {==}
-
 def ci_eq_same(+x: U32, a: String, b: String) -> {String.eq(SCon{Chr{x}, a}, SCon{Chr{x}, b}) == String.eq(a, b) : Bool}:
-  %Equal.sym(Cmp, U32.cmp(x, x), EQ{}, ci_u32_refl(x)) : {Cmp.is_eq(String.order.go(a, b, _)) == String.eq(a, b) : Bool}
+  %Equal.sym(Cmp, U32.cmp(x, x), EQ{}, ci_u32_refl(x)) : {String.eq.go(a, b, Cmp.is_eq(_)) == String.eq(a, b) : Bool}
   {==}
 
 def ci_eq_under(+x: U32, +a: String, +b: String, c: Cmp, ec: {U32.cmp(95, x) == c : Cmp}, hx: {95 == x : U32} -> {False{} == True{} : Bool}) -> {String.eq(SCon{'_', a}, SCon{Chr{x}, b}) == False{} : Bool}:
   match c:
     case LT{}:
-      %Equal.sym(Cmp, U32.cmp(95, x), LT{}, ec) : {Cmp.is_eq(String.order.go(a, b, _)) == False{} : Bool}
-      %Equal.sym(Cmp, String.order.go(a, b, LT{}), LT{}, ci_go_lt(a, b)) : {Cmp.is_eq(_) == False{} : Bool}
+      %Equal.sym(Cmp, U32.cmp(95, x), LT{}, ec) : {String.eq.go(a, b, Cmp.is_eq(_)) == False{} : Bool}
       {==}
     case EQ{}:
       LLogicLogic.absurd({String.eq(SCon{'_', a}, SCon{Chr{x}, b}) == False{} : Bool}, hx(PWireBoolExact.wr_cmp_eq(95, x)(ec)))
     case GT{}:
-      %Equal.sym(Cmp, U32.cmp(95, x), GT{}, ec) : {Cmp.is_eq(String.order.go(a, b, _)) == False{} : Bool}
-      %Equal.sym(Cmp, String.order.go(a, b, GT{}), GT{}, ci_go_gt(a, b)) : {Cmp.is_eq(_) == False{} : Bool}
+      %Equal.sym(Cmp, U32.cmp(95, x), GT{}, ec) : {String.eq.go(a, b, Cmp.is_eq(_)) == False{} : Bool}
       {==}
 
 def ci_not_under_part(+x: U32, h: {Ci.part(Chr{x}) == False{} : Bool}, e: {95 == x : U32}) -> {False{} == True{} : Bool}:

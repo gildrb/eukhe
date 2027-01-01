@@ -31,6 +31,7 @@ fn help_request_prints_usage() {
 
 #[test]
 fn assembles_the_layered_prompt_for_a_directory() {
+  let _env = crate::config::env_lock();
   let dir = tempfile::tempdir().unwrap();
   let (breakdown, errors) = assemble_breakdown(dir.path(), Some("mock/mock-1")).unwrap();
   assert_eq!(errors, [] as [std::string::String; 0]);
@@ -56,6 +57,17 @@ fn assembles_the_layered_prompt_for_a_directory() {
       segment.kind == eukhe_core::session::prompts::SegmentKind::Static,
       "segment {} on the wrong side of the cache boundary",
       segment.name
+    );
+  }
+}
+
+#[test]
+fn root_prompt_tools_come_from_the_root_roster() {
+  let tools = eukhe_core::session::root_prompt_tools();
+  for expected in ["python", "zoom", "date"] {
+    assert!(
+      tools.iter().any(|tool| tool == expected),
+      "missing {expected} in {tools:?}"
     );
   }
 }

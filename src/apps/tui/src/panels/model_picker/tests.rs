@@ -1046,3 +1046,73 @@ fn ctrl_r_cycles_the_metric_sort_columns() {
     assert_eq!(picker.sort, expected);
   }
 }
+
+#[test]
+fn late_scope_and_effort_preserve_the_search_selection_and_user_edit() {
+  let mut picker = ModelPicker::new(picker_options(battery_catalog()));
+  let sender = picker.request_state();
+  assert!(picker.apply_pending_state().is_none());
+  picker.set_query("opus");
+  picker.handle_key("down", &kb());
+  picker.handle_key("left", &kb());
+  let selected = "local-inference/anthropic/claude-opus-4.7";
+  let other = "local-inference/anthropic/claude-opus-4.6";
+  sender
+    .send(Ok(PickerState {
+      scoped_models: vec![
+        other.into(),
+        selected.into(),
+        "local-inference/mock-1".into(),
+      ],
+      thinking_level: Some(ModelThinkingLevel::High),
+    }))
+    .expect("open picker");
+  assert!(matches!(picker.apply_pending_state(), Some(Ok(()))));
+  assert!(picker.apply_pending_state().is_none());
+  assert!(picker.scoped_side());
+  assert_eq!(picker.query(), "opus");
+  assert_eq!(picker.filtered_len(), 2);
+  assert_eq!(picker.key_at(picker.filtered[picker.selected]), selected);
+  assert_eq!(picker.effort_levels[other], ModelThinkingLevel::High);
+  assert_eq!(picker.edited_effort[selected], ModelThinkingLevel::Low);
+  assert_eq!(picker.effort_levels[selected], ModelThinkingLevel::Low);
+}
+
+#[test]
+fn closing_the_picker_cancels_only_its_own_state_request() {
+  let mut first = ModelPicker::new(picker_options(Vec::new()));
+  let stale = first.request_state();
+  drop(first);
+  let mut second = ModelPicker::new(picker_options(Vec::new()));
+  let active = second.request_state();
+  assert!(stale.is_closed());
+  assert!(!active.is_closed());
+  active
+    .send(Err(anyhow::anyhow!("state unavailable")))
+    .expect("open picker");
+  assert!(matches!(second.apply_pending_state(), Some(Err(_))));
+  assert!(second.apply_pending_state().is_none());
+}
+
+#[test]
+fn search_index_survives_metric_changes_and_invalidates_on_catalog_replacement() {
+  let mut picker = ModelPicker::new(picker_options(battery_catalog()));
+  picker.handle_key("ctrl+r", &kb());
+  assert!(picker.search_fields.get().is_none());
+  picker.set_query("opus");
+  let ids = filtered_ids(&picker);
+  picker.handle_key("ctrl+r", &kb());
+  assert_eq!(filtered_ids(&picker), ids);
+  picker.update_state(
+    None,
+    vec![model(
+      "local-inference",
+      "new-opus-9",
+      "New Opus",
+      false,
+      None,
+    )],
+    configured(),
+  );
+  assert_eq!(filtered_ids(&picker), ["new-opus-9"]);
+}

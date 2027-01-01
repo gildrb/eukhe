@@ -192,24 +192,30 @@ impl SessionUi {
     )
   }
 
-  pub(crate) async fn fetch_heartbeat_catalog(&mut self) {
+  pub(super) async fn reset_heartbeat_catalog(&mut self, fold: super::DockFold) {
+    const FIRST_FRAME_BUDGET: Duration = Duration::from_millis(400);
     self.heartbeat_refresh_epoch += 1;
-    let Ok(data) = self
-      .bounded_request(
-        Duration::from_millis(UI_REQUEST_TIMEOUT_MS),
-        DaemonCommand::HeartbeatsList {
-          id: None,
-          active_session_id: None,
-          rest: Map::default(),
-        },
-      )
-      .await
-    else {
+    self.heartbeat_catalog.clear();
+    self.heartbeat_refresh_in_flight = false;
+    self.heartbeat_refresh_queued = false;
+    if fold != super::DockFold::FirstFrame {
+      self.spawn_heartbeat_refresh();
       return;
-    };
-    let mut heartbeats = self.scope_heartbeats(parse_heartbeats(&data));
-    sort_heartbeats(&mut heartbeats);
-    self.heartbeat_catalog = heartbeats;
+    }
+    let mut refresh = Box::pin(self.heartbeat_refresh());
+    match tokio::time::timeout(FIRST_FRAME_BUDGET, &mut refresh).await {
+      Ok(update) => {
+        if update.fetch_error.is_none() {
+          self.install_heartbeats(update.heartbeats);
+        }
+      }
+      Err(_) => self.forward_heartbeat_refresh(refresh),
+    }
+  }
+
+  fn install_heartbeats(&mut self, entries: Vec<HeartbeatEntry>) {
+    self.heartbeat_catalog = self.scope_heartbeats(entries);
+    sort_heartbeats(&mut self.heartbeat_catalog);
   }
 
   pub(crate) fn spawn_heartbeat_refresh(&mut self) {
@@ -217,11 +223,26 @@ impl SessionUi {
       self.heartbeat_refresh_queued = true;
       return;
     }
+    self.forward_heartbeat_refresh(self.heartbeat_refresh());
+  }
+
+  fn forward_heartbeat_refresh(
+    &mut self,
+    refresh: impl std::future::Future<Output = HeartbeatsUpdate> + Send + 'static,
+  ) {
     self.heartbeat_refresh_in_flight = true;
     let updates = self.heartbeat_updates.clone();
+    tokio::spawn(async move {
+      let _ = updates.send(refresh.await);
+    });
+  }
+
+  fn heartbeat_refresh(
+    &self,
+  ) -> impl std::future::Future<Output = HeartbeatsUpdate> + Send + 'static {
     let client = self.client.clone();
     let epoch = self.heartbeat_refresh_epoch;
-    tokio::spawn(async move {
+    async move {
       let request = DaemonCommand::HeartbeatsList {
         id: None,
         active_session_id: None,
@@ -236,34 +257,29 @@ impl SessionUi {
         |error| (Vec::new(), Some(error)),
         |data| (parse_heartbeats(&data), None),
       );
-      let _ = updates.send(HeartbeatsUpdate {
+      HeartbeatsUpdate {
         epoch,
         heartbeats,
         fetch_error,
-      });
-    });
+      }
+    }
   }
 
   pub(crate) fn apply_heartbeat_update(&mut self, update: HeartbeatsUpdate, view: &mut AgentView) {
-    self.heartbeat_refresh_in_flight = false;
-    let queued = std::mem::take(&mut self.heartbeat_refresh_queued);
-    if update.epoch < self.heartbeat_refresh_epoch {
-      if queued {
-        self.spawn_heartbeat_refresh();
-      }
+    if update.epoch != self.heartbeat_refresh_epoch {
       return;
     }
+    self.heartbeat_refresh_in_flight = false;
+    let queued = std::mem::take(&mut self.heartbeat_refresh_queued);
     if let Some(error) = update.fetch_error {
       if let Some(picker) = view.heartbeats_picker.as_mut() {
         picker.set_fetch_error(Some(error.to_string()));
       }
       self.dirty = true;
     } else {
-      let mut heartbeats = self.scope_heartbeats(update.heartbeats);
-      sort_heartbeats(&mut heartbeats);
-      self.heartbeat_catalog.clone_from(&heartbeats);
+      self.install_heartbeats(update.heartbeats);
       if let Some(picker) = view.heartbeats_picker.as_mut() {
-        picker.apply_catalog(heartbeats, None);
+        picker.apply_catalog(self.heartbeat_catalog.clone(), None);
       }
       self.sync_activity_dock(view);
       self.dirty = true;

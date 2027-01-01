@@ -137,15 +137,20 @@ fn enter_submits_only_a_complete_path() {
       path_row: None,
     })
     .collect();
-  e.set_autocomplete_argument_completions("dynamic-workflow --size", sizes);
-  for key in chars("/dynamic-workflow --size") {
+  e.set_autocomplete_argument_completions("workflow --size", sizes);
+  for key in chars("/workflow --size") {
     e.handle_input(key);
   }
   e.handle_input("enter");
   e.materialize_autocomplete();
   assert_eq!(submitted(&mut e).len(), 0);
-  assert_eq!(e.get_text(), "/dynamic-workflow --size ");
+  assert_eq!(e.get_text(), "/workflow --size ");
   assert_eq!(menu_values(&e), ["small", "medium", "large"]);
+  type_slowly(&mut e, &["m", "tab"]);
+  assert_eq!(e.get_text(), "/workflow --size medium ");
+  type_slowly(&mut e, &chars("review"));
+  e.handle_input("enter");
+  assert_eq!(submitted(&mut e), ["/workflow --size medium review"]);
 }
 
 /// The ghost hint names the rest of the selected row and its usage.
@@ -154,4 +159,60 @@ fn the_ghost_hint_shows_the_selected_rows_rest_and_usage() {
   let mut e = ed();
   type_slowly(&mut e, &chars("/workflows s"));
   assert_eq!(e.ghost_hint().as_deref(), Some("ize [small|medium|large]"));
+}
+
+#[test]
+fn autonomous_on_completes_into_a_task_and_still_runs_alone() {
+  for name in ["autonomous", "auto"] {
+    let mut e = ed();
+    type_slowly(&mut e, &chars(&format!("/{name} on")));
+    assert_eq!(menu_values(&e), ["on"]);
+    type_slowly(&mut e, &["tab"]);
+    assert_eq!(e.get_text(), format!("/{name} on "));
+    assert_eq!(e.ghost_hint().as_deref(), Some("<task>"));
+    type_slowly(&mut e, &chars("status  report"));
+    assert!(!e.is_showing_autocomplete());
+    e.handle_input("enter");
+    assert_eq!(submitted(&mut e), [format!("/{name} on status  report")]);
+
+    type_slowly(&mut e, &chars(&format!("/{name} on")));
+    e.handle_input("enter");
+    assert_eq!(submitted(&mut e), [format!("/{name} on")]);
+  }
+}
+
+#[test]
+fn swarm_size_completes_only_concurrency_values() {
+  let mut e = ed();
+  type_slowly(&mut e, &chars("/swar"));
+  type_slowly(&mut e, &["tab"]);
+  assert_eq!(e.get_text(), "/swarm ");
+  assert_eq!(menu_values(&e), ["on", "off", "status", "size"]);
+  type_slowly(&mut e, &["s", "i", "tab"]);
+  assert_eq!(e.get_text(), "/swarm size ");
+  assert_eq!(
+    menu_values(&e),
+    (1..=12).map(|n| n.to_string()).collect::<Vec<_>>()
+  );
+  type_slowly(&mut e, &["1"]);
+  assert_eq!(menu_values(&e), ["1", "10", "11", "12"]);
+  type_slowly(&mut e, &["2", "enter"]);
+  assert_eq!(submitted(&mut e), ["/swarm size 12"]);
+}
+
+#[test]
+fn enter_submits_typed_controls_without_picking_a_value() {
+  for line in [
+    "/swarm",
+    "/swarm size",
+    "/swarm size 1",
+    "/quit",
+    "/exit",
+    "/q",
+  ] {
+    let mut e = ed();
+    type_slowly(&mut e, &chars(line));
+    e.handle_input("enter");
+    assert_eq!(submitted(&mut e), [line]);
+  }
 }

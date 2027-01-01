@@ -3,6 +3,7 @@ import ../../bend/slash_args.bend as Sa
 import ../../bend/gateway_answer.bend as Ga
 import ../../laws/slash_args/model.bend as SlashArgs
 import ../base/staging.bend as LStg
+import ../arg_repair/base.bend as ArgBase
 
 def sab.not_t(b: Bool, e: {Bool.not(b) == True{} : Bool}) -> {b == False{} : Bool}:
   match b:
@@ -134,7 +135,7 @@ def sab.str_sound(+a: String, +b: String, c: Cmp, e: {Cmp.is_eq(String.order.go(
           LStg.stg.absurdF({SCon{Chr{x}, t1} == SCon{Chr{y}, t2} : String} & {GT{} == EQ{} : Cmp}, e)
 
 def sab.str_eq(+a: String, +b: String, e: {String.eq(a, b) == True{} : Bool}) -> {a == b : String}:
-  sab.fst({a == b : String}, {EQ{} == EQ{} : Cmp}, sab.str_sound(a, b, EQ{}, e))
+  ArgBase.ab.str_eq(a, b, e)
 
 def sab.white(+c: Char) -> {Ga.space(c) == SlashArgs.sa_white(c) : Bool}:
   {==}
@@ -614,3 +615,27 @@ def sab.positive_lead(s: String) -> {Sa.positive(s) == SlashArgs.sa_lead(s) : Bo
     case SCon{+c, +t}:
       %Equal.sym(Bool, Sa.all_digits(t), SlashArgs.sa_digits(t), sab.digits(t)) : {Bool.and(Bool.not(Char.is_eq(c, '0')), Bool.and(Char.is_digit(c), _)) == SlashArgs.sa_lead(SCon{c, t}) : Bool}
       sab.lead.at(Char.is_digit(c), Char.is_eq(c, '0'), SlashArgs.sa_digits(t))
+
+def sab.skip.at(skip: Bool, +c: Char, +t: String, +white: Bool, e: {Sa.command.skip(t, white) == SlashArgs.sa_skip(t, white) : String}) -> {Sa.command.skip.at(skip, c, t, u => Sa.command.skip(t, white)) == SlashArgs.sa_skip.at(skip, c, t, SlashArgs.sa_skip(t, white)) : String}:
+  match skip:
+    case True{}:
+      e
+    case False{}:
+      {==}
+
+def sab.skip(s: String, white: Bool) -> {Sa.command.skip(s, white) == SlashArgs.sa_skip(s, white) : String}:
+  match s:
+    case SNil{}:
+      {==}
+    case SCon{+c, +t}:
+      match white:
+        case True{}:
+          sab.skip.at(Ga.space(c), c, t, True{}, sab.skip(t, True{}))
+        case False{}:
+          sab.skip.at(Bool.not(Ga.space(c)), c, t, False{}, sab.skip(t, False{}))
+
+def sab.tail(+s: String) -> {Sa.command.tail(s) == SlashArgs.sa_tail(s) : String}:
+  %sab.skip(SlashArgs.sa_skip(SlashArgs.sa_skip(s, True{}), False{}), True{}) : {Sa.command.tail(s) == _ : String}
+  %sab.skip(SlashArgs.sa_skip(s, True{}), False{}) : {Sa.command.tail(s) == Sa.command.skip(_, True{}) : String}
+  %sab.skip(s, True{}) : {Sa.command.tail(s) == Sa.command.skip(Sa.command.skip(_, False{}), True{}) : String}
+  {==}

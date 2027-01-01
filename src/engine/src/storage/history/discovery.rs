@@ -11,6 +11,10 @@ impl ListingBudget {
     Self(32 * 1024 * 1024)
   }
 
+  pub(crate) fn covers(&self, bytes: u64) -> bool {
+    usize::try_from(bytes).is_ok_and(|bytes| bytes <= self.0)
+  }
+
   pub(crate) fn charge(&mut self, bytes: usize) -> ListingResult<()> {
     self.0 = self
       .0
@@ -93,10 +97,21 @@ fn normalize_session_id(id: &str) -> String {
   id.replace('-', "").to_lowercase()
 }
 
-fn normalize_hex_session_id(id: &str) -> Option<String> {
+#[must_use]
+pub fn normalize_hex_session_id(id: &str) -> Option<String> {
   let normalized = normalize_session_id(id);
   (!normalized.is_empty() && normalized.bytes().all(|b| b.is_ascii_hexdigit()))
     .then_some(normalized)
+}
+
+#[must_use]
+pub fn tail(value: &str, length: usize) -> String {
+  if value.chars().count() > length {
+    let skip = value.chars().count() - length;
+    value.chars().skip(skip).collect()
+  } else {
+    value.to_string()
+  }
 }
 
 #[must_use]

@@ -536,3 +536,48 @@ fn space_activates_instead_of_typing_into_the_query() {
     "the sanitized Space never types into the search field"
   );
 }
+
+#[tokio::test]
+async fn pending_cycles_use_the_reply_and_keep_the_new_selection() {
+  let mut menu = menu();
+  let read = tokio::spawn(std::future::pending());
+  let id = read.id();
+  menu.track(SettingsRead::Connection, read);
+  for key in ["right", "left", "tab", "t", "r", "a", "n", "s", "p"] {
+    assert_eq!(menu.handle_key(key, &kb()), SettingsMenuAction::None);
+  }
+  assert_eq!(menu.finish(id), Some(SettingsRead::Connection));
+  let rows = settings_menu_rows(&SettingsCurrentValues::default());
+  assert_eq!(
+    menu.update_rows(SettingsRead::Connection, rows),
+    [
+      SettingsMenuAction::Change {
+        id: "autocompact",
+        value: "true".to_string()
+      },
+      SettingsMenuAction::Change {
+        id: "autocompact",
+        value: "false".to_string()
+      },
+    ]
+  );
+  let rows = render_text(&menu);
+  assert!(rows.iter().any(|row| row.starts_with("> Transport")));
+  assert!(rows.iter().all(|row| !row.contains("Thinking level")));
+}
+
+#[tokio::test]
+async fn closing_a_menu_retires_its_read_even_if_another_menu_is_opened() {
+  let read = tokio::spawn(std::future::pending());
+  let stale = read.id();
+  let mut first = menu();
+  first.track(SettingsRead::Connection, read);
+  drop(first);
+  let mut next = menu();
+  next.track(
+    SettingsRead::Connection,
+    tokio::spawn(std::future::pending()),
+  );
+  assert_eq!(next.finish(stale), None);
+  assert!(next.waiting(SettingsRead::Connection));
+}

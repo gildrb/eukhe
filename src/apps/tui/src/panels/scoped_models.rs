@@ -143,6 +143,7 @@ pub enum ScopedModelsAction {
 #[derive(Debug)]
 pub struct ScopedModelsSelector {
   pub(crate) waiting_for_catalog: bool,
+  pub(crate) waiting_for_state: bool,
   models: Vec<Model>,
   keys: Vec<String>,
   positions: HashMap<String, usize>,
@@ -174,6 +175,7 @@ impl ScopedModelsSelector {
       .collect();
     let mut selector = ScopedModelsSelector {
       waiting_for_catalog: false,
+      waiting_for_state: false,
       models,
       keys,
       positions,
@@ -226,6 +228,13 @@ impl ScopedModelsSelector {
     if let Some(position) = selected.and_then(|key| self.filtered_positions.get(&key).copied()) {
       self.selected = position;
     }
+  }
+
+  pub fn finish_loading(&mut self, scope: Scope, levels: HashMap<String, String>) {
+    self.scope = scope;
+    self.pinned_levels = levels;
+    self.waiting_for_state = false;
+    self.refilter();
   }
 
   #[must_use]
@@ -307,7 +316,7 @@ impl ScopedModelsSelector {
 
   pub fn handle_key(&mut self, key: &str, kb: &KeybindingsManager) -> ScopedModelsAction {
     let matches = kb.matcher(key);
-    if self.waiting_for_catalog {
+    if self.waiting_for_catalog || self.waiting_for_state {
       return self.search_or_close(key, kb);
     }
     if self.navigate(matches) {
@@ -431,7 +440,7 @@ impl ScopedModelsSelector {
   }
 
   fn count_text(&self) -> String {
-    if self.waiting_for_catalog {
+    if self.waiting_for_catalog || self.waiting_for_state {
       return "Loading models...".to_owned();
     }
     let count = match &self.scope {
@@ -484,7 +493,7 @@ impl ScopedModelsSelector {
       true,
       "Search models",
     ));
-    if self.waiting_for_catalog {
+    if self.waiting_for_catalog || self.waiting_for_state {
       return lines;
     }
     let (start, end) = self.window();

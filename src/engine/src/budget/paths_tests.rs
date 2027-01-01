@@ -63,7 +63,7 @@ const GATED: &[(&str, &str, usize, &str)] = &[
     ("src/runtime/daemon/src/worker/durable_host/mod.rs", ".complete_simple(", 1, "the scripted compactor's own collection, gated with its session's gate"),
     ("src/runtime/daemon/src/worker/durable_host/mod.rs", ".set_provider(", 1, "the scripted compactor's own collection, gated with its session's gate"),
     ("src/runtime/daemon/src/worker/durable_host/mod.rs", "create_models(", 1, "the scripted compactor's own collection, gated with its session's gate"),
-    ("src/apps/tui/src/transcript/bash_card.rs", ".complete(", 2, "no provider request: a bash run's complete transition"),
+    ("src/apps/tui/src/transcript/bash_card.rs", ".complete(", 3, "no provider request: a bash run's complete transition"),
     ("src/apps/tui/src/interaction/session_ui/bash.rs", ".complete(", 2, "no provider request: a bash run's complete transition"),
     ("src/apps/tui/src/interaction/session_ui/lifecycle.rs", ".complete(", 3, "no provider request: a bash run's complete transition"),
     ("src/apps/tui/src/transcript/side_question.rs", ".complete(", 1, "no provider request: a bash run's complete transition"),

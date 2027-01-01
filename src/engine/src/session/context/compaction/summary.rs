@@ -153,7 +153,10 @@ async fn decide(
     SummaryWindow::plan(history, &tokenizer, budget).collect()
   };
   let mut carried = previous;
-  while let Some(window) = pending.pop_front() {
+  let summary_text = loop {
+    let Some(window) = pending.pop_front() else {
+      return Ok(Some(CompactionDecision::Decline));
+    };
     let (text, fit) = window.checked.unwrap_or_else(|| {
       let text = serialize_conversation(&window.messages);
       let fit = tokenizer.check_token_budget(&[&text], window.budget);
@@ -206,6 +209,9 @@ async fn decide(
     if let Some(signal) = &signal {
       signal.throw_if_aborted().map_err(SessionError::Aborted)?;
     }
+    if reply.stop_reason == StopReason::Aborted {
+      return Ok(Some(CompactionDecision::Decline));
+    }
     if reply.stop_reason == StopReason::Error {
       let sent_tokens = if fit.exact {
         fit.tokens
@@ -224,9 +230,15 @@ async fn decide(
       }
       continue;
     }
-    carried = Some(reply.content.content_text("\n").into_owned());
-  }
-  let summary_text = carried.unwrap_or_default();
+    let text = reply.content.content_text("\n");
+    if text.trim().is_empty() {
+      return Ok(Some(CompactionDecision::Decline));
+    }
+    if pending.is_empty() {
+      break text.into_owned();
+    }
+    carried = Some(text.into_owned());
+  };
   if let Some(sink) = &deps.summary_delta {
     let file_block = format_file_operations(&read_files, &modified_files);
     if !file_block.is_empty() {

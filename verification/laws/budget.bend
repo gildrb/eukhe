@@ -712,6 +712,45 @@ law budget_entry_answers:
   for fit: {sp_fit_req(q) == True{} : Bool}
   {FBg.ffi(sp_w_req(q, "")) == sp_w_reply(q) : String}
 
+def sp_settle_available(+d: B.Dim, id: Nat, +a: B.Acct) -> Nat:
+  Nat.add(S.at(d, S.free(a)), S.held_of(id, d, S.holds(a)))
+
+def sp_settle_free(+d: B.Dim, id: Nat, act: B.Amt, a: B.Acct) -> Nat:
+  Nat.sub(sp_settle_available(d, id, a), S.at(d, act))
+
+def sp_settle_spent(+d: B.Dim, act: B.Amt, a: B.Acct) -> Nat:
+  Nat.add(S.at(d, S.spent(a)), S.at(d, act))
+
+def sp_settle_over(+d: B.Dim, id: Nat, act: B.Amt, +a: B.Acct) -> Nat:
+  Nat.add(S.at(d, S.over(a)), Nat.sub(S.at(d, act), sp_settle_available(d, id, a)))
+
+def sp_settle_balances(+id: Nat, +act: B.Amt, +a: B.Acct, rest: List<&2, B.Hold>) -> B.Acct:
+  f = {B.Amt{sp_settle_free(B.Cost{}, id, act, a), sp_settle_free(B.Tok{}, id, act, a), sp_settle_free(B.Calls{}, id, act, a), sp_settle_free(B.Reqs{}, id, act, a)} : B.Amt}
+  s = {B.Amt{sp_settle_spent(B.Cost{}, act, a), sp_settle_spent(B.Tok{}, act, a), sp_settle_spent(B.Calls{}, act, a), sp_settle_spent(B.Reqs{}, act, a)} : B.Amt}
+  o = {B.Amt{sp_settle_over(B.Cost{}, id, act, a), sp_settle_over(B.Tok{}, id, act, a), sp_settle_over(B.Calls{}, id, act, a), sp_settle_over(B.Reqs{}, id, act, a)} : B.Amt}
+  B.Acct{f, s, S.lent(a), o, rest, S.until(a)}
+
+law budget_entry_settle_retry_exact:
+  for +id: Nat
+  for +act: B.Amt
+  for +again: B.Amt
+  for +a: B.Acct
+  for +xs: List<&2, B.Hold>
+  for +x: B.Amt
+  for +ys: List<&2, B.Hold>
+  for +d: B.Dim
+  for split: {S.holds(a) == List.append(&2, B.Hold, xs, B.Hold{id, x} <> ys) : List<&2, B.Hold>}
+  for before: {S.has(id, xs) == False{} : Bool}
+  for after: {S.has(id, ys) == False{} : Bool}
+  for fit: {sp_fit_req(FBg.QSettle{id, act, a}) == True{} : Bool}
+  for retry: {sp_fit_amt(again) == True{} : Bool}
+  for room: {sp_fit_acct(sp_settle_balances(id, act, a, List.append(&2, B.Hold, xs, ys))) == True{} : Bool}
+  exs out: B.Acct
+  {FBg.get_acct(FBg.ffi(sp_w_req(FBg.QSettle{id, act, a}, ""))) == Wr.Got{out, ""} : Wr.Dec<B.Acct>} &
+  {out == sp_settle_balances(id, act, a, List.append(&2, B.Hold, xs, ys)) : B.Acct} &
+  {Nat.add(S.net(d, out), S.at(d, S.over(a))) == Nat.add(S.net(d, a), S.at(d, S.over(out))) : Nat} &
+  {FBg.ffi(sp_w_req(FBg.QSettle{id, again, out}, "")) == FBg.ffi(sp_w_req(FBg.QSettle{id, act, a}, "")) : String}
+
 law budget_entry_left_over:
   for +q: FBg.Req
   for +ch: Char
@@ -746,3 +785,130 @@ law budget_entry_example:
   {[FBg.ffi("0,0,0,7,100,2,2,0,0,10,2,2,0,1,10,5,5,1,1,50,5,5,1,1,50,0,20,20,20,20,0,0,0,0,0,0,0,0,0,0,0,0,0,1000,"), FBg.ffi("0,0,0,7,100,2,2,0,0,10,2,2,0,1,10,5,5,1,1,30,5,5,1,1,50,1,5,5,1,1,30,20,20,20,20,0,0,0,0,0,0,0,0,0,0,0,0,0,160,"), FBg.ffi("0,0,0,7,100,2,2,0,0,10,2,2,0,1,10,0,0,0,0,0,30,1,1,1,50,0,20,20,20,20,0,0,0,0,0,0,0,0,0,0,0,0,0,1000,"), FBg.ffi("0,1,1,7,100,0,0,0,0,0,2,2,0,1,10,0,0,0,0,0,1,1,1,1,1,0,20,20,20,20,0,0,0,0,0,0,0,0,0,0,0,0,0,100,"), FBg.ffi("0,0,0,7,100,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,1,1,3,1,0,20,20,20,2,0,0,0,0,0,0,0,0,0,0,0,0,0,1000,"), FBg.ffi("0,1,2,7,100,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,1,1,1,1,0,20,20,20,20,0,0,0,0,0,0,0,0,0,0,0,0,0,1000,")] == ["0,0,5,5,1,1,50,15,15,19,19,0,0,0,0,0,0,0,0,0,0,0,0,1,7,5,5,1,1,1000,F", "0,1,5,5,1,1,30,15,15,19,19,0,0,0,0,0,0,0,0,0,0,0,0,1,7,5,5,1,1,160,T", "1,0,0,1,", "1,0,2,2,", "1,0,4,1,", "1,2,2,"] : List<&2, String>} &
   {[FBg.ffi("1,7,3,2,1,1,5,5,9,9,0,0,0,0,0,0,0,0,0,0,0,0,1,7,5,5,1,1,1000,"), FBg.ffi("2,0,100,4,4,1,1,200,2,2,0,1,10,10,10,10,10,0,0,0,0,0,0,0,0,0,0,0,0,0,1000,"), FBg.ffi("3,4,4,1,1,0,0,0,0,0,0,0,0,0,0,0,0,0,300,5,5,8,8,0,0,0,0,4,4,1,1,0,0,0,0,0,1000,"), FBg.ffi("4,3,3,3,3,500,0,0,0,0,0,0,0,0,0,0,0,0,1,1,1,1,0,1000,")] == ["7,8,9,9,3,2,1,1,0,0,0,0,0,0,0,0,0,1000,", "0,6,6,9,9,0,0,0,0,4,4,1,1,0,0,0,0,0,1000,4,4,1,1,0,0,0,0,0,0,0,0,0,0,0,0,0,300,", "0,9,9,9,9,0,0,0,0,0,0,0,0,0,0,0,0,0,1000,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,", "2,2,2,2,0,0,0,0,0,0,0,0,0,0,0,0,0,1500,"] : List<&2, String>} &
   {[FBg.ffi("5,"), FBg.ffi("1,"), FBg.ffi("4,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,x")] == [Wr.err("budget: malformed request"), Wr.err("budget: malformed request"), Wr.err("budget: malformed request")] : List<&2, String>}
+
+type BudgetHistory is Data:
+  Begin{}
+  Reserve{prior: BudgetHistory, use: B.Use, p: B.Phase, id: Nat, now: Nat, base: B.Ask, keep: B.Ask, step: B.Ask, want: B.Ask, less: List<&2, B.Ask>}
+  Settle{prior: BudgetHistory, id: Nat, actual: B.Amt}
+  Recover{prior: BudgetHistory, id: Nat}
+
+type Receipt is Data:
+  Issued{id: Nat, amount: B.Amt}
+  Reported{id: Nat, actual: B.Amt}
+  Recovered{id: Nat}
+
+type BudgetRun is Data:
+  Ran{account: B.Acct, newest: List<&2, Receipt>}
+
+def sp_decision(g: B.Grant, id: Nat, a: B.Acct, rs: List<&2, Receipt>) -> BudgetRun:
+  match g:
+    case B.Granted{i, c, next, low}:
+      Ran{next, Issued{id, S.amt(c)} <> rs}
+    case B.Refused{why, p}:
+      Ran{a, rs}
+
+def sp_attempt(run: BudgetRun, use: B.Use, p: B.Phase, +id: Nat, now: Nat, base: B.Ask, keep: B.Ask, step: B.Ask, want: B.Ask, less: List<&2, B.Ask>) -> BudgetRun:
+  match run:
+    case Ran{+a, rs}:
+      sp_decision(B.reserve(use, p, id, now, base, keep, step, want, less, a), id, a, rs)
+
+def sp_report(run: BudgetRun, +id: Nat, +actual: B.Amt) -> BudgetRun:
+  match run:
+    case Ran{a, rs}:
+      Ran{B.settle(id, actual, a), Reported{id, actual} <> rs}
+
+def sp_recover(run: BudgetRun, +id: Nat) -> BudgetRun:
+  match run:
+    case Ran{+a, rs}:
+      Ran{B.settle(id, B.owed(id, S.holds(a)), a), Recovered{id} <> rs}
+
+def sp_run(h: BudgetHistory, a: B.Acct) -> BudgetRun:
+  match h:
+    case Begin{}:
+      Ran{a, Nil{}}
+    case Reserve{prior, use, p, id, now, base, keep, step, want, less}:
+      sp_attempt(sp_run(prior, a), use, p, id, now, base, keep, step, want, less)
+    case Settle{prior, id, actual}:
+      sp_report(sp_run(prior, a), id, actual)
+    case Recover{prior, id}:
+      sp_recover(sp_run(prior, a), id)
+
+type Audit is Data:
+  Book{free: Nat, charged: Nat, over: Nat, open: List<&2, B.Hold>, fresh: Bool}
+
+def sp_without(hs: List<&2, B.Hold>, +id: Nat) -> List<&2, B.Hold>:
+  match hs:
+    case Nil{}:
+      Nil{}
+    case Con{B.Hold{+i, x}, t}:
+      +rest = sp_without(t, id)
+      Bool.pick(List<&2, B.Hold>, Nat.is_eq(i, id), rest, B.Hold{i, x} <> rest)
+
+def sp_bill(+d: B.Dim, +id: Nat, +actual: Nat, +book: Audit) -> Audit:
+  match book:
+    case Book{f, s, o, hs, valid}:
+      +available = Nat.add(f, S.held_of(id, d, hs))
+      Bool.pick(Audit, S.has(id, hs), Book{Nat.sub(available, actual), Nat.add(s, actual), Nat.add(o, Nat.sub(actual, available)), sp_without(hs, id), valid}, book)
+
+def sp_record(r: Receipt, +d: B.Dim, +book: Audit) -> Audit:
+  match r:
+    case Issued{+id, +x}:
+      match book:
+        case Book{f, s, o, hs, valid}:
+          Book{Nat.sub(f, S.at(d, x)), s, o, B.Hold{id, x} <> hs, Bool.and(Bool.not(S.has(id, hs)), valid)}
+    case Reported{id, actual}:
+      sp_bill(d, id, S.at(d, actual), book)
+    case Recovered{+id}:
+      match book:
+        case Book{f, s, o, hs, valid}:
+          sp_bill(d, id, S.held_of(id, d, hs), book)
+
+def sp_audit(rs: List<&2, Receipt>, +d: B.Dim, +initial: B.Acct) -> Audit:
+  match rs:
+    case Nil{}:
+      Book{S.at(d, S.free(initial)), 0n, S.at(d, S.over(initial)), S.holds(initial), True{}}
+    case Con{r, t}:
+      sp_record(r, d, sp_audit(t, d, initial))
+
+def sp_accounted(book: Audit, +d: B.Dim, +initial: B.Acct, +out: B.Acct) -> Type:
+  match book:
+    case Book{free, charged, over, open, fresh}:
+      {fresh == True{} : Bool} &
+      {S.holds(out) == open : List<&2, B.Hold>} &
+      {S.at(d, S.spent(out)) == Nat.add(S.at(d, S.spent(initial)), charged) : Nat} &
+      {S.at(d, S.free(out)) == free : Nat} &
+      {S.at(d, S.over(out)) == over : Nat} &
+      {S.lent(out) == S.lent(initial) : B.Amt} &
+      {S.until(out) == S.until(initial) : Nat} &
+      {Nat.add(S.net(d, out), S.at(d, S.over(initial))) == Nat.add(S.net(d, initial), S.at(d, S.over(out))) : Nat}
+
+def sp_conserved(run: BudgetRun, +d: B.Dim, +initial: B.Acct) -> Type:
+  match run:
+    case Ran{out, rs}:
+      sp_accounted(sp_audit(rs, d, initial), d, initial, out)
+
+def sp_regranted(rs: List<&2, Receipt>, +id: Nat) -> Bool:
+  match rs:
+    case Nil{}:
+      False{}
+    case Con{Issued{i, x}, t}:
+      Bool.or(Nat.is_eq(i, id), sp_regranted(t, id))
+    case Con{Reported{i, x}, t}:
+      sp_regranted(t, id)
+    case Con{Recovered{i}, t}:
+      sp_regranted(t, id)
+
+def sp_retry_inert(run: BudgetRun, +id: Nat, again: B.Amt) -> Type:
+  match run:
+    case Ran{+out, rs}:
+      {sp_regranted(rs, id) == False{} : Bool} -> {B.settle(id, again, out) == out : B.Acct}
+
+law budget_retry_conservation:
+  for +h: BudgetHistory
+  for +a: B.Acct
+  for +d: B.Dim
+  for +id: Nat
+  for +actual: B.Amt
+  for +again: B.Amt
+  sp_conserved(sp_run(h, a), d, a) &
+  sp_retry_inert(sp_run(h, B.settle(id, actual, a)), id, again)

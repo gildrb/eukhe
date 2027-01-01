@@ -1,8 +1,21 @@
+use std::sync::Arc;
+
+use futures::stream::{FuturesUnordered, StreamExt};
 use tokio_util::sync::CancellationToken;
+
+#[derive(Debug)]
+struct Listener(tokio::task::JoinHandle<()>);
+
+impl Drop for Listener {
+  fn drop(&mut self) {
+    self.0.abort();
+  }
+}
 
 #[derive(Debug, Clone, Default)]
 pub struct AbortSignal {
   token: CancellationToken,
+  _listener: Option<Arc<Listener>>,
 }
 
 impl AbortSignal {
@@ -13,7 +26,10 @@ impl AbortSignal {
 
   #[must_use]
   pub fn from_token(token: tokio_util::sync::CancellationToken) -> Self {
-    Self { token }
+    Self {
+      token,
+      _listener: None,
+    }
   }
 
   #[must_use]
@@ -52,19 +68,23 @@ impl AbortSignal {
 
   #[must_use]
   pub fn any(sources: Vec<Option<AbortSignal>>) -> Option<AbortSignal> {
-    let live: Vec<CancellationToken> = sources.into_iter().flatten().map(|s| s.token).collect();
+    let live: Vec<_> = sources.into_iter().flatten().collect();
     if live.is_empty() {
       return None;
     }
-    let merged = AbortSignal::new();
-    for token in live {
-      let merged_clone = merged.clone();
-      tokio::spawn(async move {
-        token.cancelled().await;
-        merged_clone.abort();
-      });
-    }
-    Some(merged)
+    let token = CancellationToken::new();
+    let target = token.clone();
+    let listener = tokio::spawn(async move {
+      let mut waits: FuturesUnordered<_> = live.iter().map(AbortSignal::cancelled).collect();
+      tokio::select! {
+        () = target.cancelled() => {},
+        _ = waits.next() => target.cancel(),
+      }
+    });
+    Some(Self {
+      token,
+      _listener: Some(Arc::new(Listener(listener))),
+    })
   }
 }
 
@@ -86,6 +106,21 @@ pub(crate) fn merge_signals(
       AbortSignal::any(vec![Some(c.clone()), Some(t)])
     }
   }
+}
+
+#[cfg(test)]
+#[tokio::test]
+async fn nested_merges_release_all_listeners_without_cancelling_sources() {
+  let runtime = tokio::runtime::Handle::current().metrics();
+  let before = runtime.num_alive_tasks();
+  let source = AbortSignal::new();
+  let nested = AbortSignal::any(vec![Some(source.clone())]);
+  let merged = AbortSignal::any(vec![nested, Some(AbortSignal::new())]).expect("merged");
+  tokio::task::yield_now().await;
+  drop(merged);
+  tokio::task::yield_now().await;
+  assert_eq!(runtime.num_alive_tasks(), before);
+  assert!(!source.is_aborted());
 }
 
 #[cfg(test)]

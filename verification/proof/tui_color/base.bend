@@ -131,14 +131,14 @@ def pu.lt_not_le(+a: Nat, +b: Nat, +e: {Nat.is_lt(a, b) == True{} : Bool}) -> {N
       pu.lt_not_le(p, q, e)
 
 def pu.go_eq(+a: Nat, +m: Nat, +d: Nat, +r: Nat, +bp: Nat, +h: {Nat.add(m, r) == bp : Nat})
-  -> {Nat.add(Nat.mul(Pair.fst(Nat, Nat, Nat.divmod.go(a, m, d, r)), 1n+bp), Pair.snd(Nat, Nat, Nat.divmod.go(a, m, d, r))) == Nat.add(a, Nat.add(Nat.mul(d, 1n+bp), r)) : Nat}:
+  -> {Nat.add(Nat.mul(Nat.div.go(Nat.divmod.go(a, m, d, r)), 1n+bp), Nat.mod.go(Nat.divmod.go(a, m, d, r))) == Nat.add(a, Nat.add(Nat.mul(d, 1n+bp), r)) : Nat}:
   match a:
     case 0n:
       {==}
     case 1n+ap:
       match m:
         case 0n:
-          +lhs = Nat.add(Nat.mul(Pair.fst(Nat, Nat, Nat.divmod.go(ap, r, 1n+d, 0n)), 1n+bp), Pair.snd(Nat, Nat, Nat.divmod.go(ap, r, 1n+d, 0n)))
+          +lhs = Nat.add(Nat.mul(Nat.div.go(Nat.divmod.go(ap, r, 1n+d, 0n)), 1n+bp), Nat.mod.go(Nat.divmod.go(ap, r, 1n+d, 0n)))
           +dm = Nat.mul(d, 1n+bp)
           +h2 = {%Equal.sym(Nat, Nat.add(r, 0n), r, LNat.add_zero(r)) : {_ == bp : Nat}; h : {Nat.add(r, 0n) == bp : Nat}}
           +ih = pu.go_eq(ap, r, 1n+d, 0n, bp, h2)
@@ -149,7 +149,7 @@ def pu.go_eq(+a: Nat, +m: Nat, +d: Nat, +r: Nat, +bp: Nat, +h: {Nat.add(m, r) ==
           %LNat.add_zero(y) : {lhs == Nat.add(ap, 1n+_) : Nat}
           ih
         case 1n+mp:
-          +lhs = Nat.add(Nat.mul(Pair.fst(Nat, Nat, Nat.divmod.go(ap, mp, d, 1n+r)), 1n+bp), Pair.snd(Nat, Nat, Nat.divmod.go(ap, mp, d, 1n+r)))
+          +lhs = Nat.add(Nat.mul(Nat.div.go(Nat.divmod.go(ap, mp, d, 1n+r)), 1n+bp), Nat.mod.go(Nat.divmod.go(ap, mp, d, 1n+r)))
           +dm = Nat.mul(d, 1n+bp)
           +h3 = Equal.trans(Nat, Nat.add(mp, 1n+r), 1n+Nat.add(mp, r), bp, LNat.add_succ(mp, r), h)
           +ih = pu.go_eq(ap, mp, d, 1n+r, bp, h3)
@@ -158,7 +158,7 @@ def pu.go_eq(+a: Nat, +m: Nat, +d: Nat, +r: Nat, +bp: Nat, +h: {Nat.add(m, r) ==
           ih
 
 def pu.go_le(+a: Nat, +m: Nat, +d: Nat, +r: Nat, +bp: Nat, +h: {Nat.add(m, r) == bp : Nat})
-  -> {Nat.is_le(Pair.snd(Nat, Nat, Nat.divmod.go(a, m, d, r)), bp) == True{} : Bool}:
+  -> {Nat.is_le(Nat.mod.go(Nat.divmod.go(a, m, d, r)), bp) == True{} : Bool}:
   match a:
     case 0n:
       %h : {Nat.is_le(r, _) == True{} : Bool}

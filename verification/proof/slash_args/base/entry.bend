@@ -99,6 +99,8 @@ def sae.answer_ok(q: FSa.Req) -> {LawsBase.wire_opens_err(FSa.answer(q)) == Fals
       sae.auto_ok(Sa.auto(a))
     case FSa.QWords{a}:
       LE.dcw.fin_ok(Wr.put_list.go(~String, ~Wr.put_str, Sa.words(a), ""))
+    case FSa.QCommand{long, a}:
+      sae.auto_ok(Sa.auto_command(a))
     case FSa.QAutonomous{a}:
       sae.auto_ok(Sa.auto(a))
 
@@ -153,6 +155,27 @@ def sax.autonomous(-s: String, -s1: String, d: Wr.Dec<String>, sp: LE.dcw.SP(s1,
     case Wr.Bad{}:
       LStg.stg.absurd(sax.T(s), ok)
 
+def sax.command(-s: String, +long: Bool, -s2: String, d: Wr.Dec<String>, sp: LE.dcw.SP(s2, d), es: {s == Wr.put_nat(3n, Wr.put_bool(long, s2)) : String}, ok: {LawsBase.wire_opens_err(FSa.ffi.got(FSa.get_command(long, d))) == False{} : Bool}) -> sax.T(s):
+  match d:
+    case Wr.Got{+a, rest}:
+      match rest:
+        case SNil{}:
+          (e, fit) = sp
+          tail = Equal.cong(String, String, z => Wr.put_bool(long, z), s2, Wr.put_str(a, ""), e)
+          (FSa.QCommand{long, a}, (LE.dcw.after(s, 3n, Wr.put_bool(long, s2), Wr.put_bool(long, Wr.put_str(a, "")), es, tail), fit))
+        case SCon{x, y}:
+          LStg.stg.absurd(sax.T(s), ok)
+    case Wr.Bad{}:
+      LStg.stg.absurd(sax.T(s), ok)
+
+def sax.name(-s: String, +s1: String, d: Wr.Dec<Bool>, ed: {Wr.get_bool(s1) == d : Wr.Dec<Bool>}, es: {s == Wr.put_nat(3n, s1) : String}, ok: {LawsBase.wire_opens_err(FSa.ffi.got(FSa.get_command.name(d))) == False{} : Bool}) -> sax.T(s):
+  match d:
+    case Wr.Got{+long, +s2}:
+      pre = LE.dcw.after(s, 3n, s1, Wr.put_bool(long, s2), es, Wire.wire_bool_exact(s1, long, s2, ed))
+      sax.command(s, long, s2, Wr.get_str(s2), LE.dcw.str(s2), pre, ok)
+    case Wr.Bad{}:
+      LStg.stg.absurd(sax.T(s), ok)
+
 def sax.top(+s: String, d: Wr.Dec<Nat>, ed: {Wr.get_nat(s) == d : Wr.Dec<Nat>}, ok: {LawsBase.wire_opens_err(FSa.ffi.got(FSa.get_req.start(d))) == False{} : Bool}) -> sax.T(s):
   match d:
     case Wr.Got{+t, +s1}:
@@ -164,7 +187,7 @@ def sax.top(+s: String, d: Wr.Dec<Nat>, ed: {Wr.get_nat(s) == d : Wr.Dec<Nat>}, 
         case 2n:
           sax.words(s, s1, Wr.get_str(s1), LE.dcw.str(s1), Wire.wire_nat_exact(s, 2n, s1, ed), ok)
         case 3n:
-          LStg.stg.absurd(sax.T(s), ok)
+          sax.name(s, s1, Wr.get_bool(s1), {==}, Wire.wire_nat_exact(s, 3n, s1, ed), ok)
         case 4n:
           sax.autonomous(s, s1, Wr.get_str(s1), LE.dcw.str(s1), Wire.wire_nat_exact(s, 4n, s1, ed), ok)
         case 5n+u:

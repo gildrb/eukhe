@@ -364,27 +364,8 @@ def ac.gt_ne(x: String) -> {Cmp.is_eq(String.order.go(x, SNil{}, GT{})) == False
           {==}
 
 def ac.nz_text(d: ArgRepairCoerce.Dig, +x: String, nz: {ArgRepairCoerce.sp_zero(d) == False{} : Bool}) -> {String.eq(SCon{ArgRepairCoerce.sp_dig(d), x}, "0") == False{} : Bool}:
-  match d:
-    case ArgRepairCoerce.D0{}:
-      Logic.absurd_true({String.eq(SCon{'0', x}, "0") == False{} : Bool}, nz)
-    case ArgRepairCoerce.D1{}:
-      ac.gt_ne(x)
-    case ArgRepairCoerce.D2{}:
-      ac.gt_ne(x)
-    case ArgRepairCoerce.D3{}:
-      ac.gt_ne(x)
-    case ArgRepairCoerce.D4{}:
-      ac.gt_ne(x)
-    case ArgRepairCoerce.D5{}:
-      ac.gt_ne(x)
-    case ArgRepairCoerce.D6{}:
-      ac.gt_ne(x)
-    case ArgRepairCoerce.D7{}:
-      ac.gt_ne(x)
-    case ArgRepairCoerce.D8{}:
-      ac.gt_ne(x)
-    case ArgRepairCoerce.D9{}:
-      ac.gt_ne(x)
+  e = Equal.trans(Bool, Char.is_eq(ArgRepairCoerce.sp_dig(d), '0'), ArgRepairCoerce.sp_zero(d), False{}, ac.dig_zero(d), nz)
+  Equal.cong(Bool, Bool, same => String.eq.go(x, SNil{}, same), Char.is_eq(ArgRepairCoerce.sp_dig(d), '0'), False{}, e)
 
 def ac.digs_digits(ds: List<&2, ArgRepairCoerce.Dig>) -> {Ar.digits(ArgRepairCoerce.sp_digs(ds)) == True{} : Bool}:
   match ds:

@@ -1,64 +1,82 @@
 use std::collections::{BTreeMap, HashMap};
-use std::sync::Arc;
+use std::sync::{Arc, LazyLock};
 
 use crate::schema::{parse_model_catalog, InvalidEntries, ModelCatalogError};
 use crate::Model;
 
 type TemplateHeaders = Option<BTreeMap<String, String>>;
+type TransportIndex = HashMap<String, HashMap<String, HashMap<String, TemplateHeaders>>>;
+type ExactIndex = HashMap<String, HashMap<Arc<str>, BTreeMap<String, String>>>;
 
-#[derive(Clone, Default)]
+#[derive(Clone)]
 pub struct PinnedTemplates {
-  transports: HashMap<String, HashMap<String, HashMap<String, TemplateHeaders>>>,
-  exact: HashMap<String, HashMap<Arc<str>, BTreeMap<String, String>>>,
+  transports: Arc<TransportIndex>,
+  exact: Arc<ExactIndex>,
+}
+
+impl Default for PinnedTemplates {
+  fn default() -> Self {
+    Self {
+      transports: Arc::new(HashMap::new()),
+      exact: Arc::new(HashMap::new()),
+    }
+  }
 }
 
 impl PinnedTemplates {
   #[must_use]
   pub fn from_compiled() -> Self {
-    let compiled = Self::index(crate::transports::compiled_models());
-    crate::transports::SUPPLEMENTAL_TRANSPORTS.into_iter().fold(
-      compiled,
-      |mut pinned, (provider, api, base_url)| {
-        pinned
-          .transports
-          .entry(provider.to_owned())
-          .or_default()
-          .entry(api.to_owned())
-          .or_default()
-          .entry(base_url.to_owned())
-          .or_insert(None);
-        pinned
-      },
-    )
+    static COMPILED: LazyLock<PinnedTemplates> = LazyLock::new(PinnedTemplates::build_compiled);
+    COMPILED.clone()
+  }
+
+  fn build_compiled() -> Self {
+    let (mut transports, exact) = Self::index(crate::transports::compiled_models());
+    for (provider, api, base_url) in crate::transports::SUPPLEMENTAL_TRANSPORTS {
+      transports
+        .entry(provider.to_owned())
+        .or_default()
+        .entry(api.to_owned())
+        .or_default()
+        .entry(base_url.to_owned())
+        .or_insert(None);
+    }
+    Self::from_indexes(transports, exact)
   }
 
   pub fn from_models<I: IntoIterator<Item = Model>>(models: I) -> Self {
     let models: Vec<Model> = models.into_iter().collect();
-    Self::index(&models)
+    let (transports, exact) = Self::index(&models);
+    Self::from_indexes(transports, exact)
   }
 
-  fn index<'a>(models: impl IntoIterator<Item = &'a Model>) -> Self {
-    models
-      .into_iter()
-      .fold(Self::default(), |mut pinned, model| {
-        pinned
-          .transports
+  fn from_indexes(transports: TransportIndex, exact: ExactIndex) -> Self {
+    Self {
+      transports: Arc::new(transports),
+      exact: Arc::new(exact),
+    }
+  }
+
+  fn index<'a>(models: impl IntoIterator<Item = &'a Model>) -> (TransportIndex, ExactIndex) {
+    let mut transports = TransportIndex::new();
+    let mut exact = ExactIndex::new();
+    for model in models {
+      transports
+        .entry(model.provider.clone())
+        .or_default()
+        .entry(model.api.as_str().to_owned())
+        .or_default()
+        .insert(model.base_url.clone(), model.headers.clone());
+      if let Some(headers) = &model.headers {
+        exact
           .entry(model.provider.clone())
           .or_default()
-          .entry(model.api.as_str().to_owned())
-          .or_default()
-          .insert(model.base_url.clone(), model.headers.clone());
-        if let Some(headers) = &model.headers {
-          pinned
-            .exact
-            .entry(model.provider.clone())
-            .or_default()
-            .insert(Arc::clone(&model.id), headers.clone());
-        } else if let Some(entries) = pinned.exact.get_mut(&model.provider) {
-          entries.remove(&model.id);
-        }
-        pinned
-      })
+          .insert(Arc::clone(&model.id), headers.clone());
+      } else if let Some(entries) = exact.get_mut(&model.provider) {
+        entries.remove(&model.id);
+      }
+    }
+    (transports, exact)
   }
 }
 

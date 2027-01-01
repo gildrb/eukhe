@@ -13,6 +13,9 @@ fn available_models(
   catalog: &[CatalogModel],
   configured: &std::collections::HashSet<String>,
 ) -> Vec<Model> {
+  if configured.is_empty() {
+    return Vec::new();
+  }
   catalog
     .iter()
     .filter(|entry| configured.contains(&entry.model.provider))
@@ -21,7 +24,8 @@ fn available_models(
 }
 
 fn session_scope(state: Option<&Value>) -> (Scope, HashMap<String, String>) {
-  let entries: Vec<(String, Option<String>)> = state
+  let mut levels = HashMap::new();
+  let keys: Vec<String> = state
     .and_then(|state| state.get("scopedModels"))
     .and_then(Value::as_array)
     .map_or_default(|entries| {
@@ -34,19 +38,13 @@ fn session_scope(state: Option<&Value>) -> (Scope, HashMap<String, String>) {
             model.get("provider")?.as_str()?,
             model.get("id")?.as_str()?
           );
-          let level = entry
-            .get("thinkingLevel")
-            .and_then(Value::as_str)
-            .map(str::to_string);
-          Some((key, level))
+          if let Some(level) = entry.get("thinkingLevel").and_then(Value::as_str) {
+            levels.insert(key.clone(), level.to_owned());
+          }
+          Some(key)
         })
         .collect()
     });
-  let levels = entries
-    .iter()
-    .filter_map(|(key, level)| Some((key.clone(), level.clone()?)))
-    .collect();
-  let keys: Vec<String> = entries.into_iter().map(|(key, _)| key).collect();
   let scope = if keys.is_empty() {
     Scope::All
   } else {
@@ -94,22 +92,56 @@ impl SessionUi {
       if self.model_refresh_due() {
         self.spawn_model_catalog_refresh();
       }
-      let state = self.connection_state(view).await;
-      let (scope, levels) = session_scope(state.as_ref());
       let mut selector = ScopedModelsSelector::new(
-        available_models(&self.model_catalog, &self.model_configured_providers),
-        scope,
-        levels,
+        Vec::new(),
+        Scope::All,
+        HashMap::new(),
         picker_viewport_rows(view.terminal_rows()),
       );
       selector.waiting_for_catalog = self.model_catalog.is_empty() && self.catalog_in_flight;
+      selector.waiting_for_state = true;
       view.scoped_models = Some(selector);
       self.dirty = true;
+      let client = self.client.clone();
+      let command = DaemonCommand::GetConnectionState {
+        id: None,
+        active_session_id: self.active_session_id.clone(),
+        rest: Map::default(),
+      };
+      self.load_menu(async move {
+        Ok(super::menu_load::MenuUpdate::ScopedModels(
+          client
+            .request_ok_with_timeout(command, UI_REQUEST_TIMEOUT_MS)
+            .await,
+        ))
+      });
     })
+  }
+
+  pub(super) fn finish_scoped_models(
+    &mut self,
+    result: anyhow::Result<Value>,
+    view: &mut AgentView,
+  ) {
+    let Some(selector) = view.scoped_models.as_mut().filter(|s| s.waiting_for_state) else {
+      return;
+    };
+    let (scope, levels) = session_scope(result.as_ref().ok());
+    selector.finish_loading(scope, levels);
+    if !selector.waiting_for_catalog {
+      self.update_scoped_models_catalog(view);
+    }
+    if let Err(error) = result {
+      self.note(&format!("{error:#}"), view);
+    }
   }
 
   pub(super) fn update_scoped_models_catalog(&self, view: &mut AgentView) {
     if let Some(selector) = view.scoped_models.as_mut() {
+      if selector.waiting_for_state {
+        selector.waiting_for_catalog = false;
+        return;
+      }
       selector.update_models(available_models(
         &self.model_catalog,
         &self.model_configured_providers,
@@ -125,7 +157,10 @@ impl SessionUi {
     Box::pin(async move {
       match action {
         ScopedModelsAction::None => {}
-        ScopedModelsAction::Close => view.scoped_models = None,
+        ScopedModelsAction::Close => {
+          self.cancel_menu_load();
+          view.scoped_models = None;
+        }
         ScopedModelsAction::Changed(scope) => self.apply_scope(&scope, view).await,
         ScopedModelsAction::Save(scope) => self.save_scope(&scope, view),
       }

@@ -1,3 +1,6 @@
+use std::collections::HashMap;
+
+use eukhe_core::storage::SessionLocation;
 use futures::future::join_all;
 
 use super::{
@@ -6,7 +9,7 @@ use super::{
   Result, RouteAdmission, Supervisor, Value, ROUTE_TIMEOUT_MS, SUMMARY_TIMEOUT_MS,
 };
 use crate::workspace::session_scan::{
-  list_sessions_with, scan_sessions, CatalogBudget, CatalogLimit,
+  list_sessions_in, scan_summaries, CatalogBudget, CatalogLimit, SessionCwd, TextCapture,
 };
 
 struct SavedScanCancellation(Arc<std::sync::atomic::AtomicBool>);
@@ -54,8 +57,7 @@ fn list_data(rows: Vec<Value>) -> Value {
 pub fn saved_root_session_list(dir: &Path) -> Result<Value> {
   let mut summaries = Vec::new();
   let mut budget = CatalogBudget::new();
-  scan_sessions(dir, None, None, |_, _, mut info| {
-    info.all_messages_text = String::new();
+  scan_summaries(dir, None, None, |_, _, info| {
     budget.charge(&info)?;
     summaries.push(saved_session_summary(&info));
     Ok(true)
@@ -172,14 +174,13 @@ impl Supervisor {
     run_scan(move || {
       let mut rows = Vec::new();
       let mut budget = CatalogBudget::new();
-      scan_sessions(&dir, cwd.as_deref(), id.as_deref(), |_, _, mut info| {
+      scan_summaries(&dir, cwd.as_deref(), id.as_deref(), |_, _, mut info| {
         if cancelled.load(std::sync::atomic::Ordering::Acquire) {
           return Ok(false);
         }
         if info.rlm_depth != 0 || info.parent_session_path.is_some() {
           return Ok(true);
         }
-        info.all_messages_text = String::new();
         if id.is_some() {
           info.first_message = String::new();
           info.name = None;
@@ -242,7 +243,8 @@ impl Supervisor {
     let scan_command_id = command_id.to_string();
     let scan_active_session_id = active_session_id.map(str::to_owned);
     let (infos, file_total, cwd) = run_scan(move || -> Result<_> {
-      let (infos, file_total) = list_sessions_with(&dir, cwd.as_deref(), |index, total, info| {
+      let cwd = SessionCwd::new(cwd.as_deref());
+      let (infos, file_total) = list_sessions_in(&dir, &cwd, |index, total, info| {
         if scan_cancelled.load(std::sync::atomic::Ordering::Acquire) {
           return false;
         }
@@ -309,37 +311,12 @@ impl Supervisor {
         });
       }
       roots.extend(resident_roots);
-      let runtime = std::cell::OnceCell::new();
       let passive = crate::observation::rlm_roster::walk_passive_rlm_children_with(
         &merge_ledger,
         &roots,
         budget,
         keep_reading,
-        |path| {
-          #[cfg(test)]
-          tests::before_passive_read(path);
-          if let Some(dir) = crate::session_store::durable_storage_of(path) {
-            if let Ok(runtime) = runtime.get_or_init(|| {
-              tokio::runtime::Builder::new_current_thread()
-                .enable_all()
-                .build()
-                .inspect_err(|error| {
-                  merge_supervisor.log_line(&format!(
-                    "Could not start a session storage reader: {error}"
-                  ));
-                })
-            }) {
-              runtime.block_on(crate::session_store::read_durable_session_info(
-                &dir,
-                &eukhe_chord::context::BACKGROUND_CONTEXT,
-              ))
-            } else {
-              None
-            }
-          } else {
-            crate::session_store::read_session_info(path)
-          }
-        },
+        merge_supervisor.passive_reader(TextCapture::Search),
       );
       if !keep_reading() {
         return Err(anyhow!("the saved-session consumer disconnected"));
@@ -362,7 +339,7 @@ impl Supervisor {
             passive
               .into_iter()
               .map(crate::observation::rlm_roster::passive_child_info)
-              .filter(|info| cwd.as_deref().is_none_or(|cwd| info.cwd == cwd)),
+              .filter(|info| cwd.matches(&info.cwd)),
           );
         }
       }
@@ -419,6 +396,39 @@ impl Supervisor {
     )
   }
 
+  fn passive_reader(
+    &self,
+    capture: TextCapture,
+  ) -> impl FnMut(&Path) -> Option<crate::session_store::SessionInfo> + '_ {
+    let runtime = std::cell::OnceCell::new();
+    move |path| {
+      #[cfg(test)]
+      tests::before_passive_read(path);
+      match SessionLocation::from_path(path.to_owned()).saved().ok()?? {
+        SessionLocation::Durable(dir) => {
+          let reader = runtime.get_or_init(|| {
+            tokio::runtime::Builder::new_current_thread()
+              .enable_all()
+              .build()
+              .inspect_err(|error| {
+                self.log_line(&format!(
+                  "Could not start a session storage reader: {error}"
+                ));
+              })
+          });
+          capture.read_durable(reader.as_ref().ok()?, &dir)
+        }
+        SessionLocation::Legacy(file) => {
+          let mut reader = std::fs::File::open(&file).ok()?;
+          crate::session_store::read_session_info_from(&mut reader, &file, capture)
+            .inspect_err(|error| eprintln!("eukhe-daemon: {error}"))
+            .ok()
+            .flatten()
+        }
+      }
+    }
+  }
+
   pub(super) async fn handle_list(
     self: &Arc<Self>,
     all: Option<bool>,
@@ -447,8 +457,9 @@ impl Supervisor {
     }
     let summaries_by_resident = self.worker_summaries(&residents).await;
     let ledger = self.rlm_spawn_ledger_for(session_dir).await?;
+    let supervisor = Arc::clone(self);
     run_scan(move || -> Result<Vec<Value>> {
-      let mut resident_by_file = Vec::with_capacity(resident_roots.len());
+      let mut resident_by_file = ResidentRoots::new(&dir, resident_roots.len());
       for ((session_file, active_session_id), summary) in
         resident_roots.into_iter().zip(summaries_by_resident)
       {
@@ -461,23 +472,11 @@ impl Supervisor {
       let mut summaries = Vec::new();
       let mut roots = Vec::new();
       let mut budget = CatalogBudget::new();
-      scan_sessions(&dir, cwd.as_deref(), None, |_, _, mut info| {
-        info.all_messages_text = String::new();
+      scan_summaries(&dir, cwd.as_deref(), None, |_, _, info| {
         budget.charge(&info)?;
-        let (active_session_id, summary) = if resident_by_file.is_empty() {
-          (None, saved_session_summary(&info))
-        } else {
-          let canonical = crate::lease::canonical_session_path(&info.path);
-          match resident_by_file
-            .iter()
-            .position(|root| root.session_file == canonical)
-          {
-            Some(at) => {
-              let root = resident_by_file.swap_remove(at);
-              (Some(root.active_session_id), root.summary)
-            }
-            None => (None, saved_session_summary(&info)),
-          }
+        let (active_session_id, summary) = match resident_by_file.take(&info.path) {
+          Some(root) => (Some(root.active_session_id), root.summary),
+          None => (None, saved_session_summary(&info)),
         };
         roots.push(crate::observation::rlm_roster::RosterWalkRoot {
           session_file: info.path,
@@ -486,8 +485,8 @@ impl Supervisor {
         summaries.push(summary);
         Ok(true)
       })?;
-      let mut resident_only = Vec::with_capacity(resident_by_file.len());
-      for root in resident_by_file {
+      let mut resident_only = Vec::with_capacity(resident_by_file.roots.len());
+      for root in resident_by_file.roots {
         roots.push(crate::observation::rlm_roster::RosterWalkRoot {
           session_file: root.session_file,
           active_session_id: Some(root.active_session_id),
@@ -499,11 +498,7 @@ impl Supervisor {
         &roots,
         budget,
         || true,
-        |path| {
-          let mut info = crate::session_store::read_session_info(path)?;
-          info.all_messages_text = String::new();
-          Some(info)
-        },
+        supervisor.passive_reader(TextCapture::Summary),
       )
       .map_err(|error| anyhow!("Could not walk passive RLM children: {error:#}"))?;
       summaries.extend(
@@ -733,6 +728,88 @@ struct ResidentRoot {
   session_file: PathBuf,
   summary: Value,
   active_session_id: String,
+}
+
+impl ResidentRoot {
+  fn name_in(&self, directory: &Path) -> Option<&std::ffi::OsStr> {
+    self
+      .session_file
+      .file_name()
+      .filter(|_| self.session_file.parent() == Some(directory))
+  }
+}
+
+struct ResidentRoots {
+  roots: Vec<ResidentRoot>,
+  directory: PathBuf,
+  by_name: HashMap<std::ffi::OsString, usize>,
+}
+
+impl ResidentRoots {
+  fn new(dir: &Path, capacity: usize) -> Self {
+    Self {
+      roots: Vec::with_capacity(capacity),
+      directory: crate::lease::canonical_session_path(dir),
+      by_name: HashMap::with_capacity(capacity),
+    }
+  }
+
+  fn push(&mut self, root: ResidentRoot) {
+    if let Some(name) = root.name_in(&self.directory) {
+      self
+        .by_name
+        .entry(name.to_owned())
+        .or_insert(self.roots.len());
+    }
+    self.roots.push(root);
+  }
+
+  fn take(&mut self, path: &Path) -> Option<ResidentRoot> {
+    let index = self.by_name.remove(path.file_name()?)?;
+    let root = self.roots.swap_remove(index);
+    if let Some(at) = self
+      .roots
+      .get(index)
+      .and_then(|moved| moved.name_in(&self.directory))
+      .and_then(|name| self.by_name.get_mut(name))
+    {
+      *at = (*at).min(index);
+    }
+    Some(root)
+  }
+}
+
+#[test]
+fn resident_merge_matches_first_remaining_root_after_swaps() {
+  let mut roots = ResidentRoots::new(Path::new("/"), 4);
+  for (id, path) in [
+    ("a", "/a"),
+    ("b", "/b"),
+    ("other", "/other/b"),
+    ("alias", "/b"),
+  ] {
+    roots.push(ResidentRoot {
+      session_file: PathBuf::from(path),
+      active_session_id: id.to_string(),
+      summary: json!(id),
+    });
+  }
+  assert_eq!(
+    roots.take(Path::new("/a")).map(|root| root.summary),
+    Some(json!("a"))
+  );
+  assert_eq!(
+    roots.take(Path::new("/b")).map(|root| root.summary),
+    Some(json!("alias"))
+  );
+  assert_eq!(
+    roots
+      .roots
+      .into_iter()
+      .map(|root| root.summary)
+      .collect::<Vec<_>>(),
+    [json!("other"), json!("b")]
+  );
 }
 
 pub(super) fn saved_session_summary(info: &crate::session_store::SessionInfo) -> Value {

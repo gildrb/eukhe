@@ -76,3 +76,81 @@ fn the_catalog_reply_carries_catalog_metrics() {
   assert_eq!(haiku["int"], json!(36.5));
   assert_eq!(haiku["tps"], json!(254.2));
 }
+
+#[test]
+fn catalog_snapshot_invalidates_when_catalog_files_change() {
+  let dir = tempfile::tempdir().unwrap();
+  let refresh = dir.path().join("models-refresh.json");
+  std::fs::write(
+    &refresh,
+    json!({
+        "refreshedAt": "2026-11-16T01:39:12.547Z",
+        "providers": {},
+        "offered": { "openai-codex": ["gpt-6-luna"] },
+    })
+    .to_string(),
+  )
+  .unwrap();
+  let first = super::catalog_snapshot(dir.path());
+  let account = |catalog: &serde_json::Value, id: &str| {
+    catalog["models"]
+      .as_array()
+      .into_iter()
+      .flatten()
+      .find(|model| model["provider"] == json!("openai-codex") && model["id"] == json!(id))
+      .and_then(|model| model.get("account"))
+      .cloned()
+  };
+  assert_eq!(account(&first, "gpt-6-luna"), Some(json!("offered")));
+  std::fs::write(
+    &refresh,
+    json!({
+        "refreshedAt": "2026-11-16T01:39:13.547Z",
+        "providers": {},
+        "offered": { "openai-codex": ["gpt-6-sol"] },
+    })
+    .to_string(),
+  )
+  .unwrap();
+  let second = super::catalog_snapshot(dir.path());
+  assert_eq!(account(&second, "gpt-6-luna"), Some(json!("notOffered")));
+  assert_eq!(account(&second, "gpt-6-sol"), Some(json!("offered")));
+  std::fs::write(
+    dir.path().join("models.json"),
+    r#"{ "providers": { "custom": { "models": [{ "id": "x" }] } } }"#,
+  )
+  .unwrap();
+  let third = super::catalog_snapshot(dir.path());
+  assert_eq!(
+    third["modelsJsonErrors"],
+    json!(["models.json providers.custom: \"baseUrl\" is required when defining custom models."])
+  );
+}
+
+#[test]
+fn the_catalog_reply_keeps_its_field_names_and_order() {
+  let dir = tempfile::tempdir().unwrap();
+  let served = super::catalog_snapshot(dir.path());
+  let top: Vec<&str> = served
+    .as_object()
+    .unwrap()
+    .keys()
+    .map(String::as_str)
+    .collect();
+  assert_eq!(top, ["models", "configuredProviders", "modelsJsonErrors"]);
+  let haiku = served["models"]
+    .as_array()
+    .into_iter()
+    .flatten()
+    .find(|model| {
+      model["provider"] == json!("anthropic") && model["id"] == json!("claude-haiku-5-5")
+    })
+    .unwrap();
+  let keys: Vec<&str> = haiku
+    .as_object()
+    .unwrap()
+    .keys()
+    .map(String::as_str)
+    .collect();
+  assert_eq!(&keys[keys.len() - 2..], ["thinkingLevels", "serviceTiers"]);
+}

@@ -17,6 +17,7 @@ use super::info::{
 };
 use crate::session_usage::SessionUsageSummary;
 use crate::worker::durable_host::meta::{Lineage, SessionMeta, SESSION_META_DOC};
+use crate::workspace::session_scan::TextCapture;
 
 #[must_use]
 pub(crate) fn durable_storage_of(path: &Path) -> Option<PathBuf> {
@@ -87,6 +88,7 @@ pub(crate) async fn read_durable_lineage(dir: &Path, cx: &Context) -> Option<Lin
 }
 
 struct CachedInfo {
+  capture: TextCapture,
   generation: JsonlGeneration,
   info: SessionInfo,
   ordinal: u64,
@@ -101,15 +103,26 @@ struct DurableInfoCache {
 }
 
 impl DurableInfoCache {
-  fn get(&self, dir: &Path, generation: &JsonlGeneration) -> Option<SessionInfo> {
+  fn get(
+    &self,
+    dir: &Path,
+    generation: &JsonlGeneration,
+    capture: TextCapture,
+  ) -> Option<SessionInfo> {
     self
       .rows
       .get(dir)
-      .filter(|cached| cached.generation == *generation)
+      .filter(|cached| cached.capture == capture && cached.generation == *generation)
       .map(|cached| cached.info.clone())
   }
 
-  fn store(&mut self, dir: &Path, generation: JsonlGeneration, info: &SessionInfo) {
+  fn store(
+    &mut self,
+    dir: &Path,
+    generation: JsonlGeneration,
+    info: &SessionInfo,
+    capture: TextCapture,
+  ) {
     if let Some(old) = self.rows.remove(dir) {
       self.bytes -= old.bytes;
     }
@@ -123,6 +136,7 @@ impl DurableInfoCache {
     self.rows.insert(
       dir.to_path_buf(),
       CachedInfo {
+        capture,
         generation,
         info: info.clone(),
         bytes,
@@ -153,10 +167,25 @@ fn durable_info_cache() -> std::sync::MutexGuard<'static, DurableInfoCache> {
 }
 
 pub(crate) async fn read_durable_session_info(dir: &Path, cx: &Context) -> Option<SessionInfo> {
-  if durable_info_cache().rows.contains_key(dir) {
-    let generation = JsonlGeneration::current(dir).await.ok()??;
-    if let Some(info) = durable_info_cache().get(dir, &generation) {
-      return Some(info);
+  read_durable_info(dir, cx, TextCapture::Search).await
+}
+
+impl SessionInfo {
+  pub(crate) async fn read_durable_summary(dir: &Path, cx: &Context) -> Option<Self> {
+    read_durable_info(dir, cx, TextCapture::Summary).await
+  }
+}
+
+async fn read_durable_info(dir: &Path, cx: &Context, capture: TextCapture) -> Option<SessionInfo> {
+  let cached = durable_info_cache()
+    .rows
+    .get(dir)
+    .is_some_and(|row| row.capture == capture);
+  if cached {
+    if let Ok(Some(generation)) = JsonlGeneration::current(dir).await {
+      if let Some(info) = durable_info_cache().get(dir, &generation, capture) {
+        return Some(info);
+      }
     }
   }
   let location = SessionLocation::Durable(dir.to_path_buf());
@@ -169,7 +198,7 @@ pub(crate) async fn read_durable_session_info(dir: &Path, cx: &Context) -> Optio
         || kind == TOOL_RESULT_ENTRY.kind()
       {
         if let Some(message) = entry.model.as_deref().and_then(<[Message]>::first) {
-          fold.message(message);
+          fold.message(message, capture);
         }
       }
       true
@@ -232,7 +261,7 @@ pub(crate) async fn read_durable_session_info(dir: &Path, cx: &Context) -> Optio
     usage,
     deleted_descendant_usage: None,
   };
-  durable_info_cache().store(dir, generation, &info);
+  durable_info_cache().store(dir, generation, &info, capture);
   Some(info)
 }
 
@@ -251,7 +280,7 @@ struct TranscriptFold {
 }
 
 impl TranscriptFold {
-  fn message(&mut self, message: &Message) {
+  fn message(&mut self, message: &Message, capture: TextCapture) {
     self.message_count += 1;
     let mut first_user = false;
     let (timestamp, content) = match message {
@@ -286,7 +315,8 @@ impl TranscriptFold {
       }
       Message::System(_) | Message::ToolResult(_) => return,
     };
-    let capture_text = first_user || self.search_text_chars < SESSION_LIST_SEARCH_TEXT_MAX_CHARS;
+    let search =
+      capture == TextCapture::Search && self.search_text_chars < SESSION_LIST_SEARCH_TEXT_MAX_CHARS;
     if timestamp > 0 {
       self.first_activity_ms = Some(
         self
@@ -299,10 +329,12 @@ impl TranscriptFold {
           .map_or(timestamp, |last| last.max(timestamp)),
       );
     }
-    if capture_text {
+    if first_user || search {
       let text = content.content_text(" ");
-      self.search_text_chars =
-        append_capped_search_text(&mut self.all_messages_text, &text, self.search_text_chars);
+      if search {
+        self.search_text_chars =
+          append_capped_search_text(&mut self.all_messages_text, &text, self.search_text_chars);
+      }
       if first_user {
         self.first_message = text.into_owned();
       }

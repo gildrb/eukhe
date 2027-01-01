@@ -577,6 +577,54 @@ law once_ended_stays:
   for ended: {S.settled(O.life(j)) == True{} : Bool}
   {O.life(List.append(&2, O.Rec, j, rest)) == O.life(j) : O.Life}
 
+def on_replay(j: List<&2, O.Rec>, st: FO.St) -> FO.St:
+  match j:
+    case Nil{}:
+      st
+    case r <> rest:
+      on_replay(rest, on_state(FO.step(st, on_spell(FO.Note{r}))))
+
+def on_feed(xs: List<&2, String>, st: FO.St) -> FO.St:
+  match xs:
+    case Nil{}:
+      st
+    case i <> rest:
+      on_feed(rest, on_state(FO.step(st, i)))
+
+def on_next(+j: List<&2, O.Rec>, ev: Maybe<&2, FO.Ev>) -> FO.St & String:
+  match ev:
+    case None{}:
+      (FO.Eff{S.life_spec(j)}, SCon{'E', SCon{' ', "once: malformed event"}})
+    case Some{FO.Note{r}}:
+      +l = S.life_spec(List.append(&2, O.Rec, j, [r]))
+      (FO.Eff{l}, on_spell_life(l))
+    case Some{FO.Ask{m, p, s}}:
+      (FO.Eff{S.life_spec(j)}, on_spell_verdict(S.verdict_spec(S.life_spec(j), s, m, p)))
+
+def on_closed_reply(e: S.End, ev: Maybe<&2, FO.Ev>) -> String:
+  match ev:
+    case None{}:
+      SCon{'E', SCon{' ', "once: malformed event"}}
+    case Some{FO.Note{r}}:
+      on_spell_life(S.life_spec.ended(e))
+    case Some{FO.Ask{m, p, s}}:
+      on_spell_verdict(O.Settled{})
+
+law once_recovery_safety:
+  for +j: List<&2, O.Rec>
+  for +rest: List<&2, O.Rec>
+  for +e: S.End
+  for s: O.Seen
+  for m: O.Mode
+  for p: O.Policy
+  for xs: List<&2, String>
+  for +i: String
+  {FO.step(on_replay(j, on_opened()), i) == on_next(j, on_read(i)) : FO.St & String} &
+  ({S.first_end(j) == Some{e} : Maybe<&2, S.End>} ->
+    ({O.life(List.append(&2, O.Rec, j, rest)) == S.life_spec.ended(e) : O.Life} &
+     {O.recover(O.life(List.append(&2, O.Rec, j, rest)), s, m, p) == O.Settled{} : O.Verdict} &
+     {FO.step(on_feed(xs, on_replay(List.append(&2, O.Rec, j, rest), on_opened())), i) == (FO.Eff{S.life_spec.ended(e)}, on_closed_reply(e, on_read(i))) : FO.St & String}))
+
 law once_life_step_is_spec:
   for +j: List<&2, O.Rec>
   for r: O.Rec

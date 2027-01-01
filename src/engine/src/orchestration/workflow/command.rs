@@ -2,7 +2,7 @@ use eukhe_types::workflow::WorkflowSize;
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum DynamicWorkflowArgsError {
-  #[error("Usage: /dynamic-workflow [--size small|medium|large] <request>")]
+  #[error("Usage: /workflow [--size small|medium|large] <request>")]
   Usage,
   #[error("Unknown workflow size: {name} (small, medium, or large)")]
   UnknownSize { name: String },

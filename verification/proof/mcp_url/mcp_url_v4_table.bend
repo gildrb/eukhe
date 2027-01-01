@@ -1,9 +1,31 @@
 import Base
+import ../arg_repair/base.bend as ArgBase
 import ../../bend/mcp_url.bend as Mu
 import ../../laws/mcp_url.bend as McpUrl
 import ./base/text.bend as LT
 import ./mcp_url_v4_table/octet.bend as LO
 import ./mcp_url_v4_table/table.bend as LTB
+
+def mvm.ne(+s: String, acc: String, same: Bool, e: {String.eq(s, ".localhost") == same : Bool}, h: {String.starts_with(String.reverse.go(s, acc), String.reverse(".localhost")) == False{} : Bool}) -> {same == False{} : Bool}:
+  match same:
+    case False{}:
+      {==}
+    case True{}:
+      %ArgBase.ab.str_eq(s, ".localhost", e) : {String.starts_with(String.reverse.go(_, acc), String.reverse(".localhost")) == False{} : Bool}
+      h
+
+def mvm.drop(s: String, n: Nat, acc: String, h: {String.starts_with(String.reverse.go(s, acc), String.reverse(".localhost")) == False{} : Bool}) -> {String.eq(String.drop(s, n), ".localhost") == False{} : Bool}:
+  match s n:
+    case SNil{} _:
+      {==}
+    case SCon{+c, +t} 0n:
+      mvm.ne(SCon{c, t}, acc, String.eq(SCon{c, t}, ".localhost"), {==}, h)
+    case SCon{c, t} 1n+p:
+      mvm.drop(t, p, SCon{c, acc}, h)
+
+def mvm.suffix(+s: String, -rev: String, rv: {String.reverse(s) == rev : String}, h: {String.starts_with(rev, String.reverse(".localhost")) == False{} : Bool}) -> {String.ends_with(s, ".localhost") == False{} : Bool}:
+  +no = Equal.trans(Bool, String.starts_with(String.reverse(s), String.reverse(".localhost")), String.starts_with(rev, String.reverse(".localhost")), False{}, Equal.cong(String, Bool, z => String.starts_with(z, String.reverse(".localhost")), String.reverse(s), rev, rv), h)
+  mvm.drop(s, Nat.sub(String.ends_with.len(s, 0n), String.ends_with.len(".localhost", 0n)), SNil{}, no)
 
 def mvm.go(+a: Nat, +b: Nat, +c: Nat, +d: Nat, ha: {Nat.is_le(a, 255n) == True{} : Bool}, hb: {Nat.is_le(b, 255n) == True{} : Bool}, fa: LO.mvo.OF(a), fb: LO.mvo.OF(b), fc: LO.mvo.OF(c), fd: LO.mvo.OF(d)) -> {Mu.refused(McpUrl.mu_quad(a, b, c, d)) == McpUrl.mu_v4_reserved(a, b) : Bool}:
   (a1, ar1) = fa
@@ -57,8 +79,7 @@ def mvm.go(+a: Nat, +b: Nat, +c: Nat, +d: Nat, ha: {Nat.is_le(a, 255n) == True{}
   +SP = Equal.trans(List<&2, String>, String.split(h, '.'), A <> String.split(Y2, '.'), [A, B, C, D], a7(Y2), Equal.cong(List<&2, String>, List<&2, String>, z => A <> z, String.split(Y2, '.'), [B, C, D], SP2))
   %Equal.sym(String, Mu.bare(h), h, EB) : {Mu.refused.at(Bool.or(String.eq(_, "localhost"), String.ends_with(_, ".localhost")), _) == McpUrl.mu_v4_reserved(a, b) : Bool}
   %Equal.sym(Bool, String.eq(h, "localhost"), False{}, a5(SCon{'.', Y2})) : {Mu.refused.at(Bool.or(_, String.ends_with(h, ".localhost")), h) == McpUrl.mu_v4_reserved(a, b) : Bool}
-  %Equal.sym(String, String.reverse.go(h, SNil{}), String.reverse.go(D, acc3), RV) : {Mu.refused.at(Bool.or(False{}, String.starts_with(_, String.reverse(".localhost"))), h) == McpUrl.mu_v4_reserved(a, b) : Bool}
-  %Equal.sym(Bool, String.starts_with(String.reverse.go(D, acc3), String.reverse(".localhost")), False{}, d6(acc3)) : {Mu.refused.at(Bool.or(False{}, _), h) == McpUrl.mu_v4_reserved(a, b) : Bool}
+  %Equal.sym(Bool, String.ends_with(h, ".localhost"), False{}, mvm.suffix(h, String.reverse.go(D, acc3), RV, d6(acc3))) : {Mu.refused.at(Bool.or(False{}, _), h) == McpUrl.mu_v4_reserved(a, b) : Bool}
   %Equal.sym(List<&2, String>, String.split(h, '.'), [A, B, C, D], SP) : {Mu.after_v4(Mu.v4.parts(_), h) == McpUrl.mu_v4_reserved(a, b) : Bool}
   %Equal.sym(Mu.Part, Mu.part(A), Mu.POct{Mu.dec(A, 0)}, a1) : {Mu.after_v4(Mu.quad(_, Mu.part(B), Mu.part(C), Mu.part(D)), h) == McpUrl.mu_v4_reserved(a, b) : Bool}
   %Equal.sym(Mu.Part, Mu.part(B), Mu.POct{Mu.dec(B, 0)}, b1) : {Mu.after_v4(Mu.quad(Mu.POct{Mu.dec(A, 0)}, _, Mu.part(C), Mu.part(D)), h) == McpUrl.mu_v4_reserved(a, b) : Bool}

@@ -25,23 +25,18 @@ fn normalize_search_text(value: &str) -> Vec<char> {
 pub(super) struct SearchFields {
   fields: [Vec<char>; 5],
   tokens: Vec<Vec<char>>,
+  pub(super) version: Vec<String>,
 }
 
 impl SearchFields {
-  pub(super) fn new(model: &Model) -> Self {
+  pub(super) fn new(model: &Model, full_id: &str) -> Self {
     let id: &str = &model.id;
     let short_id = id.rsplit('/').next().unwrap_or(id);
-    let full_id = format!("{}/{}", model.provider, id);
-    let raw = [
-      short_id,
-      id,
-      full_id.as_str(),
-      &model.name,
-      model.provider.as_str(),
-    ];
+    let raw = [short_id, id, full_id, &model.name, model.provider.as_str()];
     SearchFields {
       fields: raw.map(normalize_search_text),
-      tokens: raw
+      version: super::version_key(id),
+      tokens: [full_id, &model.name]
         .iter()
         .flat_map(|field| field.split([' ', '/', '_', '-']).map(normalize_search_text))
         .filter(|token| !token.is_empty())

@@ -1,3 +1,4 @@
+use crate::input::bash_bang::TAIL_MAX_BYTES;
 use crate::preferences::theme::{Theme, ThemeColor};
 use crate::render::style::Style;
 use crate::render::width::wrap_text;
@@ -5,6 +6,12 @@ use crate::transcript::error_summary::strip_ansi;
 use crate::{Line, Span};
 
 const PREVIEW_LINES: usize = 20;
+const TAIL_WINDOW: usize = TAIL_MAX_BYTES + 1;
+const TAIL_SLACK: usize = 8 * 1024;
+
+fn tail_start(output: &str) -> usize {
+  output.floor_char_boundary(output.len().saturating_sub(TAIL_WINDOW))
+}
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum BashRun {
@@ -144,15 +151,26 @@ impl BashExecutionCard {
 
   #[must_use]
   pub fn append_output(mut self, chunk: &str) -> Self {
-    let clean = strip_ansi(chunk).replace("\r\n", "\n").replace('\r', "\n");
-    self.output.push_str(&clean);
-    let keep_from = self.output.floor_char_boundary(
-      self
-        .output
-        .len()
-        .saturating_sub(crate::input::bash_bang::TAIL_MAX_BYTES + 1),
-    );
-    self.output.drain(..keep_from);
+    let stripped;
+    let mut clean = chunk;
+    if chunk.contains('\x1b') {
+      stripped = strip_ansi(chunk);
+      clean = &stripped;
+    }
+    let normalized;
+    if clean.contains('\r') {
+      normalized = clean.replace("\r\n", "\n").replace('\r', "\n");
+      clean = &normalized;
+    }
+    if clean.len() >= TAIL_WINDOW {
+      self.output.clear();
+      clean = &clean[tail_start(clean)..];
+    } else if self.output.len() + clean.len() > TAIL_WINDOW + TAIL_SLACK {
+      let keep = TAIL_WINDOW - clean.len();
+      let start = self.output.floor_char_boundary(self.output.len() - keep);
+      self.output.drain(..start);
+    }
+    self.output.push_str(clean);
     self
   }
 
@@ -164,12 +182,14 @@ impl BashExecutionCard {
     omitted: Option<eukhe_types::output::OmittedOutput>,
     artifact: Option<String>,
   ) -> Self {
+    self.output.drain(..tail_start(&self.output));
     self.run = self.run.complete(exit_code, cancelled, omitted, artifact);
     self
   }
 
   #[must_use]
   pub fn fail(mut self, message: &str) -> Self {
+    self.output.drain(..tail_start(&self.output));
     self.run = self.run.fail(message);
     self
   }
@@ -231,7 +251,8 @@ pub fn render_bash_execution(
     );
     rows.push(row);
   }
-  let (context, _view_cut) = crate::input::bash_bang::truncate_tail(&card.output);
+  let output = &card.output[tail_start(&card.output)..];
+  let (context, _view_cut) = crate::input::bash_bang::truncate_tail(output);
   let logical: Vec<&str> = if context.is_empty() {
     Vec::new()
   } else {
@@ -355,4 +376,42 @@ fn push_status_rows(
       rows.push(vec![Span::raw(" ".to_string()), Span::styled(text, style)]);
     }
   }
+}
+
+#[test]
+fn streamed_tail_matches_eager_trimming_through_compaction() {
+  use crate::preferences::theme::ColorMode;
+  let theme = Theme::builtin("forge", ColorMode::Color256);
+  let mut card = BashExecutionCard::new_running("id", "cmd", false);
+  let mut eager = card.clone();
+  let large = "界".repeat(TAIL_WINDOW);
+  let fill = "x".repeat(TAIL_SLACK - 1);
+  for chunk in [
+    large.as_str(),
+    "\r",
+    "\n\x1b[31mred\x1b[0m\r\n",
+    fill.as_str(),
+    "終\rnext",
+    "\n",
+  ] {
+    card = card.append_output(chunk);
+    eager
+      .output
+      .push_str(&strip_ansi(chunk).replace("\r\n", "\n").replace('\r', "\n"));
+    let start = eager
+      .output
+      .floor_char_boundary(eager.output.len().saturating_sub(TAIL_MAX_BYTES + 1));
+    eager.output.drain(..start);
+    assert!(card.output.len() <= TAIL_WINDOW + TAIL_SLACK);
+    assert_eq!(&card.output[tail_start(&card.output)..], eager.output);
+    for expanded in [false, true] {
+      let render = |card| render_bash_execution(card, 0, expanded, "Esc", &theme, 80);
+      assert_eq!(render(&card), render(&eager));
+    }
+  }
+  assert_eq!(card.clone().fail("failed").output, eager.output);
+  assert_eq!(
+    card.complete(Some(0), false, None, None).output,
+    eager.output
+  );
 }

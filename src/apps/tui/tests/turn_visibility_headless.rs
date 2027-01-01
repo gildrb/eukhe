@@ -256,6 +256,7 @@ fn serve(listener: &UnixListener, initial: Snapshot, script: Vec<Act>) {
     }
   }
   requests.join().expect("mock request loop");
+  assert!(prompt_rx.try_recv().is_err(), "unexpected duplicate prompt");
 }
 
 fn run(initial: Snapshot, script: Vec<Act>, steps: Vec<HeadlessStep>) -> Vec<String> {
@@ -599,8 +600,54 @@ fn f7_a_lost_ack_names_the_next_step() {
   assert_ended_with_one_row(
     &frames,
     "may still be in flight",
-    "Next: wait for the turn to show here; if it does not, send the message again.",
+    "Next: check this session for the turn. Do not resend while delivery is uncertain.",
   );
+}
+
+#[test]
+fn a_slow_prompt_refusal_recovers_the_draft_once() {
+  let frames = run(
+    Snapshot::idle(Vec::new()),
+    vec![
+      Act::Prompt,
+      Act::Hold(LOST_ACK_MS),
+      Act::Refuse("Queue is full"),
+    ],
+    vec![HeadlessStep::WaitMs(LOST_ACK_MS + 300)],
+  );
+  assert_ended_with_one_row(
+    &frames,
+    "Queue is full",
+    "the message is back in the editor",
+  );
+  assert!(!all_frames(&frames).contains("may still be in flight"));
+}
+
+#[test]
+fn a_slow_prompt_ack_is_not_a_failed_turn() {
+  let mut script = vec![
+    Act::Prompt,
+    Act::Hold(LOST_ACK_MS),
+    Act::Admit,
+    Act::Hold(300),
+  ];
+  script.extend(answering_turn());
+  let frames = run(
+    Snapshot::idle(Vec::new()),
+    script,
+    vec![
+      HeadlessStep::WaitRender {
+        needle: ANSWER.to_string(),
+        timeout_ms: LOST_ACK_MS + 4_000,
+      },
+      HeadlessStep::WaitMs(300),
+    ],
+  );
+  assert_loader_until(&frames, ANSWER);
+  let shown = all_frames(&frames);
+  assert!(!shown.contains("Error:") && !shown.contains("may still be in flight"));
+  assert!(shown.contains("Queued"));
+  assert_eq!(frames.last().and_then(|frame| loader(frame)), None);
 }
 
 #[test]

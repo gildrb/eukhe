@@ -8,25 +8,58 @@ use supervisor_wire::write_json;
 
 use std::os::unix::net::UnixListener;
 use std::path::PathBuf;
+use std::time::Duration;
 
+use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use eukhe_tui::interactive::{
   run_interactive, HeadlessPlan, HeadlessStep, InteractiveOptions, SessionSelection, UiMode,
 };
 use serde_json::{json, Value};
 
-fn serve(listener: &UnixListener, refresh: &Result<Value, &str>) -> Vec<Value> {
+enum Refresh {
+  Immediate(Result<Value, &'static str>),
+  Stalled,
+  BeforeAttachCatalog,
+}
+
+fn serve(listener: &UnixListener, refresh: &Refresh) -> Vec<Value> {
   let (stream, _) = listener.accept().expect("accept");
   let mut writer = stream.try_clone().expect("clone mock socket");
   write_json(&mut writer, &supervisor_wire::hello(json!([])));
   let mut received = Vec::new();
+  let mut catalogs = 0;
+  let mut deferred = None;
   for request in commands::read(stream) {
     let (id, command_type, command) = request.parts();
     let answer: Result<Value, &str> = match command_type {
       "attach" => Ok(attach_data()),
-      "get_model_catalog" => Err("catalog unavailable"),
+      "get_model_catalog" => {
+        catalogs += 1;
+        match refresh {
+          Refresh::Immediate(_) => Err("catalog unavailable"),
+          Refresh::Stalled => continue,
+          Refresh::BeforeAttachCatalog => {
+            deferred = Some(json!({
+              "type": "response", "id": id, "command": command_type, "success": true,
+              "data": { "models": [], "lines": ["obsolete catalog"] },
+            }));
+            continue;
+          }
+        }
+      }
       "refresh_models" => {
         received.push(command.clone());
-        refresh.clone()
+        match refresh {
+          Refresh::Immediate(answer) => answer.clone(),
+          Refresh::Stalled => continue,
+          Refresh::BeforeAttachCatalog => Ok(refreshed_answer()),
+        }
+      }
+      "get_connection_state" if !received.is_empty() => {
+        if let Some(response) = deferred.take() {
+          write_json(&mut writer, &response);
+        }
+        Ok(json!({}))
       }
       _ => Ok(json!({})),
     };
@@ -42,6 +75,8 @@ fn serve(listener: &UnixListener, refresh: &Result<Value, &str>) -> Vec<Value> {
     }
     write_json(&mut writer, &response);
   }
+  assert_eq!(catalogs, 1);
+  assert!(deferred.is_none());
   received
 }
 
@@ -113,10 +148,7 @@ fn options(socket: PathBuf) -> InteractiveOptions {
   }
 }
 
-fn run(
-  refresh: Result<Value, &'static str>,
-  steps: Vec<HeadlessStep>,
-) -> (Vec<String>, Vec<Value>) {
+fn run(refresh: Refresh, steps: Vec<HeadlessStep>) -> (Vec<String>, Vec<Value>) {
   std::env::remove_var("TMUX");
   let dir = tempfile::TempDir::new().expect("temp dir");
   let socket = dir.path().join("tui.sock");
@@ -132,9 +164,17 @@ fn run(
     height: 30,
   };
   let frames = runtime
-    .block_on(run_interactive(options(socket), UiMode::Headless(plan)))
+    .block_on(async {
+      tokio::time::timeout(
+        Duration::from_secs(1),
+        run_interactive(options(socket), UiMode::Headless(plan)),
+      )
+      .await
+      .expect("refresh and menu frames must not wait on stalled requests")
+    })
     .expect("interactive run")
     .frames;
+  drop(runtime);
   let received = handle.join().expect("mock supervisor finished");
   (frames, received)
 }
@@ -153,7 +193,7 @@ fn wait(needle: &str) -> HeadlessStep {
 #[test]
 fn the_refresh_shows_its_report() {
   let (frames, received) = run(
-    Ok(refreshed_answer()),
+    Refresh::Immediate(Ok(refreshed_answer())),
     vec![
       wait("[M] faux-1"),
       submit("/model refresh"),
@@ -164,6 +204,14 @@ fn the_refresh_shows_its_report() {
     ],
   );
   let all = frames.join("\n---frame---\n");
+  assert!(
+    frames.iter().any(|frame| {
+      frame.contains("Model lists refreshed at 11:00")
+        && frame.contains("prov: 1 new, 2 already known")
+        && frame.contains("prov/refreshed-1  Refreshed One")
+    }),
+    "frames:\n{all}"
+  );
   assert_eq!(
     received,
     vec![json!({ "type": "refresh_models", "activeSessionId": "s1" })],
@@ -174,7 +222,7 @@ fn the_refresh_shows_its_report() {
 #[test]
 fn a_refused_refresh_is_the_error_row() {
   let (frames, received) = run(
-    Err("the overlay does not write"),
+    Refresh::Immediate(Err("the overlay does not write")),
     vec![
       wait("[M] faux-1"),
       wait("Could not load model catalog:"),
@@ -186,4 +234,66 @@ fn a_refused_refresh_is_the_error_row() {
   );
   let all = frames.join("\n---frame---\n");
   assert_eq!(received.len(), 1, "frames:\n{all}");
+  assert!(all.contains("catalog unavailable"), "frames:\n{all}");
+  assert!(all.contains("the overlay does not write"), "frames:\n{all}");
+}
+
+#[test]
+fn a_stalled_refresh_allows_search_cancel_and_reopen_without_another_load() {
+  let (frames, received) = run(
+    Refresh::Stalled,
+    vec![
+      HeadlessStep::FrameGate,
+      wait("[M] faux-1"),
+      submit("/model refresh"),
+      wait("Refreshing model lists..."),
+      submit("/model"),
+      wait("Loading models..."),
+      HeadlessStep::Type("zebra".into()),
+      wait("zebra"),
+      HeadlessStep::Key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE)),
+      HeadlessStep::WaitGone {
+        needle: "Loading models...".into(),
+        timeout_ms: 900,
+      },
+      submit("/model"),
+      wait("Loading models..."),
+    ],
+  );
+  assert_eq!(received.len(), 1);
+  let mut loading = frames
+    .iter()
+    .filter(|frame| frame.contains("Loading models..."));
+  assert!(loading.any(|frame| frame.contains("Search models")));
+  assert!(loading.any(|frame| frame.contains("zebra")));
+  assert!(loading.any(|frame| frame.contains("Search models") && !frame.contains("zebra")));
+}
+
+#[test]
+fn a_late_attach_catalog_cannot_replace_the_refresh_in_the_picker() {
+  let (frames, received) = run(
+    Refresh::BeforeAttachCatalog,
+    vec![
+      HeadlessStep::FrameGate,
+      wait("[M] faux-1"),
+      submit("/model refresh"),
+      wait("prov/refreshed-1  Refreshed One"),
+      submit("/model"),
+      wait("Search models"),
+      HeadlessStep::Type("FRESH".into()),
+      wait("FRESH"),
+    ],
+  );
+  assert_eq!(received.len(), 1);
+  assert!(!frames
+    .iter()
+    .any(|frame| frame.contains("obsolete catalog")));
+  let picker = frames.last().expect("picker frame");
+  assert!(picker.contains("FRESH"), "{picker}");
+  assert!(
+    picker
+      .lines()
+      .any(|line| line.starts_with('>') && line.contains("Refreshed One")),
+    "{picker}"
+  );
 }

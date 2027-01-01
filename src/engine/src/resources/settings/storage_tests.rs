@@ -186,3 +186,17 @@ fn relative_agent_dir_locks_and_loads() {
   // resolves from inside the chdir window.
   assert!(cwd.path().join(&relative).join("settings.json").exists());
 }
+
+#[test]
+fn a_panicking_update_leaves_the_previous_document_readable() {
+  let storage = InMemorySettingsStorage::default();
+  let scope = SettingsScope::Global;
+  storage
+    .with_lock(scope, &mut |_| Some("{}".into()))
+    .unwrap();
+  assert!(std::panic::catch_unwind(|| {
+    storage.with_lock(scope, &mut |_| panic!("interrupted update"))
+  })
+  .is_err());
+  assert_eq!(storage.read(scope).unwrap().as_deref(), Some("{}"));
+}

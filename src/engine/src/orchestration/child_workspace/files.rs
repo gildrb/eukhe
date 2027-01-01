@@ -182,6 +182,10 @@ pub(super) enum Listing {
 const MAX_PATH_BYTES: usize = 16 * 1024 * 1024;
 const MAX_GIT_RECORD: u64 = 64 * 1024;
 
+#[derive(Debug, thiserror::Error)]
+#[error("workspace exceeds {MAX_WORKSPACE_FILES} files or {MAX_PATH_BYTES} bytes of file names; narrow the workspace or assign paths inside smaller repositories")]
+struct CopyLimit;
+
 #[derive(Default)]
 struct Paths {
   names: BTreeSet<PathBuf>,
@@ -194,10 +198,7 @@ impl Paths {
     if self.names.insert(path) {
       self.bytes += bytes;
       if self.names.len() > MAX_WORKSPACE_FILES || self.bytes > MAX_PATH_BYTES {
-        return Err(io::Error::other(format!(
-          "workspace exceeds {MAX_WORKSPACE_FILES} files or {MAX_PATH_BYTES} bytes of file names; \
-           narrow the workspace or spawn the child with workspace=\"shared\""
-        )));
+        return Err(io::Error::other(CopyLimit));
       }
     }
     Ok(())
@@ -209,8 +210,14 @@ pub(super) fn walk(
   listing: Listing,
   left_out: Vec<PathBuf>,
 ) -> io::Result<BTreeSet<PathBuf>> {
+  collect_paths(walked(dir, listing, left_out))
+}
+
+fn collect_paths(
+  entries: impl Iterator<Item = io::Result<PathBuf>>,
+) -> io::Result<BTreeSet<PathBuf>> {
   let mut paths = Paths::default();
-  for path in walked(dir, listing, left_out) {
+  for path in entries {
     paths.insert(path?)?;
   }
   Ok(paths.names)
@@ -220,6 +227,15 @@ pub(super) fn walked(
   dir: &Path,
   listing: Listing,
   left_out: Vec<PathBuf>,
+) -> impl Iterator<Item = io::Result<PathBuf>> + '_ {
+  walk_under(dir, listing, left_out, BTreeSet::new())
+}
+
+fn walk_under(
+  dir: &Path,
+  listing: Listing,
+  left_out: Vec<PathBuf>,
+  projects: BTreeSet<PathBuf>,
 ) -> impl Iterator<Item = io::Result<PathBuf>> + '_ {
   let mut builder = ignore::WalkBuilder::new(dir);
   builder.standard_filters(false).follow_links(false);
@@ -232,10 +248,13 @@ pub(super) fn walked(
   let root = dir.to_path_buf();
   builder.filter_entry(move |entry| {
     !matches!(entry.file_name().to_str(), Some(".git" | ".jj"))
-      && !entry
-        .path()
-        .strip_prefix(&root)
-        .is_ok_and(|relative| left_out.iter().any(|out| relative == out.as_path()))
+      && entry.path().strip_prefix(&root).is_ok_and(|relative| {
+        !left_out.iter().any(|out| relative == out)
+          && (projects.is_empty()
+            || projects
+              .iter()
+              .any(|project| relative.starts_with(project) || project.starts_with(relative)))
+      })
   });
   builder.build().filter_map(move |entry| match entry {
     Err(error) if error.io_error().is_some_and(gone) && fs::symlink_metadata(dir).is_ok() => None,
@@ -248,16 +267,62 @@ pub(super) fn walked(
   })
 }
 
-#[tracing::instrument(level = "debug")]
+fn project_root(dir: &Path, unit: &Path, left_out: &[PathBuf]) -> io::Result<PathBuf> {
+  if unit.as_os_str().is_empty()
+    || unit.components().any(
+      |part| !matches!(part, std::path::Component::Normal(name) if name != ".git" && name != ".jj"),
+    )
+    || left_out.iter().any(|out| unit.starts_with(out))
+  {
+    return Err(io::Error::other(CopyLimit));
+  }
+  let mut root = PathBuf::new();
+  for part in unit {
+    root.push(part);
+    let path = dir.join(&root);
+    if !if_present(fs::symlink_metadata(&path))?.is_some_and(|meta| meta.is_dir()) {
+      break;
+    }
+    for marker in [".git", ".jj"] {
+      if if_present(fs::symlink_metadata(path.join(marker)))?
+        .is_some_and(|meta| meta.is_dir() || (marker == ".git" && meta.is_file()))
+      {
+        return Ok(root);
+      }
+    }
+  }
+  Err(io::Error::other(CopyLimit))
+}
+
+#[tracing::instrument(level = "debug", skip(scope))]
 pub(super) async fn parent_paths(
   dir: &Path,
   left_out: Vec<PathBuf>,
+  scope: &[String],
 ) -> anyhow::Result<BTreeSet<PathBuf>> {
   if let Some(paths) = git_paths(dir, &left_out).await? {
     return Ok(paths);
   }
   let dir = dir.to_path_buf();
-  Ok(tokio::task::spawn_blocking(move || walk(&dir, Listing::NotIgnored, left_out)).await??)
+  let excluded = left_out.clone();
+  let parent = dir.clone();
+  match tokio::task::spawn_blocking(move || walk(&parent, Listing::NotIgnored, excluded)).await? {
+    Err(error)
+      if !scope.is_empty() && matches!(error.get_ref(), Some(cause) if cause.is::<CopyLimit>()) => {
+    }
+    result => return Ok(result?),
+  }
+  let scope = scope.to_vec();
+  Ok(
+    tokio::task::spawn_blocking(move || {
+      let projects = scope
+        .iter()
+        .map(|unit| project_root(&dir, Path::new(unit), &left_out))
+        .collect::<io::Result<BTreeSet<_>>>()?;
+      collect_paths(walk_under(&dir, Listing::NotIgnored, left_out, projects))
+    })
+    .await??,
+  )
 }
 
 pub(super) async fn git_paths(
@@ -324,6 +389,36 @@ async fn read_git_paths(
 #[cfg(test)]
 mod tests {
   use super::*;
+
+  #[test]
+  fn a_scoped_copy_requires_unambiguous_relative_project_roots() -> io::Result<()> {
+    let parent = tempfile::tempdir()?;
+    let dir = parent.path();
+    fs::create_dir_all(dir.join("repo/.jj"))?;
+    fs::create_dir_all(dir.join("repo/state/.git"))?;
+    std::os::unix::fs::symlink(dir.join("repo"), dir.join("link"))?;
+    let excluded = [PathBuf::from("repo/state")];
+    for unit in [
+      "",
+      ".",
+      "/repo",
+      "repo/../elsewhere",
+      "repo/.jj",
+      "repo/state/a",
+      "link/file",
+      "missing",
+    ] {
+      assert!(
+        project_root(dir, Path::new(unit), &excluded).is_err(),
+        "{unit:?}"
+      );
+    }
+    assert_eq!(
+      project_root(dir, Path::new("repo/new/file"), &excluded)?,
+      Path::new("repo")
+    );
+    Ok(())
+  }
 
   #[tokio::test]
   async fn git_rejects_an_oversized_or_partial_record() {

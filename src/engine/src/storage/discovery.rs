@@ -13,6 +13,7 @@ use eukhe_durable::harness::types::AgentState;
 use eukhe_durable::session::{SessionError, SessionResult};
 use eukhe_durable::storage::jsonl::{self, JsonlGeneration, JsonlSnapshot};
 use eukhe_durable::types::{ConversationId, EntryRecord, ROOT_CONVERSATION_ID};
+use futures::future::join_all;
 use serde::{de::DeserializeOwned, Serialize};
 
 use crate::storage::history::discovery::{
@@ -24,6 +25,7 @@ use crate::storage::main_conversation::SESSION_DOC;
 use crate::storage::staging::rule::{self, Form, Obs, Pick, Seen};
 
 const LEGACY_EXTENSION: &str = "jsonl";
+const CONCURRENT_READS: usize = 4;
 
 type SessionRead<T> = (AgentState, Option<T>, JsonlGeneration);
 
@@ -186,84 +188,170 @@ pub async fn list_sessions(
   sessions_dir: &Path,
   cx: &Context,
 ) -> ListingResult<Vec<SessionListing>> {
+  discover(sessions_dir, None, cx).await
+}
+
+enum CandidateCwd {
+  Deferred,
+  Read(Option<String>),
+}
+
+struct Candidate {
+  path: PathBuf,
+  name: Option<String>,
+  form: Form,
+  pick: Pick,
+  modified: Option<SystemTime>,
+  cwd_bound: Option<u64>,
+}
+
+impl Candidate {
+  async fn read_cwd(&self, defer: bool, cx: &Context) -> ListingResult<CandidateCwd> {
+    Ok(match self.pick {
+      Pick::Skip => CandidateCwd::Read(None),
+      Pick::Store(_) if defer => CandidateCwd::Deferred,
+      Pick::Store(_) => CandidateCwd::Read(read_durable_cwd(&self.path, cx).await),
+      Pick::Legacy(_) => CandidateCwd::Read(read_legacy_cwd(self.path.clone()).await?),
+    })
+  }
+}
+
+fn durable_metadata(path: &Path) -> (Option<SystemTime>, Option<u64>) {
+  let Ok(files) = std::fs::read_dir(path) else {
+    return (None, None);
+  };
+  let mut modified = None;
+  let mut document_bytes = Some(0_u64);
+  for file in files {
+    let Ok((name, metadata)) = file.and_then(|file| Ok((file.file_name(), file.metadata()?)))
+    else {
+      document_bytes = None;
+      continue;
+    };
+    if metadata.is_file() {
+      modified = modified.max(metadata.modified().ok());
+      if name.as_encoded_bytes().starts_with(b"doc-") {
+        document_bytes = document_bytes.and_then(|bytes| bytes.checked_add(metadata.len()));
+      }
+    }
+  }
+  (modified, document_bytes)
+}
+
+fn scan_candidates(dir: &Path) -> ListingResult<(Vec<Candidate>, ListingBudget)> {
+  let (listed, budget) = scan_directory(dir)?;
+  let picks = rule::scan(&seen(&listed));
+  let candidates = listed
+    .into_iter()
+    .zip(picks)
+    .map(|((path, name, form), pick)| {
+      let (modified, cwd_bound) = match pick {
+        Pick::Skip => (None, Some(0)),
+        Pick::Store(_) => durable_metadata(&path),
+        Pick::Legacy(_) => std::fs::metadata(&path).map_or((None, None), |metadata| {
+          (metadata.modified().ok(), Some(metadata.len()))
+        }),
+      };
+      Candidate {
+        path,
+        name,
+        form,
+        pick,
+        modified,
+        cwd_bound,
+      }
+    })
+    .collect();
+  Ok((candidates, budget))
+}
+
+async fn discover(
+  sessions_dir: &Path,
+  newest_for: Option<&Path>,
+  cx: &Context,
+) -> ListingResult<Vec<SessionListing>> {
   let dir = sessions_dir.to_owned();
-  let (mut listed, mut budget) =
-    match tokio::task::spawn_blocking(move || scan_directory(&dir)).await {
+  let (mut candidates, mut budget) =
+    match tokio::task::spawn_blocking(move || scan_candidates(&dir)).await {
       Ok(listed) => listed?,
       Err(error) => {
         tracing::warn!(%error, "reading session directory failed");
         return Ok(Vec::new());
       }
     };
-  let seens = seen(&listed);
-  let picks = rule::scan(&seens);
-  let mut facts = Vec::with_capacity(listed.len());
-  for ((path, _, _), pick) in listed.iter().zip(picks) {
-    let (cwd, times) = candidate_facts(path, pick, cx).await?;
-    budget.charge(cwd.as_ref().map_or(0, String::capacity))?;
-    facts.push((cwd, times));
+  let defer = newest_for.is_some()
+    && candidates
+      .iter()
+      .try_fold(0_u64, |sum, candidate| {
+        sum.checked_add(candidate.cwd_bound?)
+      })
+      .is_some_and(|bound| budget.covers(bound));
+  let mut cwds = Vec::with_capacity(candidates.len());
+  for batch in candidates.chunks(CONCURRENT_READS) {
+    let reads = batch.iter().map(|candidate| candidate.read_cwd(defer, cx));
+    for read in join_all(reads).await {
+      let cwd = read?;
+      if let CandidateCwd::Read(Some(value)) = &cwd {
+        budget.charge(value.capacity())?;
+      }
+      cwds.push(cwd);
+    }
   }
-  let obs: Vec<Obs<'_>> = seens
+  let target = newest_for.map(|cwd| std::path::absolute(cwd).unwrap_or_else(|_| cwd.to_owned()));
+  let target = target.as_deref().map(Path::to_string_lossy);
+  let obs: Vec<_> = candidates
     .iter()
-    .zip(&mut facts)
-    .map(|(seen, (cwd, times))| Obs {
-      seen: *seen,
-      cwd: cwd.as_deref(),
-      times: std::mem::take(times),
+    .zip(&cwds)
+    .map(|(candidate, cwd)| Obs {
+      seen: Seen {
+        name: candidate.name.as_deref(),
+        form: candidate.form,
+      },
+      cwd: match cwd {
+        CandidateCwd::Deferred => target.as_deref(),
+        CandidateCwd::Read(value) => value.as_deref(),
+      },
+      times: candidate.modified.into_iter().collect(),
     })
     .collect();
   let rows = rule::rows(&obs);
   drop(obs);
-  drop(seens);
-  Ok(
-    rows
-      .into_iter()
-      .filter_map(|row| {
-        let (path, _, _) = listed.get_mut(row.at)?;
-        let cwd = facts.get_mut(row.at)?.0.take()?;
-        let (id, location) = match row.pick {
-          Pick::Store(id) => (id, SessionLocation::Durable(std::mem::take(path))),
-          Pick::Legacy(id) => (id, SessionLocation::Legacy(std::mem::take(path))),
-          Pick::Skip => return None,
+  let mut listings = Vec::with_capacity(if newest_for.is_some() { 1 } else { rows.len() });
+  for row in rows {
+    let Some(candidate) = candidates.get_mut(row.at) else {
+      continue;
+    };
+    let cwd = match cwds.get_mut(row.at) {
+      Some(CandidateCwd::Deferred) => {
+        let Some(cwd) = read_durable_cwd(&candidate.path, cx).await else {
+          continue;
         };
-        Some(SessionListing {
-          id,
-          location,
-          cwd,
-          modified: row.time,
-        })
-      })
-      .collect(),
-  )
-}
-
-async fn candidate_facts(
-  path: &Path,
-  pick: Pick,
-  cx: &Context,
-) -> ListingResult<(Option<String>, Vec<SystemTime>)> {
-  Ok(match pick {
-    Pick::Skip => (None, Vec::new()),
-    Pick::Store(_) => {
-      let cwd = read_durable_cwd(path, cx).await;
-      let path = path.to_owned();
-      let times =
-        tokio::task::spawn_blocking(move || jsonl::file_times(&path).max().into_iter().collect())
-          .await
-          .unwrap_or_default();
-      (cwd, times)
+        budget.charge(cwd.capacity())?;
+        cwd
+      }
+      Some(CandidateCwd::Read(Some(value))) => std::mem::take(value),
+      Some(CandidateCwd::Read(None)) | None => continue,
+    };
+    if newest_for.is_some_and(|target| !session_cwd_matches(&cwd, target)) {
+      continue;
     }
-    Pick::Legacy(_) => {
-      let modified = tokio::fs::metadata(path)
-        .await
-        .ok()
-        .and_then(|metadata| metadata.modified().ok());
-      (
-        read_legacy_cwd(path.to_owned()).await?,
-        modified.into_iter().collect(),
-      )
+    let path = std::mem::take(&mut candidate.path);
+    let (id, location) = match row.pick {
+      Pick::Store(id) => (id, SessionLocation::Durable(path)),
+      Pick::Legacy(id) => (id, SessionLocation::Legacy(path)),
+      Pick::Skip => continue,
+    };
+    listings.push(SessionListing {
+      id,
+      location,
+      cwd,
+      modified: row.time,
+    });
+    if newest_for.is_some() {
+      break;
     }
-  })
+  }
+  Ok(listings)
 }
 
 /// # Errors
@@ -272,12 +360,7 @@ pub async fn most_recent_session_for_cwd(
   cwd: &Path,
   cx: &Context,
 ) -> ListingResult<Option<SessionListing>> {
-  Ok(
-    list_sessions(sessions_dir, cx)
-      .await?
-      .into_iter()
-      .find(|listing| session_cwd_matches(&listing.cwd, cwd)),
-  )
+  Ok(discover(sessions_dir, Some(cwd), cx).await?.pop())
 }
 
 /// # Errors
@@ -429,4 +512,26 @@ async fn main_agent(
     .unwrap_or(ROOT_CONVERSATION_ID);
   let agent = view.document(&AGENT_DOC, main, cx).await?;
   Ok((main, agent))
+}
+
+#[tokio::test]
+async fn newest_match_does_not_hide_aggregate_catalog_limit() -> anyhow::Result<()> {
+  let fixture = tests::fixture();
+  let header_cwd = "a".repeat(16 * 1024 * 1024 - 8192);
+  for name in ["one", "two"] {
+    fixture.legacy(name, Path::new(&header_cwd));
+  }
+  let older = fixture.legacy("old", Path::new(&"b".repeat(32 * 1024)));
+  crate::storage::import_legacy_session(&older, &fixture.sessions.join("old"), tests::cx()).await?;
+  let target = fixture.project("target");
+  let newest = fixture.legacy("new", &target);
+  std::fs::File::options()
+    .write(true)
+    .open(newest)?
+    .set_modified(SystemTime::now() + std::time::Duration::from_secs(60))?;
+  assert_eq!(
+    most_recent_session_for_cwd(&fixture.sessions, &target, tests::cx()).await,
+    Err(SessionSelectorError::CatalogLimit)
+  );
+  Ok(())
 }

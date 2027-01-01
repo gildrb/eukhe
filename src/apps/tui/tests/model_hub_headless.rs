@@ -61,6 +61,9 @@ fn serve(listener: &UnixListener, commands: &Mutex<Vec<Value>>, settings: &HubSe
   for request in commands::read(stream) {
     let (id, kind, command) = request.parts();
     commands.lock().expect("commands").push(command.clone());
+    if settings.stall_model_reads && matches!(kind, "get_model_catalog" | "get_connection_state") {
+      continue;
+    }
     if kind == "set_model" && command.get("allRoles") == Some(&Value::Bool(true)) {
       *settings.all.lock().expect("all") = Some(format!(
         "{}/{}",
@@ -109,6 +112,7 @@ fn serve(listener: &UnixListener, commands: &Mutex<Vec<Value>>, settings: &HubSe
 
 #[derive(Default)]
 struct HubSettings {
+  stall_model_reads: bool,
   roles: Mutex<HashMap<&'static str, String>>,
   project: Mutex<HashMap<&'static str, String>>,
   all: Mutex<Option<String>>,
@@ -388,6 +392,72 @@ fn first_frame_with<'a>(frames: &'a [String], needle: &str) -> &'a str {
     .iter()
     .find(|frame| frame.contains(needle))
     .unwrap_or_else(|| panic!("no frame contains {needle:?}"))
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn cold_hub_and_scope_accept_search_and_close_during_one_stalled_catalog_load() {
+  let dir = tempfile::TempDir::new().expect("temp dir");
+  let socket = dir.path().join("tui.sock");
+  let listener = UnixListener::bind(&socket).expect("bind mock socket");
+  let commands: Arc<Mutex<Vec<Value>>> = Arc::default();
+  let recorded = Arc::clone(&commands);
+  let settings = Arc::new(HubSettings {
+    stall_model_reads: true,
+    ..HubSettings::default()
+  });
+  let served = Arc::clone(&settings);
+  let handle = std::thread::spawn(move || serve(&listener, &recorded, &served));
+  let options = InteractiveOptions {
+    client_settings: Some(settings),
+    ..headless::options(socket)
+  };
+  let interactions = [
+    ("/model", "Select model", "hubquery"),
+    ("/model-scope", "Scoped models", "scopequery"),
+  ];
+  let mut steps = Vec::new();
+  for (command, title, query) in interactions {
+    steps.extend([
+      HeadlessStep::Submit(command.into()),
+      wait_for(title),
+      HeadlessStep::Type(query.into()),
+      wait_for(query),
+      key(KeyCode::Esc),
+      HeadlessStep::WaitGone {
+        needle: title.into(),
+        timeout_ms: 900,
+      },
+    ]);
+  }
+  let run = run_interactive(
+    options,
+    UiMode::Headless(HeadlessPlan {
+      steps,
+      width: 120,
+      height: 40,
+    }),
+  );
+  let outcome = tokio::time::timeout(std::time::Duration::from_secs(1), run)
+    .await
+    .expect("open, search and close both menus without waiting for catalog replies")
+    .expect("interactive run");
+  handle.join().expect("mock daemon finished");
+  for (_, title, query) in interactions {
+    let mut loading = outcome
+      .frames
+      .iter()
+      .filter(|frame| frame.contains(title) && frame.contains("Loading models..."));
+    assert!(
+      loading.any(|frame| frame.contains("Search models")),
+      "{title}"
+    );
+    assert!(loading.any(|frame| frame.contains(query)), "{query}");
+  }
+  let commands = commands.lock().expect("commands");
+  let count = |kind: &str| commands.iter().filter(|cmd| cmd["type"] == kind).count();
+  assert_eq!(count("get_model_catalog"), 1);
+  assert_eq!(count("get_connection_state"), 2);
+  assert_eq!(count("set_scoped_models"), 0);
 }
 
 #[test]

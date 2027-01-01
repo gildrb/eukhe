@@ -29,6 +29,18 @@ pub enum ResourceDiagnostic {
   },
 }
 
+impl std::fmt::Display for ResourceDiagnostic {
+  fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+    match self {
+      Self::Warning { message, path } | Self::Error { message, path } => match path {
+        Some(path) => write!(f, "{path}: {message}"),
+        None => f.write_str(message),
+      },
+      Self::Collision { message, .. } => f.write_str(message),
+    }
+  }
+}
+
 pub(super) fn warning(path: &std::path::Path, message: impl Into<String>) -> ResourceDiagnostic {
   ResourceDiagnostic::Warning {
     message: message.into(),

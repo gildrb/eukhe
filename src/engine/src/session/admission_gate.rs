@@ -13,11 +13,14 @@ use eukhe_types::pi_ai::{
   AssistantMessage, AssistantMessageDiagnostic, AssistantMessageEvent, DiagnosticKind, ErrorReason,
   Model, StopReason, TranscriptContext, Usage,
 };
+use futures::future::OptionFuture;
 use futures::{FutureExt as _, StreamExt as _};
+use tokio_util::sync::WaitForCancellationFuture;
 
 use crate::budget::{gate_provider, BudgetGate};
 use crate::session::admission::{
-  AdmissionError, AdmissionHandle, QueuedNotice, ADMISSION_CAPACITY_DIAGNOSTIC,
+  AdmissionError, AdmissionFeedback, AdmissionHandle, AdmissionOutcome, ModelPermit, QueuedNotice,
+  ADMISSION_CAPACITY_DIAGNOSTIC,
 };
 use crate::session::settings::EukheSettings;
 
@@ -117,33 +120,55 @@ fn abort_stream(sink: &WeakAssistantMessageEventStream, model: &Model) {
 }
 
 async fn forward(
-  inner: AssistantMessageEventStream,
+  start: impl FnOnce() -> AssistantMessageEventStream,
   sink: &WeakAssistantMessageEventStream,
   cancellation: &StreamCancellation,
+  preempted: Option<WaitForCancellationFuture<'_>>,
   model: &Model,
-) {
-  let mut events = inner.events();
+) -> AdmissionFeedback {
+  let aborted = async {
+    tokio::select! {
+      _ = cancellation.signal().cancelled() => {}
+      Some(()) = OptionFuture::from(preempted) => {}
+    }
+  };
   let closed = sink.closed();
-  let aborted = cancellation.signal().cancelled();
   tokio::pin!(closed, aborted);
+  if sink.is_closed() {
+    return AdmissionOutcome::Cancelled.into();
+  }
+  if aborted.as_mut().now_or_never().is_some() {
+    abort_stream(sink, model);
+    return AdmissionOutcome::Cancelled.into();
+  }
+  let inner = start();
+  let mut events = inner.events();
   loop {
     let event = tokio::select! {
       biased;
-      () = &mut closed => return,
-      _ = &mut aborted => {
+      () = &mut closed => return AdmissionOutcome::Cancelled.into(),
+      () = &mut aborted => {
         abort_stream(sink, model);
-        return;
+        return AdmissionOutcome::Cancelled.into();
       }
       event = events.next() => event,
     };
-    let Some(sink) = sink.upgrade() else {
-      return;
+    let Some(output) = sink.upgrade() else {
+      return AdmissionOutcome::Cancelled.into();
     };
     if let Some(event) = event {
-      sink.push(event);
+      let feedback = event.terminal_message().map(AdmissionFeedback::of);
+      output.push(event);
+      if let Some(feedback) = feedback {
+        return feedback;
+      }
+    } else if let Some(message) = inner.result().now_or_never() {
+      let feedback = AdmissionFeedback::of(&message);
+      output.end(Some(message));
+      return feedback;
     } else {
-      sink.end(inner.result().now_or_never());
-      return;
+      abort_stream(sink, model);
+      return AdmissionOutcome::Cancelled.into();
     }
   }
 }
@@ -226,17 +251,18 @@ impl AdmissionGate {
         Some(Ok(permit)) => permit,
       };
       tracked.generating();
-      if sink.is_closed() {
-        return;
-      }
-      if cancellation.signal().aborted() {
-        abort_stream(&sink, &model);
-        return;
-      }
-      let inner = start(&model, &context);
-      forward(inner, &sink, &cancellation, &model).await;
+      let feedback = forward(
+        || start(&model, &context),
+        &sink,
+        &cancellation,
+        permit.as_ref().map(ModelPermit::preempted),
+        &model,
+      )
+      .await;
       drop(cancellation);
-      drop(permit);
+      if let Some(permit) = permit {
+        permit.finish_feedback(feedback);
+      }
       drop(tracked);
     });
     outer

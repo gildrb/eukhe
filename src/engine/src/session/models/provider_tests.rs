@@ -1731,6 +1731,70 @@ async fn failover_returns_to_a_provider_only_after_its_backoff() {
   );
 }
 
+#[tokio::test(start_paused = true)]
+async fn retry_after_survives_failover_and_governs_the_next_wait() {
+  use crate::session::admission::{AdmissionFeedback, AdmissionOutcome};
+  use eukhe_ai::utils::retry::{retry_wait, server_retry_after_ms, RetryDelay, RetryWait};
+  use eukhe_ai::utils::stream_failure::{record_stream_failure, ProviderError};
+
+  let settings = serde_json::json!({
+      "retry": { "failover": { "maxRetries": 2, "baseDelayMs": 1, "maxDelayMs": 4000 } }
+  });
+  let fixture = fixture_set(false, "shared-1", &settings);
+  let model = fixture.faux_a.get_model();
+  let failure = ProviderError::from_http_status_body(
+    429,
+    r#"{"error":{"message":"Rate limit reached","type":"rate_limit_error"}}"#,
+    HashMap::from([("Retry-After".to_owned(), "7".to_owned())]),
+  );
+  let mut limited = terminal_message(&model, StopReason::Error, Some(failure.to_string()));
+  record_stream_failure(
+    (model.provider.as_str(), &model.id, model.api.as_str()),
+    &mut limited,
+    &failure,
+  );
+  fixture
+    .faux_a
+    .set_responses(vec![quota_step(1_500), limited.into()]);
+  fixture.faux_b.set_responses(vec![quota_step(2_000)]);
+  let mut events = fixture.runtime.subscribe();
+  let message = drive(&fixture.models, &model, Vec::new()).await;
+  assert_eq!(
+    switches(&mut events),
+    [
+      ("faux-b/shared-1".to_owned(), 0),
+      ("faux-a/shared-1".to_owned(), 1_500),
+    ]
+  );
+  assert_eq!(message.provider, model.provider);
+  assert_eq!(server_retry_after_ms(&message), Some(7_000.0));
+  assert_eq!(
+    AdmissionFeedback::of(&message),
+    AdmissionFeedback {
+      outcome: AdmissionOutcome::RateLimited,
+      retry_after_ms: Some(7_000),
+    }
+  );
+  let wait = |cap| {
+    retry_wait(
+      RetryDelay {
+        base_delay_ms: 100.0,
+        max_agent_delay_ms: Some(cap),
+      },
+      1,
+      &message,
+    )
+  };
+  assert_eq!(wait(7_000.0), RetryWait::After(7_000.0));
+  assert_eq!(
+    wait(4_000.0),
+    RetryWait::Refused {
+      server_ms: 7_000.0,
+      cap_ms: 4_000.0,
+    }
+  );
+}
+
 #[tokio::test]
 async fn failover_never_returns_at_once() {
   let settings = serde_json::json!({ "retry": { "failover": { "baseDelayMs": 0 } } });

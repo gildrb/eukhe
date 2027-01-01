@@ -1,7 +1,9 @@
 use std::path::{Path, PathBuf};
 
 use crate::pinning::{pin_catalog_models, NoSupportedModels, PinnedTemplates};
-use crate::schema::{parse_model_catalog, InvalidEntries, ModelCatalogError};
+use crate::schema::{
+  parse_model_catalog_source, CatalogSourceError, InvalidEntries, ModelCatalogError,
+};
 use crate::Model;
 
 pub const PACKAGED_MODEL_CATALOG_FILE: &str = "models.bundled.json";
@@ -90,10 +92,11 @@ pub fn load_bundled_models(
   asset: &str,
   templates: &PinnedTemplates,
 ) -> Result<Vec<Model>, BundledModelsDefect> {
-  let payload: serde_json::Value =
-    serde_json::from_str(asset).map_err(BundledModelsDefect::InvalidJson)?;
-  let catalog = parse_model_catalog(&payload, InvalidEntries::Reject)
-    .map_err(BundledModelsDefect::InvalidCatalog)?;
+  let catalog =
+    parse_model_catalog_source(asset, InvalidEntries::Reject).map_err(|error| match error {
+      CatalogSourceError::InvalidJson(error) => BundledModelsDefect::InvalidJson(error),
+      CatalogSourceError::Catalog(error) => BundledModelsDefect::InvalidCatalog(error),
+    })?;
   pin_catalog_models(catalog.models, templates).map_err(BundledModelsDefect::Unpinnable)
 }
 

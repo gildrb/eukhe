@@ -5,7 +5,7 @@ use eukhe_types::cvar::{Aliases, Binds, Command};
 use serde_json::{Map, Value};
 
 use super::cfg::{
-  cfg_error, config_layer, global_list, read_script, remove_sets, replace_sets, run_script,
+  cfg_error, config_layer, global_layer, read_script, remove_sets, replace_sets, run_script,
   ConfigBounds, CONFIG_CFG, SETTINGS_JSON,
 };
 use super::cvar::{
@@ -21,7 +21,9 @@ use super::persist::{
   SettingsEditError, Shadow,
 };
 use super::retired::{self, RetiredSetting};
-use super::storage::{Holding, SettingsScope, SettingsStorage, CONFIG_DIR_NAME};
+use super::storage::{
+  DocumentIdentities, Holding, SettingsScope, SettingsStorage, CONFIG_DIR_NAME,
+};
 use super::trust::{apply_project_trust, effective_project, ProjectTrust};
 use super::types::{
   document_value, QueueModeSetting, Settings, ThinkingLevelSetting, TransportSetting,
@@ -55,6 +57,7 @@ impl ProjectOverlay {
 
 pub struct SettingsManager {
   storage: Arc<dyn SettingsStorage>,
+  documents: Option<DocumentIdentities>,
   global: Settings,
   project: Option<Box<ProjectOverlay>>,
   project_trust: ProjectTrust,
@@ -62,6 +65,7 @@ pub struct SettingsManager {
   bounds: ConfigBounds,
   aliases: Aliases,
   errors: Vec<SettingsError>,
+  load_errors: usize,
   retired: Vec<RetiredSetting>,
   global_raw: Option<Value>,
   global_load_error: Option<String>,
@@ -95,14 +99,12 @@ struct ScopeLoad {
 
 impl SettingsManager {
   pub fn from_storage(storage: Arc<dyn SettingsStorage>) -> Self {
-    Self::load(storage, Vec::new(), Vec::new())
+    Self::load(storage, Vec::new())
   }
 
-  fn load(
-    storage: Arc<dyn SettingsStorage>,
-    mut errors: Vec<SettingsError>,
-    family: Vec<AgentLayer>,
-  ) -> Self {
+  fn load(storage: Arc<dyn SettingsStorage>, family: Vec<AgentLayer>) -> Self {
+    let documents = DocumentIdentities::capture(storage.as_ref());
+    let mut errors = Vec::new();
     let global = load_scope(storage.as_ref(), SettingsScope::Global, &mut errors);
     let project = if storage.project_is_global() {
       ScopeLoad::default()
@@ -116,23 +118,18 @@ impl SettingsManager {
     .into_iter()
     .flat_map(|(scope, ids)| ids.iter().map(move |id| RetiredSetting { scope, id }))
     .collect();
-    let trusted = global_list(
-      storage.as_ref(),
-      &global.normalized,
-      &table::TRUSTED_PROJECTS,
-    )
-    .unwrap_or_default();
+    let layer = global_layer(storage.as_ref(), &global.normalized);
+    let trusted = layer.list(&table::TRUSTED_PROJECTS).unwrap_or_default();
     let (effective, mut project_trust) =
       apply_project_trust(storage.as_ref(), &trusted, project.normalized, &mut errors);
     let project = project
       .raw
       .map(|_| ProjectOverlay::new(&global.settings, project.settings, effective));
-    let layer = config_layer(
-      storage.as_ref(),
-      &global.normalized,
-      project.as_ref().map(|overlay| &overlay.merged),
-      project_trust.level,
-    );
+    let layer = match &project {
+      Some(overlay) => layer.rebase(&overlay.merged, &global.normalized),
+      None => layer,
+    };
+    let layer = layer.finish(storage.as_ref(), project_trust.level);
     errors.extend(layer.errors);
     for key in layer.withheld {
       push_new(&mut project_trust.ignored_keys, key);
@@ -145,12 +142,14 @@ impl SettingsManager {
     cvars.set_family(family);
     Self {
       storage,
+      documents,
       global: global.settings,
       project,
       project_trust,
       cvars,
       bounds: layer.bounds,
       aliases: layer.aliases,
+      load_errors: errors.len(),
       errors,
       retired,
       global_raw: global.raw,
@@ -250,14 +249,35 @@ impl SettingsManager {
   }
 
   pub fn drain_errors(&mut self) -> Vec<SettingsError> {
+    self.load_errors = 0;
     std::mem::take(&mut self.errors)
+  }
+
+  #[must_use]
+  pub fn needs_reload_after_write(&self) -> bool {
+    if self.load_errors != 0
+      || self.documents.is_none()
+      || self.documents != DocumentIdentities::capture(self.storage.as_ref())
+    {
+      return true;
+    }
+    let mut errors = Vec::new();
+    let (level, project_dir, _) = super::trust::project_level(
+      self.storage.as_ref(),
+      &self.cvars.list(&table::TRUSTED_PROJECTS),
+      &mut errors,
+    );
+    level != self.project_trust.level
+      || project_dir != self.project_trust.project_dir
+      || !errors.is_empty()
   }
 
   /// # Errors
   pub fn reload(&mut self) -> Result<()> {
-    let errors = std::mem::take(&mut self.errors);
+    let pending = self.errors.split_off(self.load_errors);
     let family = self.cvars.family().to_vec();
-    *self = Self::load(Arc::clone(&self.storage), errors, family);
+    *self = Self::load(Arc::clone(&self.storage), family);
+    self.push_errors(pending);
     Ok(())
   }
 
@@ -330,9 +350,11 @@ impl SettingsManager {
           )
           .into_iter()
           .next();
-        failure
-          .is_none()
-          .then(|| replace_sets(&text, &layer.config().0[before..]))
+        if failure.is_some() {
+          return None;
+        }
+        let next = replace_sets(&text, &layer.config().0[before..]);
+        (next != text).then_some(next)
       })
       .map_err(|error| CvarWriteError::Io(format!("{error:#}")))?;
     if let Some(error) = failure {
@@ -423,6 +445,9 @@ impl SettingsManager {
       self.project.as_ref().map(|overlay| &overlay.merged),
       self.project_trust.level,
     );
+    if !layer.errors.is_empty() || !layer.withheld.is_empty() {
+      self.documents = None;
+    }
     let family = self.cvars.family().to_vec();
     self.cvars = layer.cvars;
     self.cvars.set_family(family);
@@ -482,7 +507,10 @@ impl SettingsManager {
     let loaded = load_document(&document);
     for error in &loaded.rejected {
       let error = cfg_error(scope, SETTINGS_JSON, error);
-      push_new(&mut self.errors, error);
+      if !self.errors.contains(&error) {
+        self.errors.insert(self.load_errors, error);
+        self.load_errors += 1;
+      }
     }
     match scope {
       SettingsScope::Global => {

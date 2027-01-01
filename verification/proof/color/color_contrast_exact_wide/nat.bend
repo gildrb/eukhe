@@ -46,20 +46,20 @@ def cw.count(+n: Nat, +M: Nat, +r: Nat) -> {Nat.add(n, Nat.add(M, 1n+r)) == 1n+N
     Equal.cong(Nat, Nat, z => Nat.add(n, z), Nat.add(M, 1n+r), 1n+Nat.add(M, r), LNat.add_succ(M, r)),
     LNat.add_succ(n, Nat.add(M, r)))
 
-def cw.go_eq(n: Nat, m: Nat, +d: Nat, +r: Nat, +k: Nat, +h: {Nat.add(m, r) == k : Nat}) -> {Nat.add(Nat.mul(Pair.fst(Nat, Nat, Nat.divmod.go(n, m, d, r)), 1n+k), Pair.snd(Nat, Nat, Nat.divmod.go(n, m, d, r))) == Nat.add(n, Nat.add(Nat.mul(d, 1n+k), r)) : Nat}:
+def cw.go_eq(n: Nat, m: Nat, +d: Nat, +r: Nat, +k: Nat, +h: {Nat.add(m, r) == k : Nat}) -> {Nat.add(Nat.mul(Nat.div.go(Nat.divmod.go(n, m, d, r)), 1n+k), Nat.mod.go(Nat.divmod.go(n, m, d, r))) == Nat.add(n, Nat.add(Nat.mul(d, 1n+k), r)) : Nat}:
   match n:
     case 0n:
       {==}
     case 1n++np:
       match m:
         case 0n:
-          Equal.trans(Nat, Nat.add(Nat.mul(Pair.fst(Nat, Nat, Nat.divmod.go(np, r, 1n+d, 0n)), 1n+k), Pair.snd(Nat, Nat, Nat.divmod.go(np, r, 1n+d, 0n))), Nat.add(np, Nat.add(Nat.mul(1n+d, 1n+k), 0n)), 1n+Nat.add(np, Nat.add(Nat.mul(d, 1n+k), r)),
+          Equal.trans(Nat, Nat.add(Nat.mul(Nat.div.go(Nat.divmod.go(np, r, 1n+d, 0n)), 1n+k), Nat.mod.go(Nat.divmod.go(np, r, 1n+d, 0n))), Nat.add(np, Nat.add(Nat.mul(1n+d, 1n+k), 0n)), 1n+Nat.add(np, Nat.add(Nat.mul(d, 1n+k), r)),
             cw.go_eq(np, r, 1n+d, 0n, k, Equal.trans(Nat, Nat.add(r, 0n), r, k, LNat.add_zero(r), h)),
             Equal.trans(Nat, Nat.add(np, Nat.add(Nat.mul(1n+d, 1n+k), 0n)), 1n+Nat.add(np, Nat.add(Nat.mul(d, 1n+k), k)), 1n+Nat.add(np, Nat.add(Nat.mul(d, 1n+k), r)),
               cw.carry(np, k, Nat.mul(d, 1n+k)),
               Equal.cong(Nat, Nat, z => 1n+Nat.add(np, Nat.add(Nat.mul(d, 1n+k), z)), k, r, Equal.sym(Nat, r, k, h))))
         case 1n++mp:
-          Equal.trans(Nat, Nat.add(Nat.mul(Pair.fst(Nat, Nat, Nat.divmod.go(np, mp, d, 1n+r)), 1n+k), Pair.snd(Nat, Nat, Nat.divmod.go(np, mp, d, 1n+r))), Nat.add(np, Nat.add(Nat.mul(d, 1n+k), 1n+r)), 1n+Nat.add(np, Nat.add(Nat.mul(d, 1n+k), r)),
+          Equal.trans(Nat, Nat.add(Nat.mul(Nat.div.go(Nat.divmod.go(np, mp, d, 1n+r)), 1n+k), Nat.mod.go(Nat.divmod.go(np, mp, d, 1n+r))), Nat.add(np, Nat.add(Nat.mul(d, 1n+k), 1n+r)), 1n+Nat.add(np, Nat.add(Nat.mul(d, 1n+k), r)),
             cw.go_eq(np, mp, d, 1n+r, k, Equal.trans(Nat, Nat.add(mp, 1n+r), 1n+Nat.add(mp, r), k, LNat.add_succ(mp, r), h)),
             cw.count(np, Nat.mul(d, 1n+k), r))
 
@@ -72,7 +72,7 @@ def cw.lt_of_le(a: Nat, b: Nat, h: {Nat.is_le(a, b) == True{} : Bool}) -> {Nat.i
     case 1n+p 1n+q:
       cw.lt_of_le(p, q, h)
 
-def cw.go_lt(n: Nat, +m: Nat, +d: Nat, +r: Nat, +k: Nat, h: {Nat.add(m, r) == k : Nat}) -> {Nat.is_lt(Pair.snd(Nat, Nat, Nat.divmod.go(n, m, d, r)), 1n+k) == True{} : Bool}:
+def cw.go_lt(n: Nat, +m: Nat, +d: Nat, +r: Nat, +k: Nat, h: {Nat.add(m, r) == k : Nat}) -> {Nat.is_lt(Nat.mod.go(Nat.divmod.go(n, m, d, r)), 1n+k) == True{} : Bool}:
   match n:
     case 0n:
       %h : {Nat.is_lt(r, 1n+_) == True{} : Bool}

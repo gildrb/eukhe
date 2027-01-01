@@ -4,7 +4,325 @@ use super::{
 };
 use crate::render::view::TranscriptBreak;
 
-pub(crate) type ReloadNote = Result<()>;
+use crate::panels::settings_menu::{
+  settings_menu_rows, SettingsCurrentValues, SettingsMenu, SettingsMenuAction, SettingsMenuRow,
+  SettingsRead,
+};
+use crate::preferences::client_settings::ClientSettings;
+use crate::preferences::theme::Theme;
+use crate::preferences::theme_catalog::{load_client_theme, ResolvedTheme};
+use std::sync::Arc;
+use tokio::sync::mpsc;
+
+pub(crate) enum ReloadNote {
+  Reload(Result<()>),
+  Menu {
+    session: String,
+    task: tokio::task::Id,
+    outcome: Result<MenuData>,
+  },
+  Changed {
+    session: String,
+    outcome: Result<SettingEffect>,
+  },
+}
+
+pub(crate) enum MenuData {
+  Rows(Vec<SettingsMenuRow>),
+  Themes(Vec<String>),
+  Preview(Box<Theme>),
+}
+
+pub(crate) enum SettingEffect {
+  Saved,
+  Note(String),
+  Images(bool),
+  Skills(bool),
+  Reload,
+  Cursor(bool),
+  Fullscreen(bool),
+  Progress(bool),
+  TreeFilter(String),
+  Theme(Box<ResolvedTheme>),
+  Thinking {
+    level: String,
+    suffix: Option<String>,
+  },
+  Tier {
+    requested: String,
+    applied: String,
+  },
+}
+
+struct MenuSession {
+  session: String,
+  client: super::DaemonClient,
+  settings: Option<Arc<dyn ClientSettings>>,
+  notes: mpsc::UnboundedSender<ReloadNote>,
+}
+
+impl MenuSession {
+  fn connection(&self) -> DaemonCommand {
+    DaemonCommand::GetConnectionState {
+      id: None,
+      active_session_id: self.session.clone(),
+      rest: Map::default(),
+    }
+  }
+
+  async fn request(&self, command: DaemonCommand) -> Result<Value> {
+    let timeout = Duration::from_millis(UI_REQUEST_TIMEOUT_MS);
+    tokio::time::timeout(timeout, self.client.request_ok(command))
+      .await
+      .map_err(|_| {
+        anyhow::anyhow!(
+          "timed out after {UI_REQUEST_TIMEOUT_MS}ms waiting for the Eukhe daemon response"
+        )
+      })?
+  }
+
+  fn changed(&self, outcome: Result<SettingEffect>) {
+    let _ = self.notes.send(ReloadNote::Changed {
+      session: self.session.clone(),
+      outcome,
+    });
+  }
+
+  async fn change(&self, id: &'static str, value: String) -> Result<SettingEffect> {
+    let command = match id {
+      "autocompact" => DaemonCommand::SetAutoCompaction {
+        id: None,
+        active_session_id: self.session.clone(),
+        enabled: value == "true",
+        rest: Map::default(),
+      },
+      "steering-mode" => DaemonCommand::SetSteeringMode {
+        id: None,
+        active_session_id: self.session.clone(),
+        mode: Value::String(value),
+        rest: Map::default(),
+      },
+      "follow-up-mode" => DaemonCommand::SetFollowUpMode {
+        id: None,
+        active_session_id: self.session.clone(),
+        mode: Value::String(value),
+        rest: Map::default(),
+      },
+      "transport" => DaemonCommand::SetTransport {
+        id: None,
+        active_session_id: self.session.clone(),
+        transport: serde_json::from_value(Value::String(value))?,
+        rest: Map::default(),
+      },
+      "thinking" => {
+        self
+          .request(DaemonCommand::SetThinkingLevel {
+            id: None,
+            active_session_id: self.session.clone(),
+            level: value.clone(),
+            rest: Map::default(),
+          })
+          .await?;
+        let state = self
+          .request(DaemonCommand::GetState {
+            id: None,
+            active_session_id: self.session.clone(),
+            rest: Map::default(),
+          })
+          .await;
+        let suffix = match state {
+          Ok(state) => crate::status::chrome::tray_thinking_suffix(&state),
+          Err(_) => eukhe_types::ai::ModelThinkingLevel::parse(&value)
+            .map(|level| level.wire_name().to_string()),
+        };
+        return Ok(SettingEffect::Thinking {
+          level: value,
+          suffix,
+        });
+      }
+      "default-service-tier" => {
+        let settings = self.settings.clone();
+        let value = tokio::task::spawn_blocking(move || -> Result<_> {
+          if let Some(settings) = settings {
+            settings.set_default_service_tier(&value)?;
+          }
+          Ok(value)
+        })
+        .await??;
+        self
+          .request(DaemonCommand::SetServiceTier {
+            id: None,
+            active_session_id: self.session.clone(),
+            service_tier: Some(serde_json::from_value(Value::String(value.clone()))?),
+            rest: Map::default(),
+          })
+          .await?;
+        let state = match self.request(self.connection()).await {
+          Ok(state) => state,
+          Err(error) => return Ok(SettingEffect::Note(format!("{error:#}"))),
+        };
+        return Ok(state.get("serviceTier").and_then(Value::as_str).map_or(
+          SettingEffect::Saved,
+          |applied| SettingEffect::Tier {
+            requested: value,
+            applied: applied.to_string(),
+          },
+        ));
+      }
+      _ => {
+        let settings = self.settings.clone();
+        let notes = self.notes.clone();
+        let session = self.session.clone();
+        return tokio::task::spawn_blocking(move || {
+          save_local(settings.as_deref(), id, value, |error| {
+            let _ = notes.send(ReloadNote::Changed {
+              session,
+              outcome: Err(error),
+            });
+          })
+        })
+        .await?;
+      }
+    };
+    self.request(command).await?;
+    Ok(SettingEffect::Saved)
+  }
+}
+
+fn save_local(
+  settings: Option<&dyn ClientSettings>,
+  id: &str,
+  value: String,
+  report: impl FnOnce(anyhow::Error),
+) -> Result<SettingEffect> {
+  let enabled = value == "true";
+  if let Some(settings) = settings {
+    match id {
+      "show-images" => settings.set_show_images(enabled)?,
+      "auto-resize-images" => settings.set_image_auto_resize(enabled)?,
+      "block-images" => settings.set_block_images(enabled)?,
+      "skill-commands" => {
+        if let Err(error) = settings.set_enable_skill_commands(enabled) {
+          report(error);
+        }
+      }
+      "builtin-skills" => {
+        if let Err(error) = settings.set_enable_builtin_skills(enabled) {
+          report(error);
+        }
+      }
+      "show-hardware-cursor" => settings.set_show_hardware_cursor(enabled)?,
+      "editor-padding" => settings.set_editor_padding_x(value.parse()?)?,
+      "autocomplete-max-visible" => settings.set_autocomplete_max_visible(value.parse()?)?,
+      "clear-on-shrink" => settings.set_clear_on_shrink(enabled)?,
+      "fullscreen" => settings.set_fullscreen(enabled)?,
+      "terminal-progress" => settings.set_show_terminal_progress(enabled)?,
+      "idle-eviction-minutes" => settings.set_idle_eviction_minutes(&value)?,
+      "workflow-size" => settings.set_workflow_size(&value)?,
+      "mermaid-rendering" => settings.set_mermaid_rendering_mode(&value)?,
+      "chat-detail" => {
+        let _ = settings.set_chat_detail(&value);
+      }
+      "quiet-startup" => settings.set_quiet_startup(enabled)?,
+      "tree-filter-mode" => settings.set_tree_filter_mode(&value)?,
+      "warnings-anthropic-extra-usage" => settings.set_warnings_anthropic_extra_usage(enabled)?,
+      "theme" => settings.set_theme(&value)?,
+      other => anyhow::bail!("Unknown setting: {other}"),
+    }
+  }
+  Ok(match id {
+    "show-images" => SettingEffect::Images(enabled),
+    "skill-commands" => {
+      SettingEffect::Skills(settings.is_some_and(ClientSettings::enable_skill_commands))
+    }
+    "builtin-skills" => SettingEffect::Reload,
+    "show-hardware-cursor" => SettingEffect::Cursor(enabled),
+    "fullscreen" => SettingEffect::Fullscreen(enabled),
+    "terminal-progress" => SettingEffect::Progress(enabled),
+    "tree-filter-mode" => SettingEffect::TreeFilter(value),
+    "theme" => SettingEffect::Theme(Box::new(load_client_theme(settings, &value))),
+    _ => SettingEffect::Saved,
+  })
+}
+
+fn connection_rows(state: &Value) -> Vec<SettingsMenuRow> {
+  let values = SettingsCurrentValues {
+    autocompact: state
+      .get("autoCompactionEnabled")
+      .and_then(Value::as_bool)
+      .unwrap_or(true),
+    steering_mode: state
+      .get("steeringMode")
+      .and_then(Value::as_str)
+      .unwrap_or("all")
+      .to_string(),
+    follow_up_mode: state
+      .get("followUpMode")
+      .and_then(Value::as_str)
+      .unwrap_or("one-at-a-time")
+      .to_string(),
+    thinking_level: state
+      .get("thinkingLevel")
+      .and_then(Value::as_str)
+      .map(str::to_string),
+    available_thinking_levels: state
+      .get("availableThinkingLevels")
+      .and_then(Value::as_array)
+      .map_or_default(|levels| {
+        levels
+          .iter()
+          .filter_map(Value::as_str)
+          .map(str::to_string)
+          .collect()
+      }),
+    ..Default::default()
+  };
+  settings_menu_rows(&values)
+}
+
+fn client_rows(settings: Option<&dyn ClientSettings>, fullscreen: bool) -> Vec<SettingsMenuRow> {
+  let mut values = SettingsCurrentValues {
+    fullscreen,
+    ..Default::default()
+  };
+  if let Some(settings) = settings {
+    values.show_images = settings.show_images();
+    values.auto_resize_images = settings.image_auto_resize();
+    values.block_images = settings.block_images();
+    values.skill_commands = settings.enable_skill_commands();
+    values.builtin_skills = settings.enable_builtin_skills();
+    values.hardware_cursor = settings.show_hardware_cursor();
+    values.editor_padding = settings.editor_padding_x();
+    values.autocomplete_max_visible = settings.autocomplete_max_visible();
+    values.clear_on_shrink = settings.clear_on_shrink();
+    values.terminal_progress = settings.show_terminal_progress();
+    values.idle_eviction_minutes = settings.idle_eviction_minutes();
+    values.mermaid = settings.mermaid_rendering_mode();
+    values.chat_detail = settings.chat_detail();
+    values.workflow_size = settings.workflow_size();
+    values.quiet_startup = settings.quiet_startup();
+    values.tree_filter_mode = settings.tree_filter_mode();
+    values.warnings_anthropic_extra_usage = settings.warnings_anthropic_extra_usage();
+    values.theme = settings
+      .theme()
+      .unwrap_or_else(|| eukhe_theme::DEFAULT_THEME_NAME.to_string());
+    values.default_service_tier = settings.default_service_tier();
+  } else {
+    values.show_images = true;
+    values.auto_resize_images = true;
+    values.skill_commands = true;
+    values.builtin_skills = true;
+    values.idle_eviction_minutes = "15".to_string();
+    values.mermaid = "streaming".to_string();
+    values.chat_detail = "overview".to_string();
+    values.workflow_size = "medium".to_string();
+    values.tree_filter_mode = "user-only".to_string();
+    values.warnings_anthropic_extra_usage = true;
+    values.theme = eukhe_theme::DEFAULT_THEME_NAME.to_string();
+    values.default_service_tier = "default".to_string();
+  }
+  settings_menu_rows(&values)
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum PendingConfirm {
@@ -140,384 +458,213 @@ impl SessionUi {
     Ok(())
   }
 
-  pub(super) async fn open_settings_menu(&mut self, view: &mut AgentView) {
-    let Some(state) = self.connection_state(view).await else {
+  fn read_settings(
+    &self,
+    read: impl std::future::Future<Output = Result<MenuData>> + Send + 'static,
+  ) -> tokio::task::JoinHandle<()> {
+    let notes = self.reload_notes.clone();
+    let session = self.active_session_id.clone();
+    tokio::spawn(async move {
+      let outcome = read.await;
+      let _ = notes.send(ReloadNote::Menu {
+        session,
+        task: tokio::task::id(),
+        outcome,
+      });
+    })
+  }
+
+  pub(super) fn open_settings_menu(&mut self, view: &mut AgentView) -> std::future::Ready<()> {
+    let (changes, mut pending) = mpsc::unbounded_channel();
+    let mut menu = SettingsMenu::loading(changes);
+    let session = Arc::new(MenuSession {
+      session: self.active_session_id.clone(),
+      client: self.client.clone(),
+      settings: self.client_settings.clone(),
+      notes: self.reload_notes.clone(),
+    });
+    let connection = Arc::clone(&session);
+    menu.track(
+      SettingsRead::Connection,
+      self.read_settings(async move {
+        let state = connection.request(connection.connection()).await?;
+        Ok(MenuData::Rows(connection_rows(&state)))
+      }),
+    );
+    let settings = self.client_settings.clone();
+    let fullscreen = view.screen_mode == crate::terminal::screen_mode::ScreenMode::Fullscreen;
+    menu.track(
+      SettingsRead::Client,
+      self.read_settings(async move {
+        let rows =
+          tokio::task::spawn_blocking(move || client_rows(settings.as_deref(), fullscreen)).await?;
+        Ok(MenuData::Rows(rows))
+      }),
+    );
+    tokio::spawn(async move {
+      while let Some((id, value)) = pending.recv().await {
+        session.changed(session.change(id, value).await);
+      }
+    });
+    view.settings_menu = Some(menu);
+    self.dirty = true;
+    std::future::ready(())
+  }
+
+  pub(super) fn apply_settings_menu_action(
+    &mut self,
+    action: SettingsMenuAction,
+    view: &mut AgentView,
+  ) -> std::future::Ready<()> {
+    let Some(menu) = &mut view.settings_menu else {
+      return std::future::ready(());
+    };
+    match action {
+      SettingsMenuAction::None if menu.needs_themes() => {
+        let settings = self.client_settings.clone();
+        menu.track(
+          SettingsRead::Themes,
+          self.read_settings(async move {
+            let names = tokio::task::spawn_blocking(move || {
+              settings
+                .as_ref()
+                .map_or_else(eukhe_theme::ThemeSources::default, |settings| {
+                  settings.theme_sources()
+                })
+                .available_names(crate::preferences::theme_rules::THEME_RULES)
+            })
+            .await?;
+            Ok(MenuData::Themes(names))
+          }),
+        );
+      }
+      SettingsMenuAction::None | SettingsMenuAction::SubmenuClosed => {}
+      SettingsMenuAction::Cancel => view.settings_menu = None,
+      SettingsMenuAction::PreviewTheme { name } => {
+        let settings = self.client_settings.clone();
+        menu.start_preview(
+          &view.theme,
+          self.read_settings(async move {
+            let resolved =
+              tokio::task::spawn_blocking(move || load_client_theme(settings.as_deref(), &name))
+                .await?;
+            Ok(MenuData::Preview(Box::new(resolved.theme)))
+          }),
+        );
+      }
+      SettingsMenuAction::RestoreTheme { .. } => {
+        if let Some(original) = menu.stop_preview() {
+          view.theme = original;
+        }
+      }
+      SettingsMenuAction::Change { id, value } => {
+        if id == "theme" {
+          menu.stop_preview();
+        }
+        if id == "chat-detail" {
+          view.detail = crate::transcript::chat::Detail::from_wire_name(&value);
+        }
+        if let Some(changes) = &menu.changes {
+          if changes.send((id, value)).is_err() {
+            self.error_row("Settings worker stopped", view);
+          }
+        }
+      }
+    }
+    self.dirty = true;
+    std::future::ready(())
+  }
+
+  async fn apply_menu_data(
+    &mut self,
+    view: &mut AgentView,
+    task: tokio::task::Id,
+    outcome: Result<MenuData>,
+  ) {
+    let Some(menu) = &mut view.settings_menu else {
       return;
     };
-    let settings = self.client_settings.clone();
-    let mut values = crate::panels::settings_menu::SettingsCurrentValues {
-      autocompact: state
-        .get("autoCompactionEnabled")
-        .and_then(Value::as_bool)
-        .unwrap_or(true),
-      steering_mode: state
-        .get("steeringMode")
-        .and_then(Value::as_str)
-        .unwrap_or("all")
-        .to_string(),
-      follow_up_mode: state
-        .get("followUpMode")
-        .and_then(Value::as_str)
-        .unwrap_or("one-at-a-time")
-        .to_string(),
-      thinking_level: state
-        .get("thinkingLevel")
-        .and_then(Value::as_str)
-        .map(str::to_string),
-      available_thinking_levels: state
-        .get("availableThinkingLevels")
-        .and_then(Value::as_array)
-        .map_or_default(|levels| {
-          levels
-            .iter()
-            .filter_map(Value::as_str)
-            .map(str::to_string)
-            .collect()
-        }),
-      ..Default::default()
+    let Some(source) = menu.finish(task) else {
+      return;
     };
-    if let Some(settings) = &settings {
-      values.show_images = settings.show_images();
-      values.auto_resize_images = settings.image_auto_resize();
-      values.block_images = settings.block_images();
-      values.skill_commands = settings.enable_skill_commands();
-      values.builtin_skills = settings.enable_builtin_skills();
-      values.hardware_cursor = settings.show_hardware_cursor();
-      values.editor_padding = settings.editor_padding_x();
-      values.autocomplete_max_visible = settings.autocomplete_max_visible();
-      values.clear_on_shrink = settings.clear_on_shrink();
-      values.terminal_progress = settings.show_terminal_progress();
-      values.idle_eviction_minutes = settings.idle_eviction_minutes();
-      values.mermaid = settings.mermaid_rendering_mode();
-      values.chat_detail = settings.chat_detail();
-      values.workflow_size = settings.workflow_size();
-      values.quiet_startup = settings.quiet_startup();
-      values.tree_filter_mode = settings.tree_filter_mode();
-      values.warnings_anthropic_extra_usage = settings.warnings_anthropic_extra_usage();
-      values.theme = settings
-        .theme()
-        .unwrap_or_else(|| eukhe_theme::DEFAULT_THEME_NAME.to_string());
-      values.default_service_tier = settings.default_service_tier();
-    } else {
-      values.show_images = true;
-      values.auto_resize_images = true;
-      values.skill_commands = true;
-      values.builtin_skills = true;
-      values.idle_eviction_minutes = "15".to_string();
-      values.mermaid = "streaming".to_string();
-      values.chat_detail = "overview".to_string();
-      values.workflow_size = "medium".to_string();
-      values.tree_filter_mode = "user-only".to_string();
-      values.warnings_anthropic_extra_usage = true;
-      values.theme = eukhe_theme::DEFAULT_THEME_NAME.to_string();
-      values.default_service_tier = "default".to_string();
-    }
-    values.fullscreen = view.screen_mode == crate::terminal::screen_mode::ScreenMode::Fullscreen;
-    values.available_themes = self
-      .client_settings
-      .as_ref()
-      .map_or_else(eukhe_theme::ThemeSources::default, |settings| {
-        settings.theme_sources()
-      })
-      .available_names(crate::preferences::theme_rules::THEME_RULES);
-    let rows = crate::panels::settings_menu::settings_menu_rows(&values);
-    view.settings_menu = Some(crate::panels::settings_menu::SettingsMenu::new(rows));
-    self.dirty = true;
-  }
-
-  pub(super) async fn apply_settings_menu_action(
-    &mut self,
-    action: crate::panels::settings_menu::SettingsMenuAction,
-    view: &mut AgentView,
-  ) {
-    match action {
-      crate::panels::settings_menu::SettingsMenuAction::None
-      | crate::panels::settings_menu::SettingsMenuAction::SubmenuClosed => {}
-      crate::panels::settings_menu::SettingsMenuAction::Cancel => {
-        view.settings_menu = None;
-      }
-      crate::panels::settings_menu::SettingsMenuAction::PreviewTheme { name }
-      | crate::panels::settings_menu::SettingsMenuAction::RestoreTheme { name } => {
-        view.theme = self.resolve_theme(&name).theme;
-      }
-      crate::panels::settings_menu::SettingsMenuAction::Change { id, value } => {
-        self.apply_settings_change(id, &value, view).await;
-      }
-    }
-    self.dirty = true;
-  }
-
-  async fn apply_settings_change(&mut self, id: &str, value: &str, view: &mut AgentView) {
-    match id {
-      "autocompact" => {
-        self
-          .daemon_switch(
-            DaemonCommand::SetAutoCompaction {
-              id: None,
-              active_session_id: self.active_session_id.clone(),
-              enabled: value == "true",
-              rest: Map::default(),
-            },
-            view,
-          )
-          .await;
-      }
-      "show-images" => {
-        let enabled = value == "true";
-        if !self.persist_setting(view, |settings| settings.set_show_images(enabled)) {
-          return;
+    match outcome {
+      Ok(MenuData::Rows(rows)) => {
+        for action in menu.update_rows(source, rows) {
+          self.apply_settings_menu_action(action, view).await;
         }
+      }
+      Ok(MenuData::Themes(themes)) => menu.set_themes(themes),
+      Ok(MenuData::Preview(theme)) => view.theme = *theme,
+      Err(error) => {
+        if matches!(source, SettingsRead::Connection | SettingsRead::Client) {
+          if let Some(original) = menu.stop_preview() {
+            view.theme = original;
+          }
+          view.settings_menu = None;
+        }
+        self.note(&format!("{error:#}"), view);
+      }
+    }
+    self.dirty = true;
+  }
+
+  fn apply_setting_effect(&mut self, outcome: Result<SettingEffect>, view: &mut AgentView) {
+    let effect = match outcome {
+      Ok(effect) => effect,
+      Err(error) => {
+        self.error_row(&format!("{error:#}"), view);
+        return;
+      }
+    };
+    match effect {
+      SettingEffect::Saved => return,
+      SettingEffect::Note(note) => self.note(&note, view),
+      SettingEffect::Images(enabled) => {
         self.show_images = enabled;
         view.show_images = enabled;
       }
-      "auto-resize-images" => {
-        self.persist_bool_setting(
-          |settings, enabled| settings.set_image_auto_resize(enabled),
-          value,
-          view,
-        );
-      }
-      "block-images" => {
-        self.persist_bool_setting(
-          |settings, blocked| settings.set_block_images(blocked),
-          value,
-          view,
-        );
-      }
-      "skill-commands" => {
-        self.persist_bool_setting(
-          |settings, enabled| settings.set_enable_skill_commands(enabled),
-          value,
-          view,
-        );
-        let enabled = self
-          .client_settings
-          .as_ref()
-          .is_some_and(|settings| settings.enable_skill_commands());
+      SettingEffect::Skills(enabled) => {
         let skills = if enabled {
           self.skill_commands_cache.clone()
         } else {
           Vec::new()
         };
         view.editor.set_autocomplete_skill_commands(skills);
-        self.dirty = true;
       }
-      "builtin-skills" => {
-        self.persist_bool_setting(
-          |settings, enabled| settings.set_enable_builtin_skills(enabled),
-          value,
-          view,
-        );
+      SettingEffect::Reload => {
         let _ = self.handle_reload_command(view);
       }
-      "show-hardware-cursor" => {
-        let enabled = value == "true";
-        if !self.persist_setting(view, |settings| settings.set_show_hardware_cursor(enabled)) {
-          return;
-        }
-        view.show_hardware_cursor = enabled;
-      }
-      "editor-padding" => {
-        if let Some(settings) = &self.client_settings {
-          if let Ok(padding) = value.parse::<u64>() {
-            if let Err(error) = settings.set_editor_padding_x(padding) {
-              self.error_row(&format!("{error:#}"), view);
-            }
-          }
-        }
-      }
-      "autocomplete-max-visible" => {
-        if let Some(settings) = &self.client_settings {
-          if let Ok(max_visible) = value.parse::<u64>() {
-            if let Err(error) = settings.set_autocomplete_max_visible(max_visible) {
-              self.error_row(&format!("{error:#}"), view);
-            }
-          }
-        }
-      }
-      "clear-on-shrink" => {
-        self.persist_bool_setting(
-          |settings, enabled| settings.set_clear_on_shrink(enabled),
-          value,
-          view,
-        );
-      }
-      "fullscreen" => {
-        let enabled = value == "true";
-        if !self.persist_setting(view, |settings| settings.set_fullscreen(enabled)) {
-          return;
-        }
+      SettingEffect::Cursor(enabled) => view.show_hardware_cursor = enabled,
+      SettingEffect::Fullscreen(enabled) => {
         view.screen_mode =
           crate::terminal::screen_mode::ScreenMode::from_fullscreen_setting(enabled);
       }
-      "terminal-progress" => {
-        let shown = value == "true";
-        if !self.persist_setting(view, |settings| settings.set_show_terminal_progress(shown)) {
-          return;
-        }
+      SettingEffect::Progress(shown) => {
         self.terminal_progress =
           crate::terminal::terminal_status::TerminalProgress::of_setting(shown);
       }
-      "idle-eviction-minutes" => {
-        self.persist_setting(view, |settings| settings.set_idle_eviction_minutes(value));
+      SettingEffect::TreeFilter(value) => {
+        self.tree_filter_mode = crate::panels::tree_list::filter_mode_from_str(&value);
       }
-      "steering-mode" => {
-        self
-          .daemon_switch(
-            DaemonCommand::SetSteeringMode {
-              id: None,
-              active_session_id: self.active_session_id.clone(),
-              mode: serde_json::Value::String(value.to_string()),
-              rest: Map::default(),
-            },
-            view,
-          )
-          .await;
-        let _ = self.connection_state(view).await;
+      SettingEffect::Theme(resolved) => {
+        view.theme = resolved.theme;
+        self.warning_rows(&resolved.warnings, view);
       }
-      "follow-up-mode" => {
-        self
-          .daemon_switch(
-            DaemonCommand::SetFollowUpMode {
-              id: None,
-              active_session_id: self.active_session_id.clone(),
-              mode: serde_json::Value::String(value.to_string()),
-              rest: Map::default(),
-            },
-            view,
-          )
-          .await;
+      SettingEffect::Thinking { level, suffix } => {
+        view.chrome.thinking_suffix = suffix;
+        self.note(&format!("Thinking level: {level}"), view);
       }
-      "transport" => {
-        let Ok(transport) = serde_json::from_value::<eukhe_types::ai::Transport>(
-          serde_json::Value::String(value.to_string()),
-        ) else {
-          return;
-        };
-        self
-          .daemon_switch(
-            DaemonCommand::SetTransport {
-              id: None,
-              active_session_id: self.active_session_id.clone(),
-              transport,
-              rest: Map::default(),
-            },
-            view,
-          )
-          .await;
-      }
-      "default-service-tier" => {
-        if !self.persist_setting(view, |settings| settings.set_default_service_tier(value)) {
-          return;
-        }
-        let Some(tier) =
-          serde_json::from_value::<eukhe_types::ai::ServiceTier>(Value::String(value.to_string()))
-            .map_err(|error| self.error_row(&format!("{error:#}"), view))
-            .ok()
-        else {
-          return;
-        };
-        if !self.set_service_tier(tier, view).await {
-          return;
-        }
-        let Some(state) = self.connection_state(view).await else {
-          return;
-        };
-        let Some(applied) = state
-          .get("serviceTier")
-          .and_then(Value::as_str)
-          .map(str::to_string)
-        else {
-          return;
-        };
+      SettingEffect::Tier { requested, applied } => {
         self.service_tier = Some(applied.clone());
         view.chrome.service_tier = Some(applied.clone());
         self.update_model_eligibility_filters(view);
         self.note(
-          &format!("Default service tier: {value} (session: {applied})"),
+          &format!("Default service tier: {requested} (session: {applied})"),
           view,
         );
-      }
-
-      "workflow-size" => {
-        self.persist_setting(view, |settings| settings.set_workflow_size(value));
-      }
-      "mermaid-rendering" => {
-        self.persist_setting(view, |settings| settings.set_mermaid_rendering_mode(value));
-      }
-      "chat-detail" => {
-        view.detail = crate::transcript::chat::Detail::from_wire_name(value);
-        self.save_chat_detail(view);
-      }
-      "quiet-startup" => {
-        self.persist_bool_setting(
-          |settings, quiet| settings.set_quiet_startup(quiet),
-          value,
-          view,
-        );
-      }
-      "tree-filter-mode" => {
-        if !self.persist_setting(view, |settings| settings.set_tree_filter_mode(value)) {
-          return;
-        }
-        self.tree_filter_mode = crate::panels::tree_list::filter_mode_from_str(value);
-      }
-      "warnings-anthropic-extra-usage" => {
-        self.persist_bool_setting(
-          |settings, enabled| settings.set_warnings_anthropic_extra_usage(enabled),
-          value,
-          view,
-        );
-      }
-      "thinking" => {
-        self.apply_thinking_level(value, view).await;
-      }
-      "theme" => {
-        if !self.persist_setting(view, |settings| settings.set_theme(value)) {
-          return;
-        }
-        let resolved = self.resolve_theme(value);
-        view.theme = resolved.theme;
-        self.warning_rows(&resolved.warnings, view);
-      }
-      other => {
-        self.error_row(&format!("Unknown setting: {other}"), view);
       }
     }
-  }
-
-  fn persist_setting(
-    &mut self,
-    view: &mut AgentView,
-    save: impl FnOnce(&dyn crate::preferences::client_settings::ClientSettings) -> anyhow::Result<()>,
-  ) -> bool {
-    let Some(settings) = &self.client_settings else {
-      return true;
-    };
-    save(settings.as_ref())
-      .map_err(|error| self.error_row(&format!("{error:#}"), view))
-      .is_ok()
-  }
-
-  fn persist_bool_setting(
-    &mut self,
-    set: impl FnOnce(
-      &dyn crate::preferences::client_settings::ClientSettings,
-      bool,
-    ) -> anyhow::Result<()>,
-    value: &str,
-    view: &mut AgentView,
-  ) {
-    self.persist_setting(view, |settings| set(settings, value == "true"));
-  }
-
-  async fn daemon_switch(&mut self, command: DaemonCommand, view: &mut AgentView) {
-    if let Err(error) = self
-      .bounded_request(Duration::from_millis(UI_REQUEST_TIMEOUT_MS), command)
-      .await
-    {
-      self.error_row(&format!("{error:#}"), view);
-    }
+    self.dirty = true;
   }
 
   pub(super) async fn handle_fast_command(&mut self, view: &mut AgentView) {
@@ -663,13 +810,32 @@ impl SessionUi {
         })
         .await
         .map(|_| ());
-      let _ = notes.send(outcome);
+      let _ = notes.send(ReloadNote::Reload(outcome));
     });
     self.reload = Some(task);
     Ok(())
   }
 
   pub(crate) async fn apply_reload_outcome(&mut self, outcome: ReloadNote, view: &mut AgentView) {
+    let outcome = match outcome {
+      ReloadNote::Reload(outcome) => outcome,
+      ReloadNote::Menu {
+        session,
+        task,
+        outcome,
+      } => {
+        if session == self.active_session_id {
+          self.apply_menu_data(view, task, outcome).await;
+        }
+        return;
+      }
+      ReloadNote::Changed { session, outcome } => {
+        if session == self.active_session_id {
+          self.apply_setting_effect(outcome, view);
+        }
+        return;
+      }
+    };
     self.reload = None;
     view.reload_box = None;
     if let Err(error) = outcome {

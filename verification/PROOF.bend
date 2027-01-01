@@ -2193,6 +2193,7 @@ import ./proof/doc_rows/rows_entry_errors.bend as PRowsEntryErrors
 import ./proof/doc_rows/rows_entry_left_over_exact.bend as PRowsEntryLeftOverExact
 import ./proof/doc_rows/rows_entry_example.bend as PRowsEntryExample
 import ./proof/doc_rows/rows_req_fits_example.bend as PRowsReqFitsExample
+import ./proof/doc_page/doc_page_entry_refines.bend as PDocPageEntryRefines
 import ./proof/doc_tags/tag_names_shown_text.bend as PTagNamesShownText
 import ./proof/doc_tags/base.bend as LADocTags
 import ./proof/doc_tags/grep_tag_fates.bend as PGrepTagFates
@@ -3111,6 +3112,10 @@ import ./proof/slash_args/slash_args_auto_none.bend as PSlashArgsAutoNone
 import ./proof/slash_args/slash_args_auto_alone.bend as PSlashArgsAutoAlone
 import ./proof/slash_args/slash_args_auto_more.bend as PSlashArgsAutoMore
 import ./proof/slash_args/slash_args_auto_task.bend as PSlashArgsAutoTask
+import ./proof/slash_args/slash_args_command_prompt.bend as PSlashArgsCommandPrompt
+import ./proof/slash_args/slash_args_command_literal.bend as PSlashArgsCommandLiteral
+import ./proof/slash_args/slash_args_verbatim.bend as PSlashArgsVerbatim
+import ./proof/slash_args/slash_args_command_strict.bend as PSlashArgsCommandStrict
 import ./proof/slash_args/slash_args_auto_unexpected.bend as PSlashArgsAutoUnexpected
 import ./proof/slash_args/slash_args_auto_unknown.bend as PSlashArgsAutoUnknown
 import ./proof/slash_args/slash_args_auto_missing.bend as PSlashArgsAutoMissing
@@ -3887,6 +3892,7 @@ import ./proof/autoresearch/step_refines_spec.bend as PArStepRefinesSpec
 import ./proof/autoresearch/start_abandons_example.bend as PArStartAbandonsExample
 import ./proof/autoresearch/snapshot_best_is_best.bend as PArSnapshotBestIsBest
 import ./proof/autoresearch/best_segment_example.bend as PArBestSegmentExample
+import ./proof/autoresearch/autoresearch_replay_accepted.bend as PArReplayAccepted
 import ./proof/tool_call/tool_call_gate_is_spec.bend as PToolCallGateIsSpec
 import ./proof/tool_call/tool_call_gate_reads_only_questions.bend as PToolCallGateReadsOnlyQuestions
 import ./proof/tool_call/tool_call_gate_example.bend as PToolCallGateExample
@@ -4316,6 +4322,7 @@ import ./proof/once/once_entry_malformed_exact.bend as POnceEntryMalformedExact
 import ./proof/once/once_entry_open_exact.bend as POnceEntryOpenExact
 import ./proof/once/once_entry_shut.bend as POnceEntryShut
 import ./proof/once/once_entry_example.bend as POnceEntryExample
+import ./proof/once/once_recovery_safety.bend as POnceRecoverySafety
 import ./proof/doc_publish/base.bend as LADocPublish
 import ./proof/doc_publish/doc_publish_never_overwrites_unread.bend as PDocPublishNeverOverwritesUnread
 import ./proof/doc_publish/doc_publish_places_over_base.bend as PDocPublishPlacesOverBase
@@ -4430,6 +4437,8 @@ import ./proof/loop/loop_ffi_malformed_unless_request.bend as PLoopFfiMalformedU
 import ./proof/loop/loop_ffi_st_reads_spelled.bend as PLoopFfiStReadsSpelled
 import ./proof/loop/loop_step_fits.bend as PLoopStepFits
 import ./proof/loop/loop_ffi_example.bend as PLoopFfiExample
+import ./proof/loop/loop_entry_blocked_control.bend as PLoopEntryBlockedControl
+import ./proof/loop/loop_stopped_suffix.bend as PLoopStoppedSuffix
 import ./proof/budget/base/amt.bend as LBudgetAmt
 import ./proof/budget/base/reserve.bend as LBudgetReserve
 import ./proof/budget/base/settle.bend as LBudgetSettle
@@ -4481,6 +4490,8 @@ import ./proof/budget/budget_entry_malformed_exact.bend as PBudgetEntryMalformed
 import ./proof/budget/budget_entry_exact.bend as PBudgetEntryExact
 import ./proof/budget/budget_entry_unknown_tag.bend as PBudgetEntryUnknownTag
 import ./proof/budget/budget_entry_example.bend as PBudgetEntryExample
+import ./proof/budget/budget_entry_settle_retry_exact.bend as PBudgetEntrySettleRetryExact
+import ./proof/budget/budget_retry_conservation.bend as PBudgetRetryConservation
 import ./proof/budget_share/base/arith.bend as LBudgetShareArith
 import ./proof/budget_share/base/model.bend as LBudgetShareModel
 import ./proof/budget_share/base/reserve.bend as LBudgetShareReserve
@@ -4584,6 +4595,7 @@ import ./proof/verify/verify_entry_malformed_exact.bend as PVerifyEntryMalformed
 import ./proof/verify/verify_entry_leftover_refused.bend as PVerifyEntryLeftoverRefused
 import ./proof/verify/verify_entry_unknown_tag_refused.bend as PVerifyEntryUnknownTagRefused
 import ./proof/verify/verify_entry_example.bend as PVerifyEntryExample
+import ./proof/verify/verify_completion_safety.bend as PVerifyCompletionSafety
 import ./proof/verify_defaults/defaults_review.bend as PDefaultsReview
 import ./proof/verify_defaults/defaults_commands.bend as PDefaultsCommands
 import ./proof/verify_defaults/defaults_entry_answers.bend as PDefaultsEntryAnswers
@@ -4795,3 +4807,5 @@ import ./proof/account/account_entry_example.bend as PAccountEntryExample
 import ./proof/autonomous/autonomous_asks_iff.bend as PAutonomousAsksIff
 import ./proof/autonomous/autonomous_finishes_iff.bend as PAutonomousFinishesIff
 import ./proof/worker_queue/base.bend as PWorkerQueue
+import ./proof/trial_gate/trial_gate_entry_refines.bend as PTrialGateEntryRefines
+import ./proof/trial_gate/trial_gate_wire_domain.bend as PTrialGateWireDomain

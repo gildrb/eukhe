@@ -8,7 +8,7 @@ fn the_core_parses_phone_messages() {
   assert_eq!(
     [
       parse("/help"),
-      parse("/dynamic-workflow --size large review the repo"),
+      parse("/workflow --size large review the repo"),
       parse("/compact"),
       parse("/rules"),
       parse("/use 3"),
@@ -26,6 +26,23 @@ fn the_core_parses_phone_messages() {
       ),
     ]
   );
+}
+
+#[test]
+fn bare_session_commands_and_aliases_reach_the_prompt() {
+  for text in [
+    "/workflow",
+    "/swarm",
+    "/autonomous",
+    "/auto",
+    "/autoresearch",
+    "/research",
+  ] {
+    assert_eq!(parse(text), Parsed::Prompt, "{text}");
+  }
+  for text in ["/wf", "/dynamic-workflow", "/clear"] {
+    assert!(matches!(parse(text), Parsed::Answer(_)), "{text}");
+  }
 }
 
 /// `/model` takes no argument, one, or `all` and one; `/reasoning`

@@ -1,6 +1,8 @@
 mod render;
 
 use std::collections::{HashMap, HashSet};
+use std::sync::OnceLock;
+use tokio::sync::oneshot;
 
 use eukhe_bend::rules::effort::{cycle, LadderFacts};
 use eukhe_types::ai::{AccountOffer, CatalogModel, Model, ModelThinkingLevel};
@@ -55,7 +57,7 @@ pub(super) fn detail_is_wide(width: usize) -> bool {
 
 use eukhe_types::JsNumber;
 use scope::ModelScope;
-use search::{score_model_search, SearchFields, SearchMatch, SearchQuery};
+use search::{score_model_search, SearchFields, SearchQuery};
 use sort::{natural_cmp, version_desc, version_key};
 
 #[cfg(test)]
@@ -100,6 +102,12 @@ struct ModelRow<'a> {
   effort: Option<(&'a [ModelThinkingLevel], ModelThinkingLevel)>,
 }
 
+#[derive(Debug)]
+pub(crate) struct PickerState {
+  pub scoped_models: Vec<String>,
+  pub thinking_level: Option<ModelThinkingLevel>,
+}
+
 struct CatalogEntry {
   model: Model,
   key: String,
@@ -109,7 +117,8 @@ struct CatalogEntry {
 pub struct ModelPicker {
   pub(crate) waiting_for_catalog: bool,
   all_models: Vec<Model>,
-  catalog_positions: HashMap<String, usize>,
+  catalog_order: Vec<usize>,
+  pending_state: Option<oneshot::Receiver<anyhow::Result<PickerState>>>,
   model_keys: Vec<String>,
   thinking_levels: HashMap<String, Vec<ModelThinkingLevel>>,
   current: Option<CurrentModel>,
@@ -130,8 +139,7 @@ pub struct ModelPicker {
   scoped_models: Vec<String>,
   scoped_positions: Vec<usize>,
   scope: ModelScope,
-  version_keys: Vec<Vec<String>>,
-  search_fields: Vec<SearchFields>,
+  search_fields: OnceLock<Vec<SearchFields>>,
   labels: Vec<String>,
   /// The active metric column sort.
   sort: SortMetric,
@@ -146,7 +154,8 @@ impl ModelPicker {
       waiting_for_catalog: false,
       all_models: Vec::new(),
       model_keys: Vec::new(),
-      catalog_positions: HashMap::new(),
+      catalog_order: Vec::new(),
+      pending_state: None,
       thinking_levels: HashMap::new(),
       current: options.current,
       configured_providers: options.configured_providers,
@@ -171,8 +180,7 @@ impl ModelPicker {
       scoped_models: options.scoped_models,
       scoped_positions: Vec::new(),
       scope: ModelScope::All,
-      version_keys: Vec::new(),
-      search_fields: Vec::new(),
+      search_fields: OnceLock::new(),
       labels: Vec::new(),
       sort: SortMetric::Recommended,
       runtime_perf: HashMap::new(),
@@ -186,6 +194,48 @@ impl ModelPicker {
     picker
   }
 
+  pub(crate) fn request_state(&mut self) -> oneshot::Sender<anyhow::Result<PickerState>> {
+    let (sender, receiver) = oneshot::channel();
+    self.pending_state = Some(receiver);
+    sender
+  }
+
+  pub(crate) fn apply_pending_state(&mut self) -> Option<anyhow::Result<()>> {
+    let result = match self.pending_state.as_mut()?.try_recv() {
+      Ok(result) => result,
+      Err(oneshot::error::TryRecvError::Empty) => return None,
+      Err(error) => Err(error.into()),
+    };
+    self.pending_state = None;
+    Some(result.map(|state| {
+      if self.initial_thinking_level != state.thinking_level {
+        self.initial_thinking_level = state.thinking_level;
+        self
+          .effort_levels
+          .retain(|key, _| self.edited_effort.contains_key(key));
+        self.resolve_effort_defaults();
+      }
+      if !state.scoped_models.is_empty() {
+        let selected = self.filtered.get(self.selected).copied();
+        self.scoped_models = state.scoped_models;
+        self.scope = ModelScope::Scoped;
+        self.resolve_scope_positions();
+        self.filter_models();
+        if self.navigated_into_list {
+          self.selected = self
+            .filtered
+            .iter()
+            .position(|&i| Some(i) == selected)
+            .unwrap_or(0);
+        } else if self.query().is_empty() {
+          self.select_current_or_top();
+        } else {
+          self.selected = 0;
+        }
+      }
+    }))
+  }
+
   /// Attach measured runtime throughput (tok/s) by `provider/id`.
   #[must_use]
   pub fn with_runtime_perf(mut self, perf: HashMap<String, f64>) -> Self {
@@ -196,34 +246,22 @@ impl ModelPicker {
   /// Replace runtime throughput and re-sort the catalog.
   pub fn set_runtime_perf(&mut self, perf: HashMap<String, f64>) {
     self.runtime_perf = perf;
-    self.resort();
+    if self.sort == SortMetric::Speed {
+      self.resort();
+    }
   }
 
   fn resort(&mut self) {
-    let mut entries: Vec<(CatalogEntry, Vec<String>, SearchFields, String)> = self
-      .all_models
-      .drain(..)
-      .zip(self.model_keys.drain(..))
-      .zip(self.version_keys.drain(..))
-      .zip(self.search_fields.drain(..))
-      .zip(self.labels.drain(..))
-      .map(|((((model, key), versions), fields), label)| {
-        (CatalogEntry { model, key }, versions, fields, label)
-      })
-      .collect();
-    entries.sort_by(|a, b| self.compare(&a.0, &b.0));
-    for (index, (entry, ..)) in entries.iter().enumerate().rev() {
-      if let Some(position) = self.catalog_positions.get_mut(&entry.key) {
-        *position = index;
-      }
-    }
-    for (entry, versions, fields, label) in entries {
-      self.model_keys.push(entry.key);
-      self.all_models.push(entry.model);
-      self.version_keys.push(versions);
-      self.search_fields.push(fields);
-      self.labels.push(label);
-    }
+    let mut order = std::mem::take(&mut self.catalog_order);
+    order.sort_by(|&a, &b| {
+      self.compare(
+        &self.all_models[a],
+        self.key_at(a),
+        &self.all_models[b],
+        self.key_at(b),
+      )
+    });
+    self.catalog_order = order;
     self.resolve_scope_positions();
     self.filter_models();
   }
@@ -232,27 +270,17 @@ impl ModelPicker {
     self.runtime_perf.get(key).copied()
   }
 
-  fn metric_compare(&self, a: &CatalogEntry, b: &CatalogEntry) -> std::cmp::Ordering {
-    let speed = |entry: &CatalogEntry| {
-      self
-        .runtime_perf
-        .get(&entry.key)
-        .copied()
-        .or_else(|| entry.model.tps.map(JsNumber::as_f64))
-        .unwrap_or(0.0)
-    };
-    let iq = |entry: &CatalogEntry| entry.model.int.map_or(0.0, JsNumber::as_f64);
-    let price = |entry: &CatalogEntry| entry.model.cost.output.as_f64();
-    let value = |entry: &CatalogEntry| match self.sort {
+  fn metric(&self, model: &Model, key: &str) -> f64 {
+    match self.sort {
       SortMetric::Recommended => 0.0,
-      SortMetric::Iq => iq(entry),
-      SortMetric::Speed => speed(entry),
-      SortMetric::Context => entry.model.context_window as f64,
-      SortMetric::Price => -price(entry),
-    };
-    value(b)
-      .partial_cmp(&value(a))
-      .unwrap_or(std::cmp::Ordering::Equal)
+      SortMetric::Iq => model.int.map_or(0.0, JsNumber::as_f64),
+      SortMetric::Speed => self
+        .runtime_perf(key)
+        .or_else(|| model.tps.map(JsNumber::as_f64))
+        .unwrap_or(0.0),
+      SortMetric::Context => model.context_window as f64,
+      SortMetric::Price => -model.cost.output.as_f64(),
+    }
   }
 
   /// The active filter query.
@@ -436,46 +464,33 @@ impl ModelPicker {
     };
     self.edited_effort.retain(still_offered);
     self.effort_levels.retain(still_offered);
-    models.sort_by(|a, b| self.compare(a, b));
+    models.sort_by(|a, b| self.compare(&a.model, &a.key, &b.model, &b.key));
     let (models, keys): (Vec<_>, Vec<_>) = models
       .into_iter()
       .map(|entry| (entry.model, entry.key))
       .unzip();
     self.all_models = models;
     self.model_keys = keys;
-    self.catalog_positions = HashMap::with_capacity(self.all_models.len());
-    for (index, key) in self.model_keys.iter().enumerate() {
-      self.catalog_positions.entry(key.clone()).or_insert(index);
-    }
-    self.version_keys = self
-      .all_models
-      .iter()
-      .map(|model| version_key(&model.id))
-      .collect();
-    self.search_fields = self.all_models.iter().map(SearchFields::new).collect();
+    self.catalog_order = (0..self.all_models.len()).collect();
+    self.search_fields = OnceLock::new();
     self.labels = crate::panels::model_labels::row_labels(&self.all_models);
     self.resolve_effort_defaults();
     self.resolve_scope_positions();
   }
 
-  fn compare(&self, a: &CatalogEntry, b: &CatalogEntry) -> std::cmp::Ordering {
-    let rank = |entry: &CatalogEntry| {
-      self
-        .recent_rank
-        .get(&entry.key)
-        .copied()
-        .unwrap_or(usize::MAX)
-    };
-    let featured = |entry: &CatalogEntry| entry.model.featured == Some(true);
-    let base = self
-      .is_configured(&b.model)
-      .cmp(&self.is_configured(&a.model))
-      .then_with(|| self.is_current(&b.model).cmp(&self.is_current(&a.model)))
-      .then_with(|| rank(a).cmp(&rank(b)))
-      .then_with(|| a.model.provider.cmp(&b.model.provider))
+  fn compare(&self, a: &Model, a_key: &str, b: &Model, b_key: &str) -> std::cmp::Ordering {
+    let rank = |key: &str| self.recent_rank.get(key).copied().unwrap_or(usize::MAX);
+    let featured = |model: &Model| model.featured == Some(true);
+    self
+      .metric(b, b_key)
+      .partial_cmp(&self.metric(a, a_key))
+      .unwrap_or(std::cmp::Ordering::Equal)
+      .then_with(|| self.is_configured(b).cmp(&self.is_configured(a)))
+      .then_with(|| self.is_current(b).cmp(&self.is_current(a)))
+      .then_with(|| rank(a_key).cmp(&rank(b_key)))
+      .then_with(|| a.provider.cmp(&b.provider))
       .then_with(|| featured(b).cmp(&featured(a)))
-      .then_with(|| natural_cmp(&a.model.id, &b.model.id));
-    self.metric_compare(a, b).then(base)
+      .then_with(|| natural_cmp(&a.id, &b.id))
   }
 
   fn filter_models(&mut self) {
@@ -483,29 +498,38 @@ impl ModelPicker {
     let query_changed = query != self.last_query;
     query.clone_into(&mut self.last_query);
     if query.trim().is_empty() {
-      self.filtered = self.active_indices();
-    } else {
-      let search = SearchQuery::new(query);
-      let mut matches: Vec<(usize, SearchMatch, usize, &str)> = search.map_or_default(|search| {
+      self.filtered = self.active_indices().to_vec();
+    } else if let Some(search) = SearchQuery::new(query) {
+      let fields = self.search_fields.get_or_init(|| {
         self
-          .active_indices()
-          .into_iter()
-          .filter_map(|index| {
-            let match_ = score_model_search(&self.search_fields[index], &search)?;
-            let key = self.key_at(index);
-            let rank = self.recent_rank.get(key).copied().unwrap_or(usize::MAX);
-            Some((index, match_, rank, key))
-          })
+          .all_models
+          .iter()
+          .zip(&self.model_keys)
+          .map(|(model, key)| SearchFields::new(model, key))
           .collect()
       });
+      let mut matches: Vec<_> = self
+        .active_indices()
+        .iter()
+        .filter_map(|&index| {
+          let match_ = score_model_search(&fields[index], &search)?;
+          let key = self.key_at(index);
+          let rank = self.recent_rank.get(key).copied().unwrap_or(usize::MAX);
+          Some((
+            index,
+            match_,
+            rank,
+            self.is_configured(&self.all_models[index]),
+          ))
+        })
+        .collect();
       matches.sort_by(
-        |(a_index, a_match, a_rank, a_key), (b_index, b_match, b_rank, b_key)| {
+        |(a_index, a_match, a_rank, a_configured), (b_index, b_match, b_rank, b_configured)| {
           use std::cmp::Ordering;
           let a = &self.all_models[*a_index];
           let b = &self.all_models[*b_index];
-          self
-            .is_configured(b)
-            .cmp(&self.is_configured(a))
+          b_configured
+            .cmp(a_configured)
             .then_with(|| a_match.quality.cmp(&b_match.quality))
             .then_with(|| {
               a_match
@@ -513,13 +537,15 @@ impl ModelPicker {
                 .partial_cmp(&b_match.score)
                 .unwrap_or(Ordering::Equal)
             })
-            .then_with(|| version_desc(&self.version_keys[*a_index], &self.version_keys[*b_index]))
+            .then_with(|| version_desc(&fields[*a_index].version, &fields[*b_index].version))
             .then_with(|| self.is_current(b).cmp(&self.is_current(a)))
             .then_with(|| a_rank.cmp(b_rank))
-            .then_with(|| natural_cmp(a_key, b_key))
+            .then_with(|| natural_cmp(self.key_at(*a_index), self.key_at(*b_index)))
         },
       );
       self.filtered = matches.into_iter().map(|(index, ..)| index).collect();
+    } else {
+      self.filtered.clear();
     }
     self.selected = if query_changed {
       0

@@ -1,4 +1,5 @@
 import Base
+import ../../arg_repair/base.bend as ArgBase
 
 def clm.word_refl(n: Nat, w: Word(n)) -> {Word.cmp(n, w, w) == EQ{} : Cmp}:
   match n:
@@ -33,8 +34,7 @@ def clm.str_order_refl(a: String) -> {String.order.go(a, a, EQ{}) == EQ{} : Cmp}
           clm.str_order_refl(t)
 
 def clm.str_refl(a: String) -> {String.eq(a, a) == True{} : Bool}:
-  %Equal.sym(Cmp, String.order.go(a, a, EQ{}), EQ{}, clm.str_order_refl(a)) : {Cmp.is_eq(_) == True{} : Bool}
-  {==}
+  ArgBase.ab.str_refl(a)
 
 def clm.str_refl_sym(+a: String) -> {True{} == String.eq(a, a) : Bool}:
   Equal.sym(Bool, String.eq(a, a), True{}, clm.str_refl(a))

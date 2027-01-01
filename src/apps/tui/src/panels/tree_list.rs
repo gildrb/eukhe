@@ -601,6 +601,15 @@ impl TreeList {
     }
   }
 
+  pub(super) fn take_pending_input(&mut self, pending: &mut Self) {
+    self.show_label_timestamps = pending.show_label_timestamps;
+    if self.filter_mode != pending.filter_mode || !pending.search_query.is_empty() {
+      self.filter_mode = pending.filter_mode;
+      self.search_query = std::mem::take(&mut pending.search_query);
+      self.refilter_unfolded();
+    }
+  }
+
   pub fn move_selection_to(&mut self, entry_id: Option<&str>) {
     self.selected = self.find_nearest_visible_index(entry_id);
     if !self.filtered.is_empty() {

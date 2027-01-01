@@ -84,7 +84,11 @@ fn record_global(
     execute: Arc::new(move |args, api, cx| {
       async move {
         let text = string_field(&to_serde(args.as_ref())?, "wf", field)?;
-        update_run(&api, &cx, move |run| change(run, text)).await?;
+        update_run(&api, &cx, move |run| {
+          change(run, text);
+          Ok(())
+        })
+        .await?;
         Ok(None)
       }
       .boxed()
@@ -111,7 +115,7 @@ fn string_field(args: &Value, global: &str, key: &str) -> SessionResult<String> 
 async fn update_run(
   api: &Arc<dyn ToolExecutionApi>,
   cx: &Context,
-  change: impl FnOnce(&mut RunRecord) + Send + 'static,
+  change: impl FnOnce(&mut RunRecord) -> SessionResult<()> + Send + 'static,
 ) -> SessionResult<()> {
   let run_id = api.task_id().to_string();
   let conversation_id = api.conversation_id();
@@ -119,7 +123,7 @@ async fn update_run(
     .commit(
       move |tx| async move {
         let mut run = required_run(&tx, conversation_id, &run_id).await?;
-        change(&mut run);
+        change(&mut run)?;
         tx_put_run(&tx, conversation_id, &run_id, &mut run).await
       },
       cx,
@@ -734,7 +738,11 @@ async fn run_agent(
         .unwrap_or(head);
   let ordinal = row.ordinal;
   let host = Host { services, api, cx };
-  let (first, wrote) = answer_of(host, name, &full_prompt, options, spawn, ordinal).await?;
+  let mut attempt = Attempt {
+    ordinal,
+    session_id: None,
+  };
+  let (first, wrote) = answer_of(host, name, &full_prompt, options, spawn, &mut attempt).await?;
   let (outcome, written) = match first {
     Ok(answer) => {
       if let Some(schema) = &options.schema {
@@ -747,7 +755,7 @@ async fn run_agent(
             let retry_name = format!("{name}r");
             record_child(api, cx, ordinal, retry_name.clone()).await?;
             let (second, again) =
-              answer_of(host, &retry_name, &retry, options, spawn, ordinal).await?;
+              answer_of(host, &retry_name, &retry, options, spawn, &mut attempt).await?;
             let checked = second.and_then(|second| {
               checked(&second, schema).map_err(AgentFailure::MismatchAfterRetry)
             });
@@ -774,8 +782,12 @@ async fn run_agent(
     Err(error) => {
       cancel_agent_children(services, api, cx, ordinal).await?;
       let note = note_of(&error.to_string());
-      problem = Some(format!("agent {ordinal} ({}) failed: {error}", row.label));
-      (WorkflowAgentStatus::Failed, note, Outcome::Failed, None)
+      let (status, action) = match error {
+        AgentFailure::Cancelled { .. } => (WorkflowAgentStatus::Cancelled, "cancelled"),
+        _ => (WorkflowAgentStatus::Failed, "failed"),
+      };
+      problem = Some(format!("agent {ordinal} ({}) {action}: {error}", row.label));
+      (status, note, Outcome::Failed, None)
     }
   };
   let (result, end) = if let Spawn::Leaf { batch, units, .. } = spawn {
@@ -793,11 +805,9 @@ async fn run_agent(
     .commit(
       move |tx| async move {
         let mut run = required_run(&tx, conversation_id, &run_id).await?;
-        if let Some(agent) = run.agents.get_mut(&ordinal) {
-          agent.status = status;
-          agent.result = stored;
-          agent.note = Some(note);
-        }
+        let agent = run.update_agent(ordinal, status, attempt.session_id)?;
+        agent.result = stored;
+        agent.note = Some(note);
         if let Some(line) = problem {
           run.push_problem(line);
         }
@@ -842,13 +852,20 @@ async fn record_child(
   child: String,
 ) -> SessionResult<()> {
   update_run(api, cx, move |run| {
-    if let Some(agent) = run.agents.get_mut(&ordinal) {
-      if !agent.retries.contains(&child) {
-        agent.retries.push(child);
-      }
+    let agent = run.live_agent(ordinal)?;
+    if !agent.retries.contains(&child) {
+      agent.retries.push(child);
+      agent.status = WorkflowAgentStatus::Queued;
+      agent.child_session_id = None;
     }
+    Ok(())
   })
   .await
+}
+
+struct Attempt {
+  ordinal: u32,
+  session_id: Option<String>,
 }
 
 async fn answer_of(
@@ -857,16 +874,16 @@ async fn answer_of(
   prompt: &str,
   options: &AgentOptions,
   spawn: &Spawn,
-  ordinal: u32,
+  attempt: &mut Attempt,
 ) -> SessionResult<(Result<String, AgentFailure>, Written)> {
-  let (interrupted, wrote) = match settle_child(host, name, prompt, options, spawn, ordinal).await?
+  let (interrupted, wrote) = match settle_child(host, name, prompt, options, spawn, attempt).await?
   {
     (ChildEnd::Settled(answer), wrote) => return Ok((answer, wrote)),
     (ChildEnd::Interrupted(error), wrote) => (error, wrote),
   };
   let restart = format!("{name}i");
-  record_child(host.api, host.cx, ordinal, restart.clone()).await?;
-  let (end, again) = settle_child(host, &restart, prompt, options, spawn, ordinal).await?;
+  record_child(host.api, host.cx, attempt.ordinal, restart.clone()).await?;
+  let (end, again) = settle_child(host, &restart, prompt, options, spawn, attempt).await?;
   let answer = match end {
     ChildEnd::Settled(answer) => answer,
     ChildEnd::Interrupted(again) => Err(AgentFailure::InterruptedTwice {
@@ -901,6 +918,8 @@ enum AgentFailure {
   NoStatus { name: String },
   #[error("the agent ended without an answer")]
   NoAnswer,
+  #[error("{error}")]
+  Cancelled { error: String },
   #[error("{error}")]
   Reported { error: String },
   #[error("the agent ended {status}")]
@@ -946,10 +965,10 @@ async fn settle_child(
   prompt: &str,
   options: &AgentOptions,
   spawn: &Spawn,
-  ordinal: u32,
+  attempt: &mut Attempt,
 ) -> SessionResult<(ChildEnd, Written)> {
   Ok(
-    match settled_state(host, name, prompt, options, spawn, ordinal).await? {
+    match settled_state(host, name, prompt, options, spawn, attempt).await? {
       Err(failure) => (ChildEnd::Settled(Err(failure)), Written::default()),
       Ok(state) => (end_of(name, &state)?, tree::written(&state)),
     },
@@ -971,13 +990,34 @@ pub(super) fn spawn_kwargs(name: &str, options: &AgentOptions, spawn: &Spawn) ->
   Value::Object(kwargs)
 }
 
+impl Attempt {
+  fn observe(&mut self, state: &Value) -> Result<Option<WorkflowAgentStatus>, AgentFailure> {
+    if let Some(id) = state.get("sessionId").and_then(Value::as_str) {
+      if self.session_id.as_deref() != Some(id) {
+        self.session_id = Some(id.to_owned());
+      }
+    }
+    match (
+      state.get("settled").and_then(Value::as_bool),
+      state.get("status").and_then(Value::as_str),
+    ) {
+      (Some(true), _) => Ok(None),
+      (Some(false), Some("queued")) => Ok(Some(WorkflowAgentStatus::Queued)),
+      (Some(false), Some("running")) => Ok(Some(WorkflowAgentStatus::Running)),
+      _ => Err(AgentFailure::Host(anyhow::anyhow!(
+        "rlm.answer gave invalid child progress"
+      ))),
+    }
+  }
+}
+
 async fn settled_state(
   host: Host<'_>,
   name: &str,
   prompt: &str,
   options: &AgentOptions,
   spawn: &Spawn,
-  ordinal: u32,
+  attempt: &mut Attempt,
 ) -> SessionResult<Result<Value, AgentFailure>> {
   let Host { services, api, cx } = host;
   let answer = || host_call(services, api, "rlm.answer", json!({ "target": name }));
@@ -985,7 +1025,8 @@ async fn settled_state(
     host_call(services, api, request, data).await?;
     answer().await
   };
-  let is_settled = |state: &Value| state.get("settled") == Some(&Value::Bool(true));
+  let ordinal = attempt.ordinal;
+  attempt.session_id = None;
   let found = match answer().await {
     Err(error) if format!("{error:#}").starts_with(NO_SUCH_CHILD) => {
       let kwargs = spawn_kwargs(name, options, spawn);
@@ -997,23 +1038,22 @@ async fn settled_state(
     Ok(found) => found,
     Err(error) => return Ok(Err(AgentFailure::Host(error))),
   };
-  let session_id = found
-    .get("sessionId")
-    .and_then(Value::as_str)
-    .map(str::to_owned);
-  update_run(api, cx, move |run| {
-    if let Some(agent) = run.agents.get_mut(&ordinal) {
-      if !agent.status.is_terminal() {
-        agent.status = WorkflowAgentStatus::Running;
-      }
-      agent.child_session_id = session_id;
-    }
-  })
-  .await?;
   let mut state = found;
+  let mut published = None;
   loop {
-    if is_settled(&state) {
-      return Ok(Ok(state));
+    let status = match attempt.observe(&state) {
+      Ok(Some(status)) => status,
+      Ok(None) => return Ok(Ok(state)),
+      Err(error) => return Ok(Err(error)),
+    };
+    if published != Some(status) {
+      let session_id = attempt.session_id.clone();
+      update_run(api, cx, move |run| {
+        run.update_agent(ordinal, status, session_id)?;
+        Ok(())
+      })
+      .await?;
+      published = Some(status);
     }
     if let Some(error) = aborted(cx) {
       return Err(error);
@@ -1061,6 +1101,11 @@ fn end_of(name: &str, state: &Value) -> SessionResult<ChildEnd> {
       .map(str::to_owned)
       .ok_or(AgentFailure::NoAnswer);
     return Ok(ChildEnd::Settled(answer));
+  }
+  if status == "cancelled" && failure.is_none() {
+    return Ok(ChildEnd::Settled(Err(AgentFailure::Cancelled {
+      error: error(status).to_string(),
+    })));
   }
   let interrupted = matches!(
     failure,

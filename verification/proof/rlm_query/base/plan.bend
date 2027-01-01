@@ -108,15 +108,15 @@ def qp.snoc(d: Nat, +k: Nat, +xs: List<&2, Nat>) -> {List.append(&2, Nat, QSpec.
     case 1n+p:
       Equal.cong(List<&2, Nat>, List<&2, Nat>, z => k <> z, List.append(&2, Nat, QSpec.copies(p, k), k <> xs), k <> List.append(&2, Nat, QSpec.copies(p, k), xs), qp.snoc(p, k, xs))
 
-def qp.go(n: Nat, m: Nat, +r: Nat, +d: Nat, +bp: Nat, +eq: {Nat.add(m, r) == bp : Nat}) -> {List.append(&2, Nat, QSpec.copies(d, 1n+bp), Rq.waves.go(n, m, r)) == List.append(&2, Nat, QSpec.copies(Pair.fst(Nat, Nat, Nat.divmod.go(n, m, d, r)), 1n+bp), QSpec.rest(Pair.snd(Nat, Nat, Nat.divmod.go(n, m, d, r)))) : List<&2, Nat>}:
+def qp.go(n: Nat, m: Nat, +r: Nat, +d: Nat, +bp: Nat, +eq: {Nat.add(m, r) == bp : Nat}) -> {List.append(&2, Nat, QSpec.copies(d, 1n+bp), Rq.waves.go(n, m, r)) == List.append(&2, Nat, QSpec.copies(Nat.div.go(Nat.divmod.go(n, m, d, r)), 1n+bp), QSpec.rest(Nat.mod.go(Nat.divmod.go(n, m, d, r)))) : List<&2, Nat>}:
   match n:
     case 0n:
       Equal.cong(List<&2, Nat>, List<&2, Nat>, z => List.append(&2, Nat, QSpec.copies(d, 1n+bp), z), Rq.waves.last(r), QSpec.rest(r), qp.last(r))
     case 1n++np:
       match m:
         case 0n:
-          %Equal.sym(Nat, r, bp, eq) : {List.append(&2, Nat, QSpec.copies(d, 1n+bp), (1n+_) <> Rq.waves.go(np, r, 0n)) == List.append(&2, Nat, QSpec.copies(Pair.fst(Nat, Nat, Nat.divmod.go(np, r, 1n+d, 0n)), 1n+bp), QSpec.rest(Pair.snd(Nat, Nat, Nat.divmod.go(np, r, 1n+d, 0n)))) : List<&2, Nat>}
-          Equal.trans(List<&2, Nat>, List.append(&2, Nat, QSpec.copies(d, 1n+bp), (1n+bp) <> Rq.waves.go(np, r, 0n)), (1n+bp) <> List.append(&2, Nat, QSpec.copies(d, 1n+bp), Rq.waves.go(np, r, 0n)), List.append(&2, Nat, QSpec.copies(Pair.fst(Nat, Nat, Nat.divmod.go(np, r, 1n+d, 0n)), 1n+bp), QSpec.rest(Pair.snd(Nat, Nat, Nat.divmod.go(np, r, 1n+d, 0n)))), qp.snoc(d, 1n+bp, Rq.waves.go(np, r, 0n)), qp.go(np, r, 0n, 1n+d, bp, Equal.trans(Nat, Nat.add(r, 0n), r, bp, LN.rq.add_zero(r), eq)))
+          %Equal.sym(Nat, r, bp, eq) : {List.append(&2, Nat, QSpec.copies(d, 1n+bp), (1n+_) <> Rq.waves.go(np, r, 0n)) == List.append(&2, Nat, QSpec.copies(Nat.div.go(Nat.divmod.go(np, r, 1n+d, 0n)), 1n+bp), QSpec.rest(Nat.mod.go(Nat.divmod.go(np, r, 1n+d, 0n)))) : List<&2, Nat>}
+          Equal.trans(List<&2, Nat>, List.append(&2, Nat, QSpec.copies(d, 1n+bp), (1n+bp) <> Rq.waves.go(np, r, 0n)), (1n+bp) <> List.append(&2, Nat, QSpec.copies(d, 1n+bp), Rq.waves.go(np, r, 0n)), List.append(&2, Nat, QSpec.copies(Nat.div.go(Nat.divmod.go(np, r, 1n+d, 0n)), 1n+bp), QSpec.rest(Nat.mod.go(Nat.divmod.go(np, r, 1n+d, 0n)))), qp.snoc(d, 1n+bp, Rq.waves.go(np, r, 0n)), qp.go(np, r, 0n, 1n+d, bp, Equal.trans(Nat, Nat.add(r, 0n), r, bp, LN.rq.add_zero(r), eq)))
         case 1n++mp:
           qp.go(np, mp, 1n+r, d, bp, Equal.trans(Nat, Nat.add(mp, 1n+r), 1n+Nat.add(mp, r), bp, LN.rq.add_succ(mp, r), eq))
 

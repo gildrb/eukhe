@@ -304,11 +304,19 @@ async fn mcp_view_lists_the_configured_mock_connection() {
   let plan = eukhe_tui::interactive::HeadlessPlan {
     steps: vec![
       eukhe_tui::interactive::HeadlessStep::Submit("/mcp".to_string()),
+      eukhe_tui::interactive::HeadlessStep::WaitRender {
+        needle: "fixture-echo".to_string(),
+        timeout_ms: 5_000,
+      },
       eukhe_tui::interactive::HeadlessStep::Key(crossterm::event::KeyEvent::new(
         crossterm::event::KeyCode::Esc,
         crossterm::event::KeyModifiers::NONE,
       )),
       eukhe_tui::interactive::HeadlessStep::Submit("/mcp".to_string()),
+      eukhe_tui::interactive::HeadlessStep::WaitRender {
+        needle: "Enter manage accounts - Esc close".to_string(),
+        timeout_ms: 5_000,
+      },
       eukhe_tui::interactive::HeadlessStep::Key(crossterm::event::KeyEvent::new(
         crossterm::event::KeyCode::Enter,
         crossterm::event::KeyModifiers::NONE,

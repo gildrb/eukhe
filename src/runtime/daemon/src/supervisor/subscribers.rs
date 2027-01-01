@@ -228,7 +228,7 @@ impl SessionSubscribers {
   }
 
   fn register(&self, active_session_id: &str, connection_id: &str, queue: mpsc::Sender<EventLine>) {
-    let mut sessions = self.sessions.lock().unwrap();
+    let mut sessions = self.sessions.lock().unwrap_or_else(PoisonError::into_inner);
     sessions
       .entry(active_session_id.to_string())
       .or_default()
@@ -242,7 +242,7 @@ impl SessionSubscribers {
   }
 
   fn unregister(&self, active_session_id: &str, connection_id: &str) {
-    let mut sessions = self.sessions.lock().unwrap();
+    let mut sessions = self.sessions.lock().unwrap_or_else(PoisonError::into_inner);
     if let Some(subscribers) = sessions.get_mut(active_session_id) {
       subscribers.remove(connection_id);
       if subscribers.is_empty() {
@@ -255,7 +255,7 @@ impl SessionSubscribers {
     self
       .sessions
       .lock()
-      .unwrap()
+      .unwrap_or_else(PoisonError::into_inner)
       .get(active_session_id)
       .is_some_and(|subscribers| subscribers.contains_key(connection_id))
   }
@@ -267,7 +267,7 @@ impl SessionSubscribers {
     connection_id: &str,
     queue: mpsc::Sender<EventLine>,
   ) {
-    let mut sessions = self.sessions.lock().unwrap();
+    let mut sessions = self.sessions.lock().unwrap_or_else(PoisonError::into_inner);
     if let Some(subscribers) = sessions.get_mut(from) {
       subscribers.remove(connection_id);
       if subscribers.is_empty() {
@@ -285,7 +285,7 @@ impl SessionSubscribers {
 
   pub(crate) fn publish(&self, active_session_id: &str, line: &EventLine) -> PublishOutcome {
     let mut outcome = PublishOutcome::default();
-    let mut sessions = self.sessions.lock().unwrap();
+    let mut sessions = self.sessions.lock().unwrap_or_else(PoisonError::into_inner);
     let Some(subscribers) = sessions.get_mut(active_session_id) else {
       return outcome;
     };

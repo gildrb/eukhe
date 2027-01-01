@@ -172,9 +172,10 @@ pub(crate) async fn execute_loop_command(
     }
   };
   let entering = matches!(input, Input::Enter { .. });
-  let facts = host
-    .facts(&harness, conversation.id(), Mode::Idle, cx)
-    .await?;
+  let facts = Facts {
+    blocked: false,
+    funded: true,
+  };
   let (doc, act) = decide(conversation, input, facts, Mode::Idle, false, cx).await?;
   match act {
     LoopAct::Rest if !doc.state.phase.is_on() => {

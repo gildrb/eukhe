@@ -4,8 +4,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use eukhe_core::session::admission::{
-  AdmissionError, AdmissionHandle, AdmissionRequest, AdmissionSnapshot, ProviderAdmission,
-  QueuedNotice,
+  AdmissionError, AdmissionFeedback, AdmissionHandle, AdmissionOutcome, AdmissionRequest,
+  AdmissionSnapshot, ProviderAdmission, QueuedNotice,
 };
 use eukhe_platform::transport::TransportStream;
 use eukhe_types::daemon::AdmissionPriority::{self, Background, Interactive};
@@ -120,6 +120,19 @@ impl Harness {
     self.supervisor.provider_admission.snapshot("p")
   }
 
+  fn only_grant(&self) -> (String, String) {
+    let connections = self
+      .supervisor
+      .provider_admission
+      .connections
+      .lock()
+      .unwrap();
+    assert_eq!(connections.len(), 1);
+    let (connection, slots) = connections.iter().next().unwrap();
+    assert_eq!(slots.len(), 1);
+    (connection.clone(), slots.keys().next().unwrap().clone())
+  }
+
   async fn settles_at(&self, active: u32, waiting: u32) {
     let expected = AdmissionSnapshot {
       active,
@@ -182,6 +195,7 @@ async fn a_dead_workers_slot_and_queue_place_are_reclaimed() {
     .await
     .expect("the held acquire");
   assert!(response.success, "{response:?}");
+  let (connection, acquire) = harness.only_grant();
   let b = harness.worker("b");
   let notices = Arc::new(AtomicUsize::new(0));
   let waiter_notices = Arc::clone(&notices);
@@ -190,6 +204,15 @@ async fn a_dead_workers_slot_and_queue_place_are_reclaimed() {
   drop(dying);
   let held_by_b = waiting.await.unwrap().expect("the reclaimed slot");
   harness.settles_at(1, 0).await;
+  let stale = harness.supervisor.handle_provider_admission_finish(
+    "finish",
+    &connection,
+    &acquire,
+    "rate_limited",
+    Some(5_000),
+  );
+  assert_eq!(stale.error.as_deref(), Some("no matching admission permit"));
+  assert_eq!(harness.snapshot(), classes(1, 0, 0, 0));
 
   let waiting_link = SupervisorLink::new(harness.socket.clone());
   let dying_waiter = tokio::spawn(async move {
@@ -203,6 +226,13 @@ async fn a_dead_workers_slot_and_queue_place_are_reclaimed() {
   harness.settles_at(1, 0).await;
   drop(held_by_b);
   harness.settles_at(0, 0).await;
+  assert!(harness
+    .supervisor
+    .provider_admission
+    .connections
+    .lock()
+    .unwrap()
+    .is_empty());
 }
 
 #[tokio::test]
@@ -479,12 +509,191 @@ async fn a_workers_background_slot_is_preempted_over_its_link() {
     .await
     .unwrap()
     .expect("its slot once the session's request ended");
+  let (connection, acquire) = harness.only_grant();
   let _next = within(harness.worker("b").acquire(watched(Interactive).0))
     .await
     .expect("admitted at once");
   within(background.preempted()).await;
+  let stale = harness.supervisor.handle_provider_admission_finish(
+    "finish",
+    &connection,
+    &acquire,
+    "rate_limited",
+    Some(500),
+  );
+  assert_eq!(stale.error.as_deref(), Some("no matching admission permit"));
+  background.finish(AdmissionOutcome::Cancelled);
   assert_eq!(
     (while_session_runs, harness.snapshot()),
     (classes(1, 0, 0, 1), classes(1, 0, 0, 0))
   );
+}
+
+#[tokio::test]
+async fn only_the_owning_connection_can_settle_an_acquisition_and_pace_shared_starts() {
+  let harness = harness(&json!({}), &["a"]).await;
+  let worker = harness.worker("a");
+  let held = worker.acquire(watched(Interactive).0).await.unwrap();
+  let admission = &harness.supervisor.provider_admission;
+  let (connection, acquire) = harness.only_grant();
+  let invalid = admission.handle_provider_admission_finish(
+    "finish",
+    &connection,
+    "unknown",
+    "invalid",
+    Some(u64::MAX),
+  );
+  assert_eq!(invalid.error.as_deref(), Some("invalid admission outcome"));
+  let missing =
+    admission.handle_provider_admission_finish("finish", &connection, "unknown", "success", None);
+  assert_eq!(
+    missing.error.as_deref(),
+    Some("no matching admission permit")
+  );
+  let finish = |connection: &str, outcome: &str| {
+    harness
+      .supervisor
+      .handle_provider_admission_finish("finish", connection, &acquire, outcome, None)
+      .success
+  };
+  assert!(!finish("another-connection", "rate_limited"));
+  assert!(!finish(&connection, "unknown"));
+  assert_eq!(harness.snapshot(), classes(1, 0, 0, 0));
+  tokio::time::pause();
+  assert!(finish(&connection, "rate_limited"));
+  assert!(!finish(&connection, "success"));
+  assert!(admission.connections.lock().unwrap().is_empty());
+  assert_eq!(harness.snapshot(), AdmissionSnapshot::default());
+  let (request, notified) = watched(Interactive);
+  let mut probe = Box::pin(admission.acquire(request));
+  assert!((&mut probe).now_or_never().is_none());
+  notified.now_or_never().unwrap().unwrap();
+  let start = tokio::time::Instant::now();
+  let probe = tokio::time::timeout(Duration::from_secs(2), probe)
+    .await
+    .unwrap()
+    .unwrap();
+  assert!((Duration::from_secs(1)..=Duration::from_millis(1001)).contains(&start.elapsed()));
+  drop(held);
+  admission.close_connection(&connection);
+  assert_eq!(harness.snapshot(), classes(1, 0, 0, 0));
+  probe.finish(AdmissionOutcome::Success);
+  let next = admission
+    .acquire(watched(Interactive).0)
+    .now_or_never()
+    .unwrap()
+    .unwrap();
+  drop(next);
+  assert_eq!(harness.snapshot(), AdmissionSnapshot::default());
+}
+
+#[tokio::test]
+async fn retry_after_paces_another_workers_queued_start_and_is_bounded() {
+  for (hint, delay_ms) in [(0, 1_000), (2_500, 2_500), (u64::MAX, 8_000)] {
+    let harness = harness(&json!({ "providerMaxInFlight": { "p": 1 } }), &["a", "b"]).await;
+    let held = harness
+      .worker("a")
+      .acquire(watched(Interactive).0)
+      .await
+      .unwrap();
+    let (connection, acquire) = harness.only_grant();
+    let worker = harness.worker("b");
+    let (request, notified) = watched(Interactive);
+    let waiting = tokio::spawn(async move { worker.acquire(request).await });
+    within(notified).await.unwrap();
+    tokio::time::pause();
+    let start = tokio::time::Instant::now();
+    let response = harness.supervisor.handle_provider_admission_finish(
+      "finish",
+      &connection,
+      &acquire,
+      "rate_limited",
+      Some(hint),
+    );
+    assert!(response.success, "{response:?}");
+    let granted = within(waiting).await.unwrap().unwrap();
+    assert!(
+      (Duration::from_millis(delay_ms)..=Duration::from_millis(delay_ms + 1))
+        .contains(&start.elapsed())
+    );
+    tokio::time::resume();
+    drop((held, granted));
+    harness.settles_at(0, 0).await;
+  }
+}
+
+#[tokio::test]
+async fn worker_reports_outcomes_on_the_held_link_and_waits_for_acknowledgement() {
+  use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+
+  let dir = TempDir::new().unwrap();
+  let socket = dir.path().join("admission.sock");
+  let listener = tokio::net::UnixListener::bind(&socket).unwrap();
+  let worker = LinkAdmission::new(socket, "a".to_owned());
+  for (priority, outcome, expected, retry_after_ms) in [
+    (
+      Interactive,
+      AdmissionOutcome::RateLimited,
+      "rate_limited",
+      None,
+    ),
+    (Background, AdmissionOutcome::Success, "success", None),
+    (Interactive, AdmissionOutcome::Rejected, "rejected", None),
+    (
+      Interactive,
+      AdmissionOutcome::RateLimited,
+      "rate_limited",
+      Some(2_500),
+    ),
+    (
+      Background,
+      AdmissionOutcome::RateLimited,
+      "rate_limited",
+      Some(7_500),
+    ),
+  ] {
+    let client = async {
+      let held = worker.acquire(watched(priority).0).await.unwrap();
+      held.finish_feedback(AdmissionFeedback {
+        outcome,
+        retry_after_ms,
+      });
+    };
+    let server = async {
+      let (stream, _) = listener.accept().await.unwrap();
+      let (read, mut write) = stream.into_split();
+      write
+        .write_all(b"{\"type\":\"daemon_hello\"}\n")
+        .await
+        .unwrap();
+      let mut lines = BufReader::new(read).lines();
+      let mut requests = Vec::new();
+      for _ in 0..2 {
+        let line = lines.next_line().await.unwrap().unwrap();
+        let frame: Value = serde_json::from_str(&line).unwrap();
+        let response = json!({
+          "type": "response",
+          "success": true,
+          "id": frame["id"],
+          "command": frame["command"]["type"],
+        });
+        write
+          .write_all(format!("{response}\n").as_bytes())
+          .await
+          .unwrap();
+        requests.push(frame);
+      }
+      let mut command = json!({
+        "type": "provider_admission_finish",
+        "acquireId": requests[0]["id"],
+        "outcome": expected,
+      });
+      if let Some(ms) = retry_after_ms {
+        command["retryAfterMs"] = ms.into();
+      }
+      assert_eq!(requests[1]["command"], command);
+      assert!(lines.next_line().await.unwrap().is_none());
+    };
+    within(async { tokio::join!(client, server) }).await;
+  }
 }

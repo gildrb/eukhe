@@ -143,12 +143,22 @@ struct Manifest {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ChildWorkspace {
   root: PathBuf,
+  copy_scope: Vec<String>,
 }
 
 impl ChildWorkspace {
   #[must_use]
   pub fn at(root: PathBuf) -> Self {
-    Self { root }
+    Self {
+      root,
+      copy_scope: Vec::new(),
+    }
+  }
+
+  #[must_use]
+  pub fn with_copy_scope(mut self, scope: &[String]) -> Self {
+    self.copy_scope = scope.to_vec();
+    self
   }
 
   #[must_use]
@@ -212,7 +222,7 @@ impl ChildWorkspace {
     if let Some(manifest) = read_json::<Manifest>(&self.root.join(MANIFEST))? {
       return Ok(manifest.copy);
     }
-    let paths = files::parent_paths(parent, inside(parent, state)).await?;
+    let paths = files::parent_paths(parent, inside(parent, state), &self.copy_scope).await?;
     let trusted = trust::carried(mise, parent, &self.tree(), &paths).await;
     files::if_present(fs::remove_dir_all(&self.root))?;
     let base = self.root.join(BASE);

@@ -19,35 +19,52 @@ pub struct ContextFile {
   pub content: String,
 }
 
-fn load_context_file_from_dir(dir: &Path) -> Option<ContextFile> {
-  CONTEXT_FILE_CANDIDATES.iter().find_map(|filename| {
-    let file_path = dir.join(filename);
-    std::fs::read_to_string(&file_path)
-      .ok()
-      .map(|content| ContextFile {
-        path: file_path,
-        content,
-      })
-  })
+fn load_context_file_from_dir(
+  dir: &Path,
+  report: &mut impl FnMut(ResourceDiagnostic),
+) -> Option<ContextFile> {
+  for filename in CONTEXT_FILE_CANDIDATES {
+    let path = dir.join(filename);
+    match std::fs::read_to_string(&path) {
+      Ok(content) => return Some(ContextFile { path, content }),
+      Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+      Err(error) => {
+        report(ResourceDiagnostic::Error {
+          message: format!(
+            "Cannot read the project context file: {error}. It is not in the system prompt."
+          ),
+          path: Some(path.display().to_string()),
+        });
+        return None;
+      }
+    }
+  }
+  None
 }
 
 #[must_use]
 pub fn load_project_context_files(cwd: &Path, agent_dir: &Path) -> Vec<ContextFile> {
+  project_context_files(cwd, agent_dir, |diagnostic| {
+    tracing::warn!(?diagnostic, "project context file not loaded");
+  })
+}
+
+fn project_context_files(
+  cwd: &Path,
+  agent_dir: &Path,
+  mut report: impl FnMut(ResourceDiagnostic),
+) -> Vec<ContextFile> {
   let project = settings::project_root(cwd, agent_dir);
   let cwd = skills::loader::canonicalize_path(cwd);
-  let mut context_files: Vec<_> = load_context_file_from_dir(agent_dir).into_iter().collect();
-  let global_count = context_files.len();
-  let ancestors: Vec<ContextFile> = cwd
-    .ancestors()
-    .take_while(|dir| dir.starts_with(&project))
-    .filter_map(load_context_file_from_dir)
-    .filter(|file| {
-      !context_files[..global_count]
-        .iter()
-        .any(|global| global.path == file.path)
-    })
+  let mut context_files: Vec<_> = load_context_file_from_dir(agent_dir, &mut report)
+    .into_iter()
     .collect();
-  context_files.extend(ancestors);
+  let global_count = context_files.len();
+  for dir in cwd.ancestors().take_while(|dir| dir.starts_with(&project)) {
+    if dir != agent_dir {
+      context_files.extend(load_context_file_from_dir(dir, &mut report));
+    }
+  }
   context_files[global_count..].reverse();
   context_files
 }
@@ -168,16 +185,19 @@ pub fn load_resources(mut options: ResourceLoaderOptions) -> Result<LoadedResour
       }
     }));
   for path in &options.additional_skill_paths {
-    if is_local_path(path)
-      && !resolution::resolve_resource_path(path, &options.cwd).exists()
+    if !is_local_path(path) {
+      continue;
+    }
+    let resolved = resolution::resolve_resource_path(path, &options.cwd);
+    if !resolved.exists()
       && !resources
         .skill_diagnostics
         .iter()
-        .any(|d| diagnostics_path(d) == Some(path.as_str()))
+        .any(|d| diagnostics_path(d).is_some_and(|path| Path::new(path) == resolved))
     {
       resources.skill_diagnostics.push(ResourceDiagnostic::Error {
         message: "Skill path does not exist".to_string(),
-        path: Some(path.clone()),
+        path: Some(resolved.display().to_string()),
       });
     }
   }
@@ -204,7 +224,10 @@ pub fn load_resources(mut options: ResourceLoaderOptions) -> Result<LoadedResour
     .collect();
 
   if !options.no_context_files {
-    resources.agents_files = load_project_context_files(&options.cwd, &options.agent_dir);
+    resources.agents_files =
+      project_context_files(&options.cwd, &options.agent_dir, |diagnostic| {
+        resources.prompt_diagnostics.push(diagnostic);
+      });
   }
 
   let system_prompts = load_system_prompts(&SystemPromptRequest {
@@ -458,3 +481,46 @@ fn dedupe_prompts(
 #[cfg(test)]
 #[path = "resources_tests.rs"]
 mod tests;
+
+#[test]
+fn unreadable_context_blocks_fallback_only_in_its_directory() -> Result<()> {
+  let tmp = tempfile::tempdir()?;
+  let cwd = tmp.path().join("project");
+  let agent_dir = tmp.path().join("agent");
+  std::fs::create_dir_all(cwd.join(".git"))?;
+  std::fs::create_dir(&agent_dir)?;
+  let invalid = cwd.join("AGENTS.md");
+  std::fs::write(&invalid, [0xff])?;
+  std::fs::write(cwd.join("CLAUDE.md"), "blocked")?;
+  std::fs::write(agent_dir.join("CLAUDE.md"), "global")?;
+  let resources = load_resources(ResourceLoaderOptions {
+    bundled_skills_dir: BundledSkillsDir::Disabled,
+    ..ResourceLoaderOptions::new(&cwd, &agent_dir)
+  })?;
+  assert!(matches!(resources.agents_files.as_slice(), [file] if file.content == "global"));
+  assert!(matches!(
+    resources.prompt_diagnostics.as_slice(),
+    [ResourceDiagnostic::Error { path: Some(path), .. }] if Path::new(path) == invalid
+  ));
+  Ok(())
+}
+
+#[test]
+fn missing_relative_skill_path_is_reported_once() -> Result<()> {
+  let tmp = tempfile::tempdir()?;
+  let cwd = tmp.path().join("project");
+  let agent_dir = tmp.path().join("agent");
+  std::fs::create_dir(&cwd)?;
+  std::fs::create_dir(&agent_dir)?;
+  let resources = load_resources(ResourceLoaderOptions {
+    bundled_skills_dir: BundledSkillsDir::Disabled,
+    additional_skill_paths: vec!["missing".into(), "./missing".into()],
+    no_skills: true,
+    ..ResourceLoaderOptions::new(&cwd, &agent_dir)
+  })?;
+  assert!(matches!(
+    resources.skill_diagnostics.as_slice(),
+    [diagnostic] if diagnostics_path(diagnostic).map(Path::new) == Some(cwd.join("missing").as_path())
+  ));
+  Ok(())
+}

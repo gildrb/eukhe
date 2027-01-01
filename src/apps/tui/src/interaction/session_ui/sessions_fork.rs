@@ -1,3 +1,4 @@
+use super::menu_load::MenuUpdate;
 use super::{
   anyhow, info_commands, AgentView, DaemonClient, DaemonCommand, DockFold, Duration, InfoContent,
   InteractiveOptions, Map, RebuildKind, Result, SessionSelection, SessionUi, TreeSelector,
@@ -7,45 +8,38 @@ use crate::render::view::TranscriptBreak;
 use eukhe_types::daemon::DaemonSessionLifecycle;
 
 impl SessionUi {
-  pub(super) async fn open_tree_selector(
+  pub(super) fn open_tree_selector(
     &mut self,
     view: &mut AgentView,
     initial_selected: Option<&str>,
-  ) -> Result<()> {
-    let data = self
-      .bounded_request(
+  ) {
+    let rows = view.terminal_rows();
+    let skip = self.branch_summary_skip_prompt;
+    let filter = self.tree_filter_mode;
+    let initial = initial_selected.map(str::to_owned);
+    view.tree_selector = Some(TreeSelector::loading(filter, skip));
+    let client = self.client.clone();
+    let command = DaemonCommand::GetSessionTree {
+      id: None,
+      active_session_id: self.active_session_id.clone(),
+      rest: Map::default(),
+    };
+    self.load_menu(async move {
+      let data = super::bounded_refresh(
         Duration::from_millis(UI_REQUEST_TIMEOUT_MS),
-        DaemonCommand::GetSessionTree {
-          id: None,
-          active_session_id: self.active_session_id.clone(),
-          rest: Map::default(),
-        },
+        client.request_ok(command),
       )
       .await?;
-    if data
-      .get("flatNodes")
-      .and_then(Value::as_array)
-      .is_none_or(Vec::is_empty)
-    {
-      self.note("No entries in session", view);
-      return Ok(());
-    }
-    let Some(mut selector) = TreeSelector::new(
-      &data,
-      view.terminal_rows(),
-      self.branch_summary_skip_prompt,
-      self.tree_filter_mode,
-    ) else {
-      self.note("No entries in session", view);
-      self.dirty = true;
-      return Ok(());
-    };
-    if let Some(entry_id) = initial_selected {
-      selector.set_initial_selection(entry_id);
-    }
-    view.tree_selector = Some(selector);
-    self.dirty = true;
-    Ok(())
+      let tree = tokio::task::spawn_blocking(move || {
+        let mut selector = TreeSelector::new(&data, rows, skip, filter)?;
+        if let Some(id) = initial {
+          selector.set_initial_selection(&id);
+        }
+        Some(Box::new(selector))
+      })
+      .await?;
+      Ok(MenuUpdate::Tree(tree))
+    });
   }
 
   pub(super) async fn apply_tree_selector_action(
@@ -56,6 +50,7 @@ impl SessionUi {
     match action {
       TreeSelectorAction::None => {}
       TreeSelectorAction::Cancel => {
+        self.cancel_menu_load();
         view.tree_selector = None;
       }
       TreeSelectorAction::LabelChange { entry_id, label } => {
@@ -128,7 +123,8 @@ impl SessionUi {
     };
     if data.get("aborted").and_then(Value::as_bool) == Some(true) {
       self.note("Branch summarization cancelled", view);
-      return self.open_tree_selector(view, Some(target_id)).await;
+      self.open_tree_selector(view, Some(target_id));
+      return Ok(());
     }
     if data.get("cancelled").and_then(Value::as_bool) == Some(true) {
       self.note("Navigation cancelled", view);
@@ -145,38 +141,33 @@ impl SessionUi {
     Ok(())
   }
 
-  pub(super) async fn open_fork_selector(&mut self, view: &mut AgentView) -> Result<()> {
-    let data = self
-      .bounded_request(
+  pub(super) fn open_fork_selector(&mut self, view: &mut AgentView) {
+    view.fork_selector = Some(UserMessageSelector::loading());
+    let client = self.client.clone();
+    let command = DaemonCommand::GetUserMessagesForForking {
+      id: None,
+      active_session_id: self.active_session_id.clone(),
+      rest: Map::default(),
+    };
+    self.load_menu(async move {
+      let data = super::bounded_refresh(
         Duration::from_millis(UI_REQUEST_TIMEOUT_MS),
-        DaemonCommand::GetUserMessagesForForking {
-          id: None,
-          active_session_id: self.active_session_id.clone(),
-          rest: Map::default(),
-        },
+        client.request_ok(command),
       )
       .await?;
-    let messages: Vec<crate::panels::user_message_selector::UserMessageItem> = data
-      .get("messages")
-      .and_then(Value::as_array)
-      .map_or_default(|messages| {
-        messages
-          .iter()
-          .filter_map(|message| {
-            Some(crate::panels::user_message_selector::UserMessageItem {
-              id: message.get("entryId")?.as_str()?.to_string(),
-              text: message.get("text")?.as_str()?.to_string(),
-            })
-          })
-          .collect()
-      });
-    if messages.is_empty() {
-      self.note("No messages to fork from", view);
-      return Ok(());
-    }
-    view.fork_selector = Some(UserMessageSelector::new(messages));
-    self.dirty = true;
-    Ok(())
+      let mut messages = Vec::new();
+      if let Some(items) = data.get("messages").and_then(Value::as_array) {
+        for item in items {
+          if let (Some(id), Some(text)) = (item["entryId"].as_str(), item["text"].as_str()) {
+            messages.push(crate::panels::user_message_selector::UserMessageItem {
+              id: id.to_owned(),
+              text: text.to_owned(),
+            });
+          }
+        }
+      }
+      Ok(MenuUpdate::Fork(UserMessageSelector::new(messages)))
+    });
   }
 
   pub(super) async fn apply_fork_selector_action(
@@ -190,6 +181,7 @@ impl SessionUi {
         self.fork(&entry_id, None, view).await;
       }
       UserMessageSelectorAction::Cancel => {
+        self.cancel_menu_load();
         view.fork_selector = None;
       }
       UserMessageSelectorAction::None => {}

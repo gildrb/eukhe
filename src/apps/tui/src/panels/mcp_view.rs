@@ -172,9 +172,22 @@ pub struct McpView {
   viewport_rows: usize,
   visible_items: usize,
   last_query: String,
+  loading: bool,
 }
 
 impl McpView {
+  pub(crate) fn loading(viewport_rows: usize) -> Self {
+    let mut panel = Self::from_response(&Value::Null, viewport_rows);
+    panel.loading = true;
+    panel
+  }
+
+  pub(crate) fn finish_loading(&mut self, ready: Self) {
+    self.rows = ready.rows;
+    self.loading = false;
+    self.refilter();
+  }
+
   pub fn from_response(data: &Value, viewport_rows: usize) -> Self {
     let services: Vec<McpServiceRow> = data
       .get("services")
@@ -206,6 +219,7 @@ impl McpView {
       viewport_rows,
       visible_items: PREFERRED_VISIBLE_SERVICES,
       last_query: String::new(),
+      loading: false,
     };
     view.refilter();
     view
@@ -321,7 +335,9 @@ impl McpView {
     if self.visible_items > 0 {
       if self.filtered.is_empty() {
         if self.visible_items >= EMPTY_STATE_ROWS {
-          let message = if self.rows.is_empty() {
+          let message = if self.loading {
+            "Loading connections…"
+          } else if self.rows.is_empty() {
             "No external services available"
           } else {
             "No matching services. Add one with `eukhe mcp add`"

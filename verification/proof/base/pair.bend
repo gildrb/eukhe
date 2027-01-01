@@ -8,7 +8,7 @@ import ./logic/nat.bend as LLogicNat
 import ./nat.bend as LNat
 
 def wn_dm_fst(n: Nat, +m: Nat, -d: Nat, +r: Nat) ->
-  {Pair.fst(Nat, Nat, Nat.divmod.go(n, m, 1n+d, r)) == 1n+Pair.fst(Nat, Nat, Nat.divmod.go(n, m, d, r)) : Nat}:
+  {Nat.div.go(Nat.divmod.go(n, m, 1n+d, r)) == 1n+Nat.div.go(Nat.divmod.go(n, m, d, r)) : Nat}:
   match n:
     case 0n:
       {==}
@@ -20,7 +20,7 @@ def wn_dm_fst(n: Nat, +m: Nat, -d: Nat, +r: Nat) ->
           wn_dm_fst(np, mp, d, 1n+r)
 
 def wn_dm_snd(n: Nat, +m: Nat, -d: Nat, +r: Nat) ->
-  {Pair.snd(Nat, Nat, Nat.divmod.go(n, m, 1n+d, r)) == Pair.snd(Nat, Nat, Nat.divmod.go(n, m, d, r)) : Nat}:
+  {Nat.mod.go(Nat.divmod.go(n, m, 1n+d, r)) == Nat.mod.go(Nat.divmod.go(n, m, d, r)) : Nat}:
   match n:
     case 0n:
       {==}

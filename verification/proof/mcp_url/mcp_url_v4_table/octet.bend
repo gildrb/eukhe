@@ -2,14 +2,8 @@ import Base
 import ../../../bend/mcp_url.bend as Mu
 import ../base/text.bend as LT
 
-def mvo.ne_localhost(+r: String) -> {Cmp.is_eq(String.order.go(r, "ocalhost", LT{})) == False{} : Bool}:
-  match r:
-    case SNil{}:
-      {==}
-    case SCon{c, t}:
-      match c:
-        case Chr{x}:
-          {==}
+def mvo.ne_localhost(+r: String) -> {String.eq.go(r, "ocalhost", False{}) == False{} : Bool}:
+  {==}
 
 def mvo.OF(+n: Nat) -> Type:
   {Mu.part(Nat.show(n)) == Mu.POct{Mu.dec(Nat.show(n), 0)} : Mu.Part} & ((@r: String -> {Mu.drop_open(String.append(Nat.show(n), r)) == String.append(Nat.show(n), r) : String}) & ({Mu.drop_close(Nat.show(n)) == Nat.show(n) : String} & ({String.to_lower(Nat.show(n)) == Nat.show(n) : String} & ((@r: String -> {String.eq(String.append(Nat.show(n), r), "localhost") == False{} : Bool}) & ((@acc: String -> {String.starts_with(String.reverse.go(Nat.show(n), acc), String.reverse(".localhost")) == False{} : Bool}) & ((@r: String -> {String.split(String.append(Nat.show(n), SCon{'.', r}), '.') == Nat.show(n) <> String.split(r, '.') : List<&2, String>}) & {String.split(Nat.show(n), '.') == [Nat.show(n)] : List<&2, String>}))))))

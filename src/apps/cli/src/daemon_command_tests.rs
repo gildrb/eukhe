@@ -109,6 +109,7 @@ fn send_args_match_ts_usage_rules() {
 
 #[test]
 fn connect_error_matches_node_text() {
+  let _env = crate::config::env_lock();
   let dir = tempfile::TempDir::new().unwrap();
   let socket = dir.path().join("missing.sock");
   let error = Daemon::connect(&socket, false).err().unwrap();
@@ -125,6 +126,7 @@ fn connect_error_matches_node_text() {
 #[test]
 fn socket_close_reports_daemon_closing_reason() {
   use std::io::{BufRead, Write};
+  let _env = crate::config::env_lock();
   let dir = tempfile::TempDir::new().unwrap();
   let socket = dir.path().join("daemon.sock");
   let listener = std::os::unix::net::UnixListener::bind(&socket).unwrap();

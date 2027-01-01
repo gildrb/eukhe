@@ -5,6 +5,9 @@ import ../bend/wire.bend as Wr
 import ../spec/verified/verify.bend as S
 import ../spec/verified/verify_wire.bend as SW
 import ./base.bend as LawsBase
+import ../bend/attack.bend as At
+import ../bend/strength.bend as St
+import ../spec/verified/attack.bend as SA
 
 def sp_is_verified(l: V.Label) -> Bool:
   match l:
@@ -460,3 +463,136 @@ law verify_entry_unknown_tag_refused:
 
 law verify_entry_example:
   {[FV.ffi("0,0,0,2,0,0,F0,"), FV.ffi("0,1,0,2,0,0,F0,"), FV.ffi("0,1,1,1,2,0,0,F0,"), FV.ffi("0,2,2,1,0,0,7,1,2,0,0,T0,"), FV.ffi("1,7,3,1,2,1,0,7,0,T0,"), FV.ffi("1,7,3,1,2,1,0,7,1,0,7,T0,"), FV.ffi("1,7,3,1,2,1,0,7,1,1,7,T0,"), FV.ffi("1,7,1,1,2,1,0,7,1,1,7,T1,"), FV.ffi("1,7,3,1,0,T2,"), FV.ffi("2,7,2,1,0,7,1,0,6,"), FV.ffi("2,7,1,1,0,7,"), FV.ffi("3,0,7,1,1,0,7,"), FV.ffi("3,0,7,1,1,0,6,"), FV.ffi("3,0,7,0,"), FV.ffi("4,0,T0,0,"), FV.ffi("4,0,T0,101,"), FV.ffi("4,0,F0,0,"), FV.ffi("4,0,T2,"), FV.ffi("4,0,T4,"), FV.ffi("5,0,1,"), FV.ffi("5,0,2,"), FV.ffi("5,0,127,"), FV.ffi("6,0,"), FV.ffi("6,3,"), FV.ffi("7,FTFF"), FV.ffi("7,FTFT"), FV.ffi("7,FTTT"), FV.ffi("7,TTTF"), FV.ffi("8,"), FV.ffi("6,0,x")] == ["T1,2,0,0,F0,", "F0,0,F0,", "T1,2,0,0,T0,", "T1,2,1,0,7,0,T0,", "1,1,1,2,1,0,7,0,T0,", "3,3,1,2,1,0,7,1,0,7,F0,", "2,1,2,1,0,7,1,1,7,F1,", "3,1,1,2,1,0,7,1,1,7,F0,", "3,2,1,0,F0,", "2,", "3,", "0,", "1,", "0,", "0,", "1,", "1,", "2,", "3,", "1,", "1,", "2,", "0,", "2,", "T", "F", "T", "F", Wr.err("verify: malformed request"), Wr.err("verify: malformed request")] : List<&2, String>}
+
+type CheckHistory is Data:
+  StartChecks{revision: Nat}
+  ApplyCheck{past: CheckHistory, who: V.Actor, op: V.Op}
+  AdvanceChecks{past: CheckHistory, now: Nat, cap: Nat, counterexample: Bool}
+
+type CheckLedger is Data:
+  CheckLedger{revision: Nat, required: List<&2, V.Slot>}
+
+def sp_decisive(s: V.Slot) -> V.Slot:
+  match s:
+    case V.Open{}:
+      V.Open{}
+    case V.Judged{v, at}:
+      match v:
+        case V.Confirmed{}:
+          V.Judged{V.Confirmed{}, at}
+        case V.Refuted{}:
+          V.Judged{V.Refuted{}, at}
+        case V.Broken{}:
+          V.Open{}
+        case V.Unjudged{}:
+          V.Open{}
+
+def sp_decisions(xs: List<&2, V.Slot>) -> List<&2, V.Slot>:
+  match xs:
+    case Nil{}:
+      Nil{}
+    case h <> t:
+      sp_decisive(h) <> sp_decisions(t)
+
+def sp_projection(a: V.Acc) -> CheckLedger:
+  match a:
+    case V.Acc{rev, xs, claimed, tries}:
+      CheckLedger{rev, sp_decisions(xs)}
+
+def sp_overwrite(xs: List<&2, V.Slot>, i: Nat, s: V.Slot) -> List<&2, V.Slot>:
+  match xs:
+    case Nil{}:
+      Nil{}
+    case h <> t:
+      match i:
+        case 0n:
+          s <> t
+        case 1n+p:
+          h <> sp_overwrite(t, p, s)
+
+def sp_update(b: CheckLedger, who: V.Actor, op: V.Op) -> CheckLedger:
+  match b:
+    case CheckLedger{+rev, +xs}:
+      match op:
+        case V.Assign{+n}:
+          Bool.pick(CheckLedger, S.is_owner(who) && Nat.is_le(n, 64n), CheckLedger{1n+rev, List.replicate(V.Slot, n, V.Open{})}, CheckLedger{rev, xs})
+        case V.Claim{}:
+          CheckLedger{rev, xs}
+        case V.Record{of, i, v, at}:
+          Bool.pick(CheckLedger, S.is_verifier(who) && Nat.is_eq(of, rev), CheckLedger{rev, sp_overwrite(xs, i, sp_decisive(V.Judged{v, at}))}, CheckLedger{rev, xs})
+
+def sp_ledger(h: CheckHistory) -> CheckLedger:
+  match h:
+    case StartChecks{rev}:
+      CheckLedger{rev, Nil{}}
+    case ApplyCheck{past, who, op}:
+      sp_update(sp_ledger(past), who, op)
+    case AdvanceChecks{past, now, cap, counterexample}:
+      sp_ledger(past)
+
+def claim_slots(counterexample: Bool, now: Nat, xs: List<&2, V.Slot>) -> List<&2, V.Slot>:
+  match counterexample:
+    case True{}:
+      sp_around(xs, V.Judged{V.Refuted{}, now}, Nil{})
+    case False{}:
+      xs
+
+def keep_checks(n: Nat, a: V.Acc) -> V.Acc:
+  match a:
+    case V.Acc{rev, xs, claimed, tries}:
+      V.Acc{rev, List.take(&2, V.Slot, xs, n), claimed, tries}
+
+def step_checks(+now: Nat, cap: Nat, counterexample: Bool, a: V.Acc) -> V.Acc:
+  match a:
+    case V.Acc{rev, +xs, claimed, tries}:
+      keep_checks(List.length(&2, V.Slot, xs), S.stepped(V.advance(False{}, now, cap, V.Acc{rev, claim_slots(counterexample, now, xs), claimed, tries})))
+
+def replay_checks(h: CheckHistory) -> V.Acc:
+  match h:
+    case StartChecks{rev}:
+      V.Acc{rev, Nil{}, False{}, 0n}
+    case ApplyCheck{past, who, op}:
+      S.after(V.act(who, op, replay_checks(past)))
+    case AdvanceChecks{past, now, cap, counterexample}:
+      step_checks(now, cap, counterexample, replay_checks(past))
+
+def sp_end_success(action: V.Action) -> Bool:
+  match action:
+    case V.End{l}:
+      sp_succeeds(l)
+    case V.Rest{}:
+      False{}
+    case V.Run{i}:
+      False{}
+    case V.Return{}:
+      False{}
+
+type Completion is Data:
+  Completion{revision: Nat, accepts: Bool, checked: V.Label, reported: St.Label, exit: Nat}
+
+def check_completion(+rev: Nat, +xs: List<&2, V.Slot>, +now: Nat, tries: Nat, cap: Nat, base: Nat, +gs: List<&2, St.Gauge>, +os: List<&2, At.Outcome>) -> Completion:
+  action = S.action(V.advance(False{}, now, cap, V.Acc{rev, xs, True{}, tries}))
+  +checked = V.label(False{}, now, xs)
+  Completion{rev, sp_end_success(action), checked, At.label(checked, now, gs, os), At.exit(base, now, xs, gs, os)}
+
+def sp_completion(b: CheckLedger, counterexample: Bool, +now: Nat, base: Nat, +gs: List<&2, St.Gauge>, +os: List<&2, At.Outcome>) -> Completion:
+  match b:
+    case CheckLedger{rev, +xs}:
+      match counterexample:
+        case True{}:
+          Completion{rev, False{}, V.Failed{}, St.Failed{}, Nat.max(base, 1n)}
+        case False{}:
+          +l = S.label(False{}, now, xs)
+          Completion{rev, sp_succeeds(l), l, SA.label(l, now, gs, os), SA.exit(base, now, xs, gs, os)}
+
+law verify_completion_safety:
+  for +history: CheckHistory
+  for +now: Nat
+  for tries: Nat
+  for cap: Nat
+  for +counterexample: Bool
+  for +base: Nat
+  for +gs: List<&2, St.Gauge>
+  for +os: List<&2, At.Outcome>
+  {sp_projection(replay_checks(history)) == sp_ledger(history) : CheckLedger} &
+  {check_completion(S.rev(replay_checks(history)), claim_slots(counterexample, now, S.slots(replay_checks(history))), now, tries, cap, base, gs, os) == sp_completion(sp_ledger(history), counterexample, now, base, gs, os) : Completion}

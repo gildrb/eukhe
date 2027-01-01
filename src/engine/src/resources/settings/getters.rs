@@ -609,16 +609,17 @@ pub fn resolve_session_dir(
   let environment = [SESSION_DIR_ENV, LEGACY_SESSION_DIR_ENV]
     .into_iter()
     .find_map(|name| std::env::var(name).ok().filter(|value| !value.is_empty()));
-  let setting = settings.raw_text(&table::SESSION_DIR);
-  let (text, source) = match (flag, environment, setting) {
-    (Some(flag), _, _) => (flag.to_string_lossy().into_owned(), SessionDirSource::Flag),
-    (None, Some(value), _) => (value, SessionDirSource::Environment),
-    (None, None, Some(value)) => (value, SessionDirSource::Setting),
-    (None, None, None) => {
-      return Ok(SessionDir {
-        path: agent_dir.join("sessions"),
-        source: SessionDirSource::Default,
-      })
+  let (text, source) = match (flag, environment) {
+    (Some(flag), _) => (flag.to_string_lossy().into_owned(), SessionDirSource::Flag),
+    (None, Some(value)) => (value, SessionDirSource::Environment),
+    (None, None) => {
+      let Some(value) = settings.raw_text(&table::SESSION_DIR) else {
+        return Ok(SessionDir {
+          path: agent_dir.join("sessions"),
+          source: SessionDirSource::Default,
+        });
+      };
+      (value, SessionDirSource::Setting)
     }
   };
   let home = || {

@@ -32,11 +32,16 @@ use serde_json::json;
 const RULE: &str = "-";
 
 impl MockSupervisor {
-  fn serve(self) {
+  fn serve(self, stall: Option<&str>) -> bool {
+    let mut pending = false;
     let (stream, mut writer) = self.accept(&[]);
 
     for request in commands::read(stream) {
       let (id, command_type, _) = request.parts();
+      if stall == Some(command_type) {
+        pending = true;
+        continue;
+      }
       match command_type {
         "create" => {
           write_json(
@@ -125,6 +130,7 @@ impl MockSupervisor {
         }
       }
     }
+    pending
   }
 }
 
@@ -303,11 +309,18 @@ fn options(socket: PathBuf, settings: Arc<RecordingSettings>) -> InteractiveOpti
 }
 
 fn run_plan(steps: Vec<HeadlessStep>) -> (Vec<String>, Arc<RecordingSettings>) {
+  run_with_stall(steps, None)
+}
+
+fn run_with_stall(
+  steps: Vec<HeadlessStep>,
+  stall: Option<&'static str>,
+) -> (Vec<String>, Arc<RecordingSettings>) {
   std::env::remove_var("TMUX");
   let dir = tempfile::TempDir::new().expect("temp dir");
   let socket = dir.path().join("tui.sock");
   let supervisor = MockSupervisor::bind(&socket);
-  let handle = std::thread::spawn(move || supervisor.serve());
+  let handle = std::thread::spawn(move || supervisor.serve(stall));
 
   let settings = Arc::new(RecordingSettings::default());
   let runtime = tokio::runtime::Builder::new_multi_thread()
@@ -319,13 +332,22 @@ fn run_plan(steps: Vec<HeadlessStep>) -> (Vec<String>, Arc<RecordingSettings>) {
     width: 100,
     height: 30,
   };
+  let started = std::time::Instant::now();
   let outcome = runtime
     .block_on(run_interactive(
       options(socket, settings.clone()),
       UiMode::Headless(plan),
     ))
     .expect("interactive run");
-  handle.join().expect("mock supervisor finished");
+  let elapsed = started.elapsed();
+  let pending = handle.join().expect("mock supervisor finished");
+  if let Some(command) = stall {
+    assert!(pending, "{command} was not requested");
+    assert!(
+      elapsed < std::time::Duration::from_secs(1),
+      "{command}: {elapsed:?}"
+    );
+  }
   (outcome.frames, settings)
 }
 
@@ -360,6 +382,62 @@ fn open_settings() -> Vec<HeadlessStep> {
       timeout_ms: 5000,
     },
   ]
+}
+
+fn rendered(needle: &str) -> HeadlessStep {
+  HeadlessStep::WaitRender {
+    needle: needle.to_string(),
+    timeout_ms: 750,
+  }
+}
+
+#[test]
+fn cold_open_navigation_search_and_close_paint_before_connection_state_replies() {
+  let (frames, _) = run_with_stall(
+    vec![
+      HeadlessStep::FrameGate,
+      HeadlessStep::Submit("/settings".to_string()),
+      rendered("> Auto-compact"),
+      HeadlessStep::Key(key(KeyCode::Tab)),
+      rendered("> Thinking level"),
+      HeadlessStep::Type("tran".to_string()),
+      rendered("> Transport"),
+      HeadlessStep::Key(key(KeyCode::Esc)),
+      HeadlessStep::WaitGone {
+        needle: "Type to search".to_string(),
+        timeout_ms: 750,
+      },
+    ],
+    Some("get_connection_state"),
+  );
+  let mut frames = frames.iter();
+  for needle in ["> Auto-compact", "> Thinking level", "> Transport"] {
+    assert!(frames.any(|frame| frame.contains(needle)), "{needle}");
+  }
+  assert!(frames.any(|frame| !frame.contains("Type to search")));
+}
+
+#[test]
+fn a_stalled_save_does_not_hold_the_changed_row_or_next_selection() {
+  let (frames, _) = run_with_stall(
+    vec![
+      HeadlessStep::FrameGate,
+      HeadlessStep::Submit("/settings".to_string()),
+      rendered("> Auto-compact"),
+      HeadlessStep::WaitGone {
+        needle: "Loading...".to_string(),
+        timeout_ms: 750,
+      },
+      HeadlessStep::Key(key(KeyCode::Right)),
+      HeadlessStep::Key(key(KeyCode::Down)),
+      rendered("> Steering mode"),
+    ],
+    Some("set_auto_compaction"),
+  );
+  let rows = frame_with(&frames, "> Steering mode");
+  assert!(rows
+    .iter()
+    .any(|row| row.contains("Auto-compact") && row.ends_with("false")));
 }
 
 #[test]

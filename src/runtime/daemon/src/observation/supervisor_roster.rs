@@ -1,7 +1,7 @@
 use serde_json::Map;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, PoisonError};
 
 use eukhe_types::daemon::agent_roster::AgentRosterEntry;
 use eukhe_types::daemon::DaemonOutbound;
@@ -12,6 +12,11 @@ use crate::protocol::{response_failure, response_success, DaemonResponse};
 use crate::supervisor::registry::ResidentWorker;
 use crate::supervisor::{ClientRouting, Supervisor, ROUTE_TIMEOUT_MS};
 use crate::transport::backpressure::RouteAdmission;
+
+pub(crate) struct PublishedRosterRow {
+  pub(crate) value: Value,
+  pub(crate) revision: Option<u64>,
+}
 
 pub(crate) struct WorkerRosterDelta {
   pub worker_token: String,
@@ -27,11 +32,20 @@ impl Supervisor {
     command_id: &str,
     type_name: &str,
   ) -> DaemonResponse {
-    let pending = std::mem::take(&mut *self.pending_registration_seeds.lock().unwrap());
+    let pending = std::mem::take(
+      &mut *self
+        .pending_registration_seeds
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner),
+    );
     for handle in pending {
       let _ = handle.await;
     }
-    let roster = self.roster.lock().unwrap().entries();
+    let roster = self
+      .roster
+      .lock()
+      .unwrap_or_else(PoisonError::into_inner)
+      .entries();
     response_success(
       Some(command_id),
       type_name,
@@ -84,7 +98,7 @@ impl Supervisor {
     let (entry, removed_ids) = {
       let mut descriptor = resident.descriptor.lock().await;
       let (entry, removed_ids) = {
-        let mut roster = self.roster.lock().unwrap();
+        let mut roster = self.roster.lock().unwrap_or_else(PoisonError::into_inner);
         if !roster.accept_delta_sequence(
           &resident.worker_id,
           worker_instance_id.as_deref().unwrap_or(""),
@@ -166,7 +180,7 @@ impl Supervisor {
     let (entry, swapped) = {
       let mut descriptor = resident.descriptor.lock().await;
       let (entry, swapped) = {
-        let mut roster = self.roster.lock().unwrap();
+        let mut roster = self.roster.lock().unwrap_or_else(PoisonError::into_inner);
         if !roster.accept_roster_pull(&resident.worker_id, &instance, counter) {
           return None;
         }
@@ -210,7 +224,7 @@ impl Supervisor {
 
   pub(crate) async fn passivate_roster_worker(self: &Arc<Self>, worker_id: &str, ephemeral: bool) {
     let (owned, unowned_at_start) = {
-      let mut roster = self.roster.lock().unwrap();
+      let mut roster = self.roster.lock().unwrap_or_else(PoisonError::into_inner);
       let (owned, unowned_at_start): (Vec<_>, Vec<_>) = roster
         .entries()
         .into_iter()
@@ -237,7 +251,7 @@ impl Supervisor {
     let mut changed = Vec::new();
     let mut removed = Vec::new();
     {
-      let mut roster = self.roster.lock().unwrap();
+      let mut roster = self.roster.lock().unwrap_or_else(PoisonError::into_inner);
       if let Some((ticket, bucket)) = bucket_fold {
         changed.extend(roster.set_deleted_descendant_usage(ticket, bucket));
       }
@@ -294,15 +308,24 @@ impl Supervisor {
   }
 
   pub(crate) fn push_roster_update(&self, changed: Vec<AgentRosterEntry>, removed: Vec<String>) {
-    let mut last = self.last_published_roster.lock().unwrap();
+    let mut last = self
+      .last_published_roster
+      .lock()
+      .unwrap_or_else(PoisonError::into_inner);
     let mut changed = changed;
     changed.retain(|entry| {
       let Some(published) = serde_json::to_value(entry).ok() else {
         return true;
       };
-      let is_new = last.get(&entry.agent_id) != Some(&published);
+      let is_new = last.get(&entry.agent_id).map(|row| &row.value) != Some(&published);
       if is_new {
-        last.insert(entry.agent_id.clone(), published);
+        last.insert(
+          entry.agent_id.clone(),
+          PublishedRosterRow {
+            value: published,
+            revision: None,
+          },
+        );
       }
       is_new
     });
@@ -322,10 +345,19 @@ impl Supervisor {
     if changed.is_empty() && removed.is_empty() {
       return;
     }
-    let mut last = self.last_published_roster.lock().unwrap();
+    let mut last = self
+      .last_published_roster
+      .lock()
+      .unwrap_or_else(PoisonError::into_inner);
     for entry in changed {
       if let Ok(published) = serde_json::to_value(entry) {
-        last.insert(entry.agent_id.clone(), published);
+        last.insert(
+          entry.agent_id.clone(),
+          PublishedRosterRow {
+            value: published,
+            revision: None,
+          },
+        );
       }
     }
     for id in &removed {

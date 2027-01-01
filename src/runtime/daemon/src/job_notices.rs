@@ -1,5 +1,6 @@
+use std::collections::VecDeque;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex, OnceLock, PoisonError, Weak};
+use std::sync::{Arc, Mutex, OnceLock, Weak};
 
 use eukhe_bend::rules::job_notice::{self, Notice, Stopper};
 use eukhe_chord::context::BACKGROUND_CONTEXT;
@@ -13,7 +14,7 @@ use eukhe_types::job::{BashStopper, JobSettled};
 use serde::Deserialize;
 use serde_json::Value;
 use tokio::sync::futures::Notified;
-use tokio::sync::Notify;
+use tokio::sync::{Mutex as AsyncMutex, MutexGuard, Notify};
 
 use eukhe_core::execution::kernel::shared::{host_handler, HostRequestHandlers};
 
@@ -33,6 +34,28 @@ struct PendingNotice {
   request_id: String,
   pid: u32,
   command: String,
+}
+
+const NOTICE_HISTORY_LIMIT: usize = 1024;
+
+struct NoticeSubmission<'a>(Option<MutexGuard<'a, VecDeque<PendingNotice>>>);
+
+impl NoticeSubmission<'_> {
+  fn commit(mut self) {
+    if let Some(mut pending) = self.0.take() {
+      if pending.len() > NOTICE_HISTORY_LIMIT {
+        pending.pop_front();
+      }
+    }
+  }
+}
+
+impl Drop for NoticeSubmission<'_> {
+  fn drop(&mut self) {
+    if let Some(pending) = &mut self.0 {
+      pending.pop_back();
+    }
+  }
 }
 
 #[derive(Clone)]
@@ -80,7 +103,7 @@ impl Drop for Admitting {
 #[derive(Clone)]
 pub(crate) struct JobNotices {
   target: WakeTarget,
-  pending: Arc<Mutex<Vec<PendingNotice>>>,
+  pending: Arc<AsyncMutex<VecDeque<PendingNotice>>>,
   in_flight: Arc<InFlight>,
 }
 
@@ -105,8 +128,23 @@ impl JobNotices {
     }
   }
 
-  fn pending(&self) -> std::sync::MutexGuard<'_, Vec<PendingNotice>> {
-    self.pending.lock().unwrap_or_else(PoisonError::into_inner)
+  async fn begin_submission(
+    &self,
+    settled: JobSettled,
+    request_id: String,
+  ) -> NoticeSubmission<'_> {
+    match settled {
+      JobSettled::Bash { pid, command, .. } => {
+        let mut pending = self.pending.lock().await;
+        pending.push_back(PendingNotice {
+          request_id,
+          pid,
+          command,
+        });
+        NoticeSubmission(Some(pending))
+      }
+      JobSettled::Cell { .. } | JobSettled::Shell { .. } => NoticeSubmission(None),
+    }
   }
 
   fn sink(&self) -> eukhe_core::session::JobSettledSink {
@@ -190,26 +228,21 @@ impl JobNotices {
         if session.current().is_none() {
           return Ok(());
         }
-        turn.submit(request.into_draft()?).await?;
+        let draft = request.into_draft()?;
+        let submission = self.begin_submission(settled, request_id).await;
+        turn.submit(draft).await?;
+        submission.commit();
         drop(admission);
       }
       WakeTarget::Headless(slot) => {
         let Some(session) = slot.get().and_then(Weak::upgrade) else {
           return Ok(());
         };
-        session
-          .main()
-          .submit(request.draft()?, &BACKGROUND_CONTEXT)
-          .await?;
+        let draft = request.draft()?;
+        let submission = self.begin_submission(settled, request_id).await;
+        session.main().submit(draft, &BACKGROUND_CONTEXT).await?;
+        submission.commit();
       }
-    }
-    match settled {
-      JobSettled::Bash { pid, command, .. } => self.pending().push(PendingNotice {
-        request_id,
-        pid,
-        command,
-      }),
-      JobSettled::Cell { .. } | JobSettled::Shell { .. } => {}
     }
     Ok(())
   }
@@ -245,26 +278,23 @@ impl JobNotices {
     if matches!(&self.target, WakeTarget::Worker { session, .. } if session.current().is_none()) {
       return Ok(());
     }
-    let candidates: Vec<String> = self
-      .pending()
+    let mut pending = self.pending.lock().await;
+    while let Some(index) = pending
       .iter()
-      .filter(|pending| pending.pid == notice.pid && pending.command == notice.command)
-      .map(|pending| pending.request_id.clone())
-      .collect();
-    for request_id in candidates {
+      .position(|entry| entry.pid == notice.pid && entry.command == notice.command)
+    {
+      let request_id = &pending[index].request_id;
       let row_id = format!("{request_id}:row");
       let withdrawn = withdraw_queued(&harness, &main, |queued| {
         queued == request_id.as_str() || queued == row_id.as_str()
       })
       .await?;
       let parked = if let Some(turn) = &turn {
-        turn.cancel(&request_id).await?
+        turn.cancel(request_id).await?
       } else {
         false
       };
-      self
-        .pending()
-        .retain(|pending| pending.request_id != request_id);
+      pending.remove(index);
       if parked || withdrawn {
         break;
       }
@@ -392,3 +422,80 @@ fn validate_consumed(data: &Value) -> anyhow::Result<BashConsumedNotice<'_>> {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod pending_tests {
+  use super::*;
+  use crate::durable_test_support::created_worker;
+  use serde_json::json;
+
+  fn completion() -> JobSettled {
+    JobSettled::Bash {
+      pid: 7,
+      command: "work".to_owned(),
+      exit_code: 0,
+      stopped_by: None,
+    }
+  }
+
+  #[tokio::test]
+  async fn only_committed_notices_evict_the_oldest_history() {
+    let notices = HeadlessWakes::default().notices;
+    for id in 0..NOTICE_HISTORY_LIMIT {
+      notices
+        .begin_submission(completion(), id.to_string())
+        .await
+        .commit();
+    }
+    let cancelled = notices
+      .begin_submission(completion(), "cancelled".to_owned())
+      .await;
+    let snapshot = notices.pending.lock();
+    tokio::pin!(snapshot);
+    assert!(futures::poll!(&mut snapshot).is_pending());
+    drop(cancelled);
+    let restored = snapshot.await;
+    assert_eq!(restored.len(), NOTICE_HISTORY_LIMIT);
+    assert_eq!(restored[0].request_id, "0");
+    drop(restored);
+    notices
+      .begin_submission(completion(), NOTICE_HISTORY_LIMIT.to_string())
+      .await
+      .commit();
+    let pending = notices.pending.lock().await;
+    assert!(pending
+      .iter()
+      .map(|entry| entry.request_id.as_str())
+      .eq((1..=NOTICE_HISTORY_LIMIT).map(|id| id.to_string())));
+  }
+
+  #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+  async fn a_read_waiting_behind_delivery_cancels_the_parked_notice() -> anyhow::Result<()> {
+    let (_dir, worker) = created_worker("notice-race", json!([])).await;
+    let paused = worker
+      .dispatch(
+        "acquire_session_input_pause",
+        &json!({"activeSessionId":"notice-race", "leaseKey":"key", "clientId":"owner"}),
+      )
+      .await;
+    assert!(paused.success, "{paused:?}");
+    let hosted = worker.ready_session()?;
+    let notices = JobNotices::new(&worker, &hosted.binding);
+    let history = notices.pending.lock().await;
+    let delivery = tokio::task::unconstrained(notices.deliver(completion()));
+    let read = notices.withdraw(BashConsumedNotice {
+      pid: 7,
+      command: "work",
+    });
+    tokio::pin!(delivery, read);
+    assert!(futures::poll!(&mut delivery).is_pending());
+    drop(history);
+    assert!(notices.pending.try_lock().is_err());
+    assert_eq!(lock_core(&worker.core).held, Vec::new());
+    assert!(futures::poll!(&mut read).is_pending());
+    tokio::try_join!(delivery, read)?;
+    assert_eq!(lock_core(&worker.core).held, Vec::new());
+    assert!(notices.pending.lock().await.is_empty());
+    Ok(())
+  }
+}

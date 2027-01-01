@@ -124,6 +124,7 @@ struct SideQuestionRun {
 #[derive(Default)]
 struct SideQuestionRegistry {
   runs: HashMap<String, SideQuestionRun>,
+  drained: Arc<tokio::sync::Notify>,
   suspensions: usize,
   closing: bool,
 }
@@ -174,6 +175,7 @@ impl SideQuestionManager {
       let event = SideQuestionOutcome::Aborted { answer: run.answer }.event(&run.request);
       emit_side_question_frame(&self.events, &self.active_session_id, event);
     }
+    registry.drained.notify_waiters();
     SideQuestionSuspension(&self.registry)
   }
 
@@ -286,13 +288,14 @@ impl SideQuestionManager {
   pub(crate) async fn abort_all_and_settle(&self, settle_timeout: Duration) {
     self.abort_all();
     let deadline = tokio::time::Instant::now() + settle_timeout;
-    loop {
-      let drained = lock_registry(&self.registry).runs.is_empty();
-      if drained || tokio::time::Instant::now() >= deadline {
+    let drained = {
+      let registry = lock_registry(&self.registry);
+      if registry.runs.is_empty() {
         return;
       }
-      tokio::time::sleep(Duration::from_millis(20)).await;
-    }
+      Arc::clone(&registry.drained).notified_owned()
+    };
+    let _ = tokio::time::timeout_at(deadline, drained).await;
   }
 
   fn spawn_run(
@@ -346,6 +349,9 @@ impl SideQuestionManager {
       let event = outcome.event(&request);
       registry.runs.remove(&request.side_question_id);
       emit_side_question_frame(&events, &active_session_id, event);
+      if registry.runs.is_empty() {
+        registry.drained.notify_waiters();
+      }
     });
   }
 }
@@ -558,6 +564,31 @@ fn emit_side_question_frame(events: &Arc<EventPump>, active_session_id: &str, ev
   match OutboundFrame::encode(outbound) {
     Ok(frame) => events.send(frame),
     Err(error) => tracing::error!(%error, "a side question frame does not serialize"),
+  }
+}
+
+#[cfg(test)]
+#[tokio::test]
+async fn draining_wakes_all_shutdown_waiters_without_a_timer_tick() {
+  let (_dir, worker) = crate::durable_test_support::created_worker("alpha", json!([])).await;
+  tokio::time::pause();
+  for suspend in [false, true] {
+    let manager = SideQuestionManager::new(
+      worker.session.clone(),
+      Arc::new(EventPump::new()),
+      "alpha".to_owned(),
+    );
+    let start = manager.start(&json!({"sideQuestionId": "sq", "question": "what?"}));
+    assert!(start.success, "{start:?}");
+    let now = tokio::time::Instant::now();
+    let settle = || manager.abort_all_and_settle(Duration::from_secs(1));
+    let waits = futures::future::join(settle(), settle());
+    tokio::pin!(waits);
+    assert!(futures::poll!(&mut waits).is_pending());
+    let _suspension = suspend.then(|| manager.suspend());
+    waits.await;
+    assert!(lock_registry(&manager.registry).runs.is_empty());
+    assert_eq!(tokio::time::Instant::now(), now);
   }
 }
 

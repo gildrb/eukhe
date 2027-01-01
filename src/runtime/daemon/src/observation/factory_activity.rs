@@ -11,11 +11,8 @@ use crate::worker::{CommandResult, Worker};
 use anyhow::bail;
 
 pub(crate) fn factory_lane_enabled(agent_dir: &Path) -> bool {
-  eukhe_core::resources::settings::SettingsManager::create(
-    std::env::current_dir().unwrap_or_default(),
-    agent_dir,
-  )
-  .get_factory_enabled()
+  let cwd = std::env::current_dir().unwrap_or_default();
+  crate::paths::cached_settings(&cwd, agent_dir).get_factory_enabled()
 }
 
 pub(crate) fn advertised_server_capabilities(agent_dir: &Path) -> Vec<DaemonServerCapability> {

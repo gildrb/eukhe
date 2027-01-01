@@ -4,7 +4,8 @@ use eukhe_types::cvar::{parse_script, render_list, Aliases, Binds, Command};
 use serde_json::Value;
 
 use super::cvar::{
-  document_sets, registry, value_text, CvarError, CvarScope, Cvars, Decl, Set, Target,
+  document_sets, registry, value_text, CvarError, CvarScope, CvarType, Cvars, Decl, Registry, Set,
+  Sets, Target,
 };
 use super::load::{load_document, single_setting};
 use super::manager::SettingsError;
@@ -33,6 +34,16 @@ pub(super) struct ConfigLayer {
   pub(super) bounds: ConfigBounds,
 }
 
+pub(super) struct DocumentLayer {
+  cvars: Cvars,
+  aliases: Aliases,
+  parse_errors: Vec<SettingsError>,
+  errors: Vec<SettingsError>,
+  unreadable: Option<SettingsError>,
+  document: usize,
+  commands: Vec<Command>,
+}
+
 pub(super) fn cfg_error(scope: SettingsScope, name: &str, error: &CvarError) -> SettingsError {
   SettingsError {
     scope,
@@ -53,6 +64,16 @@ pub(super) fn read_script(
     })
 }
 
+fn execute_commands(
+  cvars: &mut Cvars,
+  target: Target,
+  commands: &[Command],
+  aliases: &mut Aliases,
+) -> Vec<CvarError> {
+  let mut binds = Binds::default();
+  cvars.execute(target, commands, aliases, &mut binds)
+}
+
 pub(super) fn run_script(
   cvars: &mut Cvars,
   target: Target,
@@ -62,8 +83,7 @@ pub(super) fn run_script(
   name: &str,
 ) -> Vec<SettingsError> {
   let (commands, parse_errors) = parse_script(text);
-  let mut binds = Binds::default();
-  let failures = cvars.execute(target, &commands, aliases, &mut binds);
+  let failures = execute_commands(cvars, target, &commands, aliases);
   parse_errors
     .into_iter()
     .map(CvarError::Parse)
@@ -72,53 +92,184 @@ pub(super) fn run_script(
     .collect()
 }
 
-fn document_layer(
-  storage: &dyn SettingsStorage,
-  merged: &Value,
-  global: &Value,
-  aliases: &mut Aliases,
-  errors: &mut Vec<SettingsError>,
-) -> (Cvars, usize, Option<SettingsError>) {
+fn document_layer(storage: &dyn SettingsStorage, merged: &Value, global: &Value) -> DocumentLayer {
   let registry = registry();
   let mut cvars = Cvars::new(registry, document_sets(registry, merged, global));
   let document = cvars.config().0.len();
-  let unreadable = match read_script(storage, SettingsScope::Global, CONFIG_CFG) {
+  let mut aliases = Aliases::default();
+  let mut parse_errors = Vec::new();
+  let mut errors = Vec::new();
+  let mut unreadable = None;
+  let mut commands = Vec::new();
+  match read_script(storage, SettingsScope::Global, CONFIG_CFG) {
     Ok(Some(text)) => {
-      errors.extend(run_script(
-        &mut cvars,
-        Target::Config,
-        &text,
-        aliases,
-        SettingsScope::Global,
-        CONFIG_CFG,
-      ));
-      None
+      let (parsed, raw_parse_errors) = parse_script(&text);
+      parse_errors = raw_parse_errors
+        .into_iter()
+        .map(CvarError::Parse)
+        .map(|error| cfg_error(SettingsScope::Global, CONFIG_CFG, &error))
+        .collect();
+      errors.extend(parse_errors.iter().cloned());
+      let failures = execute_commands(&mut cvars, Target::Config, &parsed, &mut aliases);
+      errors.extend(
+        failures
+          .into_iter()
+          .map(|error| cfg_error(SettingsScope::Global, CONFIG_CFG, &error)),
+      );
+      commands = parsed;
     }
-    Ok(None) => None,
-    Err(error) => Some(error),
-  };
-  if let Some(error) = &unreadable {
-    errors.push(error.clone());
+    Ok(None) => {}
+    Err(error) => {
+      errors.push(error.clone());
+      unreadable = Some(error);
+    }
   }
-  (cvars, document, unreadable)
+  DocumentLayer {
+    cvars,
+    aliases,
+    parse_errors,
+    errors,
+    unreadable,
+    document,
+    commands,
+  }
 }
 
-pub(super) fn global_list(
-  storage: &dyn SettingsStorage,
-  global: &Value,
-  decl: &Decl,
-) -> Result<Vec<String>, SettingsError> {
-  let (cvars, _, unreadable) = document_layer(
-    storage,
-    global,
-    global,
-    &mut Aliases::default(),
-    &mut Vec::new(),
-  );
-  if let Some(error) = unreadable {
-    return Err(error);
+fn last_document_value<'a>(sets: &'a [Set], id: &str) -> Option<&'a Value> {
+  sets
+    .iter()
+    .rev()
+    .find(|set| set.id == id)
+    .map(|set| &set.value)
+}
+
+fn bool_document_changes(registry: &Registry, old: &[Set], new: &Sets) -> bool {
+  registry
+    .decls()
+    .iter()
+    .filter(|decl| decl.scope == CvarScope::Local && decl.ty == CvarType::Bool)
+    .any(|decl| last_document_value(old, decl.id) != last_document_value(&new.0, decl.id))
+}
+impl DocumentLayer {
+  pub(super) fn list(&self, decl: &Decl) -> Result<Vec<String>, SettingsError> {
+    match &self.unreadable {
+      Some(error) => Err(error.clone()),
+      None => Ok(self.cvars.list(decl)),
+    }
   }
-  Ok(cvars.list(decl))
+
+  pub(super) fn rebase(mut self, merged: &Settings, global: &Value) -> Self {
+    let registry = registry();
+    let merged = document_value(merged);
+    let base = document_sets(registry, &merged, global);
+    if self.cvars.config().0.get(..self.document) == Some(base.0.as_slice()) {
+      return self;
+    }
+    let suffix = self.cvars.config().0[self.document..].to_vec();
+    let sensitive = bool_document_changes(registry, &self.cvars.config().0[..self.document], &base)
+      && self
+        .commands
+        .iter()
+        .any(|command| matches!(command, Command::Toggle { .. } | Command::Run { .. }));
+    let document = base.0.len();
+    self.cvars = if sensitive {
+      let mut cvars = Cvars::new(registry, base);
+      let mut aliases = Aliases::default();
+      let failures = execute_commands(&mut cvars, Target::Config, &self.commands, &mut aliases);
+      self.errors.clone_from(&self.parse_errors);
+      self.errors.extend(
+        failures
+          .into_iter()
+          .map(|error| cfg_error(SettingsScope::Global, CONFIG_CFG, &error)),
+      );
+      self.aliases = aliases;
+      cvars
+    } else {
+      let mut sets = base.0;
+      sets.extend(suffix);
+      Cvars::new(registry, Sets(sets))
+    };
+    self.document = document;
+    self
+  }
+
+  pub(super) fn finish(self, storage: &dyn SettingsStorage, trust: TrustLevel) -> ConfigLayer {
+    let DocumentLayer {
+      mut cvars,
+      mut aliases,
+      parse_errors: _,
+      mut errors,
+      unreadable: _,
+      document,
+      commands: _,
+    } = self;
+    let mut withheld = Vec::new();
+    let bounds = ConfigBounds {
+      document,
+      global_cfg: cvars.config().0.len(),
+    };
+    if !storage.project_is_global() {
+      if let Some(text) =
+        read_script(storage, SettingsScope::Project, CONFIG_CFG).unwrap_or_else(|error| {
+          errors.push(error);
+          None
+        })
+      {
+        let mut project_aliases = aliases.clone();
+        errors.extend(run_script(
+          &mut cvars,
+          Target::Config,
+          &text,
+          &mut project_aliases,
+          SettingsScope::Project,
+          CONFIG_CFG,
+        ));
+        let mut config = cvars.into_config();
+        for set in config.0.split_off(bounds.global_cfg) {
+          match project_set(&set, trust) {
+            ProjectSet::Applies => config.0.push(set),
+            ProjectSet::Global => errors.push(SettingsError {
+              scope: SettingsScope::Project,
+              message: format!(
+                "{CONFIG_CFG}: `{}` is a Global cvar: only the global {CONFIG_CFG} sets it",
+                set.id
+              ),
+            }),
+            ProjectSet::Withheld(key) => {
+              if !withheld.contains(&key) {
+                withheld.push(key);
+              }
+            }
+            ProjectSet::Unfit => errors.push(SettingsError {
+              scope: SettingsScope::Project,
+              message: format!(
+                "{CONFIG_CFG}: `{} {}` is not a value settings.json holds",
+                set.id,
+                value_text(&set.value)
+              ),
+            }),
+          }
+        }
+        cvars = Cvars::new(registry(), config);
+        if matches!(trust, TrustLevel::Trusted) {
+          aliases = project_aliases;
+        } else if project_aliases != aliases {
+          withheld.push(format!("{CONFIG_CFG} aliases"));
+        }
+      }
+    }
+    ConfigLayer {
+      cvars,
+      aliases,
+      errors,
+      withheld,
+      bounds,
+    }
+  }
+}
+
+pub(super) fn global_layer(storage: &dyn SettingsStorage, global: &Value) -> DocumentLayer {
+  document_layer(storage, global, global)
 }
 
 pub(super) fn config_layer(
@@ -127,80 +278,8 @@ pub(super) fn config_layer(
   merged: Option<&Settings>,
   trust: TrustLevel,
 ) -> ConfigLayer {
-  let registry = registry();
-  let mut aliases = Aliases::default();
-  let mut errors = Vec::new();
-  let mut withheld = Vec::new();
   let merged = merged.map(document_value);
-  let (mut cvars, document, _) = document_layer(
-    storage,
-    merged.as_ref().unwrap_or(global),
-    global,
-    &mut aliases,
-    &mut errors,
-  );
-  let read = |scope: SettingsScope, errors: &mut Vec<SettingsError>| {
-    read_script(storage, scope, CONFIG_CFG).unwrap_or_else(|error| {
-      errors.push(error);
-      None
-    })
-  };
-  let bounds = ConfigBounds {
-    document,
-    global_cfg: cvars.config().0.len(),
-  };
-  if !storage.project_is_global() {
-    if let Some(text) = read(SettingsScope::Project, &mut errors) {
-      let mut project_aliases = aliases.clone();
-      errors.extend(run_script(
-        &mut cvars,
-        Target::Config,
-        &text,
-        &mut project_aliases,
-        SettingsScope::Project,
-        CONFIG_CFG,
-      ));
-      let mut config = cvars.into_config();
-      for set in config.0.split_off(bounds.global_cfg) {
-        match project_set(&set, trust) {
-          ProjectSet::Applies => config.0.push(set),
-          ProjectSet::Global => errors.push(SettingsError {
-            scope: SettingsScope::Project,
-            message: format!(
-              "{CONFIG_CFG}: `{}` is a Global cvar: only the global {CONFIG_CFG} sets it",
-              set.id
-            ),
-          }),
-          ProjectSet::Withheld(key) => {
-            if !withheld.contains(&key) {
-              withheld.push(key);
-            }
-          }
-          ProjectSet::Unfit => errors.push(SettingsError {
-            scope: SettingsScope::Project,
-            message: format!(
-              "{CONFIG_CFG}: `{} {}` is not a value settings.json holds",
-              set.id,
-              value_text(&set.value)
-            ),
-          }),
-        }
-      }
-      cvars = Cvars::new(registry, config);
-      if matches!(trust, TrustLevel::Trusted) {
-        aliases = project_aliases;
-      } else if project_aliases != aliases {
-        withheld.push(format!("{CONFIG_CFG} aliases"));
-      }
-    }
-  }
-  ConfigLayer {
-    cvars,
-    aliases,
-    errors,
-    withheld,
-    bounds,
-  }
+  document_layer(storage, merged.as_ref().unwrap_or(global), global).finish(storage, trust)
 }
 
 enum ProjectSet {
@@ -256,9 +335,14 @@ pub(super) fn remove_sets(content: &str, decls: &[&Decl]) -> String {
 }
 
 fn rewrite_sets(content: &str, mut changes: Vec<(&str, Option<&Set>)>) -> String {
-  let mut out = String::new();
+  let mut out = String::with_capacity(content.len());
   let mut replacements = Vec::new();
   for line in content.lines() {
+    if !changes.iter().any(|(id, _)| line.contains(id)) && !line.contains('\\') {
+      out.push_str(line);
+      out.push('\n');
+      continue;
+    }
     let (mut commands, _) = parse_script(line);
     let original = commands.len();
     for (id, pending) in &mut changes {

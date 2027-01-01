@@ -24,17 +24,17 @@ def itu.eu(-G: Type, e: {M.Early{} == M.Under{} : M.Over}) -> G:
   %Equal.sym(M.Over, M.Early{}, M.Under{}, e) : itu.OIf(_, G)
   Unit{}
 
-def itu.dm(n: Nat, m: Nat, +d: Nat, +r: Nat) -> {Nat.is_le(Pair.fst(Nat, Nat, Nat.divmod.go(n, m, d, r)), Nat.add(n, d)) == True{} : Bool}:
+def itu.dm(n: Nat, m: Nat, +d: Nat, +r: Nat) -> {Nat.is_le(Nat.div.go(Nat.divmod.go(n, m, d, r)), Nat.add(n, d)) == True{} : Bool}:
   match n:
     case 0n:
       LNat.le_refl(d)
     case 1n++np:
       match m:
         case 0n:
-          %LNat.add_succ(np, d) : {Nat.is_le(Pair.fst(Nat, Nat, Nat.divmod.go(np, r, 1n+d, 0n)), _) == True{} : Bool}
+          %LNat.add_succ(np, d) : {Nat.is_le(Nat.div.go(Nat.divmod.go(np, r, 1n+d, 0n)), _) == True{} : Bool}
           itu.dm(np, r, 1n+d, 0n)
         case 1n++mp:
-          LNat.le_step(Pair.fst(Nat, Nat, Nat.divmod.go(np, mp, d, 1n+r)), Nat.add(np, d), itu.dm(np, mp, d, 1n+r))
+          LNat.le_step(Nat.div.go(Nat.divmod.go(np, mp, d, 1n+r)), Nat.add(np, d), itu.dm(np, mp, d, 1n+r))
 
 def itu.half(+p: Nat) -> {Nat.is_le(Nat.div(1n+p, 2n), p) == True{} : Bool}:
   %LNat.add_zero(p) : {Nat.is_le(Nat.div(1n+p, 2n), _) == True{} : Bool}

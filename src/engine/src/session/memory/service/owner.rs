@@ -22,7 +22,6 @@ pub(super) struct OwnerHandle {
   commands: mpsc::Sender<Command>,
   server: Arc<Mutex<Option<BoxFuture<'static, ()>>>>,
   server_task: Option<tokio::task::JoinHandle<()>>,
-  actor: Option<std::thread::JoinHandle<()>>,
   lock: PathBuf,
   identity: Option<eukhe_types::daemon::SocketIdentity>,
 }
@@ -33,9 +32,6 @@ impl Drop for OwnerHandle {
       task.abort();
     }
     let _ = self.commands.send(Command::Shutdown);
-    if let Some(actor) = self.actor.take() {
-      let _ = actor.join();
-    }
     self
       .server
       .lock()
@@ -73,6 +69,15 @@ pub(super) enum Command {
   Shutdown,
 }
 
+fn writer_lock(dir: &Path) -> std::io::Result<std::fs::File> {
+  let mut options = std::fs::OpenOptions::new();
+  options.create(true).write(true).truncate(false);
+  eukhe_platform::set_private_mode(&mut options);
+  let file = options.open(dir.join(".writer.tmp"))?;
+  file.lock()?;
+  Ok(file)
+}
+
 impl OwnerHandle {
   pub(super) async fn start(
     dir: &Path,
@@ -90,14 +95,23 @@ impl OwnerHandle {
     let mut owner = OwnerHandle {
       server: Arc::new(Mutex::new(Some(Box::pin(server)))),
       server_task: None,
-      actor: None,
       commands,
       lock,
       identity,
     };
-    let actor = std::thread::Builder::new()
+    std::thread::Builder::new()
       .name("chat-memory".to_string())
       .spawn(move || {
+        let _writer = match writer_lock(&actor_dir) {
+          Ok(writer) => writer,
+          Err(error) => {
+            let _ = ready_sender.send(Err(error.into()));
+            return;
+          }
+        };
+        if ready_sender.is_closed() {
+          return;
+        }
         let actor = match Actor::load(&actor_dir, summarizer, runtime, actor_commands) {
           Ok(actor) => {
             let _ = ready_sender.send(Ok(()));
@@ -110,7 +124,6 @@ impl OwnerHandle {
         };
         actor.run(&receiver);
       })?;
-    owner.actor = Some(actor);
     ready
       .await
       .map_err(|_| anyhow::anyhow!("the chat memory actor stopped while loading"))??;

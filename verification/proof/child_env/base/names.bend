@@ -2,6 +2,7 @@ import Base
 import ../../base/logic/logic.bend as Logic
 import ../../../bend/child_env.bend as Env
 import ../../../laws/child_env.bend as ChildEnv
+import ../../arg_repair/base.bend as ArgBase
 import ../../wire/wire_bool_exact.bend as PWireBoolExact
 import ../base.bend as LA
 
@@ -73,80 +74,6 @@ def pcn.char_sound(+c: Char, +d: Char, e: {Char.is_eq(c, d) == True{} : Bool}) -
     case Chr{+x} Chr{+y}:
       Equal.cong(U32, Char, u => Chr{u}, x, y, PWireBoolExact.wr_eq_sound(x, y, e))
 
-def pcn.str_go_refl(a: String) -> {String.order.go(a, a, EQ{}) == EQ{} : Cmp}:
-  match a:
-    case SNil{}:
-      {==}
-    case SCon{h, t}:
-      match h:
-        case Chr{x}:
-          %Equal.sym(Cmp, U32.cmp(x, x), EQ{}, pcn.u32_refl(x)) : {String.order.go(t, t, _) == EQ{} : Cmp}
-          pcn.str_go_refl(t)
-
-def pcn.str_refl(a: String) -> {String.eq(a, a) == True{} : Bool}:
-  %Equal.sym(Cmp, String.order.go(a, a, EQ{}), EQ{}, pcn.str_go_refl(a)) : {Cmp.is_eq(_) == True{} : Bool}
-  {==}
-
-def pcn.go_lt(a: String, b: String) -> {String.order.go(a, b, LT{}) == LT{} : Cmp}:
-  match a b:
-    case SNil{} SNil{}:
-      {==}
-    case SNil{} SCon{h, t}:
-      {==}
-    case SCon{h, t} SNil{}:
-      {==}
-    case SCon{Chr{x}, t1} SCon{Chr{y}, t2}:
-      {==}
-
-def pcn.go_gt(a: String, b: String) -> {String.order.go(a, b, GT{}) == GT{} : Cmp}:
-  match a b:
-    case SNil{} SNil{}:
-      {==}
-    case SNil{} SCon{h, t}:
-      {==}
-    case SCon{h, t} SNil{}:
-      {==}
-    case SCon{Chr{x}, t1} SCon{Chr{y}, t2}:
-      {==}
-
-def pcn.cmp_fin(+x: U32, +y: U32, t1: String, t2: String, c: Cmp, ec: {U32.cmp(x, y) == c : Cmp},
-  rec: {String.order.go(t1, t2, EQ{}) == EQ{} : Cmp} -> {t1 == t2 : String},
-  e: {String.order.go(t1, t2, c) == EQ{} : Cmp}) -> {SCon{Chr{x}, t1} == SCon{Chr{y}, t2} : String}:
-  match c:
-    case LT{}:
-      Logic.absurd({SCon{Chr{x}, t1} == SCon{Chr{y}, t2} : String}, Equal.cong(Cmp, Bool, k => Cmp.is_eq(k), LT{}, EQ{}, Equal.trans(Cmp, LT{}, String.order.go(t1, t2, LT{}), EQ{}, Equal.sym(Cmp, String.order.go(t1, t2, LT{}), LT{}, pcn.go_lt(t1, t2)), e)))
-    case EQ{}:
-      +ex = PWireBoolExact.wr_cmp_eq(x, y)(ec)
-      +et = rec(e)
-      %ex : {SCon{Chr{x}, t1} == SCon{Chr{_}, t2} : String}
-      %et : {SCon{Chr{x}, t1} == SCon{Chr{x}, _} : String}
-      {==}
-    case GT{}:
-      Logic.absurd({SCon{Chr{x}, t1} == SCon{Chr{y}, t2} : String}, Equal.cong(Cmp, Bool, k => Cmp.is_eq(k), GT{}, EQ{}, Equal.trans(Cmp, GT{}, String.order.go(t1, t2, GT{}), EQ{}, Equal.sym(Cmp, String.order.go(t1, t2, GT{}), GT{}, pcn.go_gt(t1, t2)), e)))
-
-def pcn.str_go_eq(+a: String, +b: String) -> {String.order.go(a, b, EQ{}) == EQ{} : Cmp} -> {a == b : String}:
-  match a b:
-    case SNil{} SNil{}:
-      e => {==}
-    case SNil{} SCon{h, t}:
-      e => Logic.absurd({SNil{} == SCon{h, t} : String}, Equal.cong(Cmp, Bool, k => Cmp.is_eq(k), LT{}, EQ{}, e))
-    case SCon{h, t} SNil{}:
-      e => Logic.absurd({SCon{h, t} == SNil{} : String}, Equal.cong(Cmp, Bool, k => Cmp.is_eq(k), GT{}, EQ{}, e))
-    case SCon{Chr{+x}, +t1} SCon{Chr{+y}, +t2}:
-      e => pcn.cmp_fin(x, y, t1, t2, U32.cmp(x, y), {==}, pcn.str_go_eq(t1, t2), e)
-
-def pcn.str_fin(+a: String, +b: String, c: Cmp, ec: {String.order(a, b) == c : Cmp}, e: {Cmp.is_eq(c) == True{} : Bool}) -> {a == b : String}:
-  match c:
-    case LT{}:
-      Logic.absurd({a == b : String}, e)
-    case EQ{}:
-      pcn.str_go_eq(a, b)(ec)
-    case GT{}:
-      Logic.absurd({a == b : String}, e)
-
-def pcn.str_sound(+a: String, +b: String, e: {String.eq(a, b) == True{} : Bool}) -> {a == b : String}:
-  pcn.str_fin(a, b, String.order(a, b), {==}, e)
-
 def pcn.listed_step(b: Bool, -r: String, +rest: List<&2, String>, +u: String, ih: {Env.listed(rest, u) == True{} : Bool}) -> {Env.listed.go(r <> rest, u, b) == True{} : Bool}:
   match b:
     case True{}:
@@ -157,7 +84,7 @@ def pcn.listed_step(b: Bool, -r: String, +rest: List<&2, String>, +u: String, ih
 def pcn.listed_name(xs: List<&2, String>, +n: String, +ys: List<&2, String>) -> {Env.listed(List.append(&2, String, xs, n <> ys), n) == True{} : Bool}:
   match xs:
     case Nil{}:
-      %Equal.sym(Bool, String.eq(n, n), True{}, pcn.str_refl(n)) : {Env.listed.go(n <> ys, n, _) == True{} : Bool}
+      %Equal.sym(Bool, String.eq(n, n), True{}, ArgBase.ab.str_refl(n)) : {Env.listed.go(n <> ys, n, _) == True{} : Bool}
       {==}
     case +r <> +t:
       pcn.listed_step(String.eq(r, n), r, List.append(&2, String, t, n <> ys), n, pcn.listed_name(t, n, ys))
@@ -173,7 +100,7 @@ def pcn.split_cons(+r: String, -rest: List<&2, String>, -u: String, s: pcn.Split
 def pcn.listed_only_step(b: Bool, +r: String, +rest: List<&2, String>, +u: String, eb: {String.eq(r, u) == b : Bool}, h: {Env.listed.go(r <> rest, u, b) == True{} : Bool}, ih: {Env.listed(rest, u) == True{} : Bool} -> pcn.Split(rest, u)) -> pcn.Split(r <> rest, u):
   match b:
     case True{}:
-      +e = pcn.str_sound(r, u, eb)
+      +e = ArgBase.ab.str_eq(r, u, eb)
       (Nil{}, (rest, Equal.cong(String, List<&2, String>, x => x <> rest, r, u, e)))
     case False{}:
       pcn.split_cons(r, rest, u, ih(h))
@@ -210,6 +137,28 @@ def pcn.case_of(+n: String, -r: String, e: {Env.up(n) == r : String}) -> ChildEn
   %e : ChildEnv.env_case_eq(n, _)
   pcn.case_up(n)
 
+def pcn.contains_pre(p: String, s: String, b: Bool) -> {String.starts_with.go.if(p, s, b) == String.contains.pre(p, s, b) : Bool}:
+  match p s b:
+    case SNil{} _ False{}:
+      {==}
+    case SNil{} _ True{}:
+      {==}
+    case SCon{y, yt} SNil{} False{}:
+      {==}
+    case SCon{y, yt} SNil{} True{}:
+      {==}
+    case SCon{y, yt} SCon{x, xt} False{}:
+      {==}
+    case SCon{y, yt} SCon{x, xt} True{}:
+      pcn.contains_pre(yt, xt, Char.is_eq(x, y))
+
+def pcn.contains_at(p: String, x: Char, t: String) -> {String.starts_with(SCon{x, t}, p) == String.contains.at(p, x, t) : Bool}:
+  match p:
+    case SNil{}:
+      {==}
+    case SCon{y, yt}:
+      pcn.contains_pre(yt, t, Char.is_eq(x, y))
+
 def pcn.sw_self(p: String, +c: String) -> {String.starts_with.go(p, String.append(p, c)) == True{} : Bool}:
   match p:
     case SNil{}:
@@ -234,6 +183,7 @@ def pcn.contains_start(p: String, +c: String) -> {String.contains(String.append(
         case SCon{h, t}:
           {==}
     case SCon{+x, +pt}:
+      %pcn.contains_at(SCon{x, pt}, x, String.append(pt, c)) : {String.contains.if(String.append(pt, c), SCon{x, pt}, _) == True{} : Bool}
       %Equal.sym(Bool, String.starts_with.go(SCon{x, pt}, String.append(SCon{x, pt}, c)), True{}, pcn.sw_self(SCon{x, pt}, c)) : {String.contains.if(String.append(pt, c), SCon{x, pt}, _) == True{} : Bool}
       {==}
 
@@ -242,7 +192,7 @@ def pcn.contains_mid(a: String, +p: String, +c: String) -> {String.contains(Stri
     case SNil{}:
       pcn.contains_start(p, c)
     case SCon{+h, +t}:
-      pcn.contains_if(String.starts_with(SCon{h, String.append(t, String.append(p, c))}, p), String.append(t, String.append(p, c)), p, pcn.contains_mid(t, p, c))
+      pcn.contains_if(String.contains.at(p, h, String.append(t, String.append(p, c))), String.append(t, String.append(p, c)), p, pcn.contains_mid(t, p, c))
 
 def pcn.matched_step(b: Bool, -q: String, +rest: List<&2, String>, +u: String, ih: {Env.matched(rest, u) == True{} : Bool}) -> {Env.matched.go(q <> rest, u, b) == True{} : Bool}:
   match b:
@@ -327,10 +277,11 @@ def pcn.mid_cons(+x: Char, -t: String, -p: String, s: pcn.Mid(p, t)) -> pcn.Mid(
   (c, e) = r
   (SCon{x, a}, (c, Equal.cong(String, String, z => SCon{x, z}, t, String.append(a, String.append(p, c)), e)))
 
-def pcn.contains_sound_step(b: Bool, +x: Char, +t: String, +p: String, eb: {String.starts_with(SCon{x, t}, p) == b : Bool}, h: {String.contains.if(t, p, b) == True{} : Bool}, ih: {String.contains(t, p) == True{} : Bool} -> pcn.Mid(p, t)) -> pcn.Mid(p, SCon{x, t}):
+def pcn.contains_sound_step(b: Bool, +x: Char, +t: String, +p: String, eb: {String.contains.at(p, x, t) == b : Bool}, h: {String.contains.if(t, p, b) == True{} : Bool}, ih: {String.contains(t, p) == True{} : Bool} -> pcn.Mid(p, t)) -> pcn.Mid(p, SCon{x, t}):
   match b:
     case True{}:
-      pcn.mid_start(p, SCon{x, t}, pcn.sw_sound(p, SCon{x, t}, eb))
+      sw = Equal.trans(Bool, String.starts_with(SCon{x, t}, p), String.contains.at(p, x, t), True{}, pcn.contains_at(p, x, t), eb)
+      pcn.mid_start(p, SCon{x, t}, pcn.sw_sound(p, SCon{x, t}, sw))
     case False{}:
       pcn.mid_cons(x, t, p, ih(h))
 
@@ -343,7 +294,7 @@ def pcn.contains_sound(s: String, +p: String, h: {String.contains(s, p) == True{
         case SCon{y, yt}:
           Logic.absurd(pcn.Mid(SCon{y, yt}, SNil{}), h)
     case SCon{+x, +t}:
-      pcn.contains_sound_step(String.starts_with(SCon{x, t}, p), x, t, p, {==}, h, z => pcn.contains_sound(t, p, z))
+      pcn.contains_sound_step(String.contains.at(p, x, t), x, t, p, {==}, h, z => pcn.contains_sound(t, p, z))
 
 def pcn.mask(+reg: List<&2, String>, +ks: List<&2, String>, xs: List<&2, Env.Var>) -> List<&2, Bool>:
   match xs:

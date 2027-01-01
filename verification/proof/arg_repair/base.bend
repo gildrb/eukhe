@@ -145,61 +145,38 @@ def ab.u32_refl(x: U32) -> {U32.cmp(x, x) == EQ{} : Cmp}:
     case U32{w}:
       ab.word_refl(32n, w)
 
-def ab.str_cons(+x: U32, +y: U32, +t1: String, -t2: String, r: {t1 == t2 : String} & {U32.cmp(x, y) == EQ{} : Cmp}) -> {SCon{Chr{x}, t1} == SCon{Chr{y}, t2} : String} & {EQ{} == EQ{} : Cmp}:
-  (p, q) = r
-  %p : {SCon{Chr{x}, t1} == SCon{Chr{y}, _} : String} & {EQ{} == EQ{} : Cmp}
-  %ab.u32_eq(x, y)(q) : {SCon{Chr{x}, t1} == SCon{Chr{_}, t1} : String} & {EQ{} == EQ{} : Cmp}
-  ({==}, {==})
-
-def ab.str_sound(+a: String, +b: String, c: Cmp, e: {Cmp.is_eq(String.order.go(a, b, c)) == True{} : Bool}) -> {a == b : String} & {c == EQ{} : Cmp}:
-  match a b:
-    case SNil{} SNil{}:
-      match c:
-        case LT{}:
-          Logic.absurd({SNil{} == SNil{} : String} & {LT{} == EQ{} : Cmp}, e)
-        case EQ{}:
-          ({==}, {==})
-        case GT{}:
-          Logic.absurd({SNil{} == SNil{} : String} & {GT{} == EQ{} : Cmp}, e)
-    case SNil{} SCon{h, t}:
-      match c:
-        case LT{}:
-          Logic.absurd({SNil{} == SCon{h, t} : String} & {LT{} == EQ{} : Cmp}, e)
-        case EQ{}:
-          Logic.absurd({SNil{} == SCon{h, t} : String} & {EQ{} == EQ{} : Cmp}, e)
-        case GT{}:
-          Logic.absurd({SNil{} == SCon{h, t} : String} & {GT{} == EQ{} : Cmp}, e)
-    case SCon{h, t} SNil{}:
-      match c:
-        case LT{}:
-          Logic.absurd({SCon{h, t} == SNil{} : String} & {LT{} == EQ{} : Cmp}, e)
-        case EQ{}:
-          Logic.absurd({SCon{h, t} == SNil{} : String} & {EQ{} == EQ{} : Cmp}, e)
-        case GT{}:
-          Logic.absurd({SCon{h, t} == SNil{} : String} & {GT{} == EQ{} : Cmp}, e)
-    case SCon{Chr{+x}, +t1} SCon{Chr{+y}, +t2}:
-      match c:
-        case LT{}:
-          Logic.absurd({SCon{Chr{x}, t1} == SCon{Chr{y}, t2} : String} & {LT{} == EQ{} : Cmp}, e)
-        case EQ{}:
-          ab.str_cons(x, y, t1, t2, ab.str_sound(t1, t2, U32.cmp(x, y), e))
-        case GT{}:
-          Logic.absurd({SCon{Chr{x}, t1} == SCon{Chr{y}, t2} : String} & {GT{} == EQ{} : Cmp}, e)
+def ab.str_cons(+x: U32, +y: U32, -t1: String, -t2: String, c: Cmp,
+  ec: {U32.cmp(x, y) == c : Cmp},
+  ih: {String.eq(t1, t2) == True{} : Bool} -> {t1 == t2 : String},
+  e: {String.eq.go(t1, t2, Cmp.is_eq(c)) == True{} : Bool})
+  -> {SCon{Chr{x}, t1} == SCon{Chr{y}, t2} : String}:
+  match c:
+    case LT{}:
+      Logic.absurd({SCon{Chr{x}, t1} == SCon{Chr{y}, t2} : String}, e)
+    case EQ{}:
+      %ab.u32_eq(x, y)(ec) : {SCon{Chr{x}, t1} == SCon{Chr{_}, t2} : String}
+      Equal.cong(String, String, t => SCon{Chr{x}, t}, t1, t2, ih(e))
+    case GT{}:
+      Logic.absurd({SCon{Chr{x}, t1} == SCon{Chr{y}, t2} : String}, e)
 
 def ab.str_eq(+a: String, +b: String, e: {String.eq(a, b) == True{} : Bool}) -> {a == b : String}:
-  ab.fst({a == b : String}, {EQ{} == EQ{} : Cmp}, ab.str_sound(a, b, EQ{}, e))
+  match a b:
+    case SNil{} SNil{}:
+      {==}
+    case SNil{} SCon{h, t}:
+      Logic.absurd({SNil{} == SCon{h, t} : String}, e)
+    case SCon{h, t} SNil{}:
+      Logic.absurd({SCon{h, t} == SNil{} : String}, e)
+    case SCon{Chr{+x}, +t1} SCon{Chr{+y}, +t2}:
+      ab.str_cons(x, y, t1, t2, U32.cmp(x, y), {==}, h => ab.str_eq(t1, t2, h), e)
 
-def ab.str_order_refl(a: String) -> {String.order.go(a, a, EQ{}) == EQ{} : Cmp}:
+def ab.str_refl(a: String) -> {String.eq(a, a) == True{} : Bool}:
   match a:
     case SNil{}:
       {==}
     case SCon{h, t}:
       match h:
         case Chr{x}:
-          %Equal.sym(Cmp, U32.cmp(x, x), EQ{}, ab.u32_refl(x)) : {String.order.go(t, t, _) == EQ{} : Cmp}
-          ab.str_order_refl(t)
-
-def ab.str_refl(a: String) -> {String.eq(a, a) == True{} : Bool}:
-  %Equal.sym(Cmp, String.order.go(a, a, EQ{}), EQ{}, ab.str_order_refl(a)) : {Cmp.is_eq(_) == True{} : Bool}
-  {==}
+          %Equal.sym(Cmp, U32.cmp(x, x), EQ{}, ab.u32_refl(x)) : {String.eq.go(t, t, Cmp.is_eq(_)) == True{} : Bool}
+          ab.str_refl(t)
 

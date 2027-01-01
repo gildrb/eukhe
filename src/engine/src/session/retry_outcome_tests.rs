@@ -96,6 +96,42 @@ fn an_answer_after_a_scheduled_retry_ends_the_episode() {
   assert_eq!(episodes.retrying, HashMap::new());
 }
 
+#[test]
+fn an_exhausted_retry_reports_the_ending_rate_limit() {
+  use crate::session::admission::{AdmissionFeedback, AdmissionOutcome};
+  use eukhe_types::pi_ai::{AssistantMessageDiagnostic, DiagnosticKind};
+
+  let mut episodes = Episodes::default();
+  let failed = publication(
+    1,
+    vec![
+      assistant_entry(4, failure("503", true)),
+      live(Some(retry_scheduled())),
+    ],
+  );
+  assert_eq!(episodes.observe(&failed).unwrap(), []);
+  let mut limited = failure("429 rate limit", false);
+  limited.diagnostics = Some(vec![AssistantMessageDiagnostic {
+    kind: DiagnosticKind::ProviderStreamFailure,
+    error: None,
+    details: json!({"status": 429, "retryAfterMs": 7_000})
+      .as_object()
+      .cloned(),
+  }]);
+  let exhausted = publication(2, vec![assistant_entry(6, limited), live(Some(json!({})))]);
+  let ended = episodes.observe(&exhausted).unwrap();
+  let [Observed::Ended { message, .. }] = ended.as_slice() else {
+    panic!("expected one ending: {ended:?}");
+  };
+  assert_eq!(
+    AdmissionFeedback::of(message),
+    AdmissionFeedback {
+      outcome: AdmissionOutcome::RateLimited,
+      retry_after_ms: Some(7_000),
+    }
+  );
+}
+
 /// Regression: a `pi.live` revision that does not decode is an error,
 /// never "no retry scheduled" (which ended the episode at its first
 /// failed attempt).

@@ -44,6 +44,24 @@ fn repository(dir: &Path) {
   git(dir, &["commit", "-q", "-m", "start"]);
 }
 
+#[cfg(unix)]
+#[tokio::test]
+async fn git_roots_keep_distinct_bytes_in_journal_identity() -> anyhow::Result<()> {
+  use std::os::unix::ffi::OsStrExt as _;
+
+  let home = tempfile::tempdir()?;
+  let mut journals = std::collections::HashSet::new();
+  for name in [b"lab".as_slice(), b"lab ", b"lab\n", b"lab\xff", b"lab\xfe"] {
+    let path = home.path().join(std::ffi::OsStr::from_bytes(name));
+    std::fs::create_dir(&path)?;
+    git(&path, &["init", "-q", "-b", "main"]);
+    let workspace = Workspace::of(&path).await?;
+    assert_eq!(workspace.root, path.canonicalize()?);
+    assert!(journals.insert(Store::resolve(home.path(), &workspace)?));
+  }
+  Ok(())
+}
+
 fn lab(home: &Path, cwd: &Path) -> Autoresearch {
   let root = cwd.to_path_buf();
   Autoresearch::new(
@@ -124,6 +142,283 @@ async fn section(lab: &Autoresearch) -> Option<String> {
   super::prompt::text(&snapshot, branch.as_deref())
 }
 
+#[tokio::test]
+async fn another_worker_cannot_open_an_owned_journal() -> anyhow::Result<()> {
+  let home = tempfile::tempdir()?;
+  let cwd = tempfile::tempdir()?;
+  let experiment = lab(home.path(), cwd.path());
+  let workspace = Workspace::of(cwd.path()).await?;
+  let dir = Store::resolve(&experiment.home, &workspace)?;
+  std::fs::create_dir_all(&experiment.home)?;
+  let owner = std::fs::File::create_new(dir.with_extension("lock"))?;
+  owner.try_lock()?;
+  let result = experiment.snapshot().await;
+  assert!(result.is_err());
+  assert!(!dir.exists());
+  drop(owner);
+  assert_eq!(experiment.snapshot().await?.pending, None);
+  Ok(())
+}
+
+#[test]
+fn replacing_a_journal_with_one_of_equal_length_invalidates_the_cached_writer() -> anyhow::Result<()>
+{
+  let home = tempfile::tempdir()?;
+  let dir = home.path().join("lab");
+  let (mut original, _) = Store::open(dir.clone())?;
+  original.append(&Event::SetMode(Mode::Off), Durability::Synced)?;
+  assert!(original.current());
+  std::fs::rename(&dir, home.path().join("archived"))?;
+  let (mut replacement, _) = Store::open(dir)?;
+  replacement.append(&Event::SetMode(Mode::Off), Durability::Synced)?;
+  assert!(!original.current());
+  Ok(())
+}
+
+#[test]
+fn recovery_accepts_only_the_intended_event_at_the_expected_offset() -> anyhow::Result<()> {
+  let home = tempfile::tempdir()?;
+  let dir = home.path().join("lab");
+  let (mut store, _) = Store::open(dir.clone())?;
+  let event = Event::SetMode(Mode::Off);
+  let (offset, _) = store.prepare_append(&event)?;
+  assert!(!store.synced_since(offset, &event)?);
+  store.append(&event, Durability::Buffered)?;
+  let (mut replay, _) = Store::open(dir)?;
+  assert!(replay.synced_since(offset, &event)?);
+  assert!(replay.synced_since(offset + 1, &event).is_err());
+  assert!(replay
+    .synced_since(offset, &Event::SetMode(Mode::On))
+    .is_err());
+  replay.append(&event, Durability::Synced)?;
+  assert!(replay.synced_since(offset, &event).is_err());
+  assert!(store.prepare_append(&event).is_err());
+  Ok(())
+}
+
+#[tokio::test]
+async fn distinct_roots_and_branches_reopen_their_own_pending_runs() -> anyhow::Result<()> {
+  let home = tempfile::tempdir()?;
+  let repos = tempfile::tempdir()?;
+  let roots = [repos.path().join("a/b"), repos.path().join("a-b")];
+  let mut histories = Vec::new();
+  for repo in &roots {
+    std::fs::create_dir_all(repo)?;
+    repository(repo);
+    let experiment = lab(home.path(), repo);
+    for branch in ["autoresearch/a/b", "autoresearch/a-b"] {
+      git(repo, &["checkout", "-qb", branch]);
+      assert_eq!(
+        experiment.snapshot().await?.pending,
+        None,
+        "{repo:?} {branch}"
+      );
+      std::fs::write(repo.join("autoresearch.sh"), HARNESS)?;
+      experiment
+        .init(InitArgs {
+          name: format!("parser-{}", histories.len()),
+          metric: "time_ms".into(),
+          goal: None,
+          unit: "ms".into(),
+          direction: Direction::Lower,
+          secondary: Vec::new(),
+          scope: Vec::new(),
+          off_limits: Vec::new(),
+          constraints: Vec::new(),
+          max_iterations: None,
+          new_segment: false,
+        })
+        .await?;
+      run(&experiment).await;
+      let snapshot = experiment.snapshot().await?;
+      assert_eq!(snapshot.pending, Some(1));
+      histories.push((repo, branch, snapshot));
+    }
+  }
+  for (repo, branch, expected) in histories {
+    git(repo, &["checkout", "-q", branch]);
+    let workspace = Workspace::of(repo).await?;
+    let dir = Store::resolve(&home.path().join("autoresearch"), &workspace)?;
+    let (_, mut reopened) = Store::open(dir)?;
+    assert_eq!(reopened.snapshot()?, expected);
+  }
+  Ok(())
+}
+
+const PENDING: &str = r#"{"event":"init","config":{"name":"speed","goal":"parse","metric":"rows","unit":"rows","higher_is_better":true,"secondary":[],"scope":[],"off_limits":[],"max_iterations":null},"new_segment":false,"harness":true}
+{"event":"start","run":1}
+{"event":"line","text":"METRIC rows=10"}
+{"event":"finish","exit_code":0,"timed_out":false}
+"#;
+
+#[tokio::test]
+async fn workspace_aliases_share_one_journal() -> anyhow::Result<()> {
+  let home = tempfile::tempdir()?;
+  let root = tempfile::tempdir()?;
+  let alias = home.path().join("alias");
+  std::os::unix::fs::symlink(root.path(), &alias)?;
+  let dir = Store::resolve(home.path(), &Workspace::of(root.path()).await?)?;
+  std::fs::create_dir(&dir)?;
+  std::fs::write(dir.join("events.jsonl"), PENDING)?;
+  let via_alias = Store::resolve(home.path(), &Workspace::of(&alias).await?)?;
+  assert_eq!(dir, via_alias);
+  let (_, mut reopened) = Store::open(via_alias)?;
+  assert_eq!(reopened.snapshot()?.pending, Some(1));
+  Ok(())
+}
+
+#[test]
+fn detached_nogit_and_long_names_stay_distinct() -> anyhow::Result<()> {
+  use std::os::unix::ffi::OsStrExt as _;
+  let home = tempfile::tempdir()?;
+  let mut dirs = std::collections::HashSet::new();
+  let long = "nested/".repeat(60);
+  for byte in [0xfe, 0xff] {
+    let root = home.path().join(std::ffi::OsStr::from_bytes(&[byte]));
+    std::fs::create_dir(&root)?;
+    let mut ws = Workspace {
+      root,
+      repo: None,
+      branch: None,
+    };
+    let no_git = Store::resolve(home.path(), &ws)?;
+    assert!(dirs.insert(no_git));
+    ws.repo = Some(super::git::Repo {
+      root: ws.root.clone(),
+    });
+    for branch in [
+      None,
+      Some("nogit"),
+      Some("HEAD"),
+      Some("../escape"),
+      Some(&format!("{long}a")),
+      Some(&format!("{long}b")),
+    ] {
+      ws.branch = branch.map(str::to_owned);
+      let dir = Store::resolve(home.path(), &ws)?;
+      assert_eq!(dir.parent(), Some(home.path()));
+      assert!(dir.file_name().unwrap().len() <= 255);
+      std::fs::create_dir(&dir)?;
+      assert!(dirs.insert(dir));
+    }
+  }
+  Ok(())
+}
+
+#[tokio::test]
+async fn ambiguous_legacy_pending_is_preserved_until_verified_migration() -> anyhow::Result<()> {
+  let home = tempfile::tempdir()?;
+  let root = tempfile::tempdir()?;
+  repository(root.path());
+  git(root.path(), &["checkout", "-qb", "autoresearch/a/b"]);
+  let mut ws = Workspace::of(root.path()).await?;
+  let dir = Store::resolve(home.path(), &ws)?;
+  let legacy = home.path().join(format!(
+    "{}--autoresearch-a-b",
+    ws.root.to_string_lossy().replace('/', "-")
+  ));
+  std::fs::create_dir(&legacy)?;
+  let torn = format!("{PENDING}{{");
+  std::fs::write(legacy.join("events.jsonl"), &torn)?;
+  std::fs::write(legacy.join("notes.md"), "retain")?;
+  let error = Store::resolve(home.path(), &ws).unwrap_err().to_string();
+  assert!(
+    error.contains(&legacy.display().to_string()) && error.contains(&dir.display().to_string())
+  );
+  assert!(!dir.exists());
+  std::fs::write(
+    legacy.join("workspace-id"),
+    format!("{}\n", dir.file_name().unwrap().to_string_lossy()),
+  )?;
+  ws.branch = Some("autoresearch/a-b".into());
+  assert!(Store::resolve(home.path(), &ws).is_err());
+  ws.branch = Some("autoresearch/a/b".into());
+  std::os::unix::fs::symlink(&legacy, &dir)?;
+  assert!(Store::resolve(home.path(), &ws).is_err());
+  std::fs::remove_file(&dir)?;
+  std::fs::create_dir(&dir)?;
+  assert!(Store::resolve(home.path(), &ws).is_err());
+  std::fs::remove_dir(&dir)?;
+  assert_eq!(std::fs::read_to_string(legacy.join("events.jsonl"))?, torn);
+  assert_eq!(Store::resolve(home.path(), &ws)?, dir);
+  assert!(!legacy.exists());
+  assert_eq!(std::fs::read_to_string(dir.join("notes.md"))?, "retain");
+  for _ in 0..2 {
+    let (_, mut reopened) = Store::open(Store::resolve(home.path(), &ws)?)?;
+    let snapshot = reopened.snapshot()?;
+    assert_eq!(snapshot.pending, Some(1));
+    assert_eq!(snapshot.runs.len(), 1);
+    assert_eq!(std::fs::read_to_string(dir.join("events.jsonl"))?, PENDING);
+  }
+  Ok(())
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn linked_journals_cannot_repair_unrelated_files_after_migration() -> anyhow::Result<()> {
+  for hard in [false, true] {
+    let home = tempfile::tempdir()?;
+    let root = tempfile::tempdir()?;
+    let experiment = lab(home.path(), root.path());
+    let workspace = Workspace::of(root.path()).await?;
+    let dir = Store::resolve(&experiment.home, &workspace)?;
+    let legacy = experiment.home.join(format!(
+      "{}--nogit",
+      workspace
+        .root
+        .canonicalize()?
+        .to_string_lossy()
+        .replace('/', "-")
+    ));
+    std::fs::create_dir_all(&legacy)?;
+    std::fs::write(
+      legacy.join("workspace-id"),
+      format!("{}\n", dir.file_name().unwrap().to_string_lossy()),
+    )?;
+    let target = root.path().join("work");
+    let bytes = b"unfinished work";
+    std::fs::write(&target, bytes)?;
+    let path = legacy.join("events.jsonl");
+    if hard {
+      std::fs::hard_link(&target, &path)?;
+    } else {
+      std::os::unix::fs::symlink(&target, &path)?;
+    }
+    let result = experiment.state().await;
+    assert_eq!(std::fs::read(&target)?, bytes);
+    assert!(result.is_err());
+  }
+  Ok(())
+}
+
+#[cfg(unix)]
+#[test]
+fn linked_journals_refuse_initial_and_cached_writes() -> anyhow::Result<()> {
+  let home = tempfile::tempdir()?;
+  let target = home.path().join("work");
+  let dir = home.path().join("lab");
+  let (mut store, _) = Store::open(dir.clone())?;
+  let path = dir.join("events.jsonl");
+  let event = Event::SetMode(Mode::Off);
+  std::fs::write(&target, b"")?;
+  std::os::unix::fs::symlink(&target, &path)?;
+  let result = store.append(&event, Durability::Synced);
+  assert_eq!(std::fs::read(&target)?, b"");
+  assert!(result.is_err());
+  std::fs::remove_file(&path)?;
+  std::fs::remove_file(&target)?;
+  store.append(&event, Durability::Synced)?;
+  std::fs::hard_link(&path, &target)?;
+  let before = std::fs::read(&target)?;
+  let result = store.append(&event, Durability::Synced);
+  assert_eq!(std::fs::read(&target)?, before);
+  assert!(result.is_err());
+  assert!(!store.current());
+  assert!(store.synced_since(0, &event).is_err());
+  assert!(Store::open(dir).is_err());
+  Ok(())
+}
+
 #[test]
 fn legacy_events_replay_and_append_in_the_same_format() -> anyhow::Result<()> {
   const LOG: &str = r#"{"event":"init","config":{"name":"speed","goal":"parse","metric":"rows","unit":"rows","higher_is_better":true,"secondary":[],"scope":[],"off_limits":[],"max_iterations":null},"new_segment":false,"harness":true}
@@ -184,12 +479,16 @@ async fn benchmark_backpressure_preserves_stdout_and_rejects_an_oversized_line(
   let dir = tempfile::tempdir()?;
   let root = dir.path().canonicalize()?;
   let harness = root.join("autoresearch.sh");
-  let log = root.join("benchmark.log");
+  let artifacts = super::store::Directory::open(&root)?;
+  let log = artifacts.artifact("benchmark.log");
   let gate = || RunGate {
     env: std::env::vars().collect(),
     paths: resolve_policy(vec![root.clone()], Vec::new(), Vec::new(), Vec::new()),
   };
-  std::fs::write(&harness, "printf '%s\\r\\n' {1..2048}; printf 'last'")?;
+  std::fs::write(
+    &harness,
+    "printf '%s\\r\\n' {1..2048}; printf 'METRIC time=1\\nMETRIC checks=1' >&2; printf 'last'",
+  )?;
   let mut got = Vec::new();
   let end = super::runner::run(
     gate(),
@@ -205,6 +504,10 @@ async fn benchmark_backpressure_preserves_stdout_and_rejects_an_oversized_line(
   )
   .await?;
   assert_eq!(end, super::runner::RunEnd::Exited(0));
+  let recorded = std::fs::read_to_string(log.path())?;
+  assert!(recorded.contains("METRIC time=1"));
+  assert!(recorded.contains("METRIC checks=1"));
+  assert!(!got.iter().any(|line| line.starts_with("METRIC ")));
   let expected = (1..=2048).map(|n| n.to_string()).chain(["last".to_owned()]);
   assert!(got.into_iter().eq(expected));
   std::fs::write(&harness, "printf '%065537d' 1")?;
@@ -347,7 +650,7 @@ Follow the autoresearch skill."
 
   let live = lab.snapshot().await.unwrap();
   let workspace = Workspace::of(&repo).await.unwrap();
-  let dir = Store::dir_of(&home.path().join("autoresearch"), &workspace);
+  let dir = Store::resolve(&home.path().join("autoresearch"), &workspace).unwrap();
   let (_, mut replayed) = Store::open(dir).unwrap();
   assert_eq!(replayed.snapshot().unwrap(), live);
 }
@@ -493,7 +796,7 @@ async fn structured_harness_respects_root_precedence_and_protection() -> anyhow:
 }
 
 #[tokio::test]
-async fn the_init_host_request_starts_the_loop_and_answers_exact_json() {
+async fn the_init_host_request_starts_the_loop_and_answers_exact_json() -> anyhow::Result<()> {
   use eukhe_ai::models::{create_models, CreateModelsOptions};
   use eukhe_ai::providers::faux::{faux_provider, RegisterFauxProviderOptions};
   use eukhe_chord::context::BACKGROUND_CONTEXT;
@@ -558,6 +861,44 @@ async fn the_init_host_request_starts_the_loop_and_answers_exact_json() {
     (autonomous.enabled, autonomous.continuation_prompt.as_str()),
     (true, CONTINUATION)
   );
+  let trials = session
+    .deps()
+    .host_requests
+    .get("autoresearch.trials")
+    .ok_or_else(|| anyhow::anyhow!("missing trials"))?;
+  let spec = json!({
+    "objective":"time_ms", "direction":"lower", "repeats":3, "min_delta":0,
+    "guards":[["size_kb","<=",3]], "frozen":["autoresearch.sh"], "assumptions":["same input"]
+  })
+  .to_string();
+  let batch = json!({"spec":spec,"proposals":[],"timeout_s":30});
+  let freeze = trials(HostCall {
+    data: json!({"batch":batch.to_string()}),
+    cell_source_code: None,
+    call: None,
+    signal: None,
+  })
+  .await?;
+  assert!(freeze["baseline"]
+    .as_str()
+    .is_some_and(|key| key.len() == 64));
+  let screen = |signal| HostCall {
+    data: json!({"batch":json!({"spec":spec,"timeout_s":30,"baseline":freeze["baseline"],
+      "proposals":[[{"path":"value.txt","before":"10","after":"7"}]]}).to_string()}),
+    cell_source_code: None,
+    call: None,
+    signal,
+  };
+  let cancelled = crate::execution::kernel::cancellation::AbortSignal::aborted();
+  assert!(
+    matches!(trials(screen(Some(cancelled))).await, Err(error) if error.to_string() == "trial batch cancelled")
+  );
+  #[cfg(target_os = "linux")]
+  {
+    let result = trials(screen(None)).await?;
+    assert_eq!(result["winner"], 0, "{result}");
+    assert_eq!(std::fs::read_to_string(repo.join("value.txt"))?, "10\n");
+  }
   let stop = session
     .deps()
     .host_requests
@@ -580,6 +921,7 @@ async fn the_init_host_request_starts_the_loop_and_answers_exact_json() {
       .enabled
   );
   session.close(cx).await.unwrap();
+  Ok(())
 }
 
 #[tokio::test]
@@ -759,6 +1101,289 @@ async fn protection_follows_the_created_branch_and_the_current_local_config() ->
     assert!(lab.log(log(Status::Keep, "protected now")).await.is_err());
     lab.log(log(Status::Discard, "deny without reset")).await?;
     assert_eq!(std::fs::read_to_string(repo.join("value.txt"))?, "5\n");
+  }
+  Ok(())
+}
+
+#[cfg(target_os = "linux")]
+#[derive(Default)]
+struct TrialHooks {
+  started: Mutex<Vec<u64>>,
+  finished: Mutex<Vec<u64>>,
+  peak: std::sync::atomic::AtomicUsize,
+}
+
+#[cfg(target_os = "linux")]
+impl Steps for TrialHooks {
+  fn allows(&self, step: u64, _: &str, _: ShellEffects) -> impl Future<Output = bool> + Send {
+    let mut started = self
+      .started
+      .lock()
+      .unwrap_or_else(std::sync::PoisonError::into_inner);
+    started.push(step);
+    let done = self
+      .finished
+      .lock()
+      .unwrap_or_else(std::sync::PoisonError::into_inner)
+      .len();
+    self
+      .peak
+      .fetch_max(started.len() - done, std::sync::atomic::Ordering::Relaxed);
+    std::future::ready(true)
+  }
+
+  fn ran(&self, ran: &StepRun) -> impl Future<Output = ()> + Send {
+    self
+      .finished
+      .lock()
+      .unwrap_or_else(std::sync::PoisonError::into_inner)
+      .push(ran.step);
+    std::future::ready(())
+  }
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn competing_trials_recheck_only_valid_gains_and_preserve_pending_work() -> anyhow::Result<()>
+{
+  let home = tempfile::tempdir()?;
+  let dir = tempfile::tempdir()?;
+  let root = dir.path();
+  repository(root);
+  let experiment = lab(home.path(), root);
+  experiment.begin("speed").await?;
+  std::fs::write(
+    root.join("autoresearch.sh"),
+    r#"set -eu
+value=$(cat value.txt)
+if [[ $PWD == /work ]]; then
+  [[ ! -w value.txt && ! -e .git && ! -e /tmp/previous ]] || exit 9
+  touch /tmp/previous
+fi
+echo "METRIC time_ms=$value"
+case "$value" in
+  1) echo 'METRIC checks=0';;
+  2) echo 'METRIC checks=1' >&2;;
+  3) echo 'METRIC checks=1'; exit 3;;
+  4) echo 'METRIC checks=1'; echo 'METRIC checks=1';;
+  *) echo 'METRIC checks=1';;
+esac
+"#,
+  )?;
+  experiment
+    .init(InitArgs {
+      name: "speed".into(),
+      metric: "time_ms".into(),
+      goal: None,
+      unit: "ms".into(),
+      direction: Direction::Lower,
+      secondary: vec!["checks".into()],
+      scope: vec!["value.txt".into()],
+      off_limits: Vec::new(),
+      constraints: Vec::new(),
+      max_iterations: None,
+      new_segment: false,
+    })
+    .await?;
+  experiment
+    .run(Duration::from_secs(30), Arc::new(Unasked))
+    .await?;
+  let pending = experiment.snapshot().await?;
+  assert_eq!(pending.pending, Some(1));
+  let head = git(root, &["rev-parse", "HEAD"]);
+  let mut batch = json!({"spec":json!({"objective":"time_ms","direction":"lower","repeats":3,
+    "min_delta":0,"guards":[["checks","==",1]],"frozen":["autoresearch.sh"],"assumptions":["fixed workload"]}).to_string(),
+    "proposals":[],"timeout_s":30});
+  let journal_owner = experiment.session().await?;
+  let mut blocked = batch.clone();
+  blocked["timeout_s"] = json!(1);
+  let blocked_result = tokio::time::timeout(
+    Duration::from_secs(3),
+    experiment.trials(&blocked.to_string(), &Unasked, 3),
+  )
+  .await?;
+  assert!(matches!(blocked_result, Err(error) if error.to_string() == "trial batch timed out"));
+  drop(journal_owner);
+  assert_eq!(experiment.snapshot().await?, pending);
+  let frozen = experiment.trials(&batch.to_string(), &Unasked, 3).await?;
+  batch["baseline"] = frozen["baseline"].clone();
+  let edit = |value: &str| json!([{"path":"value.txt","before":"10","after":value}]);
+  batch["proposals"] = json!([
+    edit("1"),
+    edit("2"),
+    edit("3"),
+    edit("4"),
+    edit("8"),
+    edit("6")
+  ]);
+  let refused = Hooks::new(HookDecision::Refuse);
+  assert!(experiment
+    .trials(&batch.to_string(), &*refused, 3)
+    .await
+    .is_err());
+  assert!(refused
+    .ran
+    .lock()
+    .map_err(|_| anyhow::anyhow!("poisoned hook"))?
+    .is_empty());
+  let observed = TrialHooks::default();
+  let report = experiment.trials(&batch.to_string(), &observed, 3).await?;
+  let peak = observed.peak.into_inner();
+  let mut started = observed
+    .started
+    .into_inner()
+    .map_err(|_| anyhow::anyhow!("poisoned starts"))?;
+  let mut finished = observed
+    .finished
+    .into_inner()
+    .map_err(|_| anyhow::anyhow!("poisoned finishes"))?;
+  eprintln!(
+    "parallel trial width=3 peak={peak} sandbox runs={}",
+    finished.len()
+  );
+  assert_eq!(peak, 3);
+  started.sort_unstable();
+  finished.sort_unstable();
+  assert_eq!(started, finished);
+  assert_eq!(finished.len(), 26);
+  assert!(finished.windows(2).all(|pair| pair[0] != pair[1]));
+  eukhe_chord::json::to_json(&report)?;
+  for index in 0..4 {
+    assert!(report["results"][index]["rejected"].is_string(), "{report}");
+  }
+  assert_eq!(report["winner"], 5);
+  assert_eq!(
+    report["confirmation"]["result"]["candidate"],
+    json!([6.0, 6.0, 6.0])
+  );
+  assert_eq!(
+    report["confirmation"]["result"]["control"],
+    json!([10.0, 10.0, 10.0])
+  );
+  assert_eq!(git(root, &["rev-parse", "HEAD"]), head);
+  assert_eq!(git(root, &["status", "--porcelain"]), "");
+  assert_eq!(experiment.snapshot().await?, pending);
+  std::fs::write(root.join("README"), "late edit")?;
+  assert!(experiment
+    .trials(&batch.to_string(), &Unasked, 3)
+    .await
+    .is_err());
+  assert_eq!(std::fs::read_to_string(root.join("README"))?, "late edit");
+  Ok(())
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn two_hundred_trials_select_the_same_complete_partition_at_both_widths() -> anyhow::Result<()>
+{
+  let home = tempfile::tempdir()?;
+  let dir = tempfile::tempdir()?;
+  let root = dir.path();
+  repository(root);
+  let experiment = lab(home.path(), root);
+  experiment.begin("partition").await?;
+  std::fs::write(root.join("value.txt"), "2\n")?;
+  std::fs::write(
+    root.join("autoresearch.sh"),
+    r#"set -eu
+width=$(<value.txt)
+[[ $width =~ ^[1-9][0-9]{0,3}$ ]] && (( width <= 1024 )) || exit 1
+blocks=$((1024 / width))
+total=0
+covered=0
+for ((block=0; block<blocks; ++block)); do
+  for ((offset=1; offset<=width; ++offset)); do
+    item=$((block * width + offset))
+    (( item == covered + 1 && item <= 1024 )) || exit 1
+    total=$((total + item))
+    covered=$item
+  done
+done
+echo "METRIC covered=$covered"
+echo "METRIC blocks=$blocks"
+echo "METRIC sum=$total"
+"#,
+  )?;
+  experiment
+    .init(InitArgs {
+      name: "partition".into(),
+      metric: "blocks".into(),
+      goal: None,
+      unit: "blocks".into(),
+      direction: Direction::Lower,
+      secondary: vec!["sum".into()],
+      scope: vec!["value.txt".into()],
+      off_limits: Vec::new(),
+      constraints: Vec::new(),
+      max_iterations: None,
+      new_segment: false,
+    })
+    .await?;
+  let original = experiment.snapshot().await?;
+  let head = git(root, &["rev-parse", "HEAD"]);
+  let spec = json!({"objective":"blocks", "direction":"lower", "repeats":3, "min_delta":0,
+    "guards":[["sum","==",524_800],["covered","==",1024]], "frozen":["autoresearch.sh"],
+    "assumptions":["Positive whole blocks cover 1 through 1024 exactly once in order"]})
+  .to_string();
+  let mut batch = json!({"spec":spec,"proposals":[],"timeout_s":120});
+  let frozen = experiment.trials(&batch.to_string(), &Unasked, 1).await?;
+  batch["baseline"] = frozen["baseline"].clone();
+  batch["proposals"] = json!([
+    [{"path":"value.txt","before":"2","after":"-1"}],
+    [{"path":"value.txt","before":"2","after":"128"}]
+  ]);
+  for width in [1, 12] {
+    let report = experiment
+      .trials(&batch.to_string(), &TrialHooks::default(), width)
+      .await?;
+    assert!(report["results"][0]["rejected"].is_string(), "{report}");
+    assert_eq!(report["winner"], 1);
+  }
+  batch["proposals"] = Value::Array(
+    (3..=202)
+      .map(|size| json!([{"path":"value.txt","before":"2","after":size.to_string()}]))
+      .collect(),
+  );
+  let payload = batch.to_string();
+  let mut reference = None;
+  for width in [1, 12] {
+    let hooks = TrialHooks::default();
+    let start = std::time::Instant::now();
+    let report = experiment.trials(&payload, &hooks, width).await?;
+    let elapsed = start.elapsed();
+    let rows = report["results"]
+      .as_array()
+      .ok_or_else(|| anyhow::anyhow!("missing results"))?;
+    assert_eq!(rows.len(), 200);
+    for (size, row) in (3..=202).zip(rows) {
+      assert_eq!(
+        row["rejected"].is_string(),
+        1024 % size != 0,
+        "{size}: {row}"
+      );
+    }
+    assert_eq!(report["winner"], 125);
+    assert_eq!(
+      report["confirmation"]["result"]["candidate"],
+      json!([8.0, 8.0, 8.0])
+    );
+    let runs = hooks
+      .finished
+      .into_inner()
+      .map_err(|_| anyhow::anyhow!("poisoned finishes"))?
+      .len();
+    assert_eq!(runs, 430);
+    let peak = hooks.peak.into_inner();
+    assert!(peak <= width && (width == 1 || peak > 1));
+    assert_eq!(experiment.snapshot().await?, original);
+    assert_eq!(git(root, &["rev-parse", "HEAD"]), head);
+    assert_eq!(git(root, &["status", "--porcelain"]), "");
+    eprintln!("width={width} peak={peak} proposals=200 rejected=194 runs={runs} confirmed=128 elapsed={elapsed:?}");
+    if let Some(expected) = &reference {
+      assert_eq!(&report, expected);
+    } else {
+      reference = Some(report);
+    }
   }
   Ok(())
 }

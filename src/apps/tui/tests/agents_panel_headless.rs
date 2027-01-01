@@ -9,6 +9,7 @@ use supervisor_wire::write_json;
 use std::os::unix::net::UnixListener;
 use std::path::PathBuf;
 
+use anyhow::Context;
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 mod settled;
 #[path = "empty_session/snapshot.rs"]
@@ -262,4 +263,108 @@ fn the_collapsed_block_names_keys_that_expand_it() {
     "every render condition held:\n{}",
     frames.join("\n---frame---\n")
   );
+}
+
+fn serve_pending_heartbeats(listener: &UnixListener) -> std::io::Result<()> {
+  let (stream, _) = listener.accept()?;
+  stream.set_read_timeout(Some(std::time::Duration::from_secs(2)))?;
+  let mut writer = stream.try_clone()?;
+  write_json(&mut writer, &supervisor_wire::hello(json!([])));
+  let mut queued = helper(4);
+  queued["queuedChild"] = json!(true);
+  queued["summary"]["isStreaming"] = json!(false);
+  queued["summary"]["isRunningTools"] = json!(false);
+  queued["summary"]["currentTool"] = Value::Null;
+  let agents = roster([worker(true), helper(2), helper(3), queued]);
+  let mut pending = None;
+  for request in commands::read(stream) {
+    let (id, kind, command) = request.parts();
+    let data = match kind {
+      "attach" => attach_data(),
+      "roster_subscribe" => json!({"roster": agents}),
+      "heartbeats_list" => {
+        pending = Some(id.to_owned());
+        continue;
+      }
+      "prompt" if command["activeSessionId"] == "c1-live" => {
+        if let Some(request_id) = pending.take() {
+          supervisor_wire::respond(
+            &mut writer,
+            &request_id,
+            "heartbeats_list",
+            &json!({"heartbeats": []}),
+          );
+        }
+        let mut latest = worker(true);
+        latest["summary"]["currentTool"]["name"] = json!("after-escape");
+        write_json(
+          &mut writer,
+          &json!({"type": "roster_update", "changed": [latest], "removed": []}),
+        );
+        json!({})
+      }
+      _ => json!({}),
+    };
+    supervisor_wire::respond(&mut writer, id, kind, &data);
+  }
+  Ok(())
+}
+
+#[tokio::test]
+async fn agents_expand_and_escape_before_the_heartbeat_catalog_arrives() -> anyhow::Result<()> {
+  let dir = tempfile::TempDir::new()?;
+  let socket = dir.path().join("tui.sock");
+  let listener = UnixListener::bind(&socket)?;
+  let server = tokio::task::spawn_blocking(move || serve_pending_heartbeats(&listener));
+  let focused = "agents view - Space: expand";
+  let wait = |needle: &str| HeadlessStep::WaitRender {
+    needle: needle.to_string(),
+    timeout_ms: 500,
+  };
+  let plan = HeadlessPlan {
+    steps: vec![
+      wait("4 agents"),
+      key(KeyCode::Char('a'), KeyModifiers::ALT),
+      wait(focused),
+      key(KeyCode::Char(' '), KeyModifiers::NONE),
+      wait("Child queued"),
+      key(KeyCode::Esc, KeyModifiers::NONE),
+      HeadlessStep::WaitGone {
+        needle: focused.to_string(),
+        timeout_ms: 500,
+      },
+      HeadlessStep::Submit("@worker-1 status".to_string()),
+      wait("-> after-escape"),
+    ],
+    width: 160,
+    height: 40,
+  };
+  let run = tokio::time::timeout(
+    std::time::Duration::from_secs(1),
+    run_interactive(options(socket), UiMode::Headless(plan)),
+  )
+  .await
+  .context("agents blocked on the unrelated heartbeat catalog")??;
+  server.await??;
+  let frames = run.frames;
+  let expanded = frames
+    .iter()
+    .find(|frame| frame.contains(focused) && frame.contains("Child queued"))
+    .with_context(|| format!("no expanded agents frame: {frames:#?}"))?;
+  assert!(expanded.contains("3 active  1 queued"), "{expanded}");
+  for (name, state) in [("worker-1", "Executing"), ("worker-4", "Child queued")] {
+    assert!(
+      expanded
+        .lines()
+        .any(|line| line.contains(name) && line.contains(state)),
+      "expected {name} to show {state}: {expanded}"
+    );
+  }
+  assert!(frames
+    .iter()
+    .all(|frame| !frame.contains("timed out waiting")));
+  assert!(frames
+    .last()
+    .is_some_and(|frame| frame.contains("-> after-escape") && !frame.contains(focused)));
+  Ok(())
 }

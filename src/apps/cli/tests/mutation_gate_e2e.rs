@@ -54,6 +54,21 @@ fn run(cwd: &Path, args: &[&str], script: &serde_json::Value) -> (String, String
   run_project(cwd, args, script, false)
 }
 
+fn acceptance_path() -> Option<std::ffi::OsString> {
+  let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
+  let bin = root.join("target").join("acceptance-venv").join("bin");
+  bin
+    .is_dir()
+    .then(|| {
+      let mut paths = vec![bin];
+      paths.extend(std::env::split_paths(
+        &std::env::var_os("PATH").unwrap_or_default(),
+      ));
+      std::env::join_paths(paths).ok()
+    })
+    .flatten()
+}
+
 fn run_project(
   cwd: &Path,
   args: &[&str],
@@ -70,7 +85,8 @@ fn run_project(
     )
     .expect("trust this fixture");
   }
-  let output = eukhe_command()
+  let mut command = eukhe_command();
+  command
     .args(args)
     .env("HOME", home.path())
     .env("EUKHE_FAUX_SCRIPT", script.to_string())
@@ -79,9 +95,11 @@ fn run_project(
     .env_remove("EUKHE_SESSION_DIR")
     .env_remove("EUKHE_CODING_AGENT_SESSION_DIR")
     .env_remove("RLM_DEPTH")
-    .current_dir(cwd)
-    .output()
-    .expect("binary present");
+    .current_dir(cwd);
+  if let Some(path) = acceptance_path() {
+    command.env("PATH", path);
+  }
+  let output = command.output().expect("binary present");
   (
     String::from_utf8_lossy(&output.stdout).to_string(),
     String::from_utf8_lossy(&output.stderr).to_string(),

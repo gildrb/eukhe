@@ -1,0 +1,12 @@
+call TTTT
+call FFTT
+call TFTT
+call TTFT
+call TTTF
+call FFFF
+refuse {MAX}TTT
+refuse T{MAX}TT
+refuse TT{MAX}T
+refuse TTT{MAX}
+refuse TTT
+refuse TTTTT

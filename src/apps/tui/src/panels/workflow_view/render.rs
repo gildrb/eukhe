@@ -2,7 +2,7 @@ use eukhe_types::workflow::{
   WorkflowAgent, WorkflowAgentStatus, WorkflowPhaseState, WorkflowRunSnapshot, WorkflowRunState,
 };
 
-use super::{agent_style, Cursor, WorkflowView};
+use super::{agent_style, WorkflowView};
 use crate::input::keybindings::KeybindingsManager;
 use crate::panels::menu_panel::scrub_controls;
 use crate::preferences::theme::{Theme, ThemeColor};
@@ -43,35 +43,48 @@ fn agent_row(theme: &Theme, agent: &WorkflowAgent, selected: bool, indent: &str)
   row
 }
 
+fn agent_summary(agents: &[WorkflowAgent]) -> String {
+  let (mut pending, mut running, mut done, mut cached, mut failed, mut cancelled) =
+    (0_usize, 0_usize, 0_usize, 0_usize, 0_usize, 0_usize);
+  for agent in agents {
+    match agent.status {
+      WorkflowAgentStatus::Queued => pending += 1,
+      WorkflowAgentStatus::Running => running += 1,
+      WorkflowAgentStatus::Done => done += 1,
+      WorkflowAgentStatus::Cached => cached += 1,
+      WorkflowAgentStatus::Failed => failed += 1,
+      WorkflowAgentStatus::Cancelled => cancelled += 1,
+    }
+  }
+  format!(
+    "{pending} pending  {running} running  {done} done  {cached} cached  {failed} failed  {cancelled} cancelled"
+  )
+}
+
 fn run_panel(
-  view: &WorkflowView,
   theme: &Theme,
-  index: usize,
   run: &WorkflowRunSnapshot,
-  cursor: Option<Cursor>,
+  selected: Option<usize>,
   rows: &mut Vec<Line>,
-) {
+) -> Option<usize> {
   let (state, color) = state_text(&run.state);
-  let running = run
-    .agents
-    .iter()
-    .filter(|agent| agent.status == WorkflowAgentStatus::Running)
-    .count();
   rows.push(vec![
     Span::raw("  "),
     theme.bold(theme.fg_span(ThemeColor::Text, scrub_controls(&run.name))),
     theme.fg_span(
       ThemeColor::Muted,
       format!(
-        "  {} | {} at once | {} spawned | {running} running | {} done | {} failed | ",
+        "  {} | {} at once | {} agents | ",
         run.size.as_str(),
         run.concurrency,
-        run.spawned,
-        run.done,
-        run.failed
+        run.agents.len()
       ),
     ),
     theme.fg_span(color, state),
+  ]);
+  rows.push(vec![
+    Span::raw("  "),
+    theme.fg_span(ThemeColor::Muted, agent_summary(&run.agents)),
   ]);
   rows.push(vec![
     Span::raw("  "),
@@ -80,7 +93,14 @@ fn run_panel(
       format!("run {}  {}", run.run_id, scrub_controls(&run.description)),
     ),
   ]);
-  let selected = |agent: usize| cursor == Some(Cursor { run: index, agent });
+  let mut focus = None;
+  let mut push_agent = |rows: &mut Vec<Line>, position, agent: &WorkflowAgent| {
+    let active = selected == Some(position);
+    if active {
+      focus = Some(rows.len());
+    }
+    rows.push(agent_row(theme, agent, active, "    "));
+  };
   for phase in &run.phases {
     let (glyph, color) = match phase.state {
       WorkflowPhaseState::Done => (crate::render::glyphs::DONE, ThemeColor::Success),
@@ -95,7 +115,7 @@ fn run_panel(
     ]);
     for (position, agent) in run.agents.iter().enumerate() {
       if agent.phase.as_deref() == Some(phase.title.as_str()) {
-        rows.push(agent_row(theme, agent, selected(position), "    "));
+        push_agent(rows, position, agent);
       }
     }
   }
@@ -118,7 +138,7 @@ fn run_panel(
       ]);
     }
     for (position, agent) in unphased {
-      rows.push(agent_row(theme, agent, selected(position), "    "));
+      push_agent(rows, position, agent);
     }
   }
   let skip = run.logs.len().saturating_sub(LOG_ROWS);
@@ -128,15 +148,7 @@ fn run_panel(
       theme.fg_span(ThemeColor::Dim, format!("log: {}", scrub_controls(line))),
     ]);
   }
-  if view.confirming.as_deref() == Some(run.run_id.as_str()) {
-    rows.push(vec![
-      Span::raw("  "),
-      theme.fg_span(
-        ThemeColor::Warning,
-        "Cancel this run and its running agents? y: cancel, any other key: keep",
-      ),
-    ]);
-  }
+  focus
 }
 
 fn hint(kb: &KeybindingsManager) -> String {
@@ -167,44 +179,62 @@ pub(super) fn render(
     ]);
     panels.push(vec![
       Span::raw("  "),
-      theme.fg_span(ThemeColor::Muted, "Start one: /dynamic-workflow <request>"),
+      theme.fg_span(ThemeColor::Muted, "Start one: /workflow <request>"),
     ]);
   }
   let cursor = view.cursor();
-  let mut focus_row = 0;
+  let mut focus = None;
   for (index, run) in view.runs.iter().enumerate() {
     panels.push(vec![Span::raw("")]);
-    if cursor.is_some_and(|cursor| cursor.run == index) {
-      focus_row = panels.len();
+    let start = panels.len();
+    let selected = cursor
+      .filter(|cursor| cursor.run == index)
+      .map(|cursor| cursor.agent);
+    if let Some(row) = run_panel(theme, run, selected, &mut panels) {
+      focus = Some((start, row));
     }
-    run_panel(view, theme, index, run, cursor, &mut panels);
   }
+  let budget = view.viewport_rows.max(1);
   let mut chrome: Vec<Line> = Vec::new();
-  if let Some(error) = &view.error {
-    chrome.push(vec![Span::raw("")]);
+  if let Some(error) = view
+    .error
+    .as_ref()
+    .filter(|_| budget > 1 + usize::from(view.confirming.is_some()))
+  {
     chrome.push(vec![
       Span::raw("  "),
       theme.fg_span(ThemeColor::Error, format!("Error: {error}")),
     ]);
   }
-  chrome.push(vec![Span::raw("")]);
-  chrome.push(vec![
-    Span::raw("  "),
-    theme.fg_span(ThemeColor::Dim, hint(kb)),
-  ]);
-  let budget = view.viewport_rows.max(1);
-  let panel_budget = budget.saturating_sub(chrome.len());
+  if let Some(run_id) = &view.confirming {
+    chrome.push(vec![
+      Span::raw("  "),
+      theme.fg_span(
+        ThemeColor::Warning,
+        format!(
+          "Cancel this run ({})? y: cancel, any other key: keep",
+          scrub_controls(run_id)
+        ),
+      ),
+    ]);
+  } else if budget > chrome.len() + 1 {
+    chrome.push(vec![
+      Span::raw("  "),
+      theme.fg_span(ThemeColor::Dim, hint(kb)),
+    ]);
+  }
+  let panel_budget = budget - chrome.len();
   if panels.len() > panel_budget {
-    let start = focus_row.min(panels.len().saturating_sub(panel_budget));
-    panels.drain(..start);
+    let start = focus.map_or(0, |(header, row)| {
+      header.max((row + 1).saturating_sub(panel_budget))
+    });
+    panels.drain(..start.min(panels.len() - panel_budget));
     panels.truncate(panel_budget);
+  } else if panels.len() < panel_budget && !chrome.is_empty() {
+    panels.push(vec![Span::raw("")]);
   }
-  let mut rows = panels;
-  rows.extend(chrome);
-  if rows.len() > budget {
-    rows.drain(..rows.len() - budget);
-  }
-  rows
+  panels.extend(chrome);
+  panels
     .into_iter()
     .map(|row| truncate_line(&row, width, ""))
     .collect()

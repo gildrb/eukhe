@@ -9,6 +9,7 @@ decimal strings. They only work inside the Eukhe Python kernel.
 
 from __future__ import annotations
 
+import json
 from collections.abc import Iterable, Mapping
 from typing import TYPE_CHECKING, Any
 
@@ -165,6 +166,26 @@ async def init(
   }
   reply = await host_request("autoresearch.init", payload)
   return {"branch": reply["branch"], "git": reply["git"], **_state(reply["state"])}
+
+
+async def trials(
+  spec: str,
+  proposals: Iterable[Iterable[Mapping[str, str]]] = (),
+  *,
+  baseline: str | None = None,
+  timeout_s: int = 600,
+) -> dict[str, Any]:
+  if not isinstance(spec, str):
+    raise TypeError("spec must be the original JSON text")
+  batch = {
+    "spec": spec,
+    "proposals": [list(edits) for edits in proposals],
+    "baseline": baseline,
+    "timeout_s": timeout_s,
+  }
+  return await host_request(
+    "autoresearch.trials", {"batch": json.dumps(batch, allow_nan=False)}
+  )
 
 
 async def run(timeout_s: float = 600) -> dict[str, Any]:

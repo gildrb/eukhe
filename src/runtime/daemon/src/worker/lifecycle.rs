@@ -135,6 +135,7 @@ impl Worker {
       if !background_jobs {
         break;
       }
+      let mut pulse = hosted.deps().jobs.pulse();
       let pending = pending_work(hosted.deps(), hosted.harness(), main.id(), cx).await?;
       let changed = notices.changed();
       tokio::pin!(changed);
@@ -144,7 +145,7 @@ impl Worker {
       let count = |count: usize| u64::try_from(count).unwrap_or(u64::MAX);
       let facts = SettleFacts {
         busy,
-        jobs: count(pending.jobs.len()),
+        jobs: count(pending.jobs.len() + usize::from(pending.held_results)),
         kernel_jobs: count(pending.kernel_jobs),
         children: count(pending.children),
         workflow_runs: count(pending.workflow_runs),
@@ -164,6 +165,8 @@ impl Worker {
         kernel_background_jobs_settled(hosted.deps(), main.id()).await;
       } else if wakes > 0 {
         changed.await;
+      } else if pending.held_results {
+        let _ = pulse.changed().await;
       }
     }
     hosted.events_delivered().await;
@@ -215,5 +218,55 @@ pub(super) fn active_lifecycle(
     "live"
   } else {
     "draft"
+  }
+}
+
+#[cfg(test)]
+mod tests {
+  use std::time::Duration;
+
+  use eukhe_core::orchestration::jobs::{JobEvent, JobKind, JobResult, JobSpec};
+  use eukhe_types::job::{CellStatus, JobId};
+  use serde_json::json;
+
+  #[tokio::test]
+  async fn background_idle_waits_for_a_held_result_to_be_taken() -> anyhow::Result<()> {
+    let (_dir, worker) = crate::durable_test_support::created_worker("alpha", json!([])).await;
+    let hosted = worker.ready_session()?;
+    let jobs = &hosted.deps().jobs;
+    let start = jobs
+      .record_start(JobId::new("cell-1")?, JobKind::Cell, "cell".to_owned())
+      .await?;
+    let job = jobs.start(
+      start,
+      JobSpec {
+        truncation: eukhe_durable::harness::Truncation::default(),
+        written: 0,
+        kill: Box::new(|_| {}),
+      },
+    );
+    job.watch();
+    job.record(JobEvent::Exited(0));
+    job.settle(
+      JobResult {
+        status: CellStatus::Ok,
+        output: "done".to_owned(),
+      },
+      None,
+    );
+    assert!(!job.is_running() && jobs.pending_work());
+    let mut payload = json!({"waitForRlmQuiescence": true});
+    worker.handle_wait_for_idle(&payload).await?;
+    payload["waitForBackgroundJobs"] = json!(true);
+    let wait = worker.handle_wait_for_idle(&payload);
+    tokio::pin!(wait);
+    tokio::time::pause();
+    assert!(tokio::time::timeout(Duration::from_secs(1), &mut wait)
+      .await
+      .is_err());
+    tokio::time::resume();
+    assert!(job.take().is_some());
+    tokio::time::timeout(Duration::from_secs(5), wait).await??;
+    Ok(())
   }
 }

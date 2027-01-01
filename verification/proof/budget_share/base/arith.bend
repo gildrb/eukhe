@@ -36,24 +36,24 @@ def bsa.mul_mono_r(k: Nat, +x: Nat, +q: Nat, h: {Nat.is_le(x, q) == True{} : Boo
       +h0 = h
       BR.br.le_trans(Nat.add(x, Nat.mul(p, x)), Nat.add(q, Nat.mul(p, x)), Nat.add(q, Nat.mul(p, q)), BR.br.mono_l(x, q, Nat.mul(p, x), h0), BR.br.mono_r(q, Nat.mul(p, x), Nat.mul(p, q), bsa.mul_mono_r(p, x, q, h0)))
 
-def bsa.go_one(n: Nat, +d: Nat) -> {Pair.fst(Nat, Nat, Nat.divmod.go(n, 0n, d, 0n)) == Nat.add(n, d) : Nat}:
+def bsa.go_one(n: Nat, +d: Nat) -> {Nat.div.go(Nat.divmod.go(n, 0n, d, 0n)) == Nat.add(n, d) : Nat}:
   match n:
     case 0n:
       {==}
     case 1n++p:
-      Equal.trans(Nat, Pair.fst(Nat, Nat, Nat.divmod.go(p, 0n, 1n+d, 0n)), Nat.add(p, 1n+d), 1n+Nat.add(p, d), bsa.go_one(p, 1n+d), BR.br.add_succ(p, d))
+      Equal.trans(Nat, Nat.div.go(Nat.divmod.go(p, 0n, 1n+d, 0n)), Nat.add(p, 1n+d), 1n+Nat.add(p, d), bsa.go_one(p, 1n+d), BR.br.add_succ(p, d))
 
 def bsa.div_one(+r: Nat) -> {Nat.div(r, 1n) == r : Nat}:
-  Equal.trans(Nat, Pair.fst(Nat, Nat, Nat.divmod.go(r, 0n, 0n, 0n)), Nat.add(r, 0n), r, bsa.go_one(r, 0n), BR.br.add_zero(r))
+  Equal.trans(Nat, Nat.div.go(Nat.divmod.go(r, 0n, 0n, 0n)), Nat.add(r, 0n), r, bsa.go_one(r, 0n), BR.br.add_zero(r))
 
-def bsa.go_le(n: Nat, mm: Nat, +d: Nat, +r: Nat, +k: Nat, h: {Nat.add(mm, r) == k : Nat}) -> {Nat.is_le(Nat.mul(1n+k, Pair.fst(Nat, Nat, Nat.divmod.go(n, mm, d, r))), Nat.add(n, Nat.add(Nat.mul(1n+k, d), r))) == True{} : Bool}:
+def bsa.go_le(n: Nat, mm: Nat, +d: Nat, +r: Nat, +k: Nat, h: {Nat.add(mm, r) == k : Nat}) -> {Nat.is_le(Nat.mul(1n+k, Nat.div.go(Nat.divmod.go(n, mm, d, r))), Nat.add(n, Nat.add(Nat.mul(1n+k, d), r))) == True{} : Bool}:
   match n mm:
     case 0n x:
       BR.br.le_self(Nat.mul(1n+k, d), r)
     case 1n++np 0n:
       +h0 = h
       +x = Nat.mul(1n+k, d)
-      +q = Pair.fst(Nat, Nat, Nat.divmod.go(np, r, 1n+d, 0n))
+      +q = Nat.div.go(Nat.divmod.go(np, r, 1n+d, 0n))
       +s1 = Equal.trans(Nat, Nat.add(Nat.mul(1n+k, 1n+d), 0n), Nat.mul(1n+k, 1n+d), Nat.add(1n+k, x), BR.br.add_zero(Nat.mul(1n+k, 1n+d)), bsa.mul_succ_r(1n+k, d))
       +s3 = Equal.cong(Nat, Nat, z => Nat.add(np, z), Nat.add(Nat.mul(1n+k, 1n+d), 0n), 1n+Nat.add(k, x), s1)
       +s5 = Equal.trans(Nat, Nat.add(k, x), Nat.add(x, k), Nat.add(x, r), BR.br.add_comm(k, x), Equal.cong(Nat, Nat, z => Nat.add(x, z), k, r, Equal.sym(Nat, r, k, h0)))
@@ -63,7 +63,7 @@ def bsa.go_le(n: Nat, mm: Nat, +d: Nat, +r: Nat, +k: Nat, h: {Nat.add(mm, r) == 
       bsa.go_le(np, r, 1n+d, 0n, k, Equal.trans(Nat, Nat.add(r, 0n), r, k, BR.br.add_zero(r), h0))
     case 1n++np 1n++mp:
       +x = Nat.mul(1n+k, d)
-      +q = Pair.fst(Nat, Nat, Nat.divmod.go(np, mp, d, 1n+r))
+      +q = Nat.div.go(Nat.divmod.go(np, mp, d, 1n+r))
       +eq = Equal.trans(Nat, Nat.add(np, Nat.add(x, 1n+r)), Nat.add(np, 1n+Nat.add(x, r)), 1n+Nat.add(np, Nat.add(x, r)), Equal.cong(Nat, Nat, z => Nat.add(np, z), Nat.add(x, 1n+r), 1n+Nat.add(x, r), BR.br.add_succ(x, r)), BR.br.add_succ(np, Nat.add(x, r)))
       %eq : {Nat.is_le(Nat.mul(1n+k, q), _) == True{} : Bool}
       bsa.go_le(np, mp, d, 1n+r, k, Equal.trans(Nat, Nat.add(mp, 1n+r), 1n+Nat.add(mp, r), k, BR.br.add_succ(mp, r), h))
@@ -71,7 +71,7 @@ def bsa.go_le(n: Nat, mm: Nat, +d: Nat, +r: Nat, +k: Nat, h: {Nat.add(mm, r) == 
 def bsa.mul_div_le(+r: Nat, +m: Nat) -> {Nat.is_le(Nat.mul(1n+m, Nat.div(r, 1n+m)), r) == True{} : Bool}:
   +e1 = Equal.trans(Nat, Nat.add(Nat.mul(1n+m, 0n), 0n), Nat.mul(1n+m, 0n), 0n, BR.br.add_zero(Nat.mul(1n+m, 0n)), bsa.mul_zero(m))
   +e2 = Equal.trans(Nat, Nat.add(r, Nat.add(Nat.mul(1n+m, 0n), 0n)), Nat.add(r, 0n), r, Equal.cong(Nat, Nat, z => Nat.add(r, z), Nat.add(Nat.mul(1n+m, 0n), 0n), 0n, e1), BR.br.add_zero(r))
-  %e2 : {Nat.is_le(Nat.mul(1n+m, Pair.fst(Nat, Nat, Nat.divmod.go(r, m, 0n, 0n))), _) == True{} : Bool}
+  %e2 : {Nat.is_le(Nat.mul(1n+m, Nat.div.go(Nat.divmod.go(r, m, 0n, 0n))), _) == True{} : Bool}
   bsa.go_le(r, m, 0n, 0n, m, BR.br.add_zero(m))
 
 def bsa.leaves(+m: Nat, +r: Nat, +x: Nat, h: {Nat.is_le(x, Nat.div(r, 1n+m)) == True{} : Bool}) -> {Nat.is_le(Nat.mul(m, r), Nat.mul(1n+m, Nat.sub(r, x))) == True{} : Bool}:

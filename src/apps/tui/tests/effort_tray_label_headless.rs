@@ -86,7 +86,7 @@ struct MockSupervisor {
 }
 
 impl MockSupervisor {
-  fn serve(mut self) -> Vec<Value> {
+  fn serve(mut self, hold_connection_state: bool) -> Vec<Value> {
     let mut cycles = Vec::new();
     let mut state_reads_fail = false;
     let (stream, _) = self.listener.accept().expect("accept");
@@ -118,6 +118,7 @@ impl MockSupervisor {
         "attach" => {
           write_json(&mut writer, &self.attach_data(id));
         }
+        "get_connection_state" if hold_connection_state => {}
         "get_state" | "get_connection_state" => {
           if state_reads_fail {
             write_json(
@@ -264,11 +265,19 @@ impl MockSupervisor {
 }
 
 fn run_plan(session: MockSession, steps: Vec<HeadlessStep>) -> (Vec<String>, Vec<Value>) {
+  run_with_state(session, steps, false)
+}
+
+fn run_with_state(
+  session: MockSession,
+  steps: Vec<HeadlessStep>,
+  hold_connection_state: bool,
+) -> (Vec<String>, Vec<Value>) {
   std::env::remove_var("TMUX");
   let dir = tempfile::TempDir::new().expect("temp dir");
   let socket = dir.path().join("tui.sock");
   let supervisor = session.bind(&socket);
-  let handle = std::thread::spawn(move || supervisor.serve());
+  let handle = std::thread::spawn(move || supervisor.serve(hold_connection_state));
 
   let runtime = tokio::runtime::Builder::new_multi_thread()
     .enable_all()
@@ -562,4 +571,35 @@ fn settings_menu_keeps_shift_tab_for_its_tabs() {
   assert!(last.contains("Auto-compact"), "{last}");
   assert!(!last.contains("Transport"), "{last}");
   assert!(!frames.join("\n").contains("Thinking level:"));
+}
+
+#[test]
+fn effort_search_and_escape_do_not_wait_for_daemon_state() {
+  let start = std::time::Instant::now();
+  let steps = vec![
+    wait_render(LOCAL_LOW),
+    HeadlessStep::Submit("/effort".into()),
+    HeadlessStep::WaitRender {
+      needle: "Thinking Level".into(),
+      timeout_ms: 999,
+    },
+    HeadlessStep::Type("xhigh".into()),
+    HeadlessStep::WaitRender {
+      needle: "xhigh".into(),
+      timeout_ms: 999,
+    },
+    HeadlessStep::Key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE)),
+    HeadlessStep::WaitGone {
+      needle: "Thinking Level".into(),
+      timeout_ms: 999,
+    },
+  ];
+  let (frames, cycles) = run_with_state(local_session(), steps, true);
+  let elapsed = start.elapsed();
+  assert_eq!(cycles, Vec::<Value>::new());
+  assert!(frames
+    .iter()
+    .any(|frame| frame.contains("Thinking Level") && frame.contains("xhigh")));
+  assert!(elapsed < std::time::Duration::from_secs(1), "{elapsed:?}");
+  eprintln!("effort: startup through search and cancel with stalled state {elapsed:?}");
 }

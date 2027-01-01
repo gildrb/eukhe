@@ -22,6 +22,7 @@ even while a detached cell holds the kernel.
 from __future__ import annotations
 
 import asyncio
+import time
 import uuid
 from dataclasses import dataclass
 from typing import Any
@@ -102,7 +103,12 @@ def _child_job(
 def _bash_job(handle: Any) -> Job:
   result = handle._result
   if result is None:
-    return Job(id=f"bash-{handle._pid}", kind="bash", state="running", elapsed_ms=0)
+    return Job(
+      id=f"bash-{handle._pid}",
+      kind="bash",
+      state="running",
+      elapsed_ms=int((time.monotonic() - handle._started) * 1000),
+    )
   return Job(
     id=f"bash-{handle._pid}",
     kind="bash",

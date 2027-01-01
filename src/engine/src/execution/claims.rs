@@ -12,14 +12,104 @@ use uuid::Uuid;
 pub(crate) struct Claims {
   dir: PathBuf,
   session: String,
-  state: Mutex<State>,
+  state: Mutex<ClaimState>,
 }
 
-#[derive(Debug, Default)]
-struct State {
-  lease: Option<Lease>,
-  jobs: usize,
-  release_pending: bool,
+#[derive(Debug)]
+enum ClaimState {
+  Idle,
+  Holding { lease: Option<Lease>, jobs: usize },
+  Releasing { lease: Option<Lease>, jobs: usize },
+}
+
+impl ClaimState {
+  fn lease(&self) -> Option<&Lease> {
+    match self {
+      Self::Idle => None,
+      Self::Holding { lease, .. } | Self::Releasing { lease, .. } => lease.as_ref(),
+    }
+  }
+
+  fn hold(self) -> Self {
+    match self {
+      Self::Idle => Self::Holding {
+        lease: None,
+        jobs: 1,
+      },
+      Self::Holding { lease, jobs } => Self::Holding {
+        lease,
+        jobs: jobs.saturating_add(1),
+      },
+      Self::Releasing { lease, jobs } => Self::Releasing {
+        lease,
+        jobs: jobs.saturating_add(1),
+      },
+    }
+  }
+
+  fn release(self) -> Self {
+    match self {
+      Self::Idle => Self::Idle,
+      Self::Holding { lease, jobs: 0 } => {
+        drop(lease);
+        Self::Idle
+      }
+      Self::Holding { lease, jobs } | Self::Releasing { lease, jobs } => {
+        Self::Releasing { lease, jobs }
+      }
+    }
+  }
+
+  fn begin(self) -> Self {
+    match self {
+      Self::Idle => Self::Idle,
+      Self::Holding { lease, jobs } | Self::Releasing { lease, jobs } => {
+        Self::Holding { lease, jobs }
+      }
+    }
+  }
+
+  fn job_dropped(self) -> Self {
+    match self {
+      Self::Idle => Self::Idle,
+      Self::Holding { lease: None, jobs } if jobs <= 1 => Self::Idle,
+      Self::Holding { lease, jobs } => Self::Holding {
+        lease,
+        jobs: jobs.saturating_sub(1),
+      },
+      Self::Releasing { lease, jobs } => {
+        let jobs = jobs.saturating_sub(1);
+        if jobs == 0 {
+          drop(lease);
+          Self::Idle
+        } else {
+          Self::Releasing { lease, jobs }
+        }
+      }
+    }
+  }
+
+  fn claimed(self, mut lease: Lease) -> Self {
+    let (old, jobs, releasing) = match self {
+      Self::Idle => (None, 0, false),
+      Self::Holding { lease, jobs } => (lease, jobs, false),
+      Self::Releasing { lease, jobs } => (lease, jobs, true),
+    };
+    if let Some(mut old) = old {
+      lease.paths.append(&mut old.paths);
+    }
+    if releasing {
+      Self::Releasing {
+        lease: Some(lease),
+        jobs,
+      }
+    } else {
+      Self::Holding {
+        lease: Some(lease),
+        jobs,
+      }
+    }
+  }
 }
 
 #[derive(Debug)]
@@ -33,11 +123,7 @@ struct Job(Arc<Claims>);
 
 impl Drop for Job {
   fn drop(&mut self) {
-    let mut state = self.0.state();
-    state.jobs -= 1;
-    if state.jobs == 0 && state.release_pending {
-      *state = State::default();
-    }
+    self.0.transition(ClaimState::job_dropped);
   }
 }
 
@@ -49,35 +135,36 @@ impl Claims {
     Self {
       dir: agent_dir.join("locks/claims"),
       session: session.to_owned(),
-      state: Mutex::default(),
+      state: Mutex::new(ClaimState::Idle),
     }
   }
 
-  fn state(&self) -> MutexGuard<'_, State> {
+  fn state(&self) -> MutexGuard<'_, ClaimState> {
     self.state.lock().unwrap_or_else(PoisonError::into_inner)
   }
 
+  fn transition(&self, step: impl FnOnce(ClaimState) -> ClaimState) {
+    let mut state = self.state();
+    let current = std::mem::replace(&mut *state, ClaimState::Idle);
+    *state = step(current);
+  }
+
   pub(crate) fn begin(&self) {
-    self.state().release_pending = false;
+    self.transition(ClaimState::begin);
   }
 
   pub(crate) fn hold(self: &Arc<Self>) -> impl Send + Sync + 'static {
-    self.state().jobs += 1;
+    self.transition(ClaimState::hold);
     Job(Arc::clone(self))
   }
 
   pub(crate) fn release(&self) {
-    let mut state = self.state();
-    if state.jobs == 0 {
-      *state = State::default();
-    } else {
-      state.release_pending = true;
-    }
+    self.transition(ClaimState::release);
   }
 
   pub(crate) fn claim(&self, paths: &[PathBuf]) -> Result<()> {
     let mut state = self.state();
-    let mine = state.lease.as_ref();
+    let mine = state.lease();
     let mut added = BTreeSet::new();
     for path in paths {
       let real = resolve(path);
@@ -116,10 +203,8 @@ impl Claims {
       .chain(&added)
       .collect();
     file.write_all(&serde_json::to_vec(&(&self.session, all))?)?;
-    if let Some(mut old) = state.lease.take() {
-      added.append(&mut old.paths);
-    }
-    state.lease = Some(Lease {
+    let old = std::mem::replace(&mut *state, ClaimState::Idle);
+    *state = old.claimed(Lease {
       path,
       _lock: file,
       paths: added,
@@ -173,7 +258,8 @@ impl Claims {
     let cwd = resolve(cwd).into_path();
     let mut text = String::new();
     let mut omitted = false;
-    self.scan(self.state().lease.as_ref(), |session, paths| {
+    let state = self.state();
+    self.scan(state.lease(), |session, paths| {
       for path in paths {
         let name = if cwd.starts_with(&path) {
           Path::new(".")

@@ -22,13 +22,26 @@ const MAX_VISIBLE: usize = 10;
 pub struct UserMessageSelector {
   messages: Vec<UserMessageItem>,
   selected: usize,
+  loading: bool,
 }
 
 impl UserMessageSelector {
+  pub(crate) fn loading() -> Self {
+    Self {
+      messages: Vec::new(),
+      selected: 0,
+      loading: true,
+    }
+  }
+
   #[must_use]
   pub fn new(messages: Vec<UserMessageItem>) -> Self {
     let selected = messages.len().saturating_sub(1);
-    UserMessageSelector { messages, selected }
+    UserMessageSelector {
+      messages,
+      selected,
+      loading: false,
+    }
   }
 
   #[must_use]
@@ -37,6 +50,9 @@ impl UserMessageSelector {
   }
 
   pub fn handle_key(&mut self, kb: &KeybindingsManager, id: &str) -> UserMessageSelectorAction {
+    if self.loading && kb.matches(id, "tui.select.cancel") {
+      return UserMessageSelectorAction::Cancel;
+    }
     if self.messages.is_empty() {
       return UserMessageSelectorAction::None;
     }
@@ -68,7 +84,9 @@ impl UserMessageSelector {
       ],
       Vec::new(),
     ];
-    if self.messages.is_empty() {
+    if self.loading {
+      lines.push(no_match_row(theme, width, "Loading messages…"));
+    } else if self.messages.is_empty() {
       lines.push(no_match_row(theme, width, "No user messages found"));
     } else {
       let (start, end) = list_window(self.selected, self.messages.len(), MAX_VISIBLE);

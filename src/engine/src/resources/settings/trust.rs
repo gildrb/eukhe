@@ -85,6 +85,25 @@ pub(super) fn apply_project_trust(
   project_document: Value,
   errors: &mut Vec<SettingsError>,
 ) -> (Settings, ProjectTrust) {
+  let (level, project_dir, shares_global_document) = project_level(storage, trusted, errors);
+  let (project, mut ignored_keys) = effective_project(project_document, level);
+  if shares_global_document {
+    ignored_keys.clear();
+  }
+  let trust = ProjectTrust {
+    level,
+    project_dir,
+    global_settings_path: storage.global_location().map(Path::to_path_buf),
+    ignored_keys,
+  };
+  (project, trust)
+}
+
+pub(super) fn project_level(
+  storage: &dyn SettingsStorage,
+  trusted: &[String],
+  errors: &mut Vec<SettingsError>,
+) -> (TrustLevel, Option<PathBuf>, bool) {
   let mut trusted_roots = Vec::new();
   for entry in trusted {
     let path = Path::new(entry);
@@ -97,7 +116,15 @@ pub(super) fn apply_project_trust(
             });
       continue;
     }
-    trusted_roots.extend(path.canonicalize().ok());
+    match path.canonicalize() {
+      Ok(root) => trusted_roots.push(root),
+      Err(error) => errors.push(SettingsError {
+        scope: SettingsScope::Global,
+        message: format!(
+          "trustedProjects entry \"{entry}\" cannot be resolved: {error}; it does not trust any project"
+        ),
+      }),
+    }
   }
   let shares_global_document = storage.project_is_global()
     && storage
@@ -125,17 +152,7 @@ pub(super) fn apply_project_trust(
     ),
     None => (TrustLevel::Untrusted, None),
   };
-  let (project, mut ignored_keys) = effective_project(project_document, level);
-  if shares_global_document {
-    ignored_keys.clear();
-  }
-  let trust = ProjectTrust {
-    level,
-    project_dir,
-    global_settings_path: storage.global_location().map(Path::to_path_buf),
-    ignored_keys,
-  };
-  (project, trust)
+  (level, project_dir, shares_global_document)
 }
 
 pub(super) fn effective_project(document: Value, level: TrustLevel) -> (Settings, Vec<String>) {

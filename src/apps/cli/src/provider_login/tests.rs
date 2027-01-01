@@ -22,6 +22,7 @@ async fn login_options_list_providers_only() {
 
 #[tokio::test]
 async fn the_anthropic_subscription_warning_matches_the_active_credential() {
+  let previous = std::env::var_os("ANTHROPIC_API_KEY");
   let dir = tempfile::tempdir().expect("temp dir");
   let agent = dir.path().join("agent");
   std::fs::create_dir_all(&agent).expect("agent dir");
@@ -79,7 +80,10 @@ async fn the_anthropic_subscription_warning_matches_the_active_credential() {
   storage.remove("anthropic").unwrap();
   std::env::set_var("ANTHROPIC_API_KEY", "sk-ant-oat-env");
   assert!(auth.anthropic_subscription_warning().await.is_some());
-  std::env::remove_var("ANTHROPIC_API_KEY");
+  match previous {
+    Some(value) => std::env::set_var("ANTHROPIC_API_KEY", value),
+    None => std::env::remove_var("ANTHROPIC_API_KEY"),
+  }
 }
 
 #[tokio::test]

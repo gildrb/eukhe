@@ -1,3 +1,4 @@
+use eukhe_core::storage::history::discovery::{normalize_hex_session_id, tail};
 use serde_json::{json, Value};
 
 const DISPLAY_ID_LENGTH: usize = 12;
@@ -27,26 +28,76 @@ impl ListStatus {
   }
 }
 
-fn is_session_summary(value: &Value) -> bool {
-  ["id", "sessionId", "cwd", "lifecycle", "activity"]
-    .iter()
-    .all(|key| value.get(key).is_some_and(Value::is_string))
-    && ["isSessionActive", "isStreaming", "isCompacting"]
-      .iter()
-      .all(|key| value.get(key).is_some_and(Value::is_boolean))
-    && [
-      "attachedClients",
-      "messageCount",
-      "sessionActions.queuedCount",
-    ]
-    .iter()
-    .all(|key| number_field(value, key).is_some())
-    && value
-      .get("unfinishedActionCount")
-      .is_none_or(|count| count.as_f64().is_some())
-    && ["sessionActions.steering", "sessionActions.followUps"]
-      .iter()
-      .all(|key| pointer(value, key).is_some_and(Value::is_array))
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+pub(crate) enum SessionListError {
+  #[error("malformed daemon session row: invalid {field}")]
+  InvalidField { field: &'static str },
+}
+
+struct SessionListRow<'a> {
+  id: &'a str,
+  source: &'a Value,
+  status: ListStatus,
+  message_count: f64,
+  attached_clients: f64,
+}
+
+impl<'a> SessionListRow<'a> {
+  fn parse(value: &'a Value) -> Result<Self, SessionListError> {
+    let required_text = |field: &'static str| {
+      value
+        .get(field)
+        .and_then(Value::as_str)
+        .ok_or(SessionListError::InvalidField { field })
+    };
+    let id = required_text("id")?;
+    required_text("sessionId")?;
+    required_text("cwd")?;
+    let lifecycle = required_text("lifecycle")?;
+    let activity = required_text("activity")?;
+    for field in ["isSessionActive", "isStreaming", "isCompacting"] {
+      if !value.get(field).is_some_and(Value::is_boolean) {
+        return Err(SessionListError::InvalidField { field });
+      }
+    }
+    let message_count = required_number(value, "messageCount")?;
+    let attached_clients = required_number(value, "attachedClients")?;
+    let actions = value
+      .get("sessionActions")
+      .filter(|actions| actions.get("queuedCount").and_then(Value::as_f64).is_some())
+      .ok_or(SessionListError::InvalidField {
+        field: "sessionActions.queuedCount",
+      })?;
+    if let Some(count) = value.get("unfinishedActionCount") {
+      if count.as_f64().is_none() {
+        return Err(SessionListError::InvalidField {
+          field: "unfinishedActionCount",
+        });
+      }
+    }
+    for (key, field) in [
+      ("steering", "sessionActions.steering"),
+      ("followUps", "sessionActions.followUps"),
+    ] {
+      if !actions.get(key).is_some_and(Value::is_array) {
+        return Err(SessionListError::InvalidField { field });
+      }
+    }
+    Ok(Self {
+      id,
+      source: value,
+      status: ListStatus::of(lifecycle, activity),
+      message_count,
+      attached_clients,
+    })
+  }
+}
+
+fn required_number(value: &Value, field: &'static str) -> Result<f64, SessionListError> {
+  value
+    .get(field)
+    .and_then(Value::as_f64)
+    .ok_or(SessionListError::InvalidField { field })
 }
 
 pub(crate) fn string_field<'a>(value: &'a Value, path: &str) -> Option<&'a str> {
@@ -65,11 +116,14 @@ fn pointer<'a>(value: &'a Value, path: &str) -> Option<&'a Value> {
 
 pub(crate) fn get_session_summaries(data: &Value) -> Option<&[Value]> {
   let sessions = data.get("sessions")?.as_array()?;
-  sessions.iter().all(is_session_summary).then_some(sessions)
+  sessions
+    .iter()
+    .all(|session| SessionListRow::parse(session).is_ok())
+    .then_some(sessions)
 }
 
 pub(crate) fn live_session_summary(data: &Value) -> Option<&str> {
-  string_field(data, "activeSessionId").filter(|_| is_session_summary(data))
+  string_field(data, "activeSessionId").filter(|_| SessionListRow::parse(data).is_ok())
 }
 
 fn model_fields(summary: &Value) -> Option<(&str, &str)> {
@@ -119,68 +173,47 @@ const LIST_HEADERS: [&str; 7] = [
   "name", "id", "status", "age", "model", "messages", "clients",
 ];
 
-pub(crate) fn format_session_list_table(sessions: &[Value]) -> String {
+pub(crate) fn format_session_list_table(sessions: &[Value]) -> Result<String, SessionListError> {
   let now = crate::util_time::now_ms();
-  let mut sorted: Vec<_> = sessions
+  let mut sorted = sessions
     .iter()
-    .map(|session| {
-      let status = ListStatus::of(
-        session["lifecycle"].as_str().expect("validated lifecycle"),
-        session["activity"].as_str().expect("validated activity"),
-      );
-      (status, session)
-    })
-    .collect();
-  sorted.sort_by_key(|(status, _)| *status);
+    .map(SessionListRow::parse)
+    .collect::<Result<Vec<_>, _>>()?;
+  sorted.sort_by_key(|row| row.status);
   let rows: Vec<[String; 7]> = sorted
     .into_iter()
-    .map(|(status, session)| {
-      let count = |key| (number_field(session, key).expect("validated count") as u64).to_string();
+    .map(|row| {
       [
-        crate::sanitize::line(string_field(session, "sessionName").unwrap_or_default()),
-        format_session_display_id(session["id"].as_str().expect("validated id")),
-        status.label().to_owned(),
-        format_session_age(string_field(session, "modified"), now),
-        model_fields(session).map_or_default(|(provider, id)| format!("{provider}/{id}")),
-        count("messageCount"),
-        count("attachedClients"),
+        crate::sanitize::line(
+          row
+            .source
+            .get("sessionName")
+            .and_then(Value::as_str)
+            .unwrap_or_default(),
+        ),
+        format_session_display_id(row.id),
+        row.status.label().to_owned(),
+        format_session_age(row.source.get("modified").and_then(Value::as_str), now),
+        model_fields(row.source).map_or_default(|(provider, id)| format!("{provider}/{id}")),
+        (row.message_count as u64).to_string(),
+        (row.attached_clients as u64).to_string(),
       ]
     })
     .collect();
-  crate::table::format_table(&LIST_HEADERS, &rows)
+  Ok(crate::table::format_table(&LIST_HEADERS, &rows))
 }
 
 pub(crate) fn format_session_display_id(id: &str) -> String {
-  let normalized = normalize_session_id(id);
-  if is_hex(&normalized) {
-    return tail(&normalized, DISPLAY_ID_LENGTH);
-  }
-  tail(id, DISPLAY_ID_LENGTH)
+  normalize_hex_session_id(id).map_or_else(
+    || tail(id, DISPLAY_ID_LENGTH),
+    |normalized| tail(&normalized, DISPLAY_ID_LENGTH),
+  )
 }
 
 pub(crate) fn matches_session_id_suffix(candidate: &str, suffix: &str) -> bool {
-  let normalized_candidate = normalize_session_id(candidate);
-  let normalized_suffix = normalize_session_id(suffix);
-  is_hex(&normalized_candidate)
-    && is_hex(&normalized_suffix)
-    && normalized_candidate.ends_with(&normalized_suffix)
-}
-
-fn normalize_session_id(id: &str) -> String {
-  id.replace('-', "").to_lowercase()
-}
-
-fn is_hex(value: &str) -> bool {
-  !value.is_empty() && value.chars().all(|c| c.is_ascii_hexdigit())
-}
-
-fn tail(value: &str, length: usize) -> String {
-  if value.chars().count() > length {
-    let skip = value.chars().count() - length;
-    value.chars().skip(skip).collect()
-  } else {
-    value.to_string()
-  }
+  normalize_hex_session_id(candidate)
+    .zip(normalize_hex_session_id(suffix))
+    .is_some_and(|(candidate, suffix)| candidate.ends_with(&suffix))
 }
 
 pub(crate) fn format_session_age(modified: Option<&str>, now_ms: u64) -> String {

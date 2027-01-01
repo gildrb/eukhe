@@ -46,7 +46,10 @@ pub fn server_retry_after_ms(message: &AssistantMessage) -> Option<f64> {
     .flatten()
     .rev()
     .filter(|diagnostic| matches!(diagnostic.kind, DiagnosticKind::ProviderStreamFailure))
-    .find_map(|diagnostic| diagnostic.details.as_ref()?.get("retryAfterMs")?.as_f64())
+    .find_map(|diagnostic| {
+      let delay = diagnostic.details.as_ref()?.get("retryAfterMs")?.as_f64()?;
+      (delay.is_finite() && delay >= 0.0).then_some(delay)
+    })
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -195,6 +198,30 @@ impl FailureFacts {
 #[must_use]
 pub fn is_retryable_assistant_error(message: &AssistantMessage) -> bool {
   FailureFacts::of(message).is_some_and(FailureFacts::retryable)
+}
+
+#[test]
+fn server_delay_uses_the_latest_valid_nonnegative_milliseconds() {
+  use crate::utils::test_support::faux_stop_message;
+  use eukhe_types::pi_ai::AssistantMessageDiagnostic;
+
+  let mut message = faux_stop_message(StopReason::Error, Some("limited"));
+  let failure = |delay: f64| AssistantMessageDiagnostic {
+    kind: DiagnosticKind::ProviderStreamFailure,
+    error: None,
+    details: Some(serde_json::Map::from_iter([(
+      "retryAfterMs".to_owned(),
+      delay.into(),
+    )])),
+  };
+  for invalid in [-0.5, f64::INFINITY, f64::NEG_INFINITY, f64::NAN] {
+    message.diagnostics = Some(vec![failure(invalid)]);
+    assert_eq!(server_retry_after_ms(&message), None);
+  }
+  for valid in [0.0, 0.5, 1_500.25] {
+    message.diagnostics = Some(vec![failure(100.0), failure(valid), failure(-1.0)]);
+    assert_eq!(server_retry_after_ms(&message), Some(valid));
+  }
 }
 
 #[cfg(test)]

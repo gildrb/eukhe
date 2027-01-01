@@ -127,6 +127,7 @@ pub const KNOWN_COMMAND_TYPES: &[&str] = &[
   "worker_register",
   "worker_roster_delta",
   "provider_admission_acquire",
+  "provider_admission_finish",
   "get_worker_peer_transport",
   "get_mcp_connections",
   "set_mcp_static_token",

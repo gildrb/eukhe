@@ -4,21 +4,24 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use eukhe_core::session::admission::{
-  AdmissionError, AdmissionLimits, AdmissionRegistry, AdmissionRejected, AdmissionRequest,
-  ModelPermit, ProviderAdmission, ProviderPermit, QueuedNotice,
+  AdmissionError, AdmissionFeedback, AdmissionLimits, AdmissionOutcome, AdmissionRegistry,
+  AdmissionRejected, AdmissionRequest, ModelPermit, ProviderAdmission, ProviderPermit,
+  QueuedNotice,
 };
 use eukhe_platform::file_stamp::{stamp, FileStamp};
 use eukhe_types::daemon::AdmissionPriority;
 use serde_json::{json, Value};
-use tokio_util::sync::CancellationToken;
+use tokio_util::sync::{CancellationToken, DropGuard};
 
 use crate::protocol::{response_failure, response_success, DaemonResponse};
 use crate::supervisor::{Outbound, Supervisor};
-use crate::supervisor_link::SupervisorLink;
+use crate::supervisor_link::{HeldLink, SupervisorLink};
 
 pub(crate) const QUEUED_FRAME: &str = "provider_admission_queued";
 
 pub(crate) const PREEMPTED_FRAME: &str = "provider_admission_preempted";
+
+const FINISH: &str = "provider_admission_finish";
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 
@@ -28,9 +31,51 @@ enum LimitsSource {
   Read(Option<FileStamp>),
 }
 
-struct ConnectionSlots {
+enum Grant {
+  Waiting,
+  Held(ProviderPermit),
+}
+
+struct Slot {
+  _close: DropGuard,
+  grant: Grant,
+}
+
+type ConnectionSlots = HashMap<String, Slot>;
+
+struct Pending<'a> {
+  admission: &'a SupervisorAdmission,
+  connection_id: &'a str,
+  acquire_id: &'a str,
   closed: CancellationToken,
-  permits: Vec<ProviderPermit>,
+}
+
+impl Drop for Pending<'_> {
+  fn drop(&mut self) {
+    self
+      .admission
+      .take_if(self.connection_id, self.acquire_id, |grant| {
+        !self.closed.is_cancelled() && matches!(grant, Grant::Waiting)
+      });
+  }
+}
+
+impl Pending<'_> {
+  fn keep(self, permit: ProviderPermit) -> Option<CancellationToken> {
+    let mut connections = self
+      .admission
+      .connections
+      .lock()
+      .unwrap_or_else(PoisonError::into_inner);
+    let slot = connections
+      .get_mut(self.connection_id)?
+      .get_mut(self.acquire_id)?;
+    if self.closed.is_cancelled() {
+      return None;
+    }
+    slot.grant = Grant::Held(permit);
+    Some(self.closed.clone())
+  }
 }
 
 pub(crate) struct SupervisorAdmission {
@@ -66,38 +111,55 @@ impl SupervisorAdmission {
     self.registry.apply_limits(&limits);
   }
 
-  fn open(&self, connection_id: &str, open: impl FnOnce() -> bool) -> Option<CancellationToken> {
+  fn open<'a>(
+    &'a self,
+    connection_id: &'a str,
+    acquire_id: &'a str,
+    open: impl FnOnce() -> bool,
+  ) -> Result<Pending<'a>, &'static str> {
     let mut connections = self
       .connections
       .lock()
       .unwrap_or_else(PoisonError::into_inner);
-    if let Some(slots) = connections.get(connection_id) {
-      return Some(slots.closed.clone());
-    }
     if !open() {
-      return None;
+      return Err("the admission connection closed");
     }
+    let slots = connections.entry(connection_id.to_owned()).or_default();
+    let std::collections::hash_map::Entry::Vacant(slot) = slots.entry(acquire_id.to_owned()) else {
+      return Err("duplicate admission acquire id");
+    };
     let closed = CancellationToken::new();
-    connections.insert(
-      connection_id.to_owned(),
-      ConnectionSlots {
-        closed: closed.clone(),
-        permits: Vec::new(),
-      },
-    );
-    Some(closed)
+    slot.insert(Slot {
+      _close: closed.clone().drop_guard(),
+      grant: Grant::Waiting,
+    });
+    Ok(Pending {
+      admission: self,
+      connection_id,
+      acquire_id,
+      closed,
+    })
   }
 
-  fn keep(&self, connection_id: &str, permit: ProviderPermit) -> bool {
+  fn take_if(
+    &self,
+    connection_id: &str,
+    acquire_id: &str,
+    accept: impl FnOnce(&Grant) -> bool,
+  ) -> Option<Grant> {
     let mut connections = self
       .connections
       .lock()
       .unwrap_or_else(PoisonError::into_inner);
-    let Some(slots) = connections.get_mut(connection_id) else {
-      return false;
-    };
-    slots.permits.push(permit);
-    true
+    let slots = connections.get_mut(connection_id)?;
+    if !accept(&slots.get(acquire_id)?.grant) {
+      return None;
+    }
+    let grant = slots.remove(acquire_id)?.grant;
+    if slots.is_empty() {
+      connections.remove(connection_id);
+    }
+    Some(grant)
   }
 
   pub(crate) fn close_connection(&self, connection_id: &str) {
@@ -106,10 +168,7 @@ impl SupervisorAdmission {
       .lock()
       .unwrap_or_else(PoisonError::into_inner)
       .remove(connection_id);
-    if let Some(slots) = removed {
-      slots.closed.cancel();
-      drop(slots.permits);
-    }
+    drop(removed);
   }
 
   #[cfg(test)]
@@ -138,7 +197,59 @@ pub(crate) struct AcquireCommand<'a> {
   pub(crate) connection_id: &'a str,
 }
 
+impl SupervisorAdmission {
+  #[must_use]
+  pub(crate) fn handle_provider_admission_finish(
+    &self,
+    command_id: &str,
+    connection_id: &str,
+    acquire_id: &str,
+    outcome: &str,
+    retry_after_ms: Option<u64>,
+  ) -> DaemonResponse {
+    let wire = serde::de::value::StrDeserializer::<serde::de::value::Error>::new(outcome);
+    let Ok(outcome) = serde::Deserialize::deserialize(wire) else {
+      return response_failure(Some(command_id), FINISH, "invalid admission outcome", None);
+    };
+    let Some(Grant::Held(permit)) = self.take_if(
+      connection_id,
+      acquire_id,
+      |grant| matches!(grant, Grant::Held(permit) if !permit.preemption().is_cancelled()),
+    ) else {
+      return response_failure(
+        Some(command_id),
+        FINISH,
+        "no matching admission permit",
+        None,
+      );
+    };
+    permit.finish_feedback(AdmissionFeedback {
+      outcome,
+      retry_after_ms,
+    });
+    response_success(Some(command_id), FINISH, None)
+  }
+}
+
 impl Supervisor {
+  #[must_use]
+  pub fn handle_provider_admission_finish(
+    &self,
+    command_id: &str,
+    connection_id: &str,
+    acquire_id: &str,
+    outcome: &str,
+    retry_after_ms: Option<u64>,
+  ) -> DaemonResponse {
+    self.provider_admission.handle_provider_admission_finish(
+      command_id,
+      connection_id,
+      acquire_id,
+      outcome,
+      retry_after_ms,
+    )
+  }
+
   pub(crate) async fn handle_provider_admission_acquire(
     self: &Arc<Self>,
     acquire: AcquireCommand<'_>,
@@ -158,11 +269,13 @@ impl Supervisor {
     }
     let admission = &self.provider_admission;
     admission.refresh_limits();
-    let Some(closed) = admission.open(connection_id, || {
+    let pending = match admission.open(connection_id, command_id, || {
       self.registry.connection_open(connection_id)
-    }) else {
-      return failure("the admission connection closed");
+    }) {
+      Ok(pending) => pending,
+      Err(error) => return failure(error),
     };
+    let closed = &pending.closed;
     let controller = admission.registry.controller(provider_id);
     let (queued, queue_notice) = tokio::sync::oneshot::channel();
     let acquire = controller.acquire(
@@ -214,9 +327,9 @@ impl Supervisor {
       }
     };
     let preempted = permit.preemption();
-    if !admission.keep(connection_id, permit) {
+    let Some(closed) = pending.keep(permit) else {
       return failure("the admission connection closed");
-    }
+    };
     match priority {
       AdmissionPriority::Interactive => {}
       AdmissionPriority::Background => {
@@ -226,12 +339,18 @@ impl Supervisor {
             "providerId": provider_id,
         });
         let stream = stream.clone();
+        let admission = Arc::clone(admission);
+        let connection_id = connection_id.to_owned();
+        let acquire_id = command_id.to_owned();
         tokio::spawn(async move {
           tokio::select! {
-              () = preempted.cancelled() => {
-                  let _ = stream.send((vec![Outbound::Line(frame)], false)).await;
-              }
+              biased;
               () = closed.cancelled() => {}
+              () = preempted.cancelled() => {
+                if admission.take_if(&connection_id, &acquire_id, |_| !closed.is_cancelled()).is_some() {
+                  let _ = stream.send((vec![Outbound::Line(frame)], false)).await;
+                }
+              }
           }
         });
       }
@@ -258,11 +377,75 @@ impl LinkAdmission {
   }
 }
 
-struct Watching(tokio::task::JoinHandle<()>);
+fn link_permit(
+  priority: AdmissionPriority,
+  preempted: CancellationToken,
+  mut connection: HeldLink,
+  acquire_id: String,
+) -> ModelPermit {
+  match priority {
+    AdmissionPriority::Interactive => {
+      let runtime = tokio::runtime::Handle::current();
+      ModelPermit::reporting_feedback(preempted, move |feedback| {
+        if feedback.outcome != AdmissionOutcome::Cancelled {
+          runtime.spawn(report(connection, acquire_id, feedback));
+        }
+      })
+    }
+    AdmissionPriority::Background => {
+      let (finish, feedback) = tokio::sync::oneshot::channel();
+      let watched = preempted.clone();
+      tokio::spawn(async move {
+        tokio::select! {
+          biased;
+          result = connection.until_frame(PREEMPTED_FRAME) => {
+            if let Err(error) = result {
+              tracing::warn!("the background admission connection failed: {error:#}");
+            }
+            watched.cancel();
+          }
+          result = feedback => {
+            if let Ok(feedback) = result {
+              report(connection, acquire_id, feedback).await;
+            }
+          }
+        }
+      });
+      ModelPermit::reporting_feedback(preempted, move |feedback| {
+        if feedback.outcome != AdmissionOutcome::Cancelled {
+          let _ = finish.send(feedback);
+        }
+      })
+    }
+  }
+}
 
-impl Drop for Watching {
-  fn drop(&mut self) {
-    self.0.abort();
+async fn report(mut connection: HeldLink, acquire_id: String, feedback: AdmissionFeedback) {
+  let send = async {
+    let mut command = json!({
+      "type": FINISH,
+      "acquireId": acquire_id,
+      "outcome": feedback.outcome,
+    });
+    if let Some(ms) = feedback.retry_after_ms {
+      command["retryAfterMs"] = ms.into();
+    }
+    connection.send(command).await?;
+    while let Some(frame) = connection.next_frame().await? {
+      if frame.get("type").and_then(Value::as_str) == Some("response") {
+        let response: DaemonResponse = serde_json::from_value(frame)?;
+        if response.success && response.command == FINISH {
+          return anyhow::Ok(());
+        }
+        anyhow::bail!("admission feedback was refused");
+      }
+    }
+    anyhow::bail!("admission connection closed before acknowledgement")
+  };
+  match tokio::time::timeout(CONNECT_TIMEOUT, send).await {
+    Ok(Ok(())) => {}
+    Ok(Err(error)) => tracing::warn!("admission feedback failed: {error:#}"),
+    Err(_) => tracing::warn!("admission feedback timed out"),
   }
 }
 
@@ -300,7 +483,7 @@ impl ProviderAdmission for LinkAdmission {
         }
       })
       .await;
-    let (response, mut connection) = match held {
+    let (response, connection) = match held {
       Ok(held) => held,
       Err(error) => {
         return Err(AdmissionError::Unavailable {
@@ -310,19 +493,13 @@ impl ProviderAdmission for LinkAdmission {
       }
     };
     if response.success {
-      return Ok(match priority {
-        AdmissionPriority::Interactive => ModelPermit::holding(connection),
-        AdmissionPriority::Background => {
-          let watched = preempted.clone();
-          let watch = tokio::spawn(async move {
-            if let Err(error) = connection.until_frame(PREEMPTED_FRAME).await {
-              tracing::warn!("the background admission connection failed: {error:#}");
-            }
-            watched.cancel();
-          });
-          ModelPermit::preemptible(Watching(watch), preempted)
-        }
-      });
+      let Some(acquire_id) = response.id else {
+        return Err(AdmissionError::Unavailable {
+          provider_id,
+          reason: "missing admission command id".to_owned(),
+        });
+      };
+      return Ok(link_permit(priority, preempted, connection, acquire_id));
     }
     let queue_limit = response
       .data

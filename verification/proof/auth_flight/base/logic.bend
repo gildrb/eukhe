@@ -1,5 +1,6 @@
 import Base
 import ../../base/logic/logic.bend as Logic
+import ../../arg_repair/base.bend as ArgBase
 import ../../../bend/auth_flight.bend as F
 import ../../../laws/auth_flight/entry.bend as S
 import ../../wire/wire_bool_exact.bend as PWireBoolExact
@@ -201,7 +202,7 @@ def ad.str_fin(+a: String, +b: String, c: Cmp, ec: {String.order(a, b) == c : Cm
       Logic.absurd({a == b : String}, e)
 
 def ad.str_sound(+a: String, +b: String, e: {String.eq(a, b) == True{} : Bool}) -> {a == b : String}:
-  ad.str_fin(a, b, String.order(a, b), {==}, e)
+  ArgBase.ab.str_eq(a, b, e)
 
 def ad.bool_cmp_refl(b: Bool) -> {Bool.cmp(b, b) == EQ{} : Cmp}:
   match b:
@@ -234,8 +235,7 @@ def ad.str_go_refl(a: String) -> {String.order.go(a, a, EQ{}) == EQ{} : Cmp}:
       ad.str_go_refl(t)
 
 def ad.str_refl(a: String) -> {String.eq(a, a) == True{} : Bool}:
-  %Equal.sym(Cmp, String.order.go(a, a, EQ{}), EQ{}, ad.str_go_refl(a)) : {Cmp.is_eq(_) == True{} : Bool}
-  {==}
+  ArgBase.ab.str_refl(a)
 
 def ad.str_sym_fin(+a: String, +b: String, v: Bool, +ev: {String.eq(a, b) == v : Bool}, h: {String.eq(b, a) == False{} : Bool}) -> {String.eq(a, b) == False{} : Bool}:
   match v:

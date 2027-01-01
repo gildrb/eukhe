@@ -1,5 +1,6 @@
 import Base
 import ../../base/logic/logic.bend as Logic
+import ../../arg_repair/base.bend as ArgBase
 import ../../../bend/autoresearch/dec.bend as ArD
 import ../../../bend/autoresearch/line.bend as ArL
 import ../../../bend/autoresearch/state.bend as ArS
@@ -193,7 +194,7 @@ def as.str_sound(+a: String, +b: String, c: Cmp, e: {Cmp.is_eq(String.order.go(a
           Logic.absurd({SCon{Chr{x}, t1} == SCon{Chr{y}, t2} : String} & {GT{} == EQ{} : Cmp}, e)
 
 def as.str_eq(+a: String, +b: String, e: {String.eq(a, b) == True{} : Bool}) -> {a == b : String}:
-  as.fst({a == b : String}, {EQ{} == EQ{} : Cmp}, as.str_sound(a, b, EQ{}, e))
+  ArgBase.ab.str_eq(a, b, e)
 
 def as.str_order_refl(a: String) -> {String.order.go(a, a, EQ{}) == EQ{} : Cmp}:
   match a:
@@ -206,8 +207,7 @@ def as.str_order_refl(a: String) -> {String.order.go(a, a, EQ{}) == EQ{} : Cmp}:
           as.str_order_refl(t)
 
 def as.str_refl(a: String) -> {String.eq(a, a) == True{} : Bool}:
-  %Equal.sym(Cmp, String.order.go(a, a, EQ{}), EQ{}, as.str_order_refl(a)) : {Cmp.is_eq(_) == True{} : Bool}
-  {==}
+  ArgBase.ab.str_refl(a)
 
 def as.all_name(s: String) -> {SL.all_name(s) == ArP.name_ok.go(s) : Bool}:
   match s:

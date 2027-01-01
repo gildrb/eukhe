@@ -1,9 +1,10 @@
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError, Weak};
 
 use eukhe_ai::models::Models;
 use eukhe_durable::harness::define::{define_extension, section, shared_section};
-use eukhe_durable::harness::types::{Extension, PromptInput};
+use eukhe_durable::harness::types::{Extension, ModelRef, PromptInput};
+use eukhe_durable::types::DocumentReader;
 use eukhe_types::daemon::agent_tree::TreePlace;
 use eukhe_types::pi_ai::Modality;
 use futures::FutureExt;
@@ -16,8 +17,8 @@ use crate::session::prompts::model_prompts::{
   load_model_prompts, model_prompt_error_text, MODEL_PROMPT_ERROR_CUSTOM_TYPE,
 };
 use crate::session::prompts::system_prompt::{
-  system_prompt_breakdown, today, BuildSystemPromptOptions, ShapeRole, SourcedPrompt,
-  SystemPromptBreakdown, CLOSING_SEGMENT,
+  system_prompt_segments, BuildSystemPromptOptions, PromptDay, PromptSegment, ShapeRole,
+  SourcedPrompt, CLOSING_SEGMENT,
 };
 
 pub const PROMPT_EXTENSION: &str = "eukhe.prompt";
@@ -42,6 +43,14 @@ pub const SHARED_SECTIONS: usize = 6;
 
 pub const CLOSING_KEYS: [&str; 3] = [CLOSING_SEGMENT, "project-context", "environment"];
 
+#[must_use]
+pub fn root_prompt_tools() -> Vec<String> {
+  eukhe_bend::rules::runners::registry()
+    .into_iter()
+    .map(|tool| tool.name)
+    .collect()
+}
+
 struct SessionPrompt {
   custom_prompt: Option<SourcedPrompt>,
   context_files: Vec<(String, String)>,
@@ -61,61 +70,97 @@ struct SessionPrompt {
   agent_dir: PathBuf,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
 struct RequestPrompt {
-  model: Option<String>,
+  model: Option<ModelRef>,
   vision_capable: Option<bool>,
   tools: Vec<String>,
   cwd: String,
-  today: String,
+  day: PromptDay,
+  segments: OnceLock<Vec<PromptSegment>>,
+}
+
+impl RequestPrompt {
+  fn matches(&self, input: &PromptInput, cwd: &str, day: PromptDay) -> bool {
+    self.day == day
+      && self.cwd == cwd
+      && self.model == input.agent.model
+      && self
+        .tools
+        .iter()
+        .eq(input.agent.tools.iter().map(|tool| &tool.name))
+  }
+}
+
+struct CachedPrompt {
+  reader: Weak<dyn DocumentReader>,
+  request: Arc<RequestPrompt>,
 }
 
 struct PromptBuilder {
   session: SessionPrompt,
-  cache: Mutex<Option<(RequestPrompt, Arc<SystemPromptBreakdown>)>>,
+  cache: Mutex<Option<CachedPrompt>>,
 }
 
 impl PromptBuilder {
-  fn request(&self, input: &PromptInput) -> RequestPrompt {
+  fn request(&self, input: &PromptInput) -> Arc<RequestPrompt> {
     let agent = &input.agent;
-    let model = agent.model.as_ref();
-    RequestPrompt {
-      model: model.map(|model| format!("{}/{}", model.provider, model.model_id)),
-      vision_capable: model.and_then(|model| {
-        self
-          .session
-          .models
-          .get_model(&model.provider, &model.model_id)
-          .map(|found| found.input.contains(&Modality::Image))
-      }),
-      tools: agent.tools.iter().map(|tool| tool.name.clone()).collect(),
-      cwd: agent
-        .cwd
-        .clone()
-        .unwrap_or_else(|| self.session.session_cwd.clone()),
-      today: today(),
-    }
-  }
-
-  fn breakdown(&self, request: RequestPrompt) -> Arc<SystemPromptBreakdown> {
-    let mut cache = self.cache.lock().unwrap_or_else(PoisonError::into_inner);
-    if let Some((key, breakdown)) = cache.as_ref() {
-      if *key == request {
-        return Arc::clone(breakdown);
+    let cwd = agent.cwd.as_deref().unwrap_or(&self.session.session_cwd);
+    let day = PromptDay::today();
+    let reader = Arc::downgrade(&input.read);
+    {
+      let cache = self.cache.lock().unwrap_or_else(PoisonError::into_inner);
+      if let Some(hit) = cache
+        .as_ref()
+        .filter(|hit| hit.reader.ptr_eq(&reader) && hit.request.matches(input, cwd, day))
+      {
+        return Arc::clone(&hit.request);
       }
     }
-    let model_prompts = load_model_prompts(request.model.as_deref(), &self.session.agent_dir);
+    let vision_capable = agent.model.as_ref().and_then(|model| {
+      self
+        .session
+        .models
+        .get_model(&model.provider, &model.model_id)
+        .map(|found| found.input.contains(&Modality::Image))
+    });
+    let mut cache = self.cache.lock().unwrap_or_else(PoisonError::into_inner);
+    if let Some(hit) = cache.as_mut().filter(|hit| {
+      hit.request.vision_capable == vision_capable && hit.request.matches(input, cwd, day)
+    }) {
+      hit.reader = reader;
+      return Arc::clone(&hit.request);
+    }
+    let request = Arc::new(RequestPrompt {
+      model: agent.model.clone(),
+      vision_capable,
+      tools: agent.tools.iter().map(|tool| tool.name.clone()).collect(),
+      cwd: cwd.to_owned(),
+      day,
+      segments: OnceLock::new(),
+    });
+    *cache = Some(CachedPrompt {
+      reader,
+      request: Arc::clone(&request),
+    });
+    request
+  }
+
+  fn segments(&self, request: &RequestPrompt) -> Vec<PromptSegment> {
+    let model = request
+      .model
+      .as_ref()
+      .map(|model| format!("{}/{}", model.provider, model.model_id));
+    let model_prompts = load_model_prompts(model.as_deref(), &self.session.agent_dir);
     if !model_prompts.errors.is_empty() {
       tracing::warn!(
           errors = ?model_prompts.errors,
           "per-model system prompt additions not applied"
       );
     }
-    let breakdown = Arc::new(system_prompt_breakdown(
-      &self.options(&request, model_prompts.extras.as_deref()),
-    ));
-    *cache = Some((request, Arc::clone(&breakdown)));
-    breakdown
+    system_prompt_segments(
+      &self.options(request, model_prompts.extras.as_deref()),
+      request.day,
+    )
   }
 
   fn options<'a>(
@@ -146,9 +191,10 @@ impl PromptBuilder {
   }
 
   fn segment(&self, input: &PromptInput, key: &str) -> Option<String> {
-    let breakdown = self.breakdown(self.request(input));
-    breakdown
+    let request = self.request(input);
+    request
       .segments
+      .get_or_init(|| self.segments(&request))
       .iter()
       .find(|segment| segment.name == key)
       .map(|segment| segment.text.clone())
@@ -220,6 +266,7 @@ pub fn extensions(deps: &Arc<HostDeps>) -> [Arc<Extension>; 2] {
   let mut closing = sections(&CLOSING_KEYS, 0);
   closing.push(crate::execution::autoresearch::prompt_section(deps));
   if deps.children.is_some() {
+    closing.push(crate::orchestration::workflow::swarm::prompt(deps));
     closing.push(section(
       "child-activity",
       |input: &PromptInput, cx| {

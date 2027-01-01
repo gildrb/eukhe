@@ -70,7 +70,7 @@ pub fn run_prompt_command(args: &[String]) -> i32 {
         eprintln!("Error: {error}");
       }
       if parsed.json {
-        return print_json(&breakdown);
+        return print_json(&breakdown, &errors);
       }
       print_text(&breakdown);
       0
@@ -100,6 +100,8 @@ fn assemble_breakdown(
     ..ResourceLoaderOptions::new(cwd.to_path_buf(), agent_dir)
   })?;
   let root = eukhe_core::orchestration::children::root_place();
+  let root_tools = eukhe_core::session::root_prompt_tools();
+  let selected_tools: Vec<&str> = root_tools.iter().map(String::as_str).collect();
   let breakdown = eukhe_core::session::prompts::system_prompt::system_prompt_breakdown(
     &eukhe_core::session::prompts::BuildSystemPromptOptions {
       cwd: cwd.display().to_string(),
@@ -112,7 +114,7 @@ fn assemble_breakdown(
         .map(|file| (file.path.display().to_string(), file.content.clone()))
         .collect(),
       skills: resources.skills.clone(),
-      selected_tools: Some(vec!["python", "zoom", "date"]),
+      selected_tools: Some(selected_tools),
       allow_recursion: Some(true),
       generic_mcp_servers: generic_servers,
       rlm_depth: Some(0),
@@ -123,6 +125,8 @@ fn assemble_breakdown(
   );
   let mut errors = model_prompts.errors;
   errors.extend(mcp_diagnostics.iter().map(ToString::to_string));
+  errors.extend(resources.skill_diagnostics.iter().map(ToString::to_string));
+  errors.extend(resources.prompt_diagnostics.iter().map(ToString::to_string));
   Ok((breakdown, errors))
 }
 
@@ -160,7 +164,10 @@ fn print_segment(segment: &eukhe_core::session::prompts::PromptSegment) {
   );
 }
 
-fn print_json(breakdown: &eukhe_core::session::prompts::SystemPromptBreakdown) -> i32 {
+fn print_json(
+  breakdown: &eukhe_core::session::prompts::SystemPromptBreakdown,
+  diagnostics: &[String],
+) -> i32 {
   let segments = breakdown
         .segments
         .iter()
@@ -177,6 +184,7 @@ fn print_json(breakdown: &eukhe_core::session::prompts::SystemPromptBreakdown) -
       "segments": segments,
       "cachedPrefixLen": breakdown.cached_prefix_len,
       "prompt": breakdown.assembled,
+      "diagnostics": diagnostics,
   }))
 }
 

@@ -15,13 +15,17 @@ use eukhe_durable::entries::ASSISTANT_ENTRY;
 use eukhe_durable::harness::types::{ConversationAbortOptions, WhenBusy};
 use eukhe_durable::harness::{Conversation, Harness};
 use eukhe_durable::session::SessionResult;
+use eukhe_durable::types::{EntryId, SubmissionId};
 use eukhe_types::daemon::SessionEvent;
+use eukhe_types::pi_ai::{AssistantContentBlock, AssistantMessage, Message};
 use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
 
 use super::durable_host::bridge::{content_preview, QueuedInput, QueuedMode};
 use super::durable_host::meta;
 use super::durable_host::suspended::{write_suspended, SuspendedState, WithdrawnInput};
-use super::durable_host::wire_messages::entry_wire_message;
+use super::durable_host::wire_messages::{entry_model_message, entry_wire_message};
+use super::durable_host::ConversationMirror;
 use super::input::PromptError;
 use super::{
   lock_core, response_failure, response_success, CommandResult, HostedSession, RunAdmission, Worker,
@@ -37,7 +41,54 @@ const KILL_NOTICE_BUDGET: Duration = Duration::from_secs(1);
 
 const INITIALIZING: &str = "Session is still initializing";
 
+fn provider_content(message: &AssistantMessage) -> bool {
+  message.content.iter().any(|block| match block {
+    AssistantContentBlock::Text(text) => !text.text.trim().is_empty(),
+    AssistantContentBlock::Thinking(thinking) => !thinking.thinking.trim().is_empty(),
+    AssistantContentBlock::ToolCall(call) => {
+      !call.name.trim().is_empty() || !call.arguments.is_empty()
+    }
+  })
+}
+
+fn responded(mirror: &ConversationMirror, submission: SubmissionId, input: EntryId) -> bool {
+  mirror
+    .run
+    .as_ref()
+    .is_some_and(|run| run.contains(&submission))
+    && (mirror.partial.as_ref().is_some_and(provider_content)
+      || mirror
+        .entries
+        .iter()
+        .rev()
+        .take_while(|entry| entry.id > input)
+        .any(|entry| {
+          entry.kind == ASSISTANT_ENTRY.kind()
+            && entry_model_message(entry)
+              .and_then(Message::as_assistant)
+              .is_some_and(provider_content)
+        }))
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
+struct FirstPrompt {
+  session: String,
+  generation: String,
+  submission: SubmissionId,
+  admission: [u8; 32],
+}
+
+impl FirstPrompt {
+  fn current(&self, core: &super::SessionCore) -> bool {
+    core.session_id == self.session
+      && core.generation == self.generation
+      && core.run_gate.child_submission() == Some(self.submission)
+  }
+}
+
 impl Worker {
+  pub(crate) const FIRST_PROMPT: &str = "rlmFirstPrompt";
+
   pub(crate) async fn dispatch(&self, command_type: &str, payload: &Value) -> DaemonResponse {
     let reply = |result: CommandResult| result_response(None, command_type, result);
     let data =
@@ -63,6 +114,9 @@ impl Worker {
       "attach" => self.handle_attach(payload).await,
       "detach" => self.handle_detach(payload).await,
       "prompt" | "prompt_and_wait" => match self.handle_prompt(command_type, payload).await {
+        Ok(None) if command_type == "prompt" && payload.get(Self::FIRST_PROMPT).is_some() => {
+          response_success(None, command_type, self.first_prompt(payload))
+        }
         Ok(data) => response_success(None, command_type, data),
         Err(PromptError::Empty) => response_failure(None, "prompt", "Prompt cannot be empty", None),
         Err(PromptError::Message(message)) => response_failure(None, command_type, &message, None),
@@ -113,6 +167,9 @@ impl Worker {
       "wait_for_idle" => reply(self.handle_wait_for_idle(payload).await),
       "wait_for_headless_completion" => {
         reply(self.handle_wait_for_headless_completion(payload).await)
+      }
+      "get_state" if payload.get(Self::FIRST_PROMPT).is_some() => {
+        reply(self.first_prompt_state(&payload[Self::FIRST_PROMPT]).await)
       }
       "get_state" => reply(self.handle_get_state().await),
       "get_messages" => reply(self.handle_get_messages()),
@@ -358,6 +415,68 @@ impl Worker {
     });
     hosted.events_delivered().await;
     Ok(data)
+  }
+
+  fn first_prompt(&self, payload: &Value) -> Option<Value> {
+    let session = payload.get(Self::FIRST_PROMPT)?.as_str()?;
+    let admission = payload.get("admissionId")?.as_str()?;
+    let core = lock_core(&self.core);
+    if core.session_id != session {
+      return None;
+    }
+    let prompt = FirstPrompt {
+      session: session.to_owned(),
+      generation: core.generation.clone(),
+      submission: core.run_gate.child_submission()?,
+      admission: Sha256::digest(admission).into(),
+    };
+    Some(json!({ (Self::FIRST_PROMPT): prompt }))
+  }
+
+  async fn first_prompt_state(&self, value: &Value) -> CommandResult {
+    let prompt: FirstPrompt = serde::Deserialize::deserialize(value)?;
+    let hosted = self.ready_session()?;
+    let busy =
+      |core: &super::SessionCore| core.is_busy() || super::summary::queued_inputs(core) > 0;
+    let active = busy(&lock_core(&self.core));
+    let waiting = if active {
+      None
+    } else {
+      Some(super::summary::read_waiting_on(&hosted).await)
+    };
+    let mut input = None;
+    if prompt.current(&lock_core(&self.core)) {
+      let cx = &BACKGROUND_CONTEXT;
+      if let Some(handle) = hosted.harness().submission(prompt.submission, cx).await? {
+        let record = handle.status(cx).await?;
+        if record
+          .request_id
+          .as_deref()
+          .is_some_and(|id| Sha256::digest(id)[..] == prompt.admission)
+        {
+          input = record.state.entry();
+        }
+      }
+    }
+    let mut core = lock_core(&self.core);
+    if hosted.binding.current().is_none() {
+      anyhow::bail!("The session was replaced while reading its state");
+    }
+    if let Some(waiting) = waiting {
+      core.note_waiting_on(waiting);
+    }
+    let landed = prompt.current(&core)
+      && input
+        .zip(core.view.as_ref())
+        .is_some_and(|(entry, view)| responded(view.translator.mirror(), prompt.submission, entry));
+    let running = busy(&core)
+      || core
+        .waiting_on
+        .as_ref()
+        .is_some_and(|work| work.subagents > 0);
+    Ok(Some(
+      json!({ (Self::FIRST_PROMPT): landed, "busy": running }),
+    ))
   }
 
   async fn handle_get_state(&self) -> CommandResult {
@@ -761,5 +880,102 @@ impl InputStore for WorkerInputs {
     lock_core(&self.core)
       .prompt_admissions
       .replayed(request, ticket)
+  }
+}
+
+#[cfg(test)]
+mod first_prompt_tests {
+  use super::*;
+  use crate::durable_test_support::{created_worker_with, wait_busy};
+  use eukhe_durable::harness::{AgentEvent, MessageChange};
+  use eukhe_types::pi_ai::{TextContent, Usage};
+
+  #[tokio::test]
+  async fn only_the_leader_input_can_land_before_completion() -> anyhow::Result<()> {
+    let (_dir, worker) = created_worker_with(
+      "leader",
+      json!(["prior answer", { "text": "later", "delayMs": 60000 }]),
+      json!({ "rlmDepth": 1, "runtimeMetadata": {
+        "kind": "subagent", "rlmChildId": "sub-0000c0de", "parentActiveSessionId": "main-live"
+      }}),
+    )
+    .await;
+    let old = worker
+      .dispatch("prompt_and_wait", &json!({"message":"prior"}))
+      .await;
+    assert!(old.success, "{old:?}");
+    let session = lock_core(&worker.core).session_id.clone();
+    let prompt = worker
+      .dispatch(
+        "prompt",
+        &json!({
+          "message": "next", "admissionId": "supervisor-admission:leader",
+          "customMessage": {"role":"custom", "customType":"task", "content":"next"},
+          (Worker::FIRST_PROMPT): session
+        }),
+      )
+      .await;
+    assert!(prompt.success, "{prompt:?}");
+    let probe = prompt.data.context("first-prompt probe")?;
+    wait_busy(&worker, true).await;
+    worker.ready_session()?.events_delivered().await;
+    let apply = |event: AgentEvent| -> anyhow::Result<()> {
+      let mut core = lock_core(&worker.core);
+      let view = core.view.as_mut().context("live view")?;
+      view.translator.translate(&event);
+      Ok(())
+    };
+    let message: Message = serde_json::from_value(json!({
+      "role":"assistant", "api":"faux", "provider":"faux", "model":"m",
+      "usage": Usage::default(), "stopReason":"stop", "timestamp":5, "content":[]
+    }))?;
+    apply(AgentEvent::MessageStart { message })?;
+    apply(AgentEvent::MessageUpdate {
+      usage: Usage::default(),
+      changes: vec![MessageChange::TextStart {
+        content_index: 0,
+        block: AssistantContentBlock::Text(TextContent::new("")),
+      }],
+    })?;
+    let pending = Some(json!({ (Worker::FIRST_PROMPT):false, "busy":true }));
+    assert_eq!(worker.dispatch("get_state", &probe).await.data, pending);
+    apply(AgentEvent::MessageUpdate {
+      usage: Usage::default(),
+      changes: vec![MessageChange::TextDelta {
+        content_index: 0,
+        delta: "a".to_owned(),
+      }],
+    })?;
+    let mut stale = probe.clone();
+    stale[Worker::FIRST_PROMPT]["admission"] = Value::from(vec![0_u8; 32]);
+    assert_eq!(worker.dispatch("get_state", &stale).await.data, pending);
+    let landed = Some(json!({ (Worker::FIRST_PROMPT):true, "busy":true }));
+    assert_eq!(worker.dispatch("get_state", &probe).await.data, landed);
+    let entry = serde_json::from_value(json!({
+      "kind": ASSISTANT_ENTRY.kind(), "id": 100, "conversationId": 1,
+      "model": [{
+        "role":"assistant", "api":"faux", "provider":"faux", "model":"m",
+        "usage": Usage::default(), "stopReason":"stop", "timestamp":5,
+        "content":[{"type":"text", "text":"a"}]
+      }]
+    }))?;
+    apply(AgentEvent::MessageEnd {
+      entry: Arc::new(entry),
+    })?;
+    assert_eq!(worker.dispatch("get_state", &probe).await.data, landed);
+    apply(AgentEvent::RunStart {
+      inputs: vec![SubmissionId::from_number(100)],
+    })?;
+    assert_eq!(worker.dispatch("get_state", &probe).await.data, pending);
+    let submission: SubmissionId =
+      serde::Deserialize::deserialize(&probe[Worker::FIRST_PROMPT]["submission"])?;
+    apply(AgentEvent::RunStart {
+      inputs: vec![submission],
+    })?;
+    lock_core(&worker.core).run_gate.clear_child_submission();
+    assert_eq!(worker.dispatch("get_state", &probe).await.data, pending);
+    let abort = worker.dispatch("abort", &json!({})).await;
+    assert!(abort.success, "{abort:?}");
+    Ok(())
   }
 }

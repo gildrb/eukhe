@@ -1,15 +1,16 @@
 use std::collections::HashMap;
 
 /// Session-executed commands (their behavior lives in the session engine).
-pub const SESSION_SLASH_COMMAND_NAMES: [&str; 10] = [
+pub const SESSION_SLASH_COMMAND_NAMES: [&str; 11] = [
   "compact",
   "refine",
   "rules",
-  "auto",
+  "autonomous",
   "accept",
   "remind",
   "force",
-  "dynamic-workflow",
+  "workflow",
+  "swarm",
   "autoresearch",
   "loop",
 ];
@@ -22,7 +23,9 @@ pub const SESSION_SLASH_COMMAND_RESULT_CUSTOM_TYPE: &str = "session_slash_comman
 /// True when `value` names a session-executed command.
 #[must_use]
 pub fn is_session_slash_command_name(value: &str) -> bool {
-  SESSION_SLASH_COMMAND_NAMES.contains(&value)
+  SlashCommandRegistry::builtin_cached()
+    .get(value)
+    .is_some_and(|command| command.execution == SlashCommandExecution::Session)
 }
 
 /// Where a command executes.
@@ -49,7 +52,7 @@ pub struct BuiltinSlashCommand {
   /// The words that may follow the name, each a path of its own
   /// (`/memory model`). The interface adds the lists that depend on the
   /// live session (`/tier`, `/effort`, `/workflows size`,
-  /// `/dynamic-workflow --size`).
+  /// `/workflow --size`).
   pub subcommands: &'static [Subcommand],
   /// The bare command runs its default (`/memory` is `/memory view`)
   /// instead of waiting for a subcommand.
@@ -90,11 +93,11 @@ pub const MODELS_REFRESH_SUBCOMMAND: &str = "refresh";
 
 const WORKFLOWS_SUBCOMMANDS: &[Subcommand] = &[Subcommand {
   name: "size",
-  description: "Select the default dynamic workflow size (opens selector UI)",
+  description: "Select the default workflow size (opens selector UI)",
   usage: Some("[small|medium|large]"),
 }];
 
-const DYNAMIC_WORKFLOW_SUBCOMMANDS: &[Subcommand] = &[Subcommand {
+const WORKFLOW_SUBCOMMANDS: &[Subcommand] = &[Subcommand {
   name: "--size",
   description: "The size of this run",
   usage: Some("<small|medium|large> <request>"),
@@ -148,14 +151,15 @@ const CANONICAL_BUILTIN_SLASH_COMMANDS: &[BuiltinSlashCommand] = &[
     BuiltinSlashCommand { name: "compact", description: "Compact the session context; optional instructions focus the summary", execution: SlashCommandExecution::Session, argument_hint: Some("[instructions]"), aliases: &[], takes_argument: false, subcommands: &[], subcommand_optional: false },
     BuiltinSlashCommand { name: "refine", description: "Refine continual harness prompt notes, skills, subagents, and memory", execution: SlashCommandExecution::Session, argument_hint: None, aliases: &[], takes_argument: false, subcommands: &[], subcommand_optional: false },
     BuiltinSlashCommand { name: "rules", description: "Turn a complaint about an earlier response into a project rule (--global: all projects)", execution: SlashCommandExecution::Session, argument_hint: Some("[--global] <complaint>"), aliases: &[], takes_argument: true, subcommands: &[], subcommand_optional: false },
-    BuiltinSlashCommand { name: "autonomous", description: "Toggle autonomous mode, or start it on a task", execution: SlashCommandExecution::Session, argument_hint: Some("[on|off|status|<task>]"), aliases: &["auto"], takes_argument: true, subcommands: &[], subcommand_optional: false },
+    BuiltinSlashCommand { name: "autonomous", description: "Toggle autonomous mode, or start it on a task", execution: SlashCommandExecution::Session, argument_hint: Some("[on [<task>]|off|status|<task>]"), aliases: &["auto"], takes_argument: true, subcommands: &[], subcommand_optional: false },
     BuiltinSlashCommand { name: "accept", description: "Set or view the acceptance checks that must pass before a task is reported done", execution: SlashCommandExecution::Session, argument_hint: Some("[status|clear|cmd <command>|judge <condition>|until <command>|intent [on|off]|returns <n>]"), aliases: &[], takes_argument: true, subcommands: &[], subcommand_optional: false },
     BuiltinSlashCommand { name: "remind", description: "Put a reminder on the Director stack; its text leads the next continuation", execution: SlashCommandExecution::Session, argument_hint: Some("<text>"), aliases: &[], takes_argument: true, subcommands: &[], subcommand_optional: false },
     BuiltinSlashCommand { name: "force", description: "Force the next requests to call a tool until the model calls it", execution: SlashCommandExecution::Session, argument_hint: Some("<tool> [--tries <n>]"), aliases: &[], takes_argument: true, subcommands: &[], subcommand_optional: false },
-    BuiltinSlashCommand { name: "dynamic-workflow", description: "Plan and run a multi-agent workflow script for a request", execution: SlashCommandExecution::Session, argument_hint: Some("[--size small|medium|large] <request>"), aliases: &["workflow", "wf"], takes_argument: true, subcommands: DYNAMIC_WORKFLOW_SUBCOMMANDS, subcommand_optional: true },
+    BuiltinSlashCommand { name: "workflow", description: "Plan and run a multi-agent workflow script for a request", execution: SlashCommandExecution::Session, argument_hint: Some("[--size small|medium|large] <request>"), aliases: &[], takes_argument: true, subcommands: WORKFLOW_SUBCOMMANDS, subcommand_optional: true },
+    BuiltinSlashCommand { name: "swarm", description: "Control parallel agents for /autonomous and /autoresearch", execution: SlashCommandExecution::Session, argument_hint: Some("[on|off|status|size [1..12]]"), aliases: &[], takes_argument: true, subcommands: &[], subcommand_optional: true },
     BuiltinSlashCommand { name: "loop", description: "Toggle loop mode: the prompt is sent again after every turn. Bound it with a count N (N repeats after the first turn: N+1 turns at most) or a duration, or gate it with --until / --while: a quoted command (its exit status decides whether the next iteration runs) or the condition in words (a model judge decides; nothing of it runs). Esc suspends the loop; /loop --stop ends it", execution: SlashCommandExecution::Session, argument_hint: Some("[count|duration] [--while|--until '<cmd>'|<condition in words>] [prompt]"), aliases: &[], takes_argument: true, subcommands: &[], subcommand_optional: false },
     BuiltinSlashCommand { name: "autoresearch", description: "Run an autonomous experiment loop toward a goal: benchmark, keep only improvements", execution: SlashCommandExecution::Session, argument_hint: Some("<goal>|off|status|clear"), aliases: &["research"], takes_argument: true, subcommands: &[], subcommand_optional: true },
-    BuiltinSlashCommand { name: "workflows", description: "Show this session's dynamic workflow runs: phases, agents, logs", execution: SlashCommandExecution::Client, argument_hint: Some("[size]"), aliases: &[], takes_argument: false, subcommands: WORKFLOWS_SUBCOMMANDS, subcommand_optional: true },
+    BuiltinSlashCommand { name: "workflows", description: "Show this session's workflow runs: phases, agents, logs", execution: SlashCommandExecution::Client, argument_hint: Some("[size]"), aliases: &[], takes_argument: false, subcommands: WORKFLOWS_SUBCOMMANDS, subcommand_optional: true },
     BuiltinSlashCommand { name: "rlm-max-depth", description: "Set/view the per-chat persistent RLM max depth immediately; never interrupts or queues the running turn", execution: SlashCommandExecution::Client, argument_hint: Some("[<int> [--global]]"), aliases: &["depth"], takes_argument: true, subcommands: &[], subcommand_optional: false },
     BuiltinSlashCommand { name: "cvar", description: "List the console variables, or save this session's to its agent cfg", execution: SlashCommandExecution::Client, argument_hint: Some("[save]"), aliases: &[], takes_argument: true, subcommands: &[], subcommand_optional: false },
     BuiltinSlashCommand { name: "heartbeat", description: "Set or view a persistent heartbeat; delivery defaults to steer, use --follow-up to queue; supports pause, resume, stop, and clear", execution: SlashCommandExecution::Client, argument_hint: Some("[status|pause|resume|stop|[--every <interval>] [--steer|--follow-up] <instruction>]"), aliases: &[], takes_argument: true, subcommands: &[], subcommand_optional: false },
@@ -169,7 +173,7 @@ const CANONICAL_BUILTIN_SLASH_COMMANDS: &[BuiltinSlashCommand] = &[
     BuiltinSlashCommand { name: "reload", description: "Reload keybindings, skills, prompts, and themes", execution: SlashCommandExecution::Client, argument_hint: None, aliases: &[], takes_argument: false, subcommands: &[], subcommand_optional: false },
     BuiltinSlashCommand { name: "speed", description: "Toggle footer readout of model output tok/sec (latest response and session average)", execution: SlashCommandExecution::Client, argument_hint: Some("[on|off]"), aliases: &[], takes_argument: true, subcommands: &[], subcommand_optional: false },
     BuiltinSlashCommand { name: "restart", description: "Restart Eukhe on the installed version (applies a downloaded update) and reopen this session", execution: SlashCommandExecution::Client, argument_hint: None, aliases: &[], takes_argument: false, subcommands: &[], subcommand_optional: false },
-    BuiltinSlashCommand { name: "quit", description: "Quit Eukhe", execution: SlashCommandExecution::Client, argument_hint: None, aliases: &[], takes_argument: false, subcommands: &[], subcommand_optional: false },
+    BuiltinSlashCommand { name: "quit", description: "Quit Eukhe", execution: SlashCommandExecution::Client, argument_hint: None, aliases: &["exit", "q"], takes_argument: false, subcommands: &[], subcommand_optional: false },
 ];
 
 /// The registry with alias resolution maps prebuilt.

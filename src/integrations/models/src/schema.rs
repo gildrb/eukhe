@@ -1,7 +1,9 @@
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
+use serde::de::IgnoredAny;
 use serde::Deserialize;
+use serde_json::value::RawValue;
 
 use eukhe_types::ai::{Api, Model, ModelCompat, ModelCost, ModelInput, ThinkingLevelMap};
 use eukhe_types::JsNumber;
@@ -69,6 +71,12 @@ pub enum ModelCatalogError {
   NoCompatibleEntries,
 }
 
+#[derive(Debug)]
+pub(crate) enum CatalogSourceError {
+  InvalidJson(serde_json::Error),
+  Catalog(ModelCatalogError),
+}
+
 #[derive(Debug, thiserror::Error)]
 pub enum EntryDefect {
   #[error("it does not match the schema: {0}")]
@@ -106,10 +114,53 @@ pub fn parse_model_catalog(
   else {
     return Err(ModelCatalogError::InvalidModelCount);
   };
-  let mut parsed: Vec<Model> = Vec::with_capacity(models.len());
-  let mut seen: HashSet<(&str, &str)> = HashSet::new();
-  for candidate in models {
-    let model = match parse_entry(candidate) {
+  collect_models(models.len(), policy, models.iter().map(parse_entry))
+}
+
+pub(crate) fn parse_model_catalog_source(
+  source: &str,
+  policy: InvalidEntries,
+) -> Result<ModelCatalogV1, CatalogSourceError> {
+  let document: HashMap<String, &RawValue> =
+    serde_json::from_str(source).map_err(|error| top_level_error(source, error))?;
+  let version = document
+    .get("schemaVersion")
+    .copied()
+    .and_then(|raw| serde_json::from_str::<u64>(raw.get()).ok());
+  if version != Some(1) {
+    return Err(CatalogSourceError::Catalog(
+      ModelCatalogError::UnsupportedSchemaVersion,
+    ));
+  }
+  let Some(models_raw) = document.get("models").copied() else {
+    return Err(CatalogSourceError::Catalog(
+      ModelCatalogError::InvalidModelCount,
+    ));
+  };
+  let models: Vec<&RawValue> = serde_json::from_str(models_raw.get())
+    .map_err(|_| CatalogSourceError::Catalog(ModelCatalogError::InvalidModelCount))?;
+  if !(1..=MAX_MODEL_CATALOG_MODELS).contains(&models.len()) {
+    return Err(CatalogSourceError::Catalog(
+      ModelCatalogError::InvalidModelCount,
+    ));
+  }
+  collect_models(
+    models.len(),
+    policy,
+    models.iter().map(|candidate| parse_entry_json(candidate)),
+  )
+  .map_err(CatalogSourceError::Catalog)
+}
+
+fn collect_models(
+  capacity: usize,
+  policy: InvalidEntries,
+  entries: impl IntoIterator<Item = Result<Model, EntryDefect>>,
+) -> Result<ModelCatalogV1, ModelCatalogError> {
+  let mut parsed: Vec<Model> = Vec::with_capacity(capacity);
+  let mut seen = HashSet::with_capacity(capacity);
+  for entry in entries {
+    let model = match entry {
       Ok(model) => model,
       Err(defect) if policy == InvalidEntries::SkipInvalid => {
         tracing::debug!(%defect, "skipping invalid model catalog entry");
@@ -117,21 +168,38 @@ pub fn parse_model_catalog(
       }
       Err(defect) => return Err(ModelCatalogError::InvalidEntry(defect)),
     };
-    let text = |key: &str| {
-      candidate
-        .get(key)
-        .and_then(serde_json::Value::as_str)
-        .unwrap_or_default()
-    };
-    let key = (text("provider"), text("id"));
-    if !seen.insert(key) {
-      return Err(ModelCatalogError::DuplicateEntry {
-        provider: model.provider,
-        id: model.id,
-      });
-    }
-    parsed.push(model);
+    push_entry(&mut parsed, &mut seen, model)?;
   }
+  finish_catalog(parsed)
+}
+
+fn top_level_error(source: &str, error: serde_json::Error) -> CatalogSourceError {
+  if error.classify() != serde_json::error::Category::Data {
+    return CatalogSourceError::InvalidJson(error);
+  }
+  match serde_json::from_str::<IgnoredAny>(source) {
+    Ok(_) => CatalogSourceError::Catalog(ModelCatalogError::UnsupportedSchemaVersion),
+    Err(syntax) => CatalogSourceError::InvalidJson(syntax),
+  }
+}
+
+fn push_entry(
+  parsed: &mut Vec<Model>,
+  seen: &mut HashSet<(String, Arc<str>)>,
+  model: Model,
+) -> Result<(), ModelCatalogError> {
+  let key = (model.provider.clone(), Arc::clone(&model.id));
+  if !seen.insert(key) {
+    return Err(ModelCatalogError::DuplicateEntry {
+      provider: model.provider,
+      id: model.id,
+    });
+  }
+  parsed.push(model);
+  Ok(())
+}
+
+fn finish_catalog(parsed: Vec<Model>) -> Result<ModelCatalogV1, ModelCatalogError> {
   if parsed.is_empty() {
     return Err(ModelCatalogError::NoCompatibleEntries);
   }
@@ -143,6 +211,15 @@ pub fn parse_model_catalog(
 
 fn parse_entry(candidate: &serde_json::Value) -> Result<Model, EntryDefect> {
   let entry = CatalogModelSchema::deserialize(candidate)?;
+  finish_entry(entry)
+}
+
+fn parse_entry_json(candidate: &RawValue) -> Result<Model, EntryDefect> {
+  let entry = serde_json::from_str::<CatalogModelSchema>(candidate.get())?;
+  finish_entry(entry)
+}
+
+fn finish_entry(entry: CatalogModelSchema) -> Result<Model, EntryDefect> {
   validate_entry(&entry)?;
   if !is_model_compat(&entry.api, entry.compat.as_ref()) {
     return Err(EntryDefect::Compat { api: entry.api });

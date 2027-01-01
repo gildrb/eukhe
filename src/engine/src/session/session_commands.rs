@@ -27,7 +27,7 @@ use crate::orchestration::directors::{push_director, DirectorLimits, Layer};
 use crate::orchestration::workflow::command::{
   parse_dynamic_workflow_args, DynamicWorkflowArgsError,
 };
-use crate::orchestration::workflow::effective_limits;
+use crate::orchestration::workflow::swarm;
 use crate::session::context::messages::{
   SESSION_SLASH_COMMAND_CUSTOM_TYPE, SESSION_SLASH_COMMAND_RESULT_CUSTOM_TYPE,
 };
@@ -146,6 +146,7 @@ pub enum SessionCommandName {
   Remind,
   Force,
   DynamicWorkflow,
+  Swarm,
   Autoresearch,
   Loop,
 }
@@ -161,7 +162,8 @@ impl SessionCommandName {
       Self::Accept => "accept",
       Self::Remind => "remind",
       Self::Force => "force",
-      Self::DynamicWorkflow => "dynamic-workflow",
+      Self::DynamicWorkflow => "workflow",
+      Self::Swarm => "swarm",
       Self::Autoresearch => "autoresearch",
       Self::Loop => "loop",
     }
@@ -178,7 +180,8 @@ impl SessionCommandName {
       "accept" => Self::Accept,
       "remind" => Self::Remind,
       "force" => Self::Force,
-      "dynamic-workflow" => Self::DynamicWorkflow,
+      "workflow" => Self::DynamicWorkflow,
+      "swarm" => Self::Swarm,
       "autoresearch" => Self::Autoresearch,
       "loop" => Self::Loop,
       _ => return None,
@@ -308,7 +311,7 @@ pub async fn execute_session_command(
     return outcome;
   }
   let result = match command.name {
-    SessionCommandName::Auto(_) | SessionCommandName::Accept
+    SessionCommandName::Auto(_) | SessionCommandName::Accept | SessionCommandName::Swarm
       if session.deps().shape == SessionShape::Main =>
     {
       execute_on_worker(session, conversation, command, cx).await
@@ -355,6 +358,15 @@ pub async fn execute_session_command(
     },
     SessionCommandName::DynamicWorkflow => {
       execute_dynamic_workflow(session, conversation, command, &mut outcome, cx).await
+    }
+    SessionCommandName::Swarm => {
+      show_text_result(
+        conversation,
+        command,
+        swarm::command(session.deps(), conversation, &command.args, cx),
+        cx,
+      )
+      .await
     }
     SessionCommandName::Loop => {
       show_text_result(
@@ -794,9 +806,12 @@ async fn execute_dynamic_workflow(
   cx: &Context,
 ) -> Result<(), SessionCommandError> {
   let parsed = parse_dynamic_workflow_args(&command.args)?;
+  let mode = swarm::state(session.harness(), conversation.id(), cx).await?;
   let manager = session.deps().settings.manager();
-  let size = parsed.size.unwrap_or_else(|| manager.get_workflow_size());
-  let limits = effective_limits(size, manager.get_subagent_max_concurrency());
+  let size = parsed
+    .size
+    .unwrap_or_else(|| mode.default_size(manager.get_workflow_size()));
+  let limits = mode.limits(size, manager.get_subagent_max_concurrency());
   let request_json = serde_json::Value::String(parsed.request.clone());
   let text = format!(
         "Run this request as a dynamic workflow: author one orchestration script and run it with one `workflow` tool call, with `size: \"{size}\"` and `args: {request_json}`. Size {size}: at most {concurrency} agents at once; additional work queues for a slot. Run budgets bound spending. Give each agent a short `label`, use `meta.phases` and `phase()` for the stages. The run goes on in the background: tell me it started, then end your turn; when its result message arrives, summarize the result for me.\n\nRequest: {request}",

@@ -466,10 +466,23 @@ async fn open(
   wakes.wire(&mut config);
   let reports = RunReports::default();
   reports.wire(&mut config);
-  let session = open_session(config, cx)
-    .await
-    .map(Arc::new)
-    .map_err(HeadlessSessionError::Open)?;
+  let session = if config.models.is_some() {
+    open_session(config, cx).await
+  } else {
+    config
+      .open_with_chat_memory_setting(cx, |config| {
+        eukhe_core::session::memory::Memory::for_session(
+          &config.agent_dir,
+          Arc::new(
+            eukhe_core::session::memory::SettingsSummarizer::in_process(config.agent_dir.clone())
+              .for_session(&config.session_id),
+          ),
+        )
+      })
+      .await
+  }
+  .map(Arc::new)
+  .map_err(HeadlessSessionError::Open)?;
   wakes.bind(&session);
   children.bind(&session);
   Ok(HeadlessSession {
@@ -540,18 +553,6 @@ async fn session_config(
     session.models = Some(models);
   } else {
     session.model = flag_model(options);
-    let chat_memory =
-      eukhe_core::resources::settings::SettingsManager::create(cwd, &config.agent_dir)
-        .get_memory_chat();
-    if chat_memory {
-      session.memory = Some(eukhe_core::session::memory::Memory::for_session(
-        &config.agent_dir,
-        Arc::new(
-          eukhe_core::session::memory::SettingsSummarizer::in_process(config.agent_dir.clone())
-            .for_session(session_id),
-        ),
-      ));
-    }
     let (cwd, agent_dir) = (cwd.to_path_buf(), config.agent_dir.clone());
     let manager =
       tokio::task::spawn_blocking(move || crate::mcp_login::cli_mcp_manager(&cwd, &agent_dir))

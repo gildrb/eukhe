@@ -5,7 +5,10 @@ mod host;
 mod ops;
 mod prompt;
 mod runner;
+mod score;
 mod store;
+mod trial_tree;
+mod trials;
 
 #[cfg(test)]
 mod tests;
@@ -49,6 +52,7 @@ static OPEN: LazyLock<Mutex<HashMap<PathBuf, Slot>>> = LazyLock::new(Mutex::defa
 
 struct Session {
   workspace: Workspace,
+  _ownership: std::fs::File,
   slot: tokio::sync::OwnedMutexGuard<Option<Opened>>,
 }
 
@@ -93,7 +97,7 @@ impl Autoresearch {
 
   async fn session(&self) -> anyhow::Result<Session> {
     let workspace = Workspace::of(&self.cwd).await?;
-    let dir = Store::dir_of(&self.home, &workspace);
+    let dir = Store::resolve(&self.home, &workspace)?;
     let slot = Arc::clone(
       OPEN
         .lock()
@@ -102,10 +106,18 @@ impl Autoresearch {
         .or_default(),
     );
     let mut slot = slot.lock_owned().await;
+    let ownership = Store::acquire(&dir)?;
+    if ops::recover(&workspace, &dir).await? {
+      *slot = None;
+    }
     if !slot.as_ref().is_some_and(|opened| opened.store.current()) {
       let (store, lab) = Store::open(dir)?;
       *slot = Some(Opened { store, lab });
     }
-    Ok(Session { workspace, slot })
+    Ok(Session {
+      workspace,
+      _ownership: ownership,
+      slot,
+    })
   }
 }

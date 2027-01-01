@@ -239,8 +239,26 @@ impl Drop for SessionOwner {
   }
 }
 
+impl SessionConfig {
+  pub fn open_with_chat_memory_setting(
+    self,
+    cx: &Context,
+    memory: fn(&SessionConfig) -> crate::session::memory::Memory,
+  ) -> impl std::future::Future<Output = Result<EukheSession, OpenError>> + '_ {
+    open(self, cx, Some(memory))
+  }
+}
+
 /// # Errors
 pub async fn open_session(config: SessionConfig, cx: &Context) -> Result<EukheSession, OpenError> {
+  open(config, cx, None).await
+}
+
+async fn open(
+  mut config: SessionConfig,
+  cx: &Context,
+  memory: Option<fn(&SessionConfig) -> crate::session::memory::Memory>,
+) -> Result<EukheSession, OpenError> {
   let stored_work = config.stored_work;
   let OpenedStorage {
     storage,
@@ -250,6 +268,10 @@ pub async fn open_session(config: SessionConfig, cx: &Context) -> Result<EukheSe
   } = open_storage(&config, cx).await?;
   let settings = Arc::new(if config.memory.is_some() && config.role.is_root() {
     EukheSettings::chat_memory_root(&config.cwd, &config.agent_dir)
+  } else if let Some(memory) = memory.filter(|_| config.role.is_root()) {
+    let (settings, enabled) = EukheSettings::configured_chat_root(&config.cwd, &config.agent_dir);
+    config.memory = enabled.then(|| memory(&config));
+    settings
   } else {
     EukheSettings::with_agent(&config.cwd, &config.agent_dir, config.cvar_agent.clone())
   });

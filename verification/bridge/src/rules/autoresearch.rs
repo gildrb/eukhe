@@ -6,6 +6,47 @@ use crate::{Entry, Error, Stepper};
 pub use eukhe_types::autoresearch::{Config, Direction, Event, Mode, Status};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TrialDecision {
+  Freeze,
+  Screen,
+  Stale,
+  Drift,
+}
+
+#[derive(Debug, Clone, Copy)]
+pub struct TrialRequest {
+  pub proposals: bool,
+  pub pinned: bool,
+}
+
+impl TrialRequest {
+  /// # Errors
+  pub fn decide(
+    self,
+    source_current: bool,
+    requirements_current: bool,
+  ) -> Result<TrialDecision, Error> {
+    let mut request = Writer::new();
+    request
+      .bool(self.proposals)
+      .bool(self.pinned)
+      .bool(source_current)
+      .bool(requirements_current);
+    Entry::TrialGate.query(&mut request, |reader| {
+      reader.choice(
+        "a trial decision",
+        &[
+          TrialDecision::Freeze,
+          TrialDecision::Screen,
+          TrialDecision::Stale,
+          TrialDecision::Drift,
+        ],
+      )
+    })
+  }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Metric {
   negative: bool,
   digits: u64,

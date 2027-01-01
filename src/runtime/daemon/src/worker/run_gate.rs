@@ -1,3 +1,4 @@
+use std::num::NonZeroU32;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -12,19 +13,85 @@ use crate::hosting::work_gate::{QuiesceAnswer, Work, WorkGate};
 use crate::timeouts;
 
 #[derive(Default)]
-enum ChildSubmission {
+enum AdmissionState {
   #[default]
   None,
-  Exclusive,
-  Admitted(SubmissionId),
+  Exclusive {
+    submission: Option<SubmissionId>,
+  },
+  Shared {
+    count: NonZeroU32,
+  },
+  Retained {
+    submission: SubmissionId,
+  },
+}
+
+impl AdmissionState {
+  fn admit(self) -> Self {
+    match self {
+      Self::None | Self::Retained { .. } => Self::Exclusive { submission: None },
+      Self::Exclusive { .. } => Self::Shared {
+        count: NonZeroU32::MIN.saturating_add(1),
+      },
+      Self::Shared { count } => Self::Shared {
+        count: count.saturating_add(1),
+      },
+    }
+  }
+
+  fn release(self) -> Self {
+    match self {
+      Self::None => Self::None,
+      Self::Retained { submission } => Self::Retained { submission },
+      Self::Exclusive { submission } => match submission {
+        Some(submission) => Self::Retained { submission },
+        None => Self::None,
+      },
+      Self::Shared { count } => match NonZeroU32::new(count.get().saturating_sub(1)) {
+        Some(count) => Self::Shared { count },
+        None => Self::None,
+      },
+    }
+  }
+
+  fn clear_submission(self) -> Self {
+    match self {
+      Self::Exclusive { .. } => Self::Shared {
+        count: NonZeroU32::MIN,
+      },
+      Self::None | Self::Retained { .. } => Self::None,
+      Self::Shared { count } => Self::Shared { count },
+    }
+  }
+
+  fn record(self, submission: SubmissionId) -> Self {
+    match self {
+      Self::Exclusive { submission: None } => Self::Exclusive {
+        submission: Some(submission),
+      },
+      state => state,
+    }
+  }
+
+  fn admitted(&self) -> bool {
+    matches!(self, Self::Exclusive { .. } | Self::Shared { .. })
+  }
+
+  fn submission(&self) -> Option<SubmissionId> {
+    match self {
+      Self::Exclusive { submission } => *submission,
+      Self::Retained { submission } => Some(*submission),
+      Self::None | Self::Shared { .. } => None,
+    }
+  }
 }
 
 #[derive(Default)]
 pub(crate) struct RunGate {
   gate: WorkGate,
   epoch: u64,
-  admissions: u32,
-  child: ChildSubmission,
+  admission: AdmissionState,
   opened: Arc<Notify>,
 }
 
@@ -36,18 +103,16 @@ impl RunGate {
   }
 
   pub(crate) fn admitted(&self) -> bool {
-    self.admissions > 0
+    self.admission.admitted()
   }
 
   pub(super) fn child_submission(&self) -> Option<SubmissionId> {
-    match self.child {
-      ChildSubmission::Admitted(id) => Some(id),
-      ChildSubmission::None | ChildSubmission::Exclusive => None,
-    }
+    self.admission.submission()
   }
 
   pub(crate) fn clear_child_submission(&mut self) {
-    self.child = ChildSubmission::None;
+    let current = std::mem::replace(&mut self.admission, AdmissionState::None);
+    self.admission = current.clear_submission();
   }
 }
 
@@ -78,12 +143,8 @@ impl RunAdmission {
     let mut core_guard = lock_core(core);
     let run = &mut core_guard.run_gate;
     if run.gate.admits() {
-      run.child = if run.admitted() {
-        ChildSubmission::None
-      } else {
-        ChildSubmission::Exclusive
-      };
-      run.admissions += 1;
+      let current = std::mem::replace(&mut run.admission, AdmissionState::None);
+      run.admission = current.admit();
       Ok(Self {
         core: Arc::clone(core),
       })
@@ -94,10 +155,9 @@ impl RunAdmission {
 
   pub(super) fn record_child_submission(&self, submission: SubmissionId) {
     let mut core = lock_core(&self.core);
-    if core.runtime_kind == super::RuntimeKind::Subagent
-      && matches!(core.run_gate.child, ChildSubmission::Exclusive)
-    {
-      core.run_gate.child = ChildSubmission::Admitted(submission);
+    if core.runtime_kind == super::RuntimeKind::Subagent {
+      let current = std::mem::replace(&mut core.run_gate.admission, AdmissionState::None);
+      core.run_gate.admission = current.record(submission);
     }
   }
 }
@@ -105,7 +165,8 @@ impl RunAdmission {
 impl Drop for RunAdmission {
   fn drop(&mut self) {
     let mut locked = lock_core(&self.core);
-    locked.run_gate.admissions = locked.run_gate.admissions.saturating_sub(1);
+    let current = std::mem::replace(&mut locked.run_gate.admission, AdmissionState::None);
+    locked.run_gate.admission = current.release();
   }
 }
 

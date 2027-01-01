@@ -496,6 +496,10 @@ const WIRE_FIXTURES: &[(&str, &str)] = &[
     r#"{"type": "provider_admission_acquire", "workerToken": "token", "providerId": "local"}"#,
   ),
   (
+    "provider_admission_finish",
+    r#"{"type": "provider_admission_finish", "acquireId": "acquire", "outcome": "success"}"#,
+  ),
+  (
     "get_worker_peer_transport",
     r#"{"type": "get_worker_peer_transport", "workerToken": "token", "targetActiveSessionId": "target"}"#,
   ),
@@ -636,6 +640,7 @@ fn known_command_types_match_the_ts_list() {
         "worker_register"
           | "worker_roster_delta"
           | "provider_admission_acquire"
+          | "provider_admission_finish"
           | "get_worker_peer_transport"
           | "get_mcp_connections"
           | "set_mcp_static_token"

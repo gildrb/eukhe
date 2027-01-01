@@ -208,9 +208,22 @@ pub struct ProviderAuthSelector {
   selected: usize,
   search: SearchInput,
   visible: usize,
+  loading: bool,
 }
 
 impl ProviderAuthSelector {
+  pub(crate) fn loading(kind: AuthSelectorKind) -> Self {
+    let mut selector = Self::new(kind, Vec::new());
+    selector.loading = true;
+    selector
+  }
+
+  pub(crate) fn finish_loading(&mut self, rows: Vec<ProviderRow>) {
+    self.providers = rows;
+    self.loading = false;
+    self.refilter();
+  }
+
   #[must_use]
   pub fn new(kind: AuthSelectorKind, providers: Vec<ProviderRow>) -> Self {
     let mut selector = ProviderAuthSelector {
@@ -221,6 +234,7 @@ impl ProviderAuthSelector {
       selected: 0,
       search: SearchInput::new(),
       visible: PREFERRED_VISIBLE_PROVIDERS,
+      loading: false,
     };
     selector.refilter();
     selector
@@ -394,7 +408,7 @@ impl ProviderAuthSelector {
 
   pub fn render(&mut self, theme: &Theme, width: usize, kb: &KeybindingsManager) -> Vec<Line> {
     let mut lines: Vec<Line> = Vec::new();
-    let framed = self.is_logout() || !matches!(self.mode, Mode::List);
+    let framed = !self.loading && (self.is_logout() || !matches!(self.mode, Mode::List));
     if framed {
       lines.push(vec![theme.fg_span(
         ThemeColor::BorderMuted,
@@ -484,7 +498,9 @@ impl ProviderAuthSelector {
       )]);
     }
     if count == 0 {
-      let message = if self.providers.is_empty() {
+      let message = if self.loading {
+        "Loading providers…"
+      } else if self.providers.is_empty() {
         if self.is_logout() {
           "No providers logged in. Use /login first."
         } else {
@@ -506,8 +522,12 @@ impl ProviderAuthSelector {
       }
     }
     let hints = [
-      key_hint(kb, &["tui.select.up", "tui.select.down"], "navigate"),
-      key_hint(kb, &["tui.select.confirm"], "select"),
+      (count > 0)
+        .then(|| key_hint(kb, &["tui.select.up", "tui.select.down"], "navigate"))
+        .flatten(),
+      (count > 0)
+        .then(|| key_hint(kb, &["tui.select.confirm"], "select"))
+        .flatten(),
       key_hint(kb, &["tui.select.cancel"], "cancel"),
     ]
     .into_iter()

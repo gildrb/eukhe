@@ -55,7 +55,7 @@ def wu_dbl_mono(a: Nat, b: Nat, h: {Nat.is_le(a, b) == True{} : Bool}) -> {Nat.i
     case 1n+p 1n+q:
       wu_dbl_mono(p, q, h)
 
-def wu_go_acc(n: Nat, m: Nat, +e: Nat, +d: Nat, r: Nat, h: {Nat.is_le(e, d) == True{} : Bool}) -> {Nat.is_le(e, Pair.fst(Nat, Nat, Nat.divmod.go(n, m, d, r))) == True{} : Bool}:
+def wu_go_acc(n: Nat, m: Nat, +e: Nat, +d: Nat, r: Nat, h: {Nat.is_le(e, d) == True{} : Bool}) -> {Nat.is_le(e, Nat.div.go(Nat.divmod.go(n, m, d, r))) == True{} : Bool}:
   match n:
     case 0n:
       h
@@ -66,12 +66,12 @@ def wu_go_acc(n: Nat, m: Nat, +e: Nat, +d: Nat, r: Nat, h: {Nat.is_le(e, d) == T
         case 1n+mp:
           wu_go_acc(np, mp, e, d, 1n+r, h)
 
-def wu_go_mono(n: Nat, k: Nat, m: Nat, +d: Nat, r: Nat, h: {Nat.is_le(n, k) == True{} : Bool}) -> {Nat.is_le(Pair.fst(Nat, Nat, Nat.divmod.go(n, m, d, r)), Pair.fst(Nat, Nat, Nat.divmod.go(k, m, d, r))) == True{} : Bool}:
+def wu_go_mono(n: Nat, k: Nat, m: Nat, +d: Nat, r: Nat, h: {Nat.is_le(n, k) == True{} : Bool}) -> {Nat.is_le(Nat.div.go(Nat.divmod.go(n, m, d, r)), Nat.div.go(Nat.divmod.go(k, m, d, r))) == True{} : Bool}:
   match n k:
     case 0n k:
       wu_go_acc(k, m, d, d, r, wu_le_refl(d))
     case 1n+np 0n:
-      LA.wu_absurd({Nat.is_le(Pair.fst(Nat, Nat, Nat.divmod.go(1n+np, m, d, r)), d) == True{} : Bool}, h)
+      LA.wu_absurd({Nat.is_le(Nat.div.go(Nat.divmod.go(1n+np, m, d, r)), d) == True{} : Bool}, h)
     case 1n+np 1n+nk:
       match m:
         case 0n:
@@ -82,7 +82,7 @@ def wu_go_mono(n: Nat, k: Nat, m: Nat, +d: Nat, r: Nat, h: {Nat.is_le(n, k) == T
 def wu_div_mono(a: Nat, b: Nat, h: {Nat.is_le(a, b) == True{} : Bool}) -> {Nat.is_le(Nat.div(a, 10n), Nat.div(b, 10n)) == True{} : Bool}:
   wu_go_mono(a, b, 9n, 0n, 0n, h)
 
-def wu_go_succ(n: Nat, m: Nat, d: Nat, r: Nat) -> {Pair.fst(Nat, Nat, Nat.divmod.go(n, m, 1n+d, r)) == 1n+Pair.fst(Nat, Nat, Nat.divmod.go(n, m, d, r)) : Nat}:
+def wu_go_succ(n: Nat, m: Nat, d: Nat, r: Nat) -> {Nat.div.go(Nat.divmod.go(n, m, 1n+d, r)) == 1n+Nat.div.go(Nat.divmod.go(n, m, d, r)) : Nat}:
   match n:
     case 0n:
       {==}
@@ -106,7 +106,7 @@ def wu_div_t10(+x: Nat) -> {Nat.div(wu_t10(x), 10n) == x : Nat}:
       {==}
     case 1n+p:
       +t = wu_t10(p)
-      %Equal.sym(Nat, Pair.fst(Nat, Nat, Nat.divmod.go(t, 9n, 1n, 0n)), 1n+Pair.fst(Nat, Nat, Nat.divmod.go(t, 9n, 0n, 0n)), wu_go_succ(t, 9n, 0n, 0n)) : {_ == 1n+p : Nat}
+      %Equal.sym(Nat, Nat.div.go(Nat.divmod.go(t, 9n, 1n, 0n)), 1n+Nat.div.go(Nat.divmod.go(t, 9n, 0n, 0n)), wu_go_succ(t, 9n, 0n, 0n)) : {_ == 1n+p : Nat}
       %wu_div_t10(p) : {1n+Nat.div(t, 10n) == 1n+_ : Nat}
       {==}
 

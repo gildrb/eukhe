@@ -136,6 +136,51 @@ async fn a_workspace_copies_tracked_and_untracked_files_but_not_ignored_ones() {
 }
 
 #[tokio::test]
+async fn oversized_container_keeps_the_scoped_project_and_isolated_handback() -> anyhow::Result<()>
+{
+  let dir = tempfile::tempdir()?;
+  let parent = dir.path().join("github.com");
+  let project = parent.join("owner/project");
+  let sibling = parent.join("owner/project-old");
+  write(&project, "src/a", "parent");
+  write(&project, "build-input", "required");
+  write(&project, ".gitignore", "target/\n");
+  write(&project, "target/excluded", "ignored");
+  write(&project, "state/private", "excluded");
+  write(&sibling, "other", "other");
+  git(&project, &["init", "-q"]);
+  git(&sibling, &["init", "-q"]);
+  for i in 0..109_386 {
+    fs::File::create_new(sibling.join(i.to_string()))?;
+  }
+  let scope = names(&["owner/project/src/a"]);
+  let workspace = ChildWorkspace::at(dir.path().join("ws")).with_copy_scope(&scope);
+  let state = project.join("state");
+  let report = workspace.create(&parent, &[&state]).await?;
+  assert_eq!(report.files, 3);
+  let tree = workspace.tree();
+  assert_eq!(
+    fs::read(tree.join("owner/project/build-input"))?,
+    b"required"
+  );
+  assert!(!tree.join("owner/project-old").exists());
+  assert!(!tree.join("owner/project/state").exists());
+  assert!(!tree.join("owner/project/target").exists());
+  write(&tree, "owner/project/src/a", "child");
+  write(&tree, "owner/project/build-input", "outside");
+  assert_eq!(fs::read(project.join("src/a"))?, b"parent");
+  let result = workspace
+    .hand_back_scoped(dir.path(), &scope, &[true])
+    .await?;
+  assert_eq!(result.taken, scope);
+  assert_eq!(result.outside, ["owner/project/build-input"]);
+  assert_eq!(fs::read(project.join("src/a"))?, b"child");
+  assert_eq!(fs::read(project.join("build-input"))?, b"required");
+  assert_eq!(fs::read(sibling.join("other"))?, b"other");
+  Ok(())
+}
+
+#[tokio::test]
 async fn a_childs_copy_is_a_jj_workspace_that_ignores_build_output() {
   let dir = tempfile::tempdir().unwrap();
   let parent = dir.path().join("parent");

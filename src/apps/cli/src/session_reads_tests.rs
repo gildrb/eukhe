@@ -226,22 +226,33 @@ fn missing_path_selector_names_the_file() {
   assert!(error.to_string().contains("File not found"), "{error}");
 }
 
+fn with_agent_dir<T>(agent_dir: &Path, body: impl FnOnce() -> T) -> T {
+  let _guard = crate::config::env_lock();
+  let previous = std::env::var_os(crate::config::ENV_AGENT_DIR);
+  std::env::set_var(crate::config::ENV_AGENT_DIR, agent_dir);
+  let result = body();
+  match previous {
+    Some(value) => std::env::set_var(crate::config::ENV_AGENT_DIR, value),
+    None => std::env::remove_var(crate::config::ENV_AGENT_DIR),
+  }
+  result
+}
+
 /// An id no stored session matches fails without printing lines.
 #[test]
 fn unknown_selector_fails_cleanly() {
   let dir = TempDir::new().expect("temp dir");
   let agent_dir = dir.path().join("agent");
   std::fs::create_dir_all(agent_dir.join("sessions")).expect("sessions dir");
-  // Nextest runs one process per test, so the env write races no
-  // other test of this crate.
-  std::env::set_var("EUKHE_CODING_AGENT_DIR", &agent_dir);
-  let runtime = command_runtime().expect("runtime");
-  let error =
-    resolve_location(&runtime, "00000000-0000-7ace-e000-000000000000").expect_err("unknown id");
-  assert!(
-    error.to_string().contains("No session found matching"),
-    "{error}"
-  );
+  with_agent_dir(&agent_dir, || {
+    let runtime = command_runtime().expect("runtime");
+    let error =
+      resolve_location(&runtime, "00000000-0000-7ace-e000-000000000000").expect_err("unknown id");
+    assert!(
+      error.to_string().contains("No session found matching"),
+      "{error}"
+    );
+  });
 }
 
 /// An imported fixture resolves by its session id through the sessions
@@ -253,11 +264,91 @@ fn session_id_selector_resolves_through_the_sessions_root() {
   let sessions = agent_dir.join("sessions");
   std::fs::create_dir_all(&sessions).expect("sessions dir");
   import_fixture(&sessions);
-  // Nextest runs one process per test, so the env write races no
-  // other test of this crate.
-  std::env::set_var("EUKHE_CODING_AGENT_DIR", &agent_dir);
-  let runtime = command_runtime().expect("runtime");
-  let location = resolve_location(&runtime, "readfix").expect("the fixture's session id resolves");
-  let lines = message_lines(&runtime, &location, None).expect("message lines");
-  assert_eq!(lines.len(), 3);
+  with_agent_dir(&agent_dir, || {
+    let runtime = command_runtime().expect("runtime");
+    let location =
+      resolve_location(&runtime, "readfix").expect("the fixture's session id resolves");
+    let lines = message_lines(&runtime, &location, None).expect("message lines");
+    assert_eq!(lines.len(), 3);
+  });
+}
+
+#[test]
+fn follow_starts_at_the_requested_id_until_an_entry_is_printed() -> Result<()> {
+  let command = parse_read_command(
+    "events",
+    USAGE_EVENTS,
+    &["s", "--follow", "--from", "8", "--limit", "0"].map(str::to_owned),
+    true,
+    true,
+  )?;
+  let start = FollowCursor::new(&command, None, 0, 0).start;
+  assert!(!(start, Bound::Unbounded).contains(&7));
+  assert!((start, Bound::Unbounded).contains(&8));
+  let start = FollowCursor::new(&command, None, 1, u64::MAX).start;
+  assert!(!(start, Bound::Unbounded).contains(&u64::MAX));
+  Ok(())
+}
+
+#[tokio::test]
+async fn follow_emits_live_commits_once_in_append_order() -> Result<()> {
+  use std::sync::Arc;
+
+  use eukhe_ai::models::{create_models, CreateModelsOptions};
+  use eukhe_durable::harness::registry::create_registry;
+  use eukhe_durable::harness::types::HarnessOptions;
+  use eukhe_durable::harness::{Harness, RootOptions};
+  use eukhe_durable::storage::jsonl::{open_native_jsonl_storage, JsonlStorageOptions};
+  use eukhe_durable::types::EntryDraft;
+
+  let dir = tempfile::tempdir()?;
+  let location = SessionLocation::Durable(dir.path().to_owned());
+  let cx = &BACKGROUND_CONTEXT;
+  let storage = open_native_jsonl_storage(
+    dir.path().to_str().context("temporary path is not UTF-8")?,
+    cx,
+    JsonlStorageOptions::default(),
+  )
+  .await?;
+  let options = HarnessOptions::new(
+    create_models(CreateModelsOptions::default()),
+    Arc::new(create_registry()),
+  );
+  let harness = Harness::open(Arc::new(storage), options, cx).await?;
+  let root = harness.root(RootOptions::default(), cx).await?;
+  let id = root.id();
+  let append = || {
+    root.commit(
+      move |tx| async move { Ok(tx.append_entry(id, EntryDraft::new("test.event")).await?.id) },
+      cx,
+    )
+  };
+  let old = append().await?;
+  let start = old.get().checked_add(1).context("no next id")?;
+  let command = ReadCommand {
+    selector: dir.path().display().to_string(),
+    from: Some(start),
+    limit: Some(0),
+    follow: true,
+    json: true,
+  };
+  let generation = JsonlGeneration::current(dir.path()).await?;
+  let mut cursor = FollowCursor::new(&command, generation, 0, 0);
+  assert_eq!(cursor.poll(&location).await?, Vec::new());
+  let first = append().await?;
+  let second = append().await?;
+  let batch = cursor.poll(&location).await?;
+  assert_eq!(
+    batch.iter().map(|entry| entry.id).collect::<Vec<_>>(),
+    [first, second]
+  );
+  assert_eq!(cursor.poll(&location).await?, Vec::new());
+  let third = append().await?;
+  let batch = cursor.poll(&location).await?;
+  assert_eq!(
+    batch.iter().map(|entry| entry.id).collect::<Vec<_>>(),
+    [third]
+  );
+  harness.close(cx).await?;
+  Ok(())
 }

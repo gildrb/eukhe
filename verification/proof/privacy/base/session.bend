@@ -1,5 +1,6 @@
 import Base
 import ../../base/logic/logic.bend as Logic
+import ../../arg_repair/base.bend as ArgBase
 import ../../../bend/privacy/token.bend as Tk
 import ../../../spec/harness/privacy.bend as S
 import ../../../spec/harness/privacy_map.bend as Sm
@@ -122,8 +123,7 @@ def psn.str_order_refl(a: String) -> {String.order.go(a, a, EQ{}) == EQ{} : Cmp}
           psn.str_order_refl(t)
 
 def psn.str_refl(a: String) -> {String.eq(a, a) == True{} : Bool}:
-  %Equal.sym(Cmp, String.order.go(a, a, EQ{}), EQ{}, psn.str_order_refl(a)) : {Cmp.is_eq(_) == True{} : Bool}
-  {==}
+  ArgBase.ab.str_refl(a)
 
 def psn.ecf(b: Bool, +u: String, +w: String, eb: {String.eq(w, u) == b : Bool}, e: {String.eq(u, w) == False{} : Bool}) -> {b == False{} : Bool}:
   match b:

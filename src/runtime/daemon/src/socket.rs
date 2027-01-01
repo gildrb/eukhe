@@ -1,4 +1,6 @@
-use std::path::Path;
+use std::collections::BTreeSet;
+use std::io;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use anyhow::anyhow;
@@ -193,28 +195,62 @@ pub async fn bind_capture_gap() {
   }
 }
 
+fn worker_endpoints(
+  dir: &Path,
+  prefix: &str,
+  entries: impl Iterator<Item = io::Result<std::fs::DirEntry>>,
+  mut report: impl FnMut(io::Error),
+) -> BTreeSet<PathBuf> {
+  let mut endpoints = BTreeSet::new();
+  for entry in entries {
+    let entry = match entry {
+      Ok(entry) => entry,
+      Err(error) => {
+        report(error);
+        continue;
+      }
+    };
+    let Ok(name) = entry.file_name().into_string() else {
+      continue;
+    };
+    let socket_name = name.strip_suffix(".lock").unwrap_or(&name);
+    if socket_name.starts_with(prefix)
+      && Path::new(socket_name)
+        .extension()
+        .is_some_and(|ext| ext == "sock")
+    {
+      endpoints.insert(dir.join(socket_name));
+    }
+  }
+  endpoints
+}
+
+#[cfg(test)]
 pub(crate) async fn reap_stale_worker_sockets(supervisor_socket: &Path) -> usize {
+  reap_stale_worker_sockets_with_report(supervisor_socket, |error| {
+    tracing::warn!(%error, socket = %supervisor_socket.display(), "boot reap: failed to read worker socket directory");
+  })
+  .await
+}
+
+pub(crate) async fn reap_stale_worker_sockets_with_report(
+  supervisor_socket: &Path,
+  mut report: impl FnMut(io::Error),
+) -> usize {
   use std::os::unix::fs::FileTypeExt;
   let dir = match supervisor_socket.parent() {
     Some(parent) if !parent.as_os_str().is_empty() => parent,
     _ => Path::new("."),
   };
   let prefix = crate::platform::worker_socket_prefix(supervisor_socket);
-  let Ok(entries) = std::fs::read_dir(dir) else {
-    return 0;
+  let entries = match std::fs::read_dir(dir) {
+    Ok(entries) => entries,
+    Err(error) => {
+      report(error);
+      return 0;
+    }
   };
-  let endpoints: std::collections::BTreeSet<std::path::PathBuf> = entries
-    .filter_map(std::result::Result::ok)
-    .filter_map(|entry| {
-      let name = entry.file_name().into_string().ok()?;
-      let socket_name = name.strip_suffix(".lock").unwrap_or(&name);
-      (socket_name.starts_with(&prefix)
-        && Path::new(socket_name)
-          .extension()
-          .is_some_and(|ext| ext == "sock"))
-      .then(|| dir.join(socket_name))
-    })
-    .collect();
+  let endpoints = worker_endpoints(dir, &prefix, entries, report);
   let mut removed = 0;
   for endpoint in endpoints {
     let Ok(_cleanup_lock) = eukhe_platform::LockDir::acquire(&endpoint, LOCK_STALE_AFTER) else {
@@ -248,6 +284,35 @@ pub(crate) fn bind_dead_socket(path: &Path) -> socket2::Socket {
   let address = socket2::SockAddr::unix(path).expect("dead socket fixture: address");
   socket.bind(&address).expect("dead socket fixture: bind");
   socket
+}
+
+#[test]
+fn worker_scan_reports_errors_and_keeps_later_endpoints() -> io::Result<()> {
+  let dir = tempfile::tempdir()?;
+  let endpoint = dir.path().join("worker-one.sock");
+  std::fs::write(&endpoint, [])?;
+  std::fs::create_dir(dir.path().join("worker-one.sock.lock"))?;
+  let failure = io::ErrorKind::PermissionDenied;
+  let entries = std::iter::once(Err(failure.into())).chain(std::fs::read_dir(dir.path())?);
+  let mut errors = Vec::new();
+  let endpoints = worker_endpoints(dir.path(), "worker-", entries, |error| {
+    errors.push(error.kind());
+  });
+  assert_eq!(errors, [failure]);
+  assert_eq!(endpoints, BTreeSet::from([endpoint]));
+  Ok(())
+}
+
+#[tokio::test]
+async fn worker_scan_reports_unreadable_directory_before_returning_zero() -> io::Result<()> {
+  let dir = tempfile::tempdir()?;
+  let socket = dir.path().join("missing/daemon.sock");
+  let mut errors = Vec::new();
+  let removed =
+    reap_stale_worker_sockets_with_report(&socket, |error| errors.push(error.kind())).await;
+  assert_eq!(removed, 0);
+  assert_eq!(errors, [io::ErrorKind::NotFound]);
+  Ok(())
 }
 
 #[cfg(test)]

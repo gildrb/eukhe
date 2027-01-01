@@ -26,3 +26,19 @@ fn scope_round_trips_with_levels() {
   assert_eq!(session_scope(Some(&json!({}))).0, Scope::All);
   assert_eq!(setting_patterns(&Scope::All, &levels).len(), 0);
 }
+
+#[test]
+fn scope_keeps_order_and_the_last_valid_level_for_repeated_keys() {
+  let state = json!({ "scopedModels": [
+    { "model": { "provider": "p", "id": "a/b" }, "thinkingLevel": "low" },
+    { "model": { "provider": "p" } },
+    { "model": { "provider": "q", "id": "a/b" } },
+    { "model": { "provider": "p", "id": "a/b" }, "thinkingLevel": "high" },
+    { "model": { "provider": "p", "id": "a/b" } }
+  ]});
+  let (scope, levels) = session_scope(Some(&state));
+  assert_eq!(
+    setting_patterns(&scope, &levels),
+    ["p/a/b:high", "q/a/b", "p/a/b:high", "p/a/b:high"]
+  );
+}

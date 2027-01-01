@@ -14,7 +14,10 @@ use futures::StreamExt;
 use super::compactor::{ResponseStarted, Summarizer, SummarizerFuture};
 use crate::budget::{wrap_models_with_budget, BudgetGate};
 use crate::providers::models::roles::{role_model, role_table};
-use crate::session::admission::{local_admission, AdmissionHandle, AdmissionRequest, QueuedNotice};
+use crate::session::admission::{
+  local_admission, AdmissionFeedback, AdmissionHandle, AdmissionOutcome, AdmissionRequest,
+  QueuedNotice,
+};
 
 const COMPACTOR_SESSION: &str = "chat-memory-compactor";
 
@@ -113,7 +116,13 @@ impl Summarizer for SettingsSummarizer {
           })
           .await?;
         if waited.try_recv().is_ok() {
-          let fresh = resolve_target().await?;
+          let fresh = match resolve_target().await {
+            Ok(fresh) => fresh,
+            Err(error) => {
+              permit.finish(AdmissionOutcome::Rejected);
+              return Err(error);
+            }
+          };
           let moved = fresh.model.provider != target.model.provider;
           target = fresh;
           if moved {
@@ -152,6 +161,7 @@ impl Summarizer for SettingsSummarizer {
         tokio::select! {
             biased;
             reply = reply => {
+                permit.finish_feedback(AdmissionFeedback::of(&reply));
                 return Ok(reply);
             }
             () = permit.preempted() => {}

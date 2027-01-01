@@ -104,7 +104,7 @@ fn archived_rows_sort_after_idle() {
   working["activity"] = json!("working");
   let data = json!({ "sessions": [archived, working, summary()] });
   let sessions = get_session_summaries(&data).unwrap();
-  let table = format_session_list_table(sessions);
+  let table = format_session_list_table(sessions).unwrap();
   let lines: Vec<&str> = table.lines().collect();
   assert!(lines[1].contains("working"), "{lines:?}");
   assert!(lines[2].contains("idle"), "{lines:?}");
@@ -115,7 +115,13 @@ fn archived_rows_sort_after_idle() {
 fn malformed_rows_do_not_validate() {
   let mut broken = summary();
   broken["attachedClients"] = json!("many");
-  assert!(get_session_summaries(&json!({ "sessions": [broken] })).is_none());
+  assert!(get_session_summaries(&json!({ "sessions": [broken.clone()] })).is_none());
+  assert_eq!(
+    format_session_list_table(&[broken]).unwrap_err(),
+    SessionListError::InvalidField {
+      field: "attachedClients"
+    }
+  );
 }
 
 #[test]

@@ -4,6 +4,7 @@ mod clients;
 pub(crate) use clients::OWNED_WORKER_DISCONNECT_GRACE;
 
 use std::collections::HashMap;
+use std::os::unix::fs::MetadataExt;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64};
 use std::sync::Arc;
@@ -117,6 +118,7 @@ impl RoutePhase {
 pub(crate) struct ResidentWorker {
   pub(crate) worker_id: String,
   pub(crate) descriptor: Mutex<DaemonWorkerDescriptor>,
+  session_path: std::sync::Mutex<Option<SessionPath>>,
   pub(crate) descriptor_path: PathBuf,
   pub(crate) cmd_tx: Mutex<Option<tokio::sync::mpsc::Sender<WorkerRequest>>>,
   pub(crate) inflight: Arc<tokio::sync::Semaphore>,
@@ -157,6 +159,12 @@ impl ResidentWorker {
     let (route_state_tx, _) = tokio::sync::watch::channel(RoutePhase::Disconnected);
     Arc::new(ResidentWorker {
       worker_id,
+      session_path: std::sync::Mutex::new(
+        descriptor
+          .session_file
+          .as_deref()
+          .and_then(SessionPath::capture),
+      ),
       descriptor: Mutex::new(descriptor),
       descriptor_path,
       cmd_tx: Mutex::new(None),
@@ -178,6 +186,27 @@ impl ResidentWorker {
       connection_epoch: AtomicU64::new(0),
       compaction: crate::supervisor::compaction_supervision::CompactionSupervision::default(),
     })
+  }
+
+  async fn matches_session_file(&self, target: &str) -> bool {
+    let descriptor = self.descriptor.lock().await;
+    let Some(file) = descriptor.session_file.as_deref() else {
+      return target.is_empty();
+    };
+    let mut cached = self
+      .session_path
+      .lock()
+      .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if let Some(path) = cached.as_ref() {
+      if path.file == file && SessionPath::identity(file) == Some(path.identity) {
+        return path.canonical == target;
+      }
+    }
+    *cached = SessionPath::capture(file);
+    cached.as_ref().map_or_else(
+      || canonical_session_file_string(file) == target,
+      |path| path.canonical == target,
+    )
   }
 
   pub(crate) fn route_state(&self) -> RoutePhase {
@@ -337,6 +366,40 @@ pub(crate) struct SessionRegistry {
   adoption_locks: Mutex<HashMap<String, Arc<AdoptionLock>>>,
 }
 
+#[derive(PartialEq, Eq, Clone, Copy)]
+struct SessionPathIdentity {
+  dev: u64,
+  ino: u64,
+  changed: (i64, i64),
+}
+
+struct SessionPath {
+  file: String,
+  canonical: String,
+  identity: SessionPathIdentity,
+}
+
+impl SessionPath {
+  fn identity(file: &str) -> Option<SessionPathIdentity> {
+    let metadata = std::fs::metadata(file).ok()?;
+    Some(SessionPathIdentity {
+      dev: metadata.dev(),
+      ino: metadata.ino(),
+      changed: (metadata.ctime(), metadata.ctime_nsec()),
+    })
+  }
+
+  fn capture(file: &str) -> Option<Self> {
+    let identity = Self::identity(file)?;
+    let canonical = std::fs::canonicalize(file).ok()?;
+    Some(Self {
+      file: file.to_owned(),
+      canonical: canonical.to_string_lossy().into_owned(),
+      identity,
+    })
+  }
+}
+
 pub(crate) fn canonical_session_file_string(session_file: &str) -> String {
   std::path::Path::new(session_file)
     .canonicalize()
@@ -449,14 +512,7 @@ impl SessionRegistry {
       if resident.identity_quarantined() {
         continue;
       }
-      let owned = resident
-        .descriptor
-        .lock()
-        .await
-        .session_file
-        .clone()
-        .unwrap_or_default();
-      if canonical_session_file_string(&owned) == target {
+      if resident.matches_session_file(&target).await {
         matches.push(resident);
       }
     }

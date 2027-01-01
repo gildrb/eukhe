@@ -8,7 +8,7 @@ use eukhe_durable::types::{CommitChange, CommitPublication, ConversationId};
 use futures::FutureExt;
 
 use super::docs::LoopDoc;
-use super::drive::{turn_request_id, Input, LoopHost, Mode};
+use super::drive::{turn_request_id, Input, LoopHost, Mode, Turn};
 use super::pending_loop;
 use crate::orchestration::autonomous::read_doc;
 use crate::session::deps::SessionClosing;
@@ -123,7 +123,7 @@ async fn run_ended(host: &LoopHost, closing: &SessionClosing, harness: &Harness,
       return Ok(());
     }
     let conversation = host.conversation(run.conversation_id, &cx).await?;
-    let failed = Input::TurnSettled(TurnOutcome::Errored);
+    let failed = Input::TurnSettled(Turn::from(&doc), TurnOutcome::Errored);
     host
       .drive(&conversation, failed, Mode::Idle, None, &cx)
       .await?;
@@ -138,12 +138,18 @@ async fn run_ended(host: &LoopHost, closing: &SessionClosing, harness: &Harness,
 async fn take_up(host: &LoopHost, harness: &Harness, conversation_id: ConversationId) {
   let cx = BACKGROUND_CONTEXT.clone();
   let handled = async {
-    if stranded(harness, conversation_id, &cx).await?.is_none() {
+    let Some(doc) = stranded(harness, conversation_id, &cx).await? else {
       return Ok(());
-    }
+    };
     let conversation = host.conversation(conversation_id, &cx).await?;
     host
-      .drive(&conversation, Input::TakeUp, Mode::Idle, None, &cx)
+      .drive(
+        &conversation,
+        Input::Restart(Turn::from(&doc)),
+        Mode::Idle,
+        None,
+        &cx,
+      )
       .await?;
     Ok(())
   };

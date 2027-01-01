@@ -9,6 +9,7 @@ mod run_doc;
 mod run_task;
 mod schema;
 mod size;
+pub(crate) mod swarm;
 pub(crate) mod tree;
 
 #[cfg(test)]
@@ -223,24 +224,22 @@ async fn execute(
     )));
   };
   let request = optional_text(args, "args")?.unwrap_or_default().to_owned();
-  let size = if let Some(name) = optional_text(args, "size")? {
-    WorkflowSize::parse(name.trim()).ok_or_else(|| {
-      SessionError::type_error(format!(
-        "workflow size must be small, medium, or large, not {name}"
-      ))
-    })?
-  } else {
-    shared.settings.manager().get_workflow_size()
-  };
+  let requested = optional_text(args, "size")?
+    .map(|name| {
+      WorkflowSize::parse(name.trim()).ok_or_else(|| {
+        SessionError::type_error(format!(
+          "workflow size must be small, medium, or large, not {name}"
+        ))
+      })
+    })
+    .transpose()?;
   let resume = optional_text(args, "resume")?
     .map(str::trim)
     .filter(|run| !run.is_empty())
     .map(str::to_owned);
   let parsed = parse_script(script).map_err(|error| SessionError::type_error(error.to_string()))?;
-  let limits = effective_limits(
-    size,
-    shared.settings.manager().get_subagent_max_concurrency(),
-  );
+  let default_size = shared.settings.manager().get_workflow_size();
+  let max = shared.settings.manager().get_subagent_max_concurrency();
   let call_task = api.task_id().to_string();
   let conversation_id = api.conversation_id();
   let definition = shared.task.as_definition_ref();
@@ -258,6 +257,10 @@ async fn execute(
             )));
           }
         }
+        let (_, swarm) =
+          crate::orchestration::autonomous::open_doc(&tx, &swarm::SWARM, conversation_id).await?;
+        let size = requested.unwrap_or_else(|| swarm.default_size(default_size));
+        let limits = swarm.limits(size, max);
         let mut record = RunRecord::start(parsed.meta, size, limits, now_ms(), resume, call_task);
         let input = RunTaskInput::Run {
           code: source(&record, writable, &request, &parsed.body),

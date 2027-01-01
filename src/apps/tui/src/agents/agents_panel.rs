@@ -2,27 +2,28 @@ use std::time::{Duration, Instant};
 
 use serde_json::Value;
 
-use eukhe_types::daemon::agent_roster::{summary_admission, AgentRosterStatus, ModelAdmission};
+use eukhe_types::daemon::agent_roster::{AgentRosterStatus, ModelAdmission};
 use eukhe_types::daemon::agent_tree::{TreeRole, TreeStatus};
 use eukhe_types::daemon::{
   CurrentTool, RetryWait, SessionWorker, WaitingJob, WaitingJobKind, WorkerRunState,
 };
 use eukhe_types::job::JobId;
-use eukhe_types::workflow::{WorkflowPhaseState, WorkflowRunSnapshot, WorkflowRunState};
+use eukhe_types::workflow::{
+  WorkflowAgentStatus, WorkflowPhaseState, WorkflowRunSnapshot, WorkflowRunState,
+};
 
 use crate::agents::agents_view_state::iso_to_unix_ms;
 use crate::agents::subagents::{entry_status, SessionIdentity};
-use crate::agents::swarm_block::{
-  family_members, live_trees, roster_lines, status_label, RosterLine,
-};
+use crate::agents::swarm_block::{family_members, live_trees, roster_lines, RosterLine};
 use crate::panels::bash_view::BashActivity;
 use crate::preferences::theme::{Theme, ThemeColor};
-use crate::render::glyphs::{ARROW, DOT_HALF, DOT_OFF, ELLIPSIS, FAIL, OK, WARN};
+use crate::render::glyphs::{ARROW, DOT_HALF, DOT_OFF, ELLIPSIS, FAIL, OK, SEP, WARN};
 use crate::render::style::Modifier;
-use crate::render::width::{char_width, str_width, truncate_line};
+use crate::render::width::{char_width, line_width, str_width, truncate_line, truncate_middle};
 use crate::status::activity::{AgentActivity, QuotaPark, TurnPhase};
 use crate::status::chrome::{format_token_count, ContextUsage};
 use crate::transcript::chat::{format_working_elapsed, working_icon_frame};
+use crate::transcript::memory_block::one_line;
 use crate::{Line, Span};
 
 pub const DEFAULT_STUCK_AFTER_SECS: u64 = 60;
@@ -102,6 +103,11 @@ pub enum JobRow {
     done: u32,
     failed: u32,
     spawned: u32,
+    concurrency: u32,
+    running: u32,
+    queued: u32,
+    cached: u32,
+    cancelled: u32,
   },
 }
 
@@ -187,12 +193,34 @@ impl AgentsPanel {
         );
       }
     }
+    let tasks: std::collections::HashMap<_, _> = sources
+      .workflows
+      .iter()
+      .filter(|run| run.state == WorkflowRunState::Running)
+      .flat_map(|run| &run.agents)
+      .filter(|task| !task.status.is_terminal() && !task.label.trim().is_empty())
+      .filter_map(|task| Some((task.child_session_id.as_deref()?, task.label.as_str())))
+      .collect();
     let agents: Vec<_> = shown
       .iter()
       .zip(roster_lines(&shown))
       .enumerate()
-      .map(|(index, (member, line))| {
-        let status = status(member.entry).unwrap_or_else(|| settled_status(member.entry));
+      .map(|(index, (member, mut line))| {
+        if let Some(label) = member.entry["summary"]["sessionId"]
+          .as_str()
+          .and_then(|id| tasks.get(id))
+        {
+          let task = one_line(label.trim());
+          line.note = Some(match line.note.take() {
+            Some(note) if note.starts_with(&task) => note,
+            Some(note) => format!("{task}: {note}"),
+            None => task,
+          });
+        }
+        if queued_child(member.entry) || line.status == "queued" {
+          line.admission = None;
+        }
+        let status = status(member.entry).or_else(|| settled_status(member.entry, &line));
         let mut row = agent_row(
           member.entry,
           line,
@@ -221,21 +249,16 @@ impl AgentsPanel {
     let mut running_nested = 0;
     let mut queued = 0;
     for row in &agents {
-      if row.activity == AgentActivity::Idle {
-        continue;
+      match row.load() {
+        Load::Inactive | Load::Resting => continue,
+        Load::ChildQueued | Load::ProviderQueued => queued += 1,
+        Load::Waiting | Load::Active | Load::Generating => {}
       }
       if row.line.depth == 1 {
         running_direct += 1;
       } else {
         running_nested += 1;
       }
-      queued += usize::from(matches!(
-        row.activity,
-        AgentActivity::Working {
-          phase: TurnPhase::Queued,
-          ..
-        }
-      ));
     }
     let paused = sources
       .workers
@@ -248,28 +271,18 @@ impl AgentsPanel {
       .iter()
       .filter(|activity| activity.running())
       .map(|activity| JobRow::Bash {
-        command: activity.command.clone(),
+        command: one_line(&activity.command),
         started_ms: activity.started_at.as_deref().and_then(wall_ms),
       });
     let runs = sources
       .workflows
       .iter()
       .filter(|run| run.state == WorkflowRunState::Running)
-      .map(|run| JobRow::Workflow {
-        name: run.name.clone(),
-        phase: run
-          .phases
-          .iter()
-          .find(|phase| phase.state == WorkflowPhaseState::Active)
-          .map(|phase| phase.title.clone()),
-        done: run.done,
-        failed: run.failed,
-        spawned: run.spawned,
-      });
+      .map(workflow_job);
     let session_jobs = sources.session_jobs.iter().map(|job| JobRow::Session {
       kind: job.kind,
       id: job.id.clone(),
-      label: job.label.clone(),
+      label: one_line(&job.label),
       started_ms: job.started_at_ms,
     });
     Self {
@@ -304,6 +317,35 @@ pub(crate) struct PanelSources<'a> {
   pub(crate) session_jobs: &'a [WaitingJob],
   pub(crate) direct_tasks: usize,
   pub(crate) pending_reports: usize,
+}
+
+fn workflow_job(run: &WorkflowRunSnapshot) -> JobRow {
+  let (mut running, mut queued, mut cached, mut cancelled) = (0, 0, 0, 0);
+  for agent in &run.agents {
+    match agent.status {
+      WorkflowAgentStatus::Running => running += 1,
+      WorkflowAgentStatus::Queued => queued += 1,
+      WorkflowAgentStatus::Cached => cached += 1,
+      WorkflowAgentStatus::Cancelled => cancelled += 1,
+      WorkflowAgentStatus::Done | WorkflowAgentStatus::Failed => {}
+    }
+  }
+  JobRow::Workflow {
+    name: one_line(&run.name),
+    phase: run
+      .phases
+      .iter()
+      .find(|phase| phase.state == WorkflowPhaseState::Active)
+      .map(|phase| one_line(&phase.title)),
+    done: run.done,
+    failed: run.failed,
+    spawned: run.spawned,
+    concurrency: run.concurrency,
+    running,
+    queued,
+    cached,
+    cancelled,
+  }
 }
 
 fn summary_flag(summary: &Value, name: &str) -> bool {
@@ -346,19 +388,22 @@ fn typed<T: serde::de::DeserializeOwned>(summary: &Value, name: &str) -> Option<
     .and_then(|value| T::deserialize(value).ok())
 }
 
-fn settled_status(entry: &Value) -> TreeStatus {
+fn settled_status(entry: &Value, line: &RosterLine) -> Option<TreeStatus> {
   match typed(&entry["summary"], "treeStatus") {
-    Some(TreeStatus::Running) => TreeStatus::Cancelled,
-    Some(status) => status,
-    None if status_label(entry) == "failed" => TreeStatus::Failed,
-    None => TreeStatus::Finished,
+    Some(TreeStatus::Running) | None => match line.status.as_str() {
+      "failed" => Some(TreeStatus::Failed),
+      "done" | "finished" => Some(TreeStatus::Finished),
+      "cancelled" => Some(TreeStatus::Cancelled),
+      _ => None,
+    },
+    terminal => terminal,
   }
 }
 
 fn agent_row(
   entry: &Value,
   line: RosterLine,
-  status: TreeStatus,
+  status: Option<TreeStatus>,
   running_children: usize,
   anchor: Instant,
   anchor_ms: u64,
@@ -368,7 +413,7 @@ fn agent_row(
   let created_ms = time(summary.get("created"));
   let settled = AgentRow {
     line,
-    status,
+    status: status.unwrap_or(TreeStatus::Running),
     role: typed(summary, "treeRole"),
     scope: typed(summary, "treeScope").unwrap_or_default(),
     elapsed_secs: None,
@@ -384,7 +429,8 @@ fn agent_row(
     worker: None,
   };
   match status {
-    TreeStatus::Finished | TreeStatus::Failed | TreeStatus::Cancelled => {
+    None => settled,
+    Some(TreeStatus::Finished | TreeStatus::Failed | TreeStatus::Cancelled) => {
       let ended_ms = time(summary.get("lastActivityAt")).or_else(|| time(summary.get("modified")));
       AgentRow {
         elapsed_secs: created_ms
@@ -393,7 +439,7 @@ fn agent_row(
         ..settled
       }
     }
-    TreeStatus::Running => {
+    Some(TreeStatus::Running) => {
       let current: Option<CurrentTool> = typed(summary, "currentTool");
       let retry: Option<RetryWait> = typed(summary, "retry");
       let park: Option<QuotaPark> = typed(summary, "quotaPark");
@@ -422,7 +468,7 @@ fn agent_row(
           }
         }
         (None, _) => AgentActivity::Working {
-          phase: phase(entry, retry.is_some(), tool.is_some()),
+          phase: phase(entry, &settled.line, retry.is_some(), tool.is_some()),
           since: created_ms.map_or(anchor, |created| instant_at(anchor, anchor_ms, created)),
         },
       };
@@ -440,33 +486,97 @@ fn agent_row(
   }
 }
 
-fn phase(entry: &Value, retrying: bool, tool_running: bool) -> TurnPhase {
+fn phase(entry: &Value, line: &RosterLine, retrying: bool, tool_running: bool) -> TurnPhase {
   let summary = &entry["summary"];
-  let label = entry.get("statusLabel").and_then(Value::as_str);
   let worker_state = summary.get("workerState").and_then(Value::as_str);
-  if label == Some("queued") || queued_child(entry) {
+  if line.status == "queued" || queued_child(entry) {
     TurnPhase::Queued
-  } else if label == Some("recovering") || worker_state.is_some_and(|state| state != "ready") {
+  } else if line.status == "recovering" || worker_state.is_some_and(|state| state != "ready") {
     TurnPhase::Reconnecting
   } else if retrying {
     TurnPhase::Retrying
   } else if summary_flag(summary, "isCompacting") {
     TurnPhase::Compacting
-  } else if summary_admission(summary) == Some(ModelAdmission::Queued) {
+  } else if line.admission == Some(ModelAdmission::Queued) {
     TurnPhase::Queued
   } else if tool_running
     || summary_flag(summary, "isRunningTools")
     || summary_flag(summary, "isBashRunning")
   {
     TurnPhase::RunningTool
-  } else if summary_flag(summary, "isStreaming") {
+  } else if line.admission == Some(ModelAdmission::Generating)
+    || summary_flag(summary, "isStreaming")
+  {
     TurnPhase::Thinking
   } else {
     TurnPhase::Requesting
   }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Load {
+  Active,
+  Waiting,
+  ChildQueued,
+  ProviderQueued,
+  Generating,
+  Inactive,
+  Resting,
+}
+
 impl AgentRow {
+  fn load(&self) -> Load {
+    match self.activity {
+      AgentActivity::Idle
+        if self.status == TreeStatus::Running
+          && self.worker.is_none()
+          && self.line.status != "idle" =>
+      {
+        Load::Inactive
+      }
+      AgentActivity::Idle => Load::Resting,
+      AgentActivity::Working {
+        phase: TurnPhase::Queued,
+        ..
+      } if self.line.admission == Some(ModelAdmission::Queued) => Load::ProviderQueued,
+      AgentActivity::Working {
+        phase: TurnPhase::Queued,
+        ..
+      } => Load::ChildQueued,
+      AgentActivity::Working {
+        phase: TurnPhase::Thinking,
+        ..
+      } if self.line.admission == Some(ModelAdmission::Generating) => Load::Generating,
+      AgentActivity::Waiting(_)
+      | AgentActivity::Parked(_)
+      | AgentActivity::Background { .. }
+      | AgentActivity::Working {
+        phase: TurnPhase::Requesting | TurnPhase::Reconnecting | TurnPhase::Retrying,
+        ..
+      } => Load::Waiting,
+      AgentActivity::Working { .. } => Load::Active,
+    }
+  }
+
+  fn indicator_text(&self, view: &PanelView<'_>, load: Load) -> Option<String> {
+    let label = match load {
+      Load::Generating => "Generating",
+      Load::ProviderQueued => "Provider queued",
+      Load::ChildQueued => "Child queued",
+      Load::Active | Load::Resting | Load::Inactive | Load::Waiting => {
+        return self
+          .activity
+          .indicator(view.now, view.now_ms)
+          .map(|indicator| indicator.text);
+      }
+    };
+    let AgentActivity::Working { since, .. } = self.activity else {
+      return None;
+    };
+    let elapsed = format_working_elapsed(view.now.saturating_duration_since(since).as_secs());
+    Some(format!("{label}{SEP}{elapsed}"))
+  }
+
   #[must_use]
   pub fn quiet_secs(&self, stuck_after_secs: u64, now_ms: u64) -> Option<u64> {
     match &self.activity {
@@ -491,7 +601,7 @@ pub(crate) fn render_agents_panel(
   theme: &Theme,
   width: usize,
 ) -> Vec<Line> {
-  if !panel.shown(view.mode) {
+  if width == 0 || !panel.shown(view.mode) {
     return Vec::new();
   }
   let total = panel.agents.len() + panel.jobs.len();
@@ -500,13 +610,32 @@ pub(crate) fn render_agents_panel(
     PinnedAgents::Off | PinnedAgents::Full => total,
   };
   let hidden = total - visible;
-  let mut rows: Vec<Line> = panel
+  let agent_slots = panel
     .agents
-    .iter()
-    .map(|row| agent_line(row, view, theme))
-    .chain(panel.jobs.iter().map(|job| job_line(job, view, theme)))
-    .take(visible)
-    .collect();
+    .len()
+    .min(visible.saturating_sub(usize::from(!panel.jobs.is_empty())));
+  let mut rows = vec![title_line(panel, view, theme)];
+  let preview = hidden > 0;
+  let resting = |row: &&AgentRow| preview && row.activity == AgentActivity::Idle;
+  let agents = panel.agents.iter();
+  rows.extend(
+    agents
+      .clone()
+      .filter(|row| !resting(row))
+      .chain(agents.filter(resting))
+      .take(agent_slots)
+      .map(|row| agent_line(row, view, theme, width)),
+  );
+  let workflow = |job: &&JobRow| preview && matches!(job, JobRow::Workflow { .. });
+  let jobs = panel.jobs.iter();
+  rows.extend(
+    jobs
+      .clone()
+      .filter(workflow)
+      .chain(jobs.filter(|job| !workflow(job)))
+      .take(visible - agent_slots)
+      .map(|job| job_line(job, view, theme, width)),
+  );
   if hidden > 0 {
     let keys = match view.expand_reach {
       ExpandReach::Focused => format!(" ({}: expand)", view.expand_key),
@@ -520,35 +649,37 @@ pub(crate) fn render_agents_panel(
       theme.fg_style(ThemeColor::Muted),
     )]);
   }
-  let mut out = vec![title_line(panel, view, theme)];
-  out.extend(rows);
-  out
+  let ellipsis = &ELLIPSIS[..width.min(ELLIPSIS.len())];
+  rows
     .iter()
-    .map(|row| truncate_line(row, width, ELLIPSIS))
+    .map(|row| truncate_line(row, width, ellipsis))
     .collect()
 }
 
 fn title_line(panel: &AgentsPanel, view: &PanelView<'_>, theme: &Theme) -> Line {
-  let quiet = panel
-    .agents
-    .iter()
-    .filter(|row| row.quiet_secs(view.stuck_after_secs, view.now_ms).is_some())
-    .count();
-  let in_state = |state: WorkerRunState| {
-    panel
-      .agents
-      .iter()
-      .filter(|row| row.worker == Some(state))
-      .count()
-  };
-  let settled = panel
-    .agents
-    .iter()
-    .filter(|row| row.status != TreeStatus::Running)
-    .count();
+  let (mut quiet, mut paused, mut idle, mut settled, mut waiting, mut working) = (0, 0, 0, 0, 0, 0);
+  let (mut child_queued, mut provider_queued, mut generating, mut inactive) = (0, 0, 0, 0);
+  for row in &panel.agents {
+    quiet += usize::from(row.quiet_secs(view.stuck_after_secs, view.now_ms).is_some());
+    if row.status != TreeStatus::Running {
+      settled += 1;
+      continue;
+    }
+    match row.load() {
+      Load::Active => working += 1,
+      Load::Waiting => waiting += 1,
+      Load::Resting if row.worker == Some(WorkerRunState::Paused) => paused += 1,
+      Load::Inactive => inactive += 1,
+      Load::Resting => idle += 1,
+      Load::ChildQueued => child_queued += 1,
+      Load::ProviderQueued => provider_queued += 1,
+      Load::Generating => generating += 1,
+    }
+  }
   let resting: Vec<String> = [
-    (in_state(WorkerRunState::Paused), "paused"),
-    (in_state(WorkerRunState::Idle), "idle"),
+    (paused, "paused"),
+    (idle, "idle"),
+    (inactive, "inactive"),
     (settled, "settled"),
   ]
   .into_iter()
@@ -607,6 +738,31 @@ fn title_line(panel: &AgentsPanel, view: &PanelView<'_>, theme: &Theme) -> Line 
       theme.fg_style(ThemeColor::Warning),
     ));
   }
+  if waiting + panel.queued + generating > 0 {
+    for (count, label, color) in [
+      (working, "active", ThemeColor::Muted),
+      (generating, "generating", ThemeColor::Muted),
+      (waiting, "waiting", ThemeColor::Warning),
+      (child_queued, "queued", ThemeColor::Warning),
+      (provider_queued, "provider queued", ThemeColor::Warning),
+    ] {
+      if count > 0 {
+        line.push(Span::styled(
+          format!("  {count} {label}"),
+          theme.fg_style(color),
+        ));
+      }
+    }
+  }
+  if panel.running_nested > 0 {
+    line.push(Span::styled(
+      format!(
+        "  {} direct, {} nested",
+        panel.running_direct, panel.running_nested
+      ),
+      theme.fg_style(ThemeColor::Muted),
+    ));
+  }
   if view.focused {
     line.push(Span::styled(
       format!(
@@ -663,21 +819,13 @@ fn since_secs(start_ms: u64, now_ms: u64) -> u64 {
   now_ms.saturating_sub(start_ms) / 1_000
 }
 
-fn agent_line(row: &AgentRow, view: &PanelView<'_>, theme: &Theme) -> Line {
+fn agent_line(row: &AgentRow, view: &PanelView<'_>, theme: &Theme, width: usize) -> Line {
   let muted = theme.fg_style(ThemeColor::Muted);
   let dim = theme.fg_style(ThemeColor::Dim);
   let warning = theme.fg_style(ThemeColor::Warning);
   let quiet = row.quiet_secs(view.stuck_after_secs, view.now_ms);
-  let indicator = row.activity.indicator(view.now, view.now_ms);
-  let busy = indicator.as_ref().is_some_and(|indicator| indicator.busy);
-  let waiting = matches!(
-    row.activity,
-    AgentActivity::Working {
-      phase: TurnPhase::Queued,
-      ..
-    }
-  );
-  let active = busy && !waiting;
+  let load = row.load();
+  let active = matches!(load, Load::Active | Load::Generating);
   let (icon, outcome) = match row.status {
     TreeStatus::Finished => (
       Span::styled(OK, theme.fg_style(ThemeColor::Success)),
@@ -688,6 +836,12 @@ fn agent_line(row: &AgentRow, view: &PanelView<'_>, theme: &Theme) -> Line {
       Some("failed"),
     ),
     TreeStatus::Cancelled => (Span::styled(DOT_OFF, muted), Some("cancelled")),
+    TreeStatus::Running if load == Load::Inactive => {
+      (Span::styled(DOT_OFF, muted), Some("inactive"))
+    }
+    TreeStatus::Running if load == Load::Resting && row.worker.is_none() => {
+      (Span::styled(DOT_OFF, muted), Some("idle"))
+    }
     TreeStatus::Running => {
       let icon = match (quiet, active) {
         (Some(_), _) => Span::styled(WARN, warning),
@@ -704,19 +858,13 @@ fn agent_line(row: &AgentRow, view: &PanelView<'_>, theme: &Theme) -> Line {
     Span::raw(" "),
     icon,
     Span::raw(" "),
-    Span::styled(row.line.tree.clone(), dim),
-    Span::styled(row.line.name.clone(), theme.fg_style(ThemeColor::Accent)),
+    Span::styled(truncate_middle(&row.line.tree, width / 5, ELLIPSIS), dim),
+    Span::styled(
+      truncate_middle(&row.line.name, width / 3, ELLIPSIS),
+      theme.fg_style(ThemeColor::Accent),
+    ),
   ];
-  if let Some(role) = row.role {
-    line.push(Span::styled(format!("  {}", role_label(role)), muted));
-  }
-  if !row.scope.is_empty() {
-    line.push(Span::styled(
-      format!("  {}", scope_text(&row.scope, SCOPE_COLS)),
-      dim,
-    ));
-  }
-  line.push(Span::styled(format!("  {}", row.line.model), muted));
+  let identity = line.len();
   match row.worker {
     Some(WorkerRunState::Paused) => line.push(Span::styled("  paused", warning)),
     Some(WorkerRunState::Idle) => line.push(Span::styled("  idle", muted)),
@@ -729,9 +877,12 @@ fn agent_line(row: &AgentRow, view: &PanelView<'_>, theme: &Theme) -> Line {
     )
     | None => {}
   }
-  if let Some(indicator) = indicator {
+  if let Some(text) = row
+    .indicator_text(view, load)
+    .filter(|_| !(active && row.tool.is_some() && width < 80))
+  {
     line.push(Span::styled(
-      format!("  {}", indicator.text),
+      format!("  {text}"),
       theme.fg_style(ThemeColor::Text),
     ));
   }
@@ -775,6 +926,16 @@ fn agent_line(row: &AgentRow, view: &PanelView<'_>, theme: &Theme) -> Line {
       warning,
     ));
   }
+  if let Some(note) = &row.line.note {
+    line.push(Span::styled(
+      format!("  {note}"),
+      theme.fg_style(ThemeColor::Text),
+    ));
+  }
+  if line_width(&line) + str_width(ELLIPSIS) + 2 >= width {
+    return line;
+  }
+  let activity_end = line.len();
   if let Some(context) = row.context {
     let percent = context.percent();
     line.push(Span::styled(
@@ -793,13 +954,29 @@ fn agent_line(row: &AgentRow, view: &PanelView<'_>, theme: &Theme) -> Line {
   if let Some(cost) = row.cost.filter(|cost| *cost > 0.0) {
     line.push(Span::styled(format!("  ${cost:.2}"), dim));
   }
-  if let Some(note) = &row.line.note {
-    line.push(Span::styled(format!("  {note}"), dim));
+  let mut details = Line::new();
+  if let Some(role) = row.role {
+    details.push(Span::styled(format!("  {}", role_label(role)), muted));
   }
+  if !row.scope.is_empty() {
+    details.push(Span::styled(
+      format!("  {}", scope_text(&row.scope, SCOPE_COLS)),
+      dim,
+    ));
+  }
+  if row.line.model != "-" || row.role.is_some() {
+    details.push(Span::styled(format!("  {}", row.line.model), muted));
+  }
+  let at = if line_width(&line) + line_width(&details) <= width {
+    identity
+  } else {
+    activity_end
+  };
+  line.splice(at..at, details);
   line
 }
 
-fn job_line(job: &JobRow, view: &PanelView<'_>, theme: &Theme) -> Line {
+fn job_line(job: &JobRow, view: &PanelView<'_>, theme: &Theme, width: usize) -> Line {
   let muted = theme.fg_style(ThemeColor::Muted);
   let push_elapsed = |line: &mut Line, started_ms: &Option<u64>| {
     if let Some(start) = started_ms {
@@ -837,20 +1014,51 @@ fn job_line(job: &JobRow, view: &PanelView<'_>, theme: &Theme) -> Line {
       done,
       failed,
       spawned,
+      running,
+      queued,
+      cached,
+      cancelled,
+      concurrency,
     } => {
+      let name = truncate_middle(name, width / 4, ELLIPSIS);
       line.push(Span::styled(
         format!("workflow {name}"),
         theme.fg_style(ThemeColor::Accent),
       ));
+      line.push(Span::styled(
+        format!("  {running}/{concurrency} running"),
+        muted,
+      ));
+      for (count, label, tone) in [
+        (*queued, "queued", ThemeColor::Warning),
+        (
+          failed.saturating_sub(*cancelled),
+          "failed",
+          ThemeColor::Error,
+        ),
+        (*cancelled, "cancelled", ThemeColor::Warning),
+        (*cached, "cached", ThemeColor::Muted),
+      ] {
+        if count > 0 {
+          line.push(Span::styled(
+            format!(", {count} {label}"),
+            theme.fg_style(tone),
+          ));
+        }
+      }
+      if *spawned > 0 {
+        line.push(Span::styled(
+          format!("  {}/{spawned} done", done.saturating_sub(*cached)),
+          muted,
+        ));
+      }
       if let Some(phase) = phase {
         line.push(Span::styled(format!("  {phase}"), muted));
       }
-      let progress = if *failed > 0 {
-        format!("  {done}/{spawned} done, {failed} failed")
-      } else {
-        format!("  {done}/{spawned} done")
-      };
-      line.push(Span::styled(progress, muted));
+      line.push(Span::styled(
+        "  /workflows",
+        theme.fg_style(ThemeColor::Dim),
+      ));
     }
     JobRow::Session {
       kind,
@@ -863,6 +1071,7 @@ fn job_line(job: &JobRow, view: &PanelView<'_>, theme: &Theme) -> Line {
         WaitingJobKind::Shell => ("shell", ThemeColor::BashMode),
         WaitingJobKind::Unknown => ("job", ThemeColor::Accent),
       };
+      let id = truncate_middle(id.as_str(), width / 3, ELLIPSIS);
       line.push(Span::styled(format!("{name} {id}"), theme.fg_style(color)));
       if !label.is_empty() {
         line.push(Span::styled(format!("  {label}"), muted));

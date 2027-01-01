@@ -3,6 +3,7 @@ import ../../bend/slash_args.bend as Sa
 import ../../bend/ffi_slash_args.bend as FSa
 import ../../bend/wire.bend as Wr
 import ../base.bend as LawsBase
+import ../gateway_answer.bend as GatewayAnswer
 
 def sae_text(k: Nat, a: String, rest: String) -> String:
   Wr.put_nat(k, Wr.put_str(a, rest))
@@ -15,6 +16,8 @@ def sae_req(q: FSa.Req, rest: String) -> String:
       sae_text(1n, a, rest)
     case FSa.QWords{a}:
       sae_text(2n, a, rest)
+    case FSa.QCommand{long, a}:
+      Wr.put_nat(3n, Wr.put_bool(long, Wr.put_str(a, rest)))
     case FSa.QAutonomous{a}:
       sae_text(4n, a, rest)
 
@@ -81,6 +84,8 @@ def sae_reply(q: FSa.Req) -> String:
       sae_auto(Sa.auto(a))
     case FSa.QWords{a}:
       LawsBase.wire_spell_strs(Sa.words(a), "")
+    case FSa.QCommand{long, a}:
+      sae_auto(Sa.auto_command(a))
     case FSa.QAutonomous{a}:
       sae_auto(Sa.auto(a))
 
@@ -91,6 +96,8 @@ def sae_fits(q: FSa.Req) -> Bool:
     case FSa.QAuto{a}:
       LawsBase.wire_fits(String.length(a))
     case FSa.QWords{a}:
+      LawsBase.wire_fits(String.length(a))
+    case FSa.QCommand{long, a}:
       LawsBase.wire_fits(String.length(a))
     case FSa.QAutonomous{a}:
       LawsBase.wire_fits(String.length(a))
@@ -130,3 +137,20 @@ law slash_args_entry_unknown_tag:
 
 law slash_args_entry_example:
   {[FSa.ffi("0,0,"), FSa.ffi("0,9,--budget="), FSa.ffi("0,6,resume"), FSa.ffi("1,2,on"), FSa.ffi("1,11,on --gate=x"), FSa.ffi("1,6,fix it"), FSa.ffi("2,7,a 'b c'"), FSa.ffi("3,3, a "), FSa.ffi("4,3,off"), FSa.ffi("5,0,"), FSa.ffi("0,0,x")] == ["27,/goal is removed: use /auto", "27,/goal is removed: use /auto", "27,/goal is removed: use /auto", "1,0,0,0,0,0,0,", "1,0,0,0,0,1,1,1,1,x0,0,0,", "4,6,fix it", "2,1,a3,b c", Wr.err("slash_args: malformed request"), "2,", Wr.err("slash_args: malformed request"), Wr.err("slash_args: malformed request")] : List<&2, String>}
+
+def sae_literal(a: Char, between: String, b: Char, gap: String, prompt: String) -> String:
+  "on" ++ SCon{a, between ++ ("--" ++ SCon{b, gap ++ prompt})}
+
+law slash_args_verbatim:
+  for +long: Bool
+  for +a: Char
+  for +between: String
+  for +b: Char
+  for +gap: String
+  for +c: Char
+  for +t: String
+  for +first: {GatewayAnswer.ga_empty(SCon{a, between}) == True{} : Bool}
+  for +second: {GatewayAnswer.ga_empty(SCon{b, gap}) == True{} : Bool}
+  for +start: {GatewayAnswer.ga_white(c) == False{} : Bool}
+  for fit: {LawsBase.wire_fits(String.length(sae_literal(a, between, b, gap, SCon{c, t}))) == True{} : Bool}
+  {FSa.ffi("3," ++ SCon{LawsBase.wire_bool_char(long), LawsBase.wire_dec_str(sae_literal(a, between, b, gap, SCon{c, t}), "")}) == "4," ++ LawsBase.wire_dec_str(SCon{c, t}, "") : String}

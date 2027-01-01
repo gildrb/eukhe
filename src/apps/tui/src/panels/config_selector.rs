@@ -136,6 +136,11 @@ impl ConfigSelector {
     self.search.value()
   }
 
+  pub(crate) fn take_search(&mut self, pending: Self) {
+    self.search = pending.search;
+    self.apply_filter();
+  }
+
   pub fn set_query(&mut self, query: &str) {
     self.search.prefill(query);
     self.apply_filter();
@@ -378,7 +383,11 @@ impl ConfigSelector {
 
   #[must_use]
   pub fn render(&self, theme: &Theme, width: usize, kb: &KeybindingsManager) -> Vec<Line> {
-    let frame = self.kind.frame(kb);
+    let mut frame = self.kind.frame(kb);
+    if self.kind == SelectorKind::Effort && self.rows.is_empty() {
+      frame.empty = "Loading thinking levels…";
+      frame.primary_hint = None;
+    }
     let title = vec![theme.fg_span(ThemeColor::Accent, frame.title)];
     let mut lines = vec![Vec::new(), title, Vec::new()];
     lines.extend(crate::panels::menu_panel::search_field_lines(

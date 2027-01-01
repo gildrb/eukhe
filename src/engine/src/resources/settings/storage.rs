@@ -166,7 +166,9 @@ fn process_lock(path: &Path) -> MutexGuard<'static, ()> {
   static LOCKS: OnceLock<Mutex<HashMap<PathBuf, &'static Mutex<()>>>> = OnceLock::new();
   let registry = LOCKS.get_or_init(|| Mutex::new(HashMap::new()));
   let lock = {
-    let mut registry = registry.lock().expect("settings process-lock registry");
+    let mut registry = registry
+      .lock()
+      .unwrap_or_else(std::sync::PoisonError::into_inner);
     *registry
       .entry(path.to_path_buf())
       .or_insert_with(|| Box::leak(Box::new(Mutex::new(()))))
@@ -193,6 +195,34 @@ fn stat_identity(metadata: &fs::Metadata) -> FileIdentity {
     mtime_sec: metadata.mtime(),
     mtime_nsec: metadata.mtime_nsec(),
     len: metadata.len(),
+  }
+}
+
+#[derive(PartialEq, Eq)]
+pub(super) struct DocumentIdentities {
+  global: Option<FileIdentity>,
+  project: Option<FileIdentity>,
+}
+
+impl DocumentIdentities {
+  pub(super) fn capture(storage: &dyn SettingsStorage) -> Option<Self> {
+    let identity = |path: &Path| {
+      eukhe_platform::fs::missing(fs::metadata(path))
+        .ok()
+        .map(|metadata| metadata.as_ref().map(stat_identity))
+    };
+    let global = identity(storage.global_location()?)?;
+    let project = if storage.project_is_global() {
+      None
+    } else {
+      identity(
+        &storage
+          .project_dir()?
+          .join(CONFIG_DIR_NAME)
+          .join("settings.json"),
+      )?
+    };
+    Some(Self { global, project })
   }
 }
 
@@ -402,7 +432,9 @@ impl SettingsStorage for InMemorySettingsStorage {
     } else {
       &self.project
     };
-    let mut guard = slot.lock().unwrap();
+    let mut guard = slot
+      .lock()
+      .unwrap_or_else(std::sync::PoisonError::into_inner);
     if let Some(next) = update(guard.clone()) {
       *guard = Some(next);
     }

@@ -24,6 +24,7 @@ use super::{
   UnpinnedChildModel, Value, PROMPT_TIMEOUT_MS, RENAME_TIMEOUT_MS, STATE_TIMEOUT_MS,
 };
 use crate::timeouts;
+use crate::worker::Worker;
 
 async fn resolve_child_model_allowlisted(
   this: &SupervisorChildSessionsInner,
@@ -242,6 +243,33 @@ impl SupervisorChildSessionsInner {
     Ok(stats_usage(&stats))
   }
 
+  async fn leader_read(&self, session_id: &str, ticket: Option<&Value>) -> Result<LeaderRead> {
+    let busy = if let Some(ticket) = ticket {
+      let state = self
+        .durable_command(session_id, STATE_TIMEOUT_MS, |selector| {
+          DaemonCommand::GetState {
+            id: None,
+            active_session_id: selector.to_owned(),
+            rest: Map::from_iter([(Worker::FIRST_PROMPT.to_owned(), ticket.clone())]),
+          }
+        })
+        .await?;
+      if state[Worker::FIRST_PROMPT] == true {
+        return Ok(LeaderRead::Done);
+      }
+      state["busy"]
+        .as_bool()
+        .context("missing first prompt activity")?
+    } else {
+      self.child_busy(&self.durable_selector(session_id)).await?
+    };
+    Ok(if busy {
+      LeaderRead::Running
+    } else {
+      LeaderRead::Idle
+    })
+  }
+
   fn kickoff(&self, request: &durable::RlmChildPromptRequest) -> (String, Value) {
     let content = format!("{}\n\n{}", request.kind.label(), request.prompt);
     let mut from = json!({ "activeSessionId": self.parent_active_session_id });
@@ -342,8 +370,13 @@ impl durable::RlmSubagentHost for SupervisorChildSessions {
         let cwd = match request.workspace {
           WorkspaceMode::Shared => parent_cwd,
           WorkspaceMode::Isolated => {
+            let scope = request
+              .tree
+              .as_ref()
+              .map_or(&[][..], |place| place.scope.as_slice());
             let workspace =
-              ChildWorkspace::at(this.workspace_root(&request.child.rlm_child_id, &identity)?);
+              ChildWorkspace::at(this.workspace_root(&request.child.rlm_child_id, &identity)?)
+                .with_copy_scope(scope);
             let work_root = eukhe_platform::dirs::work_root_of(&this.agent_dir);
             let state: Vec<&Path> = [Some(this.agent_dir.as_path()), work_root.as_deref()]
               .into_iter()
@@ -391,6 +424,23 @@ impl durable::RlmSubagentHost for SupervisorChildSessions {
       }
       let key = request.idempotency_key.clone();
       let (content, kickoff) = this.kickoff(&request);
+      let deadline = tokio::time::Instant::now() + Duration::from_millis(PROMPT_TIMEOUT_MS);
+      let turn = {
+        let mut calls = this.durable_calls();
+        if let Some(cohort) = calls.cohorts.remove(&request.session_id) {
+          calls.first_prompts.turn(cohort)
+        } else {
+          Turn::Open
+        }
+      };
+      let leader = match turn {
+        Turn::Lead(leader) => Some(leader),
+        Turn::Follow(follower) => {
+          follower.wait(deadline).await;
+          None
+        }
+        Turn::Open => None,
+      };
       let make = |selector: &str| DaemonCommand::Prompt {
         id: None,
         active_session_id: selector.to_owned(),
@@ -410,27 +460,14 @@ impl durable::RlmSubagentHost for SupervisorChildSessions {
           rlm_notice_nonce: None,
           reply_to: None,
         },
-        rest: Map::default(),
-      };
-      let deadline = tokio::time::Instant::now() + Duration::from_millis(PROMPT_TIMEOUT_MS);
-      let turn = {
-        let mut calls = this.durable_calls();
-        if let Some(cohort) = calls.cohorts.remove(&request.session_id) {
-          calls.first_prompts.turn(cohort)
+        rest: if leader.is_some() {
+          Map::from_iter([(Worker::FIRST_PROMPT.to_owned(), json!(request.session_id))])
         } else {
-          Turn::Open
-        }
-      };
-      let leader = match turn {
-        Turn::Lead(leader) => Some(leader),
-        Turn::Follow(follower) => {
-          follower.wait(deadline).await;
-          None
-        }
-        Turn::Open => None,
+          Map::default()
+        },
       };
       let mut pause = SUPERVISOR_RETRY_BASE;
-      loop {
+      let response = loop {
         match this
           .durable_command(&request.session_id, PROMPT_TIMEOUT_MS, &make)
           .await
@@ -443,29 +480,25 @@ impl durable::RlmSubagentHost for SupervisorChildSessions {
             pause = (pause * 2).min(SUPERVISOR_RETRY_MAX);
           }
           outcome => {
-            outcome.map_err(|error| {
+            break outcome.map_err(|error| {
               error.context(format!("prompt RLM child session {}", request.session_id))
             })?;
-            break;
           }
         }
-      }
+      };
       this.durable_calls().done.insert(key);
       if let Some(leader) = leader {
-        let session_id = request.session_id;
-        tokio::spawn(leader.watch(move || {
-          let (this, session_id) = (Arc::clone(&this), session_id.clone());
-          async move {
-            match this.child_usage(&session_id).await {
-              Ok(None) => match this.child_busy(&this.durable_selector(&session_id)).await {
-                Ok(true) => LeaderRead::Running,
-                Ok(false) => LeaderRead::Idle,
+        tokio::spawn(async move {
+          let ticket = response.get(Worker::FIRST_PROMPT);
+          leader
+            .watch(|| async {
+              match this.leader_read(&request.session_id, ticket).await {
+                Ok(read) => read,
                 Err(_) => LeaderRead::Done,
-              },
-              Ok(Some(_)) | Err(_) => LeaderRead::Done,
-            }
-          }
-        }));
+              }
+            })
+            .await;
+        });
       }
       Ok(())
     })

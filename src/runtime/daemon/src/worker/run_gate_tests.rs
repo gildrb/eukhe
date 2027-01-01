@@ -3,7 +3,7 @@ use std::sync::{Arc, Mutex};
 use eukhe_durable::types::SubmissionId;
 use serde_json::json;
 
-use super::{lock_core, Quiesced, RunAdmission};
+use super::{lock_core, AdmissionState, Quiesced, RunAdmission};
 use crate::hosting::work_gate::{QuiesceAnswer, Work};
 use crate::journal::WorkerRecoveryJournal;
 use crate::protocol::{response_failure, response_success};
@@ -23,9 +23,17 @@ async fn a_run_start_waits_at_a_quiesced_gate_until_it_opens() {
   assert!(futures::poll!(&mut waiting).is_pending());
   lock_core(&core).run_gate.open();
   let admission = waiting.await;
-  assert_eq!(lock_core(&core).run_gate.admissions, 1);
+  assert!(lock_core(&core).run_gate.admitted());
+  assert!(matches!(
+    &lock_core(&core).run_gate.admission,
+    AdmissionState::Exclusive { .. }
+  ));
   drop(admission);
-  assert_eq!(lock_core(&core).run_gate.admissions, 0);
+  assert!(!lock_core(&core).run_gate.admitted());
+  assert!(matches!(
+    &lock_core(&core).run_gate.admission,
+    AdmissionState::None
+  ));
 }
 
 #[test]
@@ -35,15 +43,48 @@ fn a_new_admission_or_reset_invalidates_child_placement() -> Result<(), Quiesced
   let id = SubmissionId::from_number(1);
   let prompt = RunAdmission::try_enter(&core)?;
   prompt.record_child_submission(id);
+  assert_eq!(lock_core(&core).run_gate.child_submission(), Some(id));
   drop(prompt);
   assert_eq!(lock_core(&core).run_gate.child_submission(), Some(id));
+  assert!(matches!(
+    &lock_core(&core).run_gate.admission,
+    AdmissionState::Retained { .. }
+  ));
 
   let next = RunAdmission::try_enter(&core)?;
   assert_eq!(lock_core(&core).run_gate.child_submission(), None);
+  assert!(matches!(
+    &lock_core(&core).run_gate.admission,
+    AdmissionState::Exclusive { .. }
+  ));
   lock_core(&core).run_gate.clear_child_submission();
+  assert!(matches!(
+    &lock_core(&core).run_gate.admission,
+    AdmissionState::Shared { .. }
+  ));
   next.record_child_submission(SubmissionId::from_number(2));
   drop(next);
   assert_eq!(lock_core(&core).run_gate.child_submission(), None);
+  assert!(matches!(
+    &lock_core(&core).run_gate.admission,
+    AdmissionState::None
+  ));
+  Ok(())
+}
+
+#[test]
+fn clearing_a_retained_child_submission_forgets_it() -> Result<(), Quiesced> {
+  let core = Arc::new(Mutex::new(SessionCore::test_core(String::new())));
+  lock_core(&core).runtime_kind = crate::worker::RuntimeKind::Subagent;
+  let prompt = RunAdmission::try_enter(&core)?;
+  prompt.record_child_submission(SubmissionId::from_number(1));
+  drop(prompt);
+  lock_core(&core).run_gate.clear_child_submission();
+  assert_eq!(lock_core(&core).run_gate.child_submission(), None);
+  assert!(matches!(
+    &lock_core(&core).run_gate.admission,
+    AdmissionState::None
+  ));
   Ok(())
 }
 
@@ -54,15 +95,27 @@ fn neither_overlapping_admission_can_publish_after_the_other_drops() -> Result<(
   for first_drops in [true, false] {
     let first = RunAdmission::try_enter(&core)?;
     let second = RunAdmission::try_enter(&core)?;
+    assert!(matches!(
+      &lock_core(&core).run_gate.admission,
+      AdmissionState::Shared { .. }
+    ));
     let (finished, remaining) = if first_drops {
       (first, second)
     } else {
       (second, first)
     };
     drop(finished);
+    assert!(matches!(
+      &lock_core(&core).run_gate.admission,
+      AdmissionState::Shared { .. }
+    ));
     remaining.record_child_submission(SubmissionId::from_number(1));
     drop(remaining);
     assert_eq!(lock_core(&core).run_gate.child_submission(), None);
+    assert!(matches!(
+      &lock_core(&core).run_gate.admission,
+      AdmissionState::None
+    ));
   }
   Ok(())
 }

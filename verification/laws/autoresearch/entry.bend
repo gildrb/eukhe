@@ -9,6 +9,7 @@ import ../../bend/autoresearch/stats.bend as ArT
 import ../base.bend as LawsBase
 import ./model.bend as ArM
 import ../../spec/autoresearch/metric_line.bend as SL
+import ../../spec/autoresearch/step.bend as SP
 
 def ar_w_mnat(m: Maybe<&2, Nat>, rest: String) -> String:
   match m:
@@ -309,6 +310,73 @@ law autoresearch_step_is_model:
   for +qs: List<&2, FAr.Q>
   for fits: {ar_all_fit(qs) == True{} : Bool}
   {ar_replies(qs, ar_state(FAr.open(""))) == ar_spec(qs, ArS.St.empty()) : List<&2, String>} & {ar_feed(qs, ar_state(FAr.open(""))) == FAr.Live{ar_fold(qs, ArS.St.empty())} : FAr.St}
+
+def ar_frozen(s: ArS.St, e: ArS.Ev) -> ArS.Res:
+  SP.step(~ArD.Dec.cmp, ~ArL.metric, ~ArD.show, s, e)
+
+def ar_retain(r: ArS.Res, e: ArS.Ev, rest: List<&2, FAr.Q>) -> List<&2, FAr.Q>:
+  match r:
+    case ArS.Took{next, eff, stop}:
+      FAr.QEv{e} <> rest
+    case ArS.Refuse{reason}:
+      rest
+
+def ar_accepted(qs: List<&2, FAr.Q>, +s: ArS.St) -> List<&2, FAr.Q>:
+  match qs:
+    case Nil{}:
+      Nil{}
+    case FAr.QSnap{} <> rest:
+      ar_accepted(rest, s)
+    case FAr.QEv{+e} <> rest:
+      +r = ar_frozen(s, e)
+      ar_retain(r, e, ar_accepted(rest, ArM.ar_after(r, s)))
+
+def ar_frozen_end(qs: List<&2, FAr.Q>, +s: ArS.St) -> ArS.St:
+  match qs:
+    case Nil{}:
+      s
+    case FAr.QSnap{} <> rest:
+      ar_frozen_end(rest, s)
+    case FAr.QEv{e} <> rest:
+      ar_frozen_end(rest, ArM.ar_after(ar_frozen(s, e), s))
+
+def ar_took_reply(+reply: String) -> Bool:
+  String.eq(reply, "0,0,F") || String.eq(reply, "0,0,T") || String.eq(reply, "0,1,F") || String.eq(reply, "0,1,T") || String.eq(reply, "0,2,F") || String.eq(reply, "0,2,T")
+
+def ar_all_took(replies: List<&2, String>) -> Bool:
+  match replies:
+    case Nil{}:
+      True{}
+    case +reply <> rest:
+      Bool.and(ar_took_reply(reply), ar_all_took(rest))
+
+def ar_record(ok: Bool, e: ArS.Ev, rest: List<&2, FAr.Q>) -> List<&2, FAr.Q>:
+  match ok:
+    case True{}:
+      FAr.QEv{e} <> rest
+    case False{}:
+      rest
+
+def ar_journal(qs: List<&2, FAr.Q>, +st: FAr.St) -> List<&2, FAr.Q>:
+  match qs:
+    case Nil{}:
+      Nil{}
+    case FAr.QSnap{} <> rest:
+      ar_journal(rest, ar_state(FAr.step(st, ar_w_req(FAr.QSnap{}))))
+    case FAr.QEv{+e} <> rest:
+      ar_record(ar_took_reply(ar_reply_of(FAr.step(st, ar_w_ev(e)))), e, ar_journal(rest, ar_state(FAr.step(st, ar_w_ev(e)))))
+
+def ar_resume(+more: List<&2, FAr.Q>, +replayed: FAr.St, +running: FAr.St, -expected: ArS.St) -> Type:
+  {replayed == FAr.Live{expected} : FAr.St} & {replayed == running : FAr.St} & {ar_replies(more, replayed) == ar_replies(more, running) : List<&2, String>} & {ar_feed(more, replayed) == ar_feed(more, running) : FAr.St}
+
+def ar_recovery(+qs: List<&2, FAr.Q>, +accepted: List<&2, FAr.Q>, +st: FAr.St, -expected: ArS.St, +more: List<&2, FAr.Q>) -> Type:
+  {ar_journal(qs, st) == accepted : List<&2, FAr.Q>} & {ar_all_took(ar_replies(accepted, st)) == True{} : Bool} & ar_resume(more, ar_feed(accepted, st), ar_feed(qs, st), expected)
+
+law autoresearch_replay_accepted:
+  for +history: List<&2, FAr.Q>
+  for +more: List<&2, FAr.Q>
+  for fits: {ar_all_fit(history) == True{} : Bool}
+  ar_recovery(history, ar_accepted(history, ArS.St.empty()), ar_state(FAr.open("")), ar_frozen_end(history, ArS.St.empty()), more)
 
 law autoresearch_entry_example:
   {ar_reply_of(FAr.open("")) == "T" : String} & {ar_replies([FAr.QEv{ArS.Begin{1n}}, FAr.QEv{ArS.Init{ArS.Cfg{"n", "g", "ms", "", ArS.Lower{}, [], [], [], Some{2n}}, False{}, True{}}}, FAr.QEv{ArS.Begin{1n}}, FAr.QEv{ArS.Line{"METRIC ms=1.5"}}, FAr.QEv{ArS.Finish{False{}, 0n, False{}}}, FAr.QEv{ArS.Log{ArS.Keep{}, "d", None{}, 0n}}, FAr.QSnap{}], ar_state(FAr.open(""))) == ["1,63,autoresearch: no experiment yet; call autoresearch.init() first", "0,0,F", "0,0,F", "0,0,F", "0,0,F", "0,1,F", "1,1,n1,g2,ms0,0,0,0,0,1,2,0,0,1,1,0,1,0,FT1,F2,1,5,1,0,TF1,d0,1,F2,1,5,1,1,F2,1,5,1,1,0,"] : List<&2, String>} & {[ar_reply_of(FAr.step(ar_state(FAr.open("")), "8,")), ar_reply_of(FAr.step(ar_state(FAr.open("")), "7,x")), ar_reply_of(FAr.step(FAr.Refused{}, "7,"))] == [ar_malformed(), ar_malformed(), Wr.err("autoresearch: the open was refused")] : List<&2, String>}

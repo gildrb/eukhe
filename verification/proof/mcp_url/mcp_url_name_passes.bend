@@ -25,7 +25,7 @@ def mn.colon(x: String, +h: {McpUrl.mu_lacks(x, ':') == True{} : Bool}) -> {Stri
     case SNil{}:
       {==}
     case SCon{+c, +t}:
-      %Equal.sym(Bool, Char.is_eq(c, ':'), False{}, LT.mt.not_t(Char.is_eq(c, ':'), LT.mt.and_l(Bool.not(Char.is_eq(c, ':')), McpUrl.mu_lacks(t, ':'), h))) : {String.contains.if(t, ":", String.starts_with.go.if(SNil{}, t, _)) == False{} : Bool}
+      %Equal.sym(Bool, Char.is_eq(c, ':'), False{}, LT.mt.not_t(Char.is_eq(c, ':'), LT.mt.and_l(Bool.not(Char.is_eq(c, ':')), McpUrl.mu_lacks(t, ':'), h))) : {String.contains.if(t, ":", String.contains.pre(SNil{}, t, _)) == False{} : Bool}
       mn.colon(t, LT.mt.and_r(Bool.not(Char.is_eq(c, ':')), McpUrl.mu_lacks(t, ':'), h))
 
 def mn.parts(ps: List<&2, String>, h: {Nat.is_eq(List.length(&2, String, ps), 4n) == False{} : Bool}) -> {Mu.v4.parts(ps) == Mu.V4No{} : Mu.V4}:

@@ -133,6 +133,14 @@ struct Envelope<'a> {
 }
 
 #[derive(Deserialize)]
+struct RetainedRow<'a> {
+  #[serde(flatten)]
+  entry: FileEntry,
+  #[serde(flatten, borrow)]
+  meta: Envelope<'a>,
+}
+
+#[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct MetadataRow<'a> {
   #[serde(rename = "type")]
@@ -353,8 +361,16 @@ impl WindowedSessionStore {
         return Ok(None);
       };
       let text = line.as_str();
-      let Ok(meta) = serde_json::from_str::<Envelope>(text) else {
-        return Ok(None);
+      let (meta, mut entry) = if window_done {
+        let Ok(meta) = serde_json::from_str::<Envelope>(text) else {
+          return Ok(None);
+        };
+        (meta, None)
+      } else {
+        let Ok(RetainedRow { entry, meta }) = serde_json::from_str(text) else {
+          return Ok(None);
+        };
+        (meta, Some(entry))
       };
       if meta.kind == EntryKind::Session {
         if reader.position != 0
@@ -365,7 +381,7 @@ impl WindowedSessionStore {
         {
           return Ok(None);
         }
-        header = serde_json::from_str::<FileEntry>(text).ok();
+        header = entry.or_else(|| serde_json::from_str(text).ok());
         header_bytes = line.len() as u64 + 1;
         break;
       }
@@ -451,20 +467,17 @@ impl WindowedSessionStore {
           model = Some((provider, name));
         }
       }
-      let entry = if !window_done
-        || (on_path
-          && (meta.kind.is_setting()
-            || (!anthropic_warning_shown
-              && meta.custom_type == Some(CustomKind::AnthropicSubscriptionWarningShown))))
+      if window_done
+        && on_path
+        && (meta.kind.is_setting()
+          || (!anthropic_warning_shown
+            && meta.custom_type == Some(CustomKind::AnthropicSubscriptionWarningShown)))
       {
-        if let Ok(entry) = serde_json::from_str::<FileEntry>(text) {
-          Some(entry)
-        } else {
+        let Ok(setting) = serde_json::from_str(text) else {
           return Ok(None);
-        }
-      } else {
-        None
-      };
+        };
+        entry = Some(setting);
+      }
       if on_path {
         anthropic_warning_shown =
           anthropic_warning_shown || entry.as_ref().is_some_and(valid_warning_shown);
@@ -508,7 +521,8 @@ impl WindowedSessionStore {
       if !window_done {
         window_done = on_path && first_kept.as_deref() == Some(id);
         retained_start = reader.line_start;
-        retained.push(entry.expect("window entries parsed"));
+        let Some(entry) = entry else { return Ok(None) };
+        retained.push(entry);
         if is_user {
           first_user_line = Some(FirstUserLine::Retained(raw_entries.len()));
         }
@@ -517,11 +531,13 @@ impl WindowedSessionStore {
         first_user_line = Some(FirstUserLine::Older(line));
       }
     }
-    let Some(FileEntry::Header {
-      header: SessionHeader {
-        version: Some(3), ..
+    let Some(
+      header @ FileEntry::Header {
+        header: SessionHeader {
+          version: Some(3), ..
+        },
       },
-    }) = &header
+    ) = header
     else {
       return Ok(None);
     };
@@ -536,7 +552,7 @@ impl WindowedSessionStore {
       let mut row = serde_json::from_str::<serde_json::Value>(text).ok()?;
       row.get_mut("message").map(serde_json::Value::take)
     });
-    retained.push(header.expect("header checked"));
+    retained.push(header);
     retained.reverse();
     raw_entries.reverse();
     metadata_entries.reverse();

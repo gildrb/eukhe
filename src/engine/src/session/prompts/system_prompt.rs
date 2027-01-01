@@ -113,7 +113,31 @@ pub fn build_system_prompt(options: &BuildSystemPromptOptions) -> String {
   system_prompt_breakdown(options).assembled
 }
 
+#[must_use]
 pub fn system_prompt_breakdown(options: &BuildSystemPromptOptions) -> SystemPromptBreakdown {
+  let segments = system_prompt_segments(options, PromptDay::today());
+  let prefix = &segments[..segments.partition_point(|segment| segment.kind == SegmentKind::Static)];
+  let cached_prefix_len = prefix
+    .iter()
+    .map(|segment| segment.text.len())
+    .sum::<usize>()
+    + 2 * prefix.len().saturating_sub(1);
+  let assembled = segments
+    .iter()
+    .map(|segment| segment.text.as_ref())
+    .collect::<Vec<_>>()
+    .join("\n\n");
+  SystemPromptBreakdown {
+    segments,
+    assembled,
+    cached_prefix_len,
+  }
+}
+
+pub(crate) fn system_prompt_segments(
+  options: &BuildSystemPromptOptions,
+  day: PromptDay,
+) -> Vec<PromptSegment> {
   let mut segments: Vec<PromptSegment> = Vec::new();
   let harness_memory = if let Some(role) = options.memory {
     segments.push(PromptSegment::static_segment(
@@ -160,11 +184,6 @@ pub fn system_prompt_breakdown(options: &BuildSystemPromptOptions) -> SystemProm
       ));
     }
   }
-  let cached_prefix_len = segments
-    .iter()
-    .map(|segment| segment.text.len())
-    .sum::<usize>()
-    + 2 * segments.len().saturating_sub(1);
 
   let tools: &[&str] = options.selected_tools.as_deref().unwrap_or(&["python"]);
   let has_python = tools.contains(&"python");
@@ -252,19 +271,9 @@ pub fn system_prompt_breakdown(options: &BuildSystemPromptOptions) -> SystemProm
   segments.push(PromptSegment::dynamic_segment(
     "environment",
     "session configuration",
-    environment_section(options, has_python),
+    environment_section(options, has_python, day),
   ));
-
-  let assembled = segments
-    .iter()
-    .map(|segment| segment.text.as_ref())
-    .collect::<Vec<_>>()
-    .join("\n\n");
-  SystemPromptBreakdown {
-    segments,
-    assembled,
-    cached_prefix_len,
-  }
+  segments
 }
 
 pub const CLOSING_SEGMENT: &str = layers::CRITICAL.name;
@@ -302,11 +311,15 @@ fn context_files_section(context_files: &[(String, String)]) -> String {
   lines.join("\n")
 }
 
-fn environment_section(options: &BuildSystemPromptOptions, has_python: bool) -> String {
+fn environment_section(
+  options: &BuildSystemPromptOptions,
+  has_python: bool,
+  day: PromptDay,
+) -> String {
   let cwd = options.cwd.replace('\\', "/");
   let mut lines = Vec::new();
   if options.memory.is_none() {
-    lines.push(format!("Current date: {}", today()));
+    lines.push(format!("Current date: {day}"));
   }
   lines.push(format!("Working directory: {cwd}"));
   if options.vision_capable == Some(true) {
@@ -391,12 +404,24 @@ fn tree_line(place: &TreePlace) -> String {
   format!("Agent tree: you are {node} ({scope}). {room}{copy}")
 }
 
-pub(crate) fn today() -> String {
-  let days = std::time::SystemTime::now()
-    .duration_since(std::time::UNIX_EPOCH)
-    .map_or(0, |duration| duration.as_secs() / 86_400);
-  let (year, month, day) = eukhe_types::calendar::civil_from_days(days as i64);
-  format!("{year:04}-{month:02}-{day:02}")
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) struct PromptDay(u64);
+
+impl PromptDay {
+  pub(crate) fn today() -> Self {
+    let days = std::time::SystemTime::now()
+      .duration_since(std::time::UNIX_EPOCH)
+      .map_or(0, |duration| duration.as_secs() / 86_400);
+    Self(days)
+  }
+}
+
+impl std::fmt::Display for PromptDay {
+  fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+    let days = i64::try_from(self.0).map_err(|_| std::fmt::Error)?;
+    let (year, month, day) = eukhe_types::calendar::civil_from_days(days);
+    write!(f, "{year:04}-{month:02}-{day:02}")
+  }
 }
 
 fn format_prompt_guidelines(guidelines: &[String]) -> String {

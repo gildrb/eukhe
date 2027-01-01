@@ -261,7 +261,7 @@ def rpf.half_odd(m: Nat, +d: Nat) -> {Nat.divmod.go(1n+rpf.dbl(m), 1n, d, 0n) ==
       %rpf.add_succ(p, d) : {Nat.divmod.go(1n+rpf.dbl(p), 1n, 1n+d, 0n) == (_, 1n) : Nat & Nat}
       rpf.half_odd(p, 1n+d)
 
-def rpf.half_go(c: Nat, +d: Nat) -> {Nat.is_le(Pair.fst(Nat, Nat, Nat.divmod.go(c, 1n, d, 0n)), Nat.add(c, d)) == True{} : Bool}:
+def rpf.half_go(c: Nat, +d: Nat) -> {Nat.is_le(Nat.div.go(Nat.divmod.go(c, 1n, d, 0n)), Nat.add(c, d)) == True{} : Bool}:
   match c:
     case 0n:
       rpf.le_refl(d)
@@ -270,7 +270,7 @@ def rpf.half_go(c: Nat, +d: Nat) -> {Nat.is_le(Pair.fst(Nat, Nat, Nat.divmod.go(
         case 0n:
           rpf.le_succ(d)
         case 1n++q:
-          +F = Pair.fst(Nat, Nat, Nat.divmod.go(q, 1n, 1n+d, 0n))
+          +F = Nat.div.go(Nat.divmod.go(q, 1n, 1n+d, 0n))
           +h = Equal.trans(Bool, Nat.is_le(F, 1n+Nat.add(q, d)), Nat.is_le(F, Nat.add(q, 1n+d)), True{}, Equal.cong(Nat, Bool, z => Nat.is_le(F, z), 1n+Nat.add(q, d), Nat.add(q, 1n+d), Equal.sym(Nat, Nat.add(q, 1n+d), 1n+Nat.add(q, d), rpf.add_succ(q, d))), rpf.half_go(q, 1n+d))
           rpf.le_trans(F, 1n+Nat.add(q, d), 2n+Nat.add(q, d), h, rpf.le_succ(1n+Nat.add(q, d)))
 
@@ -287,14 +287,14 @@ def rpf.mid.t(+lo: Nat, +hi: Nat, +m: Nat, e: {Nat.add(m, m) == Nat.add(lo, hi) 
   %Equal.sym(Nat, Nat.add(Nat.add(lo, hi), 1n), 1n+Nat.add(lo, hi), rpf.add_one(Nat.add(lo, hi))) : {Nat.div(_, 2n) == m : Nat}
   %e : {Nat.div(1n+_, 2n) == m : Nat}
   %Equal.sym(Nat, Nat.add(m, m), rpf.dbl(m), rpf.add_dbl(m)) : {Nat.div(1n+_, 2n) == m : Nat}
-  %Equal.sym(Nat & Nat, Nat.divmod.go(1n+rpf.dbl(m), 1n, 0n, 0n), (Nat.add(m, 0n), 1n), rpf.half_odd(m, 0n)) : {Pair.fst(Nat, Nat, _) == m : Nat}
+  %Equal.sym(Nat & Nat, Nat.divmod.go(1n+rpf.dbl(m), 1n, 0n, 0n), (Nat.add(m, 0n), 1n), rpf.half_odd(m, 0n)) : {Nat.div.go(_) == m : Nat}
   rpf.add_zero(m)
 
 def rpf.mid.f(+lo: Nat, +hi: Nat, +m: Nat, e: {Nat.add(m, m) == 1n+Nat.add(lo, hi) : Nat}) -> {Nat.div(Nat.add(Nat.add(lo, hi), 1n), 2n) == m : Nat}:
   %Equal.sym(Nat, Nat.add(Nat.add(lo, hi), 1n), 1n+Nat.add(lo, hi), rpf.add_one(Nat.add(lo, hi))) : {Nat.div(_, 2n) == m : Nat}
   %e : {Nat.div(_, 2n) == m : Nat}
   %Equal.sym(Nat, Nat.add(m, m), rpf.dbl(m), rpf.add_dbl(m)) : {Nat.div(_, 2n) == m : Nat}
-  %Equal.sym(Nat & Nat, Nat.divmod.go(rpf.dbl(m), 1n, 0n, 0n), (Nat.add(m, 0n), 0n), rpf.half_even(m, 0n)) : {Pair.fst(Nat, Nat, _) == m : Nat}
+  %Equal.sym(Nat & Nat, Nat.divmod.go(rpf.dbl(m), 1n, 0n, 0n), (Nat.add(m, 0n), 0n), rpf.half_even(m, 0n)) : {Nat.div.go(_) == m : Nat}
   rpf.add_zero(m)
 
 def rpf.mid.at(a: Bool, +lo: Nat, +hi: Nat, +m: Nat, ea: {Nat.is_eq(Nat.add(m, m), Nat.add(lo, hi)) == a : Bool}, h: {Bool.or(a, Nat.is_eq(Nat.add(m, m), 1n+Nat.add(lo, hi))) == True{} : Bool}) -> {Nat.div(Nat.add(Nat.add(lo, hi), 1n), 2n) == m : Nat}:

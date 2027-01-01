@@ -12,26 +12,9 @@ def sdf.and_r(a: Bool, b: Bool, e: {Bool.and(a, b) == True{} : Bool}) -> {b == T
     case False{}:
       LStg.stg.absurdF({b == True{} : Bool}, e)
 
-def sdf.ne.go(c: Cmp, t: String, h: {Cmp.is_eq(c) == False{} : Bool}) -> {Cmp.is_eq(String.order.go(t, SNil{}, c)) == False{} : Bool}:
-  match c:
-    case EQ{}:
-      LStg.stg.absurd({Cmp.is_eq(String.order.go(t, SNil{}, EQ{})) == False{} : Bool}, h)
-    case LT{}:
-      match t:
-        case SNil{}:
-          {==}
-        case SCon{x, u}:
-          match x:
-            case Chr{y}:
-              {==}
-    case GT{}:
-      match t:
-        case SNil{}:
-          {==}
-        case SCon{x, u}:
-          match x:
-            case Chr{y}:
-              {==}
+def sdf.ne.go(c: Cmp, t: String, h: {Cmp.is_eq(c) == False{} : Bool}) -> {String.eq.go(t, SNil{}, Cmp.is_eq(c)) == False{} : Bool}:
+  %Equal.sym(Bool, Cmp.is_eq(c), False{}, h) : {String.eq.go(t, SNil{}, _) == False{} : Bool}
+  {==}
 
 def sdf.ne0(d: Char, t: String, z: {Char.is_eq(d, '0') == False{} : Bool}) -> {String.eq(SCon{d, t}, "0") == False{} : Bool}:
   match d:

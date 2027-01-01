@@ -6,6 +6,7 @@ use crate::panels::config_selector::{list_window, selection_step, wrapped_index}
 use crate::panels::effort_picker::level_description;
 use crate::preferences::theme::{Theme, ThemeColor};
 use crate::render::width::wrap_text;
+use tokio::task::{Id, JoinHandle};
 
 /// A submenu a row opens with Enter (TS `SettingItem.submenu`).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -80,7 +81,6 @@ pub enum SettingsMenuAction {
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct SubmenuState {
   row: usize,
-  kind: SettingsSubmenu,
   selected: usize,
 }
 
@@ -93,6 +93,17 @@ struct Choice<'a> {
 }
 
 impl SettingsSubmenu {
+  fn initial_selection(&self, current: &str) -> usize {
+    match self {
+      Self::ServiceTier => SERVICE_TIER_CHOICES
+        .iter()
+        .position(|tier| *tier == current)
+        .unwrap_or(0),
+      Self::Warnings { enabled } => usize::from(!*enabled),
+      Self::Thinking { .. } | Self::Theme { .. } => 0,
+    }
+  }
+
   fn header(&self) -> (&'static str, &'static str, usize) {
     match self {
       Self::Thinking { levels } => (
@@ -154,6 +165,40 @@ pub struct SettingsMenu {
   /// The active tab (its rows render under the strip).
   tab: usize,
   sub: Option<SubmenuState>,
+  pending: Vec<PendingRead>,
+  pending_cycles: Vec<(usize, isize)>,
+  lazy_themes: bool,
+  original_theme: Option<Box<Theme>>,
+  pub(crate) changes: Option<tokio::sync::mpsc::UnboundedSender<(&'static str, String)>>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum SettingsRead {
+  Connection,
+  Client,
+  Themes,
+  Preview,
+}
+
+#[derive(Debug)]
+struct PendingRead {
+  source: SettingsRead,
+  task: JoinHandle<()>,
+}
+
+impl Drop for PendingRead {
+  fn drop(&mut self) {
+    self.task.abort();
+  }
+}
+
+impl SettingsMenuRow {
+  fn source(&self) -> SettingsRead {
+    match self.id {
+      "autocompact" | "steering-mode" | "follow-up-mode" | "thinking" => SettingsRead::Connection,
+      _ => SettingsRead::Client,
+    }
+  }
 }
 
 fn horizontal_step(key: &str, previous: &str, next: &str) -> Option<isize> {
@@ -346,7 +391,7 @@ pub fn settings_menu_rows(current: &SettingsCurrentValues) -> Vec<SettingsMenuRo
         SettingsMenuRow {
             id: "workflow-size",
             label: "Workflow size",
-            description: "Default size of a /dynamic-workflow run: small (3 at once, 5 agents), medium (6, 10), large (12, 25)",
+            description: "Default /workflow concurrency: small (3 agents at once), medium (6), large (12)",
             current: current.workflow_size.clone(),
             values: Some(vec!["small".into(), "medium".into(), "large".into()]),
             submenu: None,
@@ -471,7 +516,101 @@ impl SettingsMenu {
       tab: 0,
       rows,
       sub: None,
+      pending: Vec::new(),
+      pending_cycles: Vec::new(),
+      lazy_themes: false,
+      original_theme: None,
+      changes: None,
     }
+  }
+
+  pub(crate) fn loading(
+    changes: tokio::sync::mpsc::UnboundedSender<(&'static str, String)>,
+  ) -> Self {
+    let mut menu = Self::new(settings_menu_rows(&SettingsCurrentValues::default()));
+    menu.changes = Some(changes);
+    menu.lazy_themes = true;
+    menu
+  }
+
+  pub(crate) fn track(&mut self, source: SettingsRead, task: JoinHandle<()>) {
+    self.pending.retain(|read| read.source != source);
+    self.pending.push(PendingRead { source, task });
+  }
+
+  fn waiting(&self, source: SettingsRead) -> bool {
+    self.pending.iter().any(|read| read.source == source)
+  }
+
+  pub(crate) fn finish(&mut self, id: Id) -> Option<SettingsRead> {
+    let index = self.pending.iter().position(|read| read.task.id() == id)?;
+    Some(self.pending.swap_remove(index).source)
+  }
+
+  pub(crate) fn update_rows(
+    &mut self,
+    source: SettingsRead,
+    rows: Vec<SettingsMenuRow>,
+  ) -> Vec<SettingsMenuAction> {
+    for (row, next) in self.rows.iter_mut().zip(rows) {
+      if row.source() != source {
+        continue;
+      }
+      if row.id == "theme" && !self.lazy_themes {
+        row.current = next.current;
+      } else {
+        *row = next;
+      }
+    }
+    if let Some(sub) = &mut self.sub {
+      let row = &self.rows[sub.row];
+      if row.source() == source {
+        if let Some(kind) = &row.submenu {
+          sub.selected = kind.initial_selection(&row.current);
+        }
+      }
+    }
+    let rows = &mut self.rows;
+    let mut actions = Vec::new();
+    self.pending_cycles.retain(|&(index, delta)| {
+      let row = &mut rows[index];
+      if row.source() != source {
+        return true;
+      }
+      actions.push(Self::cycle(row, delta));
+      false
+    });
+    actions
+  }
+
+  pub(crate) fn needs_themes(&self) -> bool {
+    self.lazy_themes
+      && !self.waiting(SettingsRead::Themes)
+      && self
+        .sub
+        .as_ref()
+        .is_some_and(|sub| self.rows[sub.row].id == "theme")
+  }
+
+  pub(crate) fn set_themes(&mut self, names: Vec<String>) {
+    self.lazy_themes = false;
+    if let Some(row) = self.rows.iter_mut().find(|row| row.id == "theme") {
+      row.submenu = Some(SettingsSubmenu::Theme { themes: names });
+    }
+  }
+
+  pub(crate) fn start_preview(&mut self, current: &Theme, task: JoinHandle<()>) {
+    self
+      .original_theme
+      .get_or_insert_with(|| Box::new(current.clone()));
+    self.track(SettingsRead::Preview, task);
+  }
+
+  pub(crate) fn stop_preview(&mut self) -> Option<Theme> {
+    self
+      .pending
+      .retain(|read| read.source != SettingsRead::Preview);
+    self.original_theme.take().map(|theme| *theme)
   }
 
   /// One key id (TS `SettingsList.handleInput`, submenu first).
@@ -479,13 +618,24 @@ impl SettingsMenu {
     let cancel = || kb.matches(key, "tui.select.cancel") || key == "ctrl+c";
     let confirm = || key == "space" || kb.matches(key, "tui.select.confirm");
     if let Some(sub) = &mut self.sub {
+      if self
+        .pending
+        .iter()
+        .any(|read| read.source == self.rows[sub.row].source())
+        && !cancel()
+      {
+        return SettingsMenuAction::None;
+      }
       let row = &mut self.rows[sub.row];
-      let (_, _, count) = sub.kind.header();
+      let Some(kind) = &row.submenu else {
+        return SettingsMenuAction::None;
+      };
+      let (_, _, count) = kind.header();
       if let Some(step) = selection_step(kb, key) {
         sub.selected = wrapped_index(sub.selected, step, count);
         // Only the theme submenu previews live, even when it wraps to
         // the same option. An empty list still consumes the key.
-        if let SettingsSubmenu::Theme { themes } = &sub.kind {
+        if let SettingsSubmenu::Theme { themes } = kind {
           if let Some(name) = themes.get(sub.selected) {
             return SettingsMenuAction::PreviewTheme { name: name.clone() };
           }
@@ -497,7 +647,7 @@ impl SettingsMenu {
           return SettingsMenuAction::None;
         }
         // TS `done(value)` updates the parent row, keeping its selection.
-        let choice = sub.kind.choice(row.id, sub.selected);
+        let choice = kind.choice(row.id, sub.selected);
         let action = SettingsMenuAction::Change {
           id: choice.id,
           value: choice.value.to_string(),
@@ -509,7 +659,7 @@ impl SettingsMenu {
       if cancel() {
         // Theme: Esc restores the row's theme; every other submenu
         // just goes back. The parent menu stays open.
-        let action = if matches!(sub.kind, SettingsSubmenu::Theme { .. }) {
+        let action = if matches!(kind, SettingsSubmenu::Theme { .. }) {
           SettingsMenuAction::RestoreTheme {
             name: row.current.clone(),
           }
@@ -609,22 +759,24 @@ impl SettingsMenu {
     if let (None, Some(kind)) = (cycle_step, &row.submenu) {
       // TS `SelectSubmenu` preselects the current value (the tier
       // submenu opens on the row's current tier).
-      let selected = match kind {
-        SettingsSubmenu::ServiceTier => SERVICE_TIER_CHOICES
-          .iter()
-          .position(|tier| *tier == row.current)
-          .unwrap_or(0),
-        SettingsSubmenu::Warnings { enabled } => usize::from(!*enabled),
-        SettingsSubmenu::Thinking { .. } | SettingsSubmenu::Theme { .. } => 0,
-      };
+      let selected = kind.initial_selection(&row.current);
       self.sub = Some(SubmenuState {
         row: row_index,
-        kind: kind.clone(),
         selected,
       });
       return SettingsMenuAction::None;
     }
     let delta = cycle_step.unwrap_or(1);
+    if self.pending.iter().any(|read| read.source == row.source()) {
+      if row.values.is_some() {
+        self.pending_cycles.push((row_index, delta));
+      }
+      return SettingsMenuAction::None;
+    }
+    Self::cycle(row, delta)
+  }
+
+  fn cycle(row: &mut SettingsMenuRow, delta: isize) -> SettingsMenuAction {
     let Some(values) = &row.values else {
       return SettingsMenuAction::None;
     };
@@ -644,7 +796,9 @@ impl SettingsMenu {
   #[must_use]
   pub fn render(&self, theme: &Theme, width: usize, kb: &KeybindingsManager) -> Vec<crate::Line> {
     if let Some(sub) = &self.sub {
-      return self.render_submenu(sub, theme, width, kb);
+      if let Some(kind) = &self.rows[sub.row].submenu {
+        return self.render_submenu(sub, kind, theme, width, kb);
+      }
     }
     let mut lines = if let Some(tab) = self.tabs.get(self.tab) {
       self.render_tab(tab, theme, width)
@@ -686,11 +840,16 @@ impl SettingsMenu {
     for &row_index in &tab.filtered {
       let row = &self.rows[row_index];
       let selected = row_index == selected;
+      let current = if self.waiting(row.source()) {
+        "Loading..."
+      } else {
+        &row.current
+      };
       lines.push(crate::panels::menu_panel::menu_row(
         theme,
         width,
         vec![crate::Span::raw(row.label)],
-        &[crate::panels::menu_panel::MenuSegment::muted(&row.current)],
+        &[crate::panels::menu_panel::MenuSegment::muted(current)],
         selected,
       ));
     }
@@ -719,11 +878,12 @@ impl SettingsMenu {
   fn render_submenu(
     &self,
     sub: &SubmenuState,
+    kind: &SettingsSubmenu,
     theme: &Theme,
     width: usize,
     kb: &KeybindingsManager,
   ) -> Vec<crate::Line> {
-    let (title, description, count) = sub.kind.header();
+    let (title, description, count) = kind.header();
     let padded = |color, text| {
       crate::render::width::truncate_line(
         &vec![crate::Span::raw("  "), theme.fg_span(color, text)],
@@ -738,9 +898,16 @@ impl SettingsMenu {
       padded(ThemeColor::Muted, description),
       Vec::new(),
     ];
+    if self.waiting(self.rows[sub.row].source())
+      || (self.lazy_themes && matches!(kind, SettingsSubmenu::Theme { .. }))
+    {
+      lines.push(padded(ThemeColor::Dim, "Loading..."));
+      lines.push(hint_row(theme, width, &submenu_hint(kb)));
+      return lines;
+    }
     let (start, end) = list_window(sub.selected, count, MAX_VISIBLE);
     for position in start..end {
-      let choice = sub.kind.choice(self.rows[sub.row].id, position);
+      let choice = kind.choice(self.rows[sub.row].id, position);
       let trailing = choice
         .description
         .map(crate::panels::menu_panel::MenuSegment::muted);

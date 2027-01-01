@@ -6,6 +6,7 @@ type Req is Data:
   QGoal{args: String}
   QAuto{args: String}
   QWords{args: String}
+  QCommand{long: Bool, args: String}
   QAutonomous{args: String}
 
 def get_goal(r: W.Dec<String>) -> W.Dec<Req>:
@@ -29,6 +30,20 @@ def get_words(r: W.Dec<String>) -> W.Dec<Req>:
     case W.Bad{}:
       W.Bad{}
 
+def get_command(long: Bool, r: W.Dec<String>) -> W.Dec<Req>:
+  match r:
+    case W.Got{a, s}:
+      W.Got{QCommand{long, a}, s}
+    case W.Bad{}:
+      W.Bad{}
+
+def get_command.name(r: W.Dec<Bool>) -> W.Dec<Req>:
+  match r:
+    case W.Got{long, s}:
+      get_command(long, W.get_str(s))
+    case W.Bad{}:
+      W.Bad{}
+
 def get_autonomous(r: W.Dec<String>) -> W.Dec<Req>:
   match r:
     case W.Got{a, s}:
@@ -45,7 +60,7 @@ def get_req.tag(t: Nat, s: String) -> W.Dec<Req>:
     case 2n:
       get_words(W.get_str(s))
     case 3n:
-      W.Bad{}
+      get_command.name(W.get_bool(s))
     case 4n:
       get_autonomous(W.get_str(s))
     case 5n+u:
@@ -121,6 +136,8 @@ def answer(q: Req) -> String:
       put_auto(Sa.auto(a))
     case QWords{a}:
       W.put_list(~String, ~W.put_str, Sa.words(a), "")
+    case QCommand{long, a}:
+      put_auto(Sa.auto_command(a))
     case QAutonomous{a}:
       put_auto(Sa.auto(a))
 

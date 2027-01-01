@@ -150,3 +150,13 @@ fn known_fields_come_from_the_settings_type() {
     ]
   );
 }
+
+#[test]
+fn a_failed_combined_parse_reports_the_bad_field_and_keeps_its_neighbors() {
+  let document = json!({"theme": "dark", "terminal": 5, "quietStartup": true});
+  let mut rejected = Vec::new();
+  let settings = parse(document.as_object().unwrap(), &mut rejected);
+  assert_eq!(settings.theme.as_deref(), Some("dark"));
+  assert_eq!(settings.quiet_startup, Some(true));
+  assert!(matches!(rejected.as_slice(), [CvarError::BadValue { id, .. }] if id == "terminal"));
+}

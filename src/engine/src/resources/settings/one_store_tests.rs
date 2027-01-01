@@ -14,6 +14,7 @@ struct Home {
   _dir: tempfile::TempDir,
   root: PathBuf,
   agent: PathBuf,
+  settings_text: String,
 }
 
 impl Home {
@@ -21,14 +22,18 @@ impl Home {
     let dir = tempfile::tempdir().unwrap();
     let home = dir.path().join("home");
     let agent = home.join(".eukhe");
+    let work = home.join("work");
     std::fs::create_dir_all(&agent).unwrap();
-    std::fs::create_dir_all(home.join("work")).unwrap();
-    std::fs::write(agent.join("settings.json"), USER_SETTINGS).unwrap();
+    std::fs::create_dir_all(&work).unwrap();
+    let trusted = serde_json::to_string(&work.display().to_string()).unwrap();
+    let settings_text = USER_SETTINGS.replace("\"/home/user/project\"", &trusted);
+    std::fs::write(agent.join("settings.json"), &settings_text).unwrap();
     std::fs::write(agent.join("config.cfg"), USER_CONFIG).unwrap();
     Self {
       _dir: dir,
       root: home,
       agent,
+      settings_text,
     }
   }
 
@@ -38,6 +43,10 @@ impl Home {
 
   fn work(&self) -> PathBuf {
     self.root.join("work")
+  }
+
+  fn settings_text(&self) -> &str {
+    &self.settings_text
   }
 
   fn file(&self, name: &str) -> String {
@@ -70,7 +79,7 @@ fn a_thinking_level_set_in_the_ui_reads_back() {
              set gateway.signal.model local/qwen3.8-27b\n\
              set modelRoles.all anthropic/claude-fable-5\n"
         .to_owned(),
-      USER_SETTINGS.to_owned(),
+      home.settings_text().to_owned(),
     )
   );
 }
@@ -150,7 +159,8 @@ fn model_all_runs_every_llm_role_on_the_model() {
     source,
     selector: selector.map(str::to_owned),
   };
-  let mut expected_settings: serde_json::Value = serde_json::from_str(USER_SETTINGS).unwrap();
+  let mut expected_settings: serde_json::Value =
+    serde_json::from_str(home.settings_text()).unwrap();
   expected_settings["memory"]
     .as_object_mut()
     .unwrap()

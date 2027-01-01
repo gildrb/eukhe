@@ -1,3 +1,4 @@
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 
 use eukhe_types::cvar::parse_list;
@@ -5,7 +6,7 @@ use serde_json::{json, Value};
 
 use crate::resources::settings::cvar::{CvarError, CvarWriteError, Set, Sets};
 use crate::resources::settings::storage::{
-  FileSettingsStorage, InMemorySettingsStorage, SettingsScope, SettingsStorage,
+  FileSettingsStorage, Holding, InMemorySettingsStorage, SettingsScope, SettingsStorage,
 };
 use crate::resources::settings::{SettingsManager, TransportSetting};
 
@@ -416,4 +417,143 @@ fn a_session_in_the_agent_dirs_parent_reads_its_config_once() {
       crate::resources::settings::ThinkingLevelSetting::Low
     )
   );
+}
+
+struct CountingStorage {
+  inner: InMemorySettingsStorage,
+  global_cfg_reads: AtomicUsize,
+}
+
+impl CountingStorage {
+  fn new(settings: &str, cfgs: &[(SettingsScope, &str, &str)]) -> Self {
+    let inner = InMemorySettingsStorage::default();
+    inner
+      .with_lock(SettingsScope::Global, &mut |_| Some(settings.to_string()))
+      .expect("settings.json");
+    for (scope, name, content) in cfgs {
+      if *name == "settings.json" {
+        inner
+          .with_lock(*scope, &mut |_| Some((*content).to_string()))
+          .expect("settings.json");
+      } else {
+        inner
+          .with_cfg_lock(*scope, name, &mut |_| Some((*content).to_string()))
+          .expect("cfg");
+      }
+    }
+    Self {
+      inner,
+      global_cfg_reads: AtomicUsize::new(0),
+    }
+  }
+
+  fn global_cfg_reads(&self) -> usize {
+    self.global_cfg_reads.load(Ordering::Relaxed)
+  }
+}
+
+impl SettingsStorage for CountingStorage {
+  fn with_lock(
+    &self,
+    scope: SettingsScope,
+    update: &mut dyn FnMut(Option<String>) -> Option<String>,
+  ) -> anyhow::Result<()> {
+    self.inner.with_lock(scope, update)
+  }
+
+  fn project_dir(&self) -> Option<&std::path::Path> {
+    self.inner.project_dir()
+  }
+
+  fn global_location(&self) -> Option<&std::path::Path> {
+    self.inner.global_location()
+  }
+
+  fn project_is_global(&self) -> bool {
+    self.inner.project_is_global()
+  }
+
+  fn holding(&self, scope: SettingsScope) -> Holding {
+    self.inner.holding(scope)
+  }
+
+  fn read_cfg(&self, scope: SettingsScope, name: &str) -> anyhow::Result<Option<String>> {
+    if scope == SettingsScope::Global && name == "config.cfg" {
+      self.global_cfg_reads.fetch_add(1, Ordering::Relaxed);
+    }
+    self.inner.read_cfg(scope, name)
+  }
+
+  fn with_cfg_lock(
+    &self,
+    scope: SettingsScope,
+    name: &str,
+    update: &mut dyn FnMut(Option<String>) -> Option<String>,
+  ) -> anyhow::Result<()> {
+    self.inner.with_cfg_lock(scope, name, update)
+  }
+}
+
+#[test]
+fn global_config_cfg_is_read_once_per_load() {
+  let store = Arc::new(CountingStorage::new(
+    r#"{ "terminal": { "showImages": false } }"#,
+    &[
+      (SettingsScope::Global, "config.cfg", "set theme dark\n"),
+      (
+        SettingsScope::Project,
+        "settings.json",
+        r#"{ "terminal": { "showImages": true } }"#,
+      ),
+    ],
+  ));
+  let storage: Arc<dyn SettingsStorage> = store.clone();
+  let manager = SettingsManager::from_storage(storage);
+  assert_eq!(store.global_cfg_reads(), 1);
+  assert_eq!(
+    (manager.get_theme(), manager.get_show_images()),
+    (Some("dark".to_owned()), true)
+  );
+}
+
+#[test]
+fn project_local_bool_and_global_toggle_use_the_merged_document() {
+  let store = storage(
+    r#"{ "terminal": { "showImages": false } }"#,
+    &[(
+      SettingsScope::Global,
+      "config.cfg",
+      "toggle terminal.showImages\n",
+    )],
+  );
+  store
+    .with_lock(SettingsScope::Project, &mut |_| {
+      Some(r#"{ "terminal": { "showImages": true } }"#.to_string())
+    })
+    .expect("project settings.json");
+  let manager = SettingsManager::from_storage(store);
+  assert!(!manager.get_show_images());
+}
+
+#[test]
+fn rewrite_preserves_unrelated_lines_and_only_replaces_direct_writes() {
+  let cfg = "  set other     dark\r\n# set theme light\r\nalias x \"set theme red\"\nset theme bad extra\n\"toggle\" \"theme\"; set x y\nset theme red";
+  assert_eq!(super::replace_sets(cfg, &[set("theme", json!("dark"))]),
+    "  set other     dark\n# set theme light\nalias x \"set theme red\"\nset theme bad extra\nset x y\nset theme dark\n");
+}
+
+#[test]
+fn identical_cfg_write_skips_sync_but_rebuilds_project_overrides() {
+  use crate::resources::settings::storage::opt_in_fsync_calls;
+  let root = tempfile::tempdir().unwrap();
+  let project = root.path().join(".eukhe");
+  std::fs::create_dir(&project).unwrap();
+  let mut manager = SettingsManager::create(root.path(), root.path().join("agent"));
+  let commands = parse_list("set theme dark").unwrap();
+  manager.run_global(&commands).unwrap();
+  std::fs::write(project.join("config.cfg"), "set theme light\n").unwrap();
+  let before = opt_in_fsync_calls();
+  manager.run_global(&commands).unwrap();
+  assert_eq!(opt_in_fsync_calls(), before);
+  assert_eq!(manager.get_theme().as_deref(), Some("light"));
 }

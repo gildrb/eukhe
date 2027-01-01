@@ -45,9 +45,24 @@ pub struct TreeSelector {
   list: TreeList,
   mode: Mode,
   skip_summarize_prompt: bool,
+  loading: bool,
 }
 
 impl TreeSelector {
+  pub(crate) fn loading(filter: FilterMode, skip_summarize_prompt: bool) -> Self {
+    Self {
+      list: TreeList::new(&[], None, 5, None, filter),
+      mode: Mode::Tree,
+      skip_summarize_prompt,
+      loading: true,
+    }
+  }
+
+  pub(crate) fn finish_loading(&mut self, mut ready: Self) {
+    ready.list.take_pending_input(&mut self.list);
+    *self = ready;
+  }
+
   pub fn new(
     data: &Value,
     terminal_rows: u16,
@@ -72,6 +87,7 @@ impl TreeSelector {
       list,
       mode: Mode::Tree,
       skip_summarize_prompt,
+      loading: false,
     })
   }
 
@@ -276,6 +292,9 @@ impl TreeSelector {
     lines.push(border());
     lines.push(Vec::new());
     match &self.mode {
+      Mode::Tree if self.loading => lines.push(vec![
+        theme.fg_span(ThemeColor::Muted, "  Loading session tree…")
+      ]),
       Mode::Tree => lines.extend(self.list.render(theme, width)),
       Mode::Summarize { selected, .. } => {
         lines.extend(self.list.render(theme, width));

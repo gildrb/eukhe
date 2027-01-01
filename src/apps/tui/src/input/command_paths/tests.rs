@@ -108,3 +108,32 @@ fn the_menu_lists_the_children_by_place() {
     ]
   );
 }
+
+#[test]
+fn quit_aliases_and_session_controls_resolve_to_their_owners() {
+  let table = table();
+  for name in ["quit", "exit", "q"] {
+    assert_eq!(
+      table.resolve(name),
+      Resolution::Runs {
+        path: path(&["quit"]),
+        args: String::new(),
+      }
+    );
+  }
+  for args in ["", "status", "on", "off", "size", "size 1", "size 12"] {
+    assert_eq!(
+      table.resolve(&format!("swarm {args}")),
+      Resolution::Runs {
+        path: path(&["swarm"]),
+        args: args.to_owned(),
+      }
+    );
+  }
+  for name in ["wf", "dynamic-workflow"] {
+    assert_eq!(
+      table.resolve(&format!("{name} review")),
+      Resolution::NoCommand
+    );
+  }
+}

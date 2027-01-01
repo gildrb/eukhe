@@ -15,6 +15,7 @@ mod irreversible;
 mod keys;
 mod lifecycle;
 mod memory;
+mod menu_load;
 mod model_picker;
 mod models_refresh;
 mod notes;
@@ -242,6 +243,7 @@ pub(crate) struct SessionUi {
   factory_refresh_queued: bool,
   factory_list_epoch: u64,
   factory_updates: mpsc::UnboundedSender<FactoryUpdate>,
+  menu_load: tokio::task::JoinSet<anyhow::Result<menu_load::MenuUpdate>>,
   workflow_lane: workflows::WorkflowLane,
   workflow_updates: mpsc::UnboundedSender<WorkflowUpdate>,
   factory_selected_run: Option<String>,
@@ -514,7 +516,7 @@ impl SessionUi {
       .set_autocomplete_argument_completions("workflows size", sizes());
     view
       .editor
-      .set_autocomplete_argument_completions("dynamic-workflow --size", sizes());
+      .set_autocomplete_argument_completions("workflow --size", sizes());
   }
 
   async fn handle_tier_command(&mut self, view: &mut AgentView, args: &str) {

@@ -272,6 +272,38 @@ law loop_ffi_decides:
   for h: {lp_req_fits(r) == True{} : Bool}
   {FLp.ffi(lp_spell_req(r, "")) == lp_spell_reply(r) : String}
 
+def lp_entry_step(+s: Lp.St, +e: Lp.Ev, after: Lp.St, act: Lp.Act) -> Type:
+  {lp_req_fits(FLp.Step{s, e}) == True{} : Bool} ->
+  {FLp.ffi(lp_spell_req(FLp.Step{s, e}, "")) == lp_spell_stepped((after, act)) : String}
+
+law loop_entry_blocked_control:
+  for +i: Nat
+  for +l: Maybe<&2, Nat>
+  for +d: Maybe<&2, Nat>
+  for +c: Lp.Cond
+  for +b: String
+  for +f: Nat
+  for +x: Lp.Last
+  for o: Lp.Out
+  for ev: Lp.Evid
+  for +now: Nat
+  for +fu: Bool
+  lp_entry_step(Lp.St{Lp.Turn{}, i, l, d, c, b, f, x}, Lp.Settled{i, o, True{}, now, fu},
+    Lp.St{Lp.Turn{}, i, l, d, c, b, f, x}, Lp.Defer{}) &
+  lp_entry_step(Lp.St{Lp.Judging{}, i, l, d, c, b, f, x}, Lp.Judged{i, ev, True{}, now, fu},
+    Lp.St{Lp.Judging{}, i, l, d, c, b, f, x}, Lp.Defer{}) &
+  lp_entry_step(Lp.St{Lp.Turn{}, i, l, d, c, b, f, x}, Lp.Stop{},
+    Lp.St{Lp.Ended{Lp.Stopped{}}, i, l, d, c, b, f, x}, Lp.Report{Lp.Stopped{}}) &
+  lp_entry_step(Lp.St{Lp.Judging{}, i, l, d, c, b, f, x}, Lp.Stop{},
+    Lp.St{Lp.Ended{Lp.Stopped{}}, i, l, d, c, b, f, x}, Lp.Report{Lp.Stopped{}}) &
+  lp_entry_step(Lp.St{Lp.Turn{}, i, l, d, c, b, f, x}, Lp.Abort{},
+    Lp.St{Lp.Paused{}, i, l, d, c, "", f, x}, Lp.Rest{}) &
+  lp_entry_step(Lp.St{Lp.Judging{}, i, l, d, c, b, f, x}, Lp.Abort{},
+    Lp.St{Lp.Paused{}, i, l, d, c, "", f, x}, Lp.Rest{}) &
+  ({S.has_cond(c) == True{} : Bool} ->
+    lp_entry_step(Lp.St{Lp.Turn{}, i, l, d, c, b, f, x}, Lp.Settled{i, Lp.Ran{}, False{}, now, fu},
+      Lp.St{Lp.Judging{}, i, l, d, c, b, 0n, x}, Lp.Judge{i}))
+
 law loop_ffi_spelled_left_over:
   for +r: FLp.Req
   for +rest: String

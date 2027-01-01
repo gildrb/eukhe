@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use eukhe_bend::rules::loop_mode::{step, LoopAct, LoopEvent, TurnOutcome};
+use eukhe_bend::rules::loop_mode::TurnOutcome;
 use eukhe_chord::context::Context;
 use eukhe_durable::harness::define::hook;
 use eukhe_durable::harness::types::{
@@ -13,7 +13,7 @@ use eukhe_types::pi_ai::{AssistantMessage, UserContent};
 use futures::FutureExt;
 
 use super::docs::LOOP_MODE_DOC;
-use super::drive::{core_error, decide, iteration_prompt, Facts, Input, LoopHost, Mode};
+use super::drive::{decide, Facts, Input, LoopHost, Mode, Turn};
 use crate::orchestration::autonomous::read_doc;
 
 pub(crate) fn generation_hooks(host: &LoopHost) -> HookRegistration {
@@ -99,31 +99,26 @@ impl LoopHost {
     else {
       return Ok(None);
     };
-    if let Some(record) = doc.yield_record.filter(|record| record.task_id == task_id) {
-      let (_, act) = step(&doc.state, &LoopEvent::Restart).map_err(|error| core_error(&error))?;
-      return Ok(match act {
-        LoopAct::Resume { iteration, text } if iteration == record.iteration => {
-          Some(iteration_prompt(&doc, iteration, &text))
-        }
-        LoopAct::Resume { .. }
-        | LoopAct::Rest
-        | LoopAct::Submit { .. }
-        | LoopAct::Adopt { .. }
-        | LoopAct::Judge { .. }
-        | LoopAct::Report(_)
-        | LoopAct::Defer => None,
-      });
-    }
-    self.adopt(api, cx).await?;
+    let input = if let Some(record) = doc.yield_record.filter(|record| record.task_id == task_id) {
+      if record.iteration != doc.state.iteration {
+        return Ok(None);
+      }
+      Input::Restart(Turn::from(&doc))
+    } else if doc.waiting_for_prompt() {
+      self.adopt(api, cx).await?;
+      let Some(adopted) = read_doc(api, &LOOP_MODE_DOC, conversation_id, cx).await? else {
+        return Ok(None);
+      };
+      if adopted.loop_id != doc.loop_id || !adopted.pending() {
+        return Ok(None);
+      }
+      Input::TurnSettled(Turn::from(&adopted), TurnOutcome::Ran)
+    } else {
+      Input::TurnSettled(Turn::from(&doc), TurnOutcome::Ran)
+    };
     let conversation = self.conversation(conversation_id, cx).await?;
     self
-      .drive(
-        &conversation,
-        Input::TurnSettled(TurnOutcome::Ran),
-        Mode::Yield(task_id),
-        Some(answer),
-        cx,
-      )
+      .drive(&conversation, input, Mode::Yield(task_id), Some(answer), cx)
       .await
   }
 }

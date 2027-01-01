@@ -32,17 +32,17 @@ def tmo.spell(xs: List<&2, Nat>) -> {Timeouts.tw_spell_values(xs) == FT.put_nats
       %tmo.spell(r) : {Wr.put_nat(x, Timeouts.tw_spell_values(r)) == Wr.put_nat(x, _) : String}
       {==}
 
-def tmo.q(n: Nat, m: Nat, +d: Nat, +r: Nat) -> {Nat.is_le(Pair.fst(Nat, Nat, Nat.divmod.go(n, m, d, r)), Nat.add(n, d)) == True{} : Bool}:
+def tmo.q(n: Nat, m: Nat, +d: Nat, +r: Nat) -> {Nat.is_le(Nat.div.go(Nat.divmod.go(n, m, d, r)), Nat.add(n, d)) == True{} : Bool}:
   match n:
     case 0n:
       PWU.wu_le_refl(d)
     case 1n++np:
       match m:
         case 0n:
-          %CN.ac.add_succ(np, d) : {Nat.is_le(Pair.fst(Nat, Nat, Nat.divmod.go(np, r, 1n+d, 0n)), _) == True{} : Bool}
+          %CN.ac.add_succ(np, d) : {Nat.is_le(Nat.div.go(Nat.divmod.go(np, r, 1n+d, 0n)), _) == True{} : Bool}
           tmo.q(np, r, 1n+d, 0n)
         case 1n++mp:
-          PWU.wu_le_succ_r(Pair.fst(Nat, Nat, Nat.divmod.go(np, mp, d, 1n+r)), Nat.add(np, d), tmo.q(np, mp, d, 1n+r))
+          PWU.wu_le_succ_r(Nat.div.go(Nat.divmod.go(np, mp, d, 1n+r)), Nat.add(np, d), tmo.q(np, mp, d, 1n+r))
 
 def tmo.le_rw(-a: Nat, -b: Nat, -c: Nat, h: {Nat.is_le(a, b) == True{} : Bool}, e: {b == c : Nat}) -> {Nat.is_le(a, c) == True{} : Bool}:
   %e : {Nat.is_le(a, _) == True{} : Bool}

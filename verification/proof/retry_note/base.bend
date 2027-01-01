@@ -825,27 +825,27 @@ def rn.nlt_one(n: Nat) -> {Nat.is_lt(1n+n, 1n) == False{} : Bool}:
     case 1n+x:
       {==}
 
-def rn.dm_small(n: Nat, m: Nat, -d: Nat, -r: Nat, small: {Nat.is_lt(n, 1n+m) == True{} : Bool}) -> {Pair.fst(Nat, Nat, Nat.divmod.go(n, m, d, r)) == d : Nat}:
+def rn.dm_small(n: Nat, m: Nat, -d: Nat, -r: Nat, small: {Nat.is_lt(n, 1n+m) == True{} : Bool}) -> {Nat.div.go(Nat.divmod.go(n, m, d, r)) == d : Nat}:
   match n:
     case 0n:
       {==}
     case 1n+np:
       match m:
         case 0n:
-          Logic.absurd({Pair.fst(Nat, Nat, Nat.divmod.go(1n+np, 0n, d, r)) == d : Nat}, Equal.trans(Bool, False{}, Nat.is_lt(1n+np, 1n), True{}, Equal.sym(Bool, Nat.is_lt(1n+np, 1n), False{}, rn.nlt_one(np)), small))
+          Logic.absurd({Nat.div.go(Nat.divmod.go(1n+np, 0n, d, r)) == d : Nat}, Equal.trans(Bool, False{}, Nat.is_lt(1n+np, 1n), True{}, Equal.sym(Bool, Nat.is_lt(1n+np, 1n), False{}, rn.nlt_one(np)), small))
         case 1n+mp:
           rn.dm_small(np, mp, d, 1n+r, small)
 
-def rn.dm_whole(s: Nat, +m: Nat, +rem: Nat, +d: Nat, +small: {Nat.is_lt(rem, 1n+m) == True{} : Bool}) -> {Pair.fst(Nat, Nat, Nat.divmod.go(Nat.add(Nat.mul(s, 1n+m), rem), m, d, 0n)) == Nat.add(s, d) : Nat}:
+def rn.dm_whole(s: Nat, +m: Nat, +rem: Nat, +d: Nat, +small: {Nat.is_lt(rem, 1n+m) == True{} : Bool}) -> {Nat.div.go(Nat.divmod.go(Nat.add(Nat.mul(s, 1n+m), rem), m, d, 0n)) == Nat.add(s, d) : Nat}:
   match s:
     case 0n:
       rn.dm_small(rem, m, d, 0n, small)
     case 1n++p:
       +y = Nat.add(Nat.mul(p, 1n+m), rem)
-      %Equal.sym(Nat, Nat.add(Nat.add(1n+m, Nat.mul(p, 1n+m)), rem), Nat.add(1n+m, y), rn.add_assoc(1n+m, Nat.mul(p, 1n+m), rem)) : {Pair.fst(Nat, Nat, Nat.divmod.go(_, m, d, 0n)) == Nat.add(1n+p, d) : Nat}
-      %Equal.sym(Nat & Nat, Nat.divmod.go(Nat.add(1n+m, y), m, d, 0n), Nat.divmod.go(y, Nat.add(m, 0n), 1n+d, 0n), rn.dm_step(m, y, d, 0n)) : {Pair.fst(Nat, Nat, _) == Nat.add(1n+p, d) : Nat}
-      %Equal.sym(Nat, Nat.add(m, 0n), m, rn.add_zero(m)) : {Pair.fst(Nat, Nat, Nat.divmod.go(y, _, 1n+d, 0n)) == Nat.add(1n+p, d) : Nat}
-      %rn.add_succ(p, d) : {Pair.fst(Nat, Nat, Nat.divmod.go(y, m, 1n+d, 0n)) == _ : Nat}
+      %Equal.sym(Nat, Nat.add(Nat.add(1n+m, Nat.mul(p, 1n+m)), rem), Nat.add(1n+m, y), rn.add_assoc(1n+m, Nat.mul(p, 1n+m), rem)) : {Nat.div.go(Nat.divmod.go(_, m, d, 0n)) == Nat.add(1n+p, d) : Nat}
+      %Equal.sym(Nat & Nat, Nat.divmod.go(Nat.add(1n+m, y), m, d, 0n), Nat.divmod.go(y, Nat.add(m, 0n), 1n+d, 0n), rn.dm_step(m, y, d, 0n)) : {Nat.div.go(_) == Nat.add(1n+p, d) : Nat}
+      %Equal.sym(Nat, Nat.add(m, 0n), m, rn.add_zero(m)) : {Nat.div.go(Nat.divmod.go(y, _, 1n+d, 0n)) == Nat.add(1n+p, d) : Nat}
+      %rn.add_succ(p, d) : {Nat.div.go(Nat.divmod.go(y, m, 1n+d, 0n)) == _ : Nat}
       rn.dm_whole(p, m, rem, 1n+d, small)
 
 def rn.div1000(+s: Nat, +rem: Nat, +below: {Nat.is_lt(rem, 1000n) == True{} : Bool}) -> {Nat.div(Nat.add(Nat.mul(s, 1000n), rem), 1000n) == s : Nat}:

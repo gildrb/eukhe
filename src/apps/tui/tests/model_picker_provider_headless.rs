@@ -55,7 +55,9 @@ impl MockSupervisor {
     }
   }
 
-  fn serve(self) {
+  fn serve(self, stalled: bool) -> (usize, usize) {
+    let mut catalogs = 0;
+    let mut states = 0;
     let (stream, _) = self.listener.accept().expect("accept");
     let write_stream = stream.try_clone().expect("clone mock socket");
     let mut writer = write_stream;
@@ -85,6 +87,8 @@ impl MockSupervisor {
         "attach" => {
           write_json(&mut writer, &Self::attach_data(id));
         }
+        "get_model_catalog" if stalled => catalogs += 1,
+        "get_connection_state" if stalled => states += 1,
         "get_model_catalog" => {
           write_json(
             &mut writer,
@@ -139,6 +143,7 @@ impl MockSupervisor {
         }
       }
     }
+    (catalogs, states)
   }
 
   fn attach_data(id: &str) -> Value {
@@ -201,12 +206,12 @@ fn options(socket: PathBuf, catalog: Vec<CatalogModel>) -> InteractiveOptions {
   }
 }
 
-fn run_plan(steps: Vec<HeadlessStep>) -> Vec<String> {
+fn run_plan(steps: Vec<HeadlessStep>, catalog: Vec<CatalogModel>, stalled: bool) -> Vec<String> {
   std::env::remove_var("TMUX");
   let dir = tempfile::TempDir::new().expect("temp dir");
   let socket = dir.path().join("tui.sock");
   let supervisor = MockSupervisor::bind(&socket, duplicate_id_catalog());
-  let handle = std::thread::spawn(move || supervisor.serve());
+  let handle = std::thread::spawn(move || supervisor.serve(stalled));
 
   let runtime = tokio::runtime::Builder::new_multi_thread()
     .enable_all()
@@ -218,24 +223,38 @@ fn run_plan(steps: Vec<HeadlessStep>) -> Vec<String> {
     height: 30,
   };
   let outcome = runtime
-    .block_on(run_interactive(
-      options(socket, duplicate_id_catalog()),
-      UiMode::Headless(plan),
-    ))
+    .block_on(async {
+      let run = run_interactive(options(socket, catalog), UiMode::Headless(plan));
+      if stalled {
+        tokio::time::timeout(std::time::Duration::from_secs(1), run)
+          .await
+          .expect("picker open and typing must not wait for provider replies")
+      } else {
+        run.await
+      }
+    })
     .expect("interactive run");
-  handle.join().expect("mock supervisor finished");
+  drop(runtime);
+  let requests = handle.join().expect("mock supervisor finished");
+  if stalled {
+    assert_eq!(requests, (1, 1));
+  }
   outcome.frames
 }
 
 #[test]
 fn the_picker_marks_the_sessions_own_provider_current() {
-  let frames = run_plan(vec![
-    HeadlessStep::Submit("/model".to_string()),
-    HeadlessStep::WaitRender {
-      needle: "GLM 5.3 Local".to_string(),
-      timeout_ms: 30_000,
-    },
-  ]);
+  let frames = run_plan(
+    vec![
+      HeadlessStep::Submit("/model".to_string()),
+      HeadlessStep::WaitRender {
+        needle: "GLM 5.3 Local".to_string(),
+        timeout_ms: 30_000,
+      },
+    ],
+    duplicate_id_catalog(),
+    false,
+  );
   let last = frames.last().expect("a frame with the picker open");
   let rows: Vec<&str> = last.split('\n').collect();
   let local_row = rows
@@ -262,4 +281,61 @@ fn the_picker_marks_the_sessions_own_provider_current() {
     !open_row.starts_with('>'),
     "another provider's same-id row is NOT selected: {open_row}"
   );
+}
+
+#[test]
+fn cold_picker_paints_and_accepts_input_while_catalog_and_state_are_stalled() {
+  let frames = run_plan(
+    vec![
+      HeadlessStep::Submit("/model".into()),
+      HeadlessStep::WaitRender {
+        needle: "Loading models...".into(),
+        timeout_ms: 900,
+      },
+      HeadlessStep::Type("zebra".into()),
+      HeadlessStep::WaitRender {
+        needle: "zebra".into(),
+        timeout_ms: 900,
+      },
+    ],
+    Vec::new(),
+    true,
+  );
+  let mut loading = frames
+    .iter()
+    .filter(|frame| frame.contains("Loading models..."));
+  assert!(loading.any(|frame| frame.contains("Search models")));
+  assert!(loading.any(|frame| frame.contains("zebra")));
+}
+
+#[test]
+fn cached_picker_filters_duplicate_ids_while_catalog_and_state_are_stalled() {
+  let mut catalog = duplicate_id_catalog();
+  let template = duplicate_id_model("alternative", "Alternate model");
+  catalog.extend((0..2_000).map(|id| {
+    let mut entry = template.clone();
+    entry.model.id = format!("alternate/{id}").into();
+    entry
+  }));
+  let frames = run_plan(
+    vec![
+      HeadlessStep::Submit("/model".into()),
+      HeadlessStep::WaitRender {
+        needle: "GLM 5.3 Local".into(),
+        timeout_ms: 900,
+      },
+      HeadlessStep::Type("openrouter".into()),
+      HeadlessStep::WaitGone {
+        needle: "GLM 5.3 Local".into(),
+        timeout_ms: 900,
+      },
+    ],
+    catalog,
+    true,
+  );
+  let filtered = frames.last().expect("filtered picker");
+  assert!(!filtered.contains("GLM 5.3 Local"));
+  assert!(filtered
+    .lines()
+    .any(|line| line.starts_with('>') && line.contains("GLM 5.3 Open")));
 }

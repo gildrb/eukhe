@@ -53,7 +53,7 @@ use worker_lifecycle::{probe_worker_socket, worker_connect_deadline};
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, PoisonError};
 use std::time::Duration;
 
 use anyhow::{anyhow, bail, Context, Result};
@@ -101,8 +101,9 @@ pub struct Supervisor {
   pub(crate) editor_subscribers: subscribers::SessionSubscribers,
   pub(crate) headless_parents: crate::headless_parent::HeadlessParents,
   pub(crate) roster: std::sync::Mutex<crate::observation::agent_roster::AgentRoster>,
-  pub(crate) last_published_roster:
-    std::sync::Mutex<std::collections::HashMap<String, serde_json::Value>>,
+  pub(crate) last_published_roster: std::sync::Mutex<
+    std::collections::HashMap<String, crate::observation::supervisor_roster::PublishedRosterRow>,
+  >,
   pub(crate) pending_registration_seeds: std::sync::Mutex<Vec<tokio::task::JoinHandle<()>>>,
   pub(crate) pending_session_names: std::sync::Mutex<std::collections::HashSet<String>>,
   pub(crate) shutting_down: AtomicBool,
@@ -211,7 +212,10 @@ impl Supervisor {
           )
         })?;
     socket::bind_capture_gap().await;
-    *self.bound_socket_identity.lock().unwrap() =
+    *self
+      .bound_socket_identity
+      .lock()
+      .unwrap_or_else(PoisonError::into_inner) =
       eukhe_platform::socket_identity(&self.options.socket_path);
     eukhe_platform::subprocess::release_startup_stderr()
       .context("point the daemon's stderr at the null device")?;
@@ -244,7 +248,10 @@ impl Supervisor {
             supervisor
               .log
               .append(&format!("chat memory open ({owner})"));
-            *supervisor.chat_memory.lock().unwrap() = Some(memory);
+            *supervisor
+              .chat_memory
+              .lock()
+              .unwrap_or_else(PoisonError::into_inner) = Some(memory);
           }
           Err(error) => supervisor
             .log
@@ -260,7 +267,13 @@ impl Supervisor {
         );
 
         boot_reap::reap_predecessors(&supervisor).await;
-        let removed = socket::reap_stale_worker_sockets(&supervisor.options.socket_path).await;
+        let removed =
+          socket::reap_stale_worker_sockets_with_report(&supervisor.options.socket_path, |error| {
+            supervisor.log_line(&format!(
+              "boot reap: failed to read worker socket directory: {error}"
+            ));
+          })
+          .await;
         if removed > 0 {
           supervisor.log_line(&format!(
             "boot reap: removed {removed} stale worker socket(s)"
@@ -305,7 +318,11 @@ impl Supervisor {
       });
     }
     accept_loop::serve(&self, listener).await?;
-    let expected_identity = self.bound_socket_identity.lock().unwrap().clone();
+    let expected_identity = self
+      .bound_socket_identity
+      .lock()
+      .unwrap_or_else(PoisonError::into_inner)
+      .clone();
     socket::cleanup_socket_path_after_close(&self.options.socket_path, expected_identity);
     Ok(())
   }

@@ -42,7 +42,7 @@ pub(crate) fn effort_command(
   current: Option<&str>,
   arg: &str,
 ) -> EffortCommandOutcome {
-  if levels.is_empty() {
+  if levels.is_empty() || levels == ["off"] {
     return EffortCommandOutcome::Unsupported;
   }
   let requested = arg.trim().to_lowercase();
@@ -81,6 +81,10 @@ impl EffortPicker {
       selector: ConfigSelector::with_kind(rows, SelectorKind::Effort),
       levels: levels.to_vec(),
     }
+  }
+
+  pub(crate) fn take_search(&mut self, pending: Self) {
+    self.selector.take_search(pending.selector);
   }
 
   pub fn paste(&mut self, text: &str) {

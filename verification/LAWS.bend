@@ -107,6 +107,7 @@ import ./laws/doc_commit/exact.bend as DocCommitExact
 import ./laws/doc_commit/choices.bend as DocCommitChoices
 import ./laws/doc_lines.bend as DocLines
 import ./laws/doc_rows.bend as DocRows
+import ./laws/doc_page.bend as DocPage
 import ./laws/doc_tags.bend as DocTags
 import ./laws/doc_seen.bend as DocSeen
 import ./laws/doc_search.bend as DocSearch
@@ -228,3 +229,4 @@ import ./laws/restart_turn.bend as RestartTurn
 import ./laws/work_left.bend as WorkLeft
 import ./laws/autonomous.bend as Autonomous
 import ./laws/worker_queue.bend as WorkerQueue
+import ./laws/trial_gate.bend as TrialGate

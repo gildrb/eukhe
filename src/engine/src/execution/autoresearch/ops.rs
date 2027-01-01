@@ -1,4 +1,4 @@
-use std::io::{Read as _, Seek as _, SeekFrom};
+use std::io::{Read as _, Seek as _, SeekFrom, Write as _};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
@@ -7,13 +7,15 @@ use anyhow::Context as _;
 use eukhe_bend::rules::autoresearch::{
   Config, Direction, Effect, Event, Metric, Mode, RunRow, RunState, Snapshot, Status,
 };
+use eukhe_platform::fs::{missing, sync_directory};
 use eukhe_shell::Steps;
 use serde_json::{json, Value};
+use sha2::{Digest as _, Sha256};
 
-use super::erasure::Measured;
+use super::erasure::{Measured, Prepared};
 use super::git::{self, ensure_branch, Branch, Workspace};
 use super::runner::{self, RunEnd, TIMEOUT_EXIT};
-use super::store::Durability;
+use super::store::{Artifact, Durability, Store, NOTES};
 use super::{Autoresearch, Session};
 
 const TAIL_LINES: usize = 10;
@@ -115,8 +117,9 @@ impl Autoresearch {
       (Some(_), false) => json!("not on an autoresearch/* branch: nothing committed"),
       (None, _) => Value::Null,
     };
-    let notes_path = session.opened()?.store.notes_path();
     if !args.constraints.is_empty() {
+      let artifacts = session.opened()?.store.artifacts()?;
+      let notes_path = artifacts.artifact(NOTES);
       let notes = read_notes(&notes_path)?;
       write_state(
         &notes_path,
@@ -161,7 +164,7 @@ impl Autoresearch {
       .context("too many runs")?;
     session.accept(&Event::Start { run }, Durability::Synced)?;
     let dir = session.opened()?.store.run_dir(run)?;
-    let log = dir.join("benchmark.log");
+    let log = dir.artifact("benchmark.log");
     let gate = (self.gate)();
     let root = session.workspace.root.clone();
     // On ordinary branches, a removed harness still produces the root script's shell failure.
@@ -181,7 +184,7 @@ impl Autoresearch {
       if let Some(measured) = measured {
         measured.unchanged(&session.workspace).await?;
         write_state(
-          &dir.join("measured.json"),
+          &dir.artifact("measured.json"),
           &serde_json::to_string(&measured)?,
         )?;
       }
@@ -202,7 +205,7 @@ impl Autoresearch {
           "timed_out": timed_out,
           "refused": refused,
           "tail": tail(&log)?,
-          "log": log.display().to_string(),
+          "log": log.path().display().to_string(),
           "config": snapshot.config.as_ref().map(config_json),
           "baseline": metric(snapshot.baseline.as_ref()),
           "best": metric(snapshot.best.as_ref()),
@@ -260,21 +263,20 @@ impl Autoresearch {
         .lab
         .step(&event)?
         .map_err(|why| super::Refused(why.text))?;
-      let dir = opened
-        .store
-        .run_dir(before.pending.context("no measured run")?)?;
-      let evidence = read_state(&dir.join("measured.json"))?
+      let run = before.pending.context("no measured run")?;
+      let dir = opened.store.run_dir(run)?;
+      let evidence = read_state(&dir.artifact("measured.json"))?
         .context("missing protected run evidence; rerun the benchmark")?;
       let measured: Measured = serde_json::from_str(&evidence)?;
-      let result = measured
-        .keep(
+      let prepared = measured
+        .prepare(
           &session.workspace,
           self.gate_script.as_deref(),
           before.baseline.is_none(),
           &message()?,
         )
         .await?;
-      opened.store.append(&event, Durability::Synced)?;
+      let result = publish(&session.workspace, &mut opened.store, run, event, prepared).await?;
       *session.slot = Some(opened);
       (outcome, json!(result))
     } else {
@@ -319,7 +321,8 @@ impl Autoresearch {
     idea: Option<String>,
   ) -> anyhow::Result<Reply> {
     let mut session = self.session().await?;
-    let path = session.opened()?.store.notes_path();
+    let artifacts = session.opened()?.store.artifacts()?;
+    let path = artifacts.artifact(NOTES);
     let mut notes = if let Some(body) = body {
       body
     } else {
@@ -342,7 +345,7 @@ impl Autoresearch {
     let mut session = self.session().await?;
     let snapshot = session.snapshot()?;
     let opened = session.opened()?;
-    let notes = read_notes(&opened.store.notes_path())?;
+    let notes = read_notes(&opened.store.artifacts()?.artifact(NOTES))?;
     let store = opened.store.dir().display().to_string();
     Ok(Reply {
       value: json!({
@@ -415,6 +418,141 @@ impl Autoresearch {
       .with_context(|| format!("could not move {} aside", dir.display()))?;
     Ok(aside)
   }
+}
+
+const INTENT_BYTES: usize = 65 << 20;
+const INTENT: &str = "protected-keep";
+
+#[derive(serde::Serialize, serde::Deserialize)]
+struct KeepIntent {
+  run: u32,
+  offset: u64,
+  prefix: [u8; 32],
+  event: Event,
+  publication: git::Publication,
+}
+
+impl KeepIntent {
+  fn persist(
+    ws: &Workspace,
+    store: &Store,
+    run: u32,
+    event: Event,
+    prepared: Prepared,
+  ) -> anyhow::Result<Self> {
+    let dir = store.dir();
+    let (offset, prefix) = store.prepare_append(&event)?;
+    let intent = Self {
+      run,
+      offset,
+      prefix,
+      event,
+      publication: git::Publication::prepare(ws, &prepared)?,
+    };
+    let bytes = serde_json::to_vec(&intent)?;
+    anyhow::ensure!(
+      bytes.len() + 32 <= INTENT_BYTES,
+      "protected Keep intent too large"
+    );
+    let mut tmp = tempfile::NamedTempFile::new_in(dir)?;
+    tmp.write_all(&Sha256::digest(&bytes))?;
+    tmp.write_all(&bytes)?;
+    tmp.as_file().sync_all()?;
+    tmp.persist_noclobber(dir.join(INTENT))?;
+    prepared.lock.keep()?;
+    sync_directory(dir)?;
+    Ok(intent)
+  }
+}
+
+async fn publish(
+  ws: &Workspace,
+  store: &mut Store,
+  run: u32,
+  event: Event,
+  prepared: Option<Prepared>,
+) -> anyhow::Result<String> {
+  let Some(prepared) = prepared else {
+    store.prepare_append(&event)?;
+    store.append(&event, Durability::Synced)?;
+    return Ok("clean baseline measured; nothing committed".to_owned());
+  };
+  let result = format!("committed {}", prepared.commit);
+  let intent = KeepIntent::persist(ws, store, run, event, prepared)?;
+  intent.publication.advance(ws).await?;
+  anyhow::ensure!(
+    intent.publication.reconcile(ws, false).await?,
+    "protected Keep was not published"
+  );
+  store.append(&intent.event, Durability::Synced)?;
+  forget_intent(store.dir())?;
+  Ok(result)
+}
+
+fn forget_intent(dir: &Path) -> anyhow::Result<()> {
+  std::fs::remove_file(dir.join(INTENT))?;
+  sync_directory(dir)?;
+  Ok(())
+}
+
+pub(super) async fn recover(ws: &Workspace, dir: &Path) -> anyhow::Result<bool> {
+  let path = dir.join(INTENT);
+  let Some(meta) = missing(path.symlink_metadata())? else {
+    return Ok(false);
+  };
+  anyhow::ensure!(
+    meta.is_file() && meta.len() <= INTENT_BYTES as u64,
+    "invalid protected Keep intent"
+  );
+  let bytes = std::fs::read(path)?;
+  let (digest, body) = bytes
+    .split_at_checked(32)
+    .context("incomplete protected Keep intent")?;
+  anyhow::ensure!(
+    Sha256::digest(body)[..] == *digest,
+    "damaged protected Keep intent"
+  );
+  let intent: KeepIntent = serde_json::from_slice(body)?;
+  anyhow::ensure!(
+    matches!(
+      &intent.event,
+      Event::Log {
+        status: Status::Keep,
+        ..
+      }
+    ),
+    "not a protected Keep"
+  );
+  anyhow::ensure!(
+    Store::prefix_digest(dir, intent.offset)? == intent.prefix,
+    "protected Keep journal prefix changed"
+  );
+  let (mut store, mut lab) = Store::open(dir.to_owned())?;
+  let logged = store.synced_since(intent.offset, &intent.event)?;
+  let snapshot = lab.snapshot()?;
+  if logged {
+    anyhow::ensure!(
+      snapshot.runs.last().is_some_and(|row| row.id == intent.run
+        && row.state
+          == RunState::Logged {
+            status: Status::Keep
+          }),
+      "protected Keep run changed"
+    );
+  } else {
+    anyhow::ensure!(
+      snapshot.pending == Some(intent.run) && snapshot.baseline.is_some(),
+      "protected Keep pending run changed"
+    );
+    lab
+      .step(&intent.event)?
+      .map_err(|why| super::Refused(why.text))?;
+  }
+  if intent.publication.reconcile(ws, logged).await? && !logged {
+    store.append(&intent.event, Durability::Synced)?;
+  }
+  forget_intent(dir)?;
+  Ok(true)
 }
 
 impl Session {
@@ -518,9 +656,10 @@ fn snapshot_json(snapshot: &Snapshot) -> Value {
   })
 }
 
-fn tail(log: &Path) -> anyhow::Result<String> {
-  let mut file =
-    std::fs::File::open(log).with_context(|| format!("could not read {}", log.display()))?;
+fn tail(log: &Artifact<'_>) -> anyhow::Result<String> {
+  let mut file = log
+    .read()
+    .with_context(|| format!("could not read {}", log.path().display()))?;
   let length = file.metadata()?.len();
   let count = TAIL_BYTES.min(usize::try_from(length).unwrap_or(usize::MAX));
   file.seek(SeekFrom::Start(length - count as u64))?;
@@ -531,9 +670,10 @@ fn tail(log: &Path) -> anyhow::Result<String> {
   Ok(lines[lines.len().saturating_sub(TAIL_LINES)..].join("\n"))
 }
 
-fn read_state(path: &Path) -> anyhow::Result<Option<String>> {
-  let Some(file) = eukhe_platform::fs::missing(std::fs::File::open(path))
-    .with_context(|| format!("could not open {}", path.display()))?
+fn read_state(artifact: &Artifact<'_>) -> anyhow::Result<Option<String>> {
+  let path = artifact.path();
+  let Some(file) =
+    missing(artifact.read()).with_context(|| format!("could not open {}", path.display()))?
   else {
     return Ok(None);
   };
@@ -542,7 +682,7 @@ fn read_state(path: &Path) -> anyhow::Result<Option<String>> {
     .take(STATE_FILE_BYTES as u64 + 1)
     .read_to_string(&mut text)
     .with_context(|| format!("could not read {}", path.display()))?;
-  check_size(path, &text)?;
+  check_size(&path, &text)?;
   Ok(Some(text))
 }
 
@@ -555,13 +695,32 @@ fn check_size(path: &Path, text: &str) -> anyhow::Result<()> {
   Ok(())
 }
 
-fn read_notes(path: &Path) -> anyhow::Result<String> {
+fn read_notes(path: &Artifact<'_>) -> anyhow::Result<String> {
   Ok(read_state(path)?.unwrap_or_default())
 }
 
-fn write_state(path: &Path, text: &str) -> anyhow::Result<()> {
-  check_size(path, text)?;
-  std::fs::write(path, text).with_context(|| format!("could not write {}", path.display()))
+impl Session {
+  pub(super) fn trial_constraints(&mut self) -> anyhow::Result<Option<String>> {
+    let dir = self.opened()?.store.artifacts()?;
+    let notes = read_notes(&dir.artifact(NOTES))?;
+    let Some((_, end)) = section_bounds(&notes, CONSTRAINTS) else {
+      return Ok(None);
+    };
+    anyhow::ensure!(
+      section_bounds(&notes[end..], CONSTRAINTS).is_none(),
+      "ambiguous trial constraints"
+    );
+    Ok(section(&notes[..end], CONSTRAINTS).map(|body| body.trim_end().to_owned()))
+  }
+}
+
+fn write_state(artifact: &Artifact<'_>, text: &str) -> anyhow::Result<()> {
+  let path = artifact.path();
+  check_size(&path, text)?;
+  artifact
+    .create()
+    .and_then(|mut file| file.write_all(text.as_bytes()))
+    .with_context(|| format!("could not write {}", path.display()))
 }
 
 fn bullets(items: &[String]) -> String {

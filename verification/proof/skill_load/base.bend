@@ -122,9 +122,42 @@ def sl.sw(s: String) -> {String.starts_with(s, "-") == SkillLoad.sl_dash_first(s
     case SCon{+c, +t}:
       sl.sw.if(t, Char.is_eq(c, '-'))
 
+def sl.last.offset(t: String, n: Nat) -> {1n+Nat.sub(String.ends_with.len(t, 1n+n), 1n) == Nat.sub(String.ends_with.len(t, 2n+n), 1n) : Nat}:
+  match t:
+    case SNil{}:
+      match n:
+        case 0n:
+          {==}
+        case 1n+p:
+          {==}
+    case SCon{c, u}:
+      sl.last.offset(u, 1n+n)
+
+def sl.last.eq(b: Bool) -> {String.eq.go(SNil{}, SNil{}, b) == b : Bool}:
+  match b:
+    case False{}:
+      {==}
+    case True{}:
+      {==}
+
+def sl.last.go(t: String, c: Char, acc: String) -> {String.ends_with(SCon{c, t}, "-") == SkillLoad.sl_dash_first(String.reverse.go(t, SCon{c, acc})) : Bool}:
+  match t:
+    case SNil{}:
+      sl.last.eq(Char.is_eq(c, '-'))
+    case SCon{d, +u}:
+      %sl.last.offset(u, 0n) : {String.eq(String.drop(SCon{c, SCon{d, u}}, _), "-") == SkillLoad.sl_dash_first(String.reverse.go(u, SCon{d, SCon{c, acc}})) : Bool}
+      sl.last.go(u, d, SCon{c, acc})
+
+def sl.last(s: String) -> {String.ends_with(s, "-") == SkillLoad.sl_dash_first(String.reverse(s)) : Bool}:
+  match s:
+    case SNil{}:
+      {==}
+    case SCon{c, t}:
+      sl.last.go(t, c, SNil{})
+
 def sl.edge(+s: String) -> {Bool.or(String.starts_with(s, "-"), String.ends_with(s, "-")) == SkillLoad.sl_edge(s) : Bool}:
   %sl.sw(s) : {Bool.or(String.starts_with(s, "-"), String.ends_with(s, "-")) == Bool.or(_, SkillLoad.sl_dash_first(String.reverse(s))) : Bool}
-  %sl.sw(String.reverse(s)) : {Bool.or(String.starts_with(s, "-"), String.ends_with(s, "-")) == Bool.or(String.starts_with(s, "-"), _) : Bool}
+  %sl.last(s) : {Bool.or(String.starts_with(s, "-"), String.ends_with(s, "-")) == Bool.or(String.starts_with(s, "-"), _) : Bool}
   {==}
 
 def sl.cif(u: String, b: Bool) -> {Bool.or(b, String.contains(u, "--")) == String.contains.if(u, "--", b) : Bool}:
@@ -149,6 +182,24 @@ def sl.pair.nil(prev: Bool) -> {False{} == Bool.or(Bool.and(prev, False{}), Fals
     case False{}:
       {==}
 
+def sl.pair.done(t: String, d: Bool) -> {String.starts_with.go.if(SNil{}, t, d) == String.contains.pre(SNil{}, t, d) : Bool}:
+  match d:
+    case False{}:
+      {==}
+    case True{}:
+      {==}
+
+def sl.pair.pre(u: String, d: Bool) -> {String.starts_with.go.if("-", u, d) == String.contains.pre("-", u, d) : Bool}:
+  match u d:
+    case SNil{} False{}:
+      {==}
+    case SNil{} True{}:
+      {==}
+    case SCon{c, t} False{}:
+      {==}
+    case SCon{c, t} True{}:
+      sl.pair.done(t, Char.is_eq(c, '-'))
+
 def sl.pair.go(t: String, prev: Bool) -> {SkillLoad.sl_pair.go(t, prev) == Bool.or(Bool.and(prev, SkillLoad.sl_dash_first(t)), String.contains(t, "--")) : Bool}:
   match t:
     case SNil{}:
@@ -157,6 +208,7 @@ def sl.pair.go(t: String, prev: Bool) -> {SkillLoad.sl_pair.go(t, prev) == Bool.
       +d = Char.is_eq(c, '-')
       %Equal.sym(Bool, SkillLoad.sl_pair.go(u, d), Bool.or(Bool.and(d, SkillLoad.sl_dash_first(u)), String.contains(u, "--")), sl.pair.go(u, d)) : {Bool.or(Bool.and(prev, d), _) == Bool.or(Bool.and(prev, d), String.contains(SCon{c, u}, "--")) : Bool}
       %Equal.sym(Bool, Bool.or(Bool.and(d, SkillLoad.sl_dash_first(u)), String.contains(u, "--")), String.contains.if(u, "--", String.starts_with.go.if("-", u, d)), sl.pair.step(d, u)) : {Bool.or(Bool.and(prev, d), _) == Bool.or(Bool.and(prev, d), String.contains(SCon{c, u}, "--")) : Bool}
+      %sl.pair.pre(u, d) : {Bool.or(Bool.and(prev, d), String.contains.if(u, "--", String.starts_with.go.if("-", u, d))) == Bool.or(Bool.and(prev, d), String.contains.if(u, "--", _)) : Bool}
       {==}
 
 def sl.pair(+s: String) -> {String.contains(s, "--") == SkillLoad.sl_pair(s) : Bool}:

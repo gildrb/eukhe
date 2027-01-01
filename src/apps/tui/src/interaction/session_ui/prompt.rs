@@ -1,6 +1,6 @@
 use super::{
-  anyhow, collect_marked_images, evict_images_to_budget, format_image_marker, image_marker_ids,
-  mpsc, AgentView, DaemonClient, DaemonCommand, DockFold, Duration, LoadedImage, Map, PromptStash,
+  collect_marked_images, evict_images_to_budget, format_image_marker, image_marker_ids, mpsc,
+  AgentView, DaemonClient, DaemonCommand, DockFold, Duration, LoadedImage, Map, PromptStash,
   RebuildKind, Result, SessionUi, SlashCommandRegistry, StatusKind, Value, UI_REQUEST_TIMEOUT_MS,
 };
 use crate::render::glyphs::SEP;
@@ -666,45 +666,37 @@ impl SessionUi {
         },
         rest: Map::default(),
       };
-      if order.session_command {
-        let client = order.client.clone();
-        let mut request = Box::pin(async move {
-          client
-            .request_ok_with_timeout(
-              command,
-              eukhe_client::daemon_client::LONG_RUNNING_REQUEST_TIMEOUT_MS,
-            )
+      let client = order.client.clone();
+      let session_command = order.session_command;
+      let mut request = Box::pin(async move {
+        if !session_command {
+          return client
+            .request_ok(command)
             .await
-            .map(|data| {
-              if data["compactionQueued"] == true {
-                SubmitAccepted::CompactionQueued
-              } else {
-                SubmitAccepted::Admitted
-              }
-            })
-        });
-        let cap = Duration::from_millis(UI_REQUEST_TIMEOUT_MS);
-        if let Ok(result) = tokio::time::timeout(cap, &mut request).await {
-          let _ = notes.send(order.settled(result));
-        } else {
-          let notes = notes.clone();
-          tokio::spawn(async move {
-            let result = request.await;
-            let _ = notes.send(order.settled(result));
-          });
+            .map(|_| SubmitAccepted::Admitted);
         }
-        continue;
+        let data = client
+          .request_ok_with_timeout(
+            command,
+            eukhe_client::daemon_client::LONG_RUNNING_REQUEST_TIMEOUT_MS,
+          )
+          .await?;
+        Ok(if data["compactionQueued"] == true {
+          SubmitAccepted::CompactionQueued
+        } else {
+          SubmitAccepted::Admitted
+        })
+      });
+      let cap = Duration::from_millis(UI_REQUEST_TIMEOUT_MS);
+      if let Ok(result) = tokio::time::timeout(cap, &mut request).await {
+        let _ = notes.send(order.settled(result));
+      } else {
+        let notes = notes.clone();
+        tokio::spawn(async move {
+          let result = request.await;
+          let _ = notes.send(order.settled(result));
+        });
       }
-      let result = tokio::time::timeout(
-        Duration::from_millis(UI_REQUEST_TIMEOUT_MS),
-        order.client.request_ok(command),
-      )
-      .await
-      .map_err(|_| {
-        anyhow!("timed out after {UI_REQUEST_TIMEOUT_MS}ms waiting for the Eukhe daemon response")
-      })
-      .and_then(|result| result.map(|_| SubmitAccepted::Admitted));
-      let _ = notes.send(order.settled(result));
     }
   }
 
@@ -728,7 +720,7 @@ impl SessionUi {
         .result
         .as_ref()
         .err()
-        .filter(|error| !sent_before_link_closed(error))
+        .filter(|error| !delivery_uncertain(error))
       {
         let rendered = format!("{error:#}");
         let in_editor = self.retain_rejected_draft(
@@ -825,22 +817,19 @@ impl SessionUi {
           }
         }
         self.settle_send_loader(view);
-        if eukhe_client::daemon_client::is_daemon_timeout(&error) || sent_before_link_closed(&error)
-        {
+        if delivery_uncertain(&error) {
           if self.last_user_text.as_deref() == Some(note.text.as_str()) {
             return Ok(());
           }
           let uncertainty = if sent_before_link_closed(&error) {
             "the request may have been sent; the turn may still start"
           } else {
-            "the request was sent; the turn may still be in flight"
+            "delivery is unconfirmed; the turn may still be in flight"
           };
-          self.error_row(
-                        &format!(
-                            "{rendered} -- {uncertainty}{SEP}Next: wait for the turn to show here; if it does not, send the message again."
-                        ),
-                        view,
-                    );
+          self.plain_row(
+            &format!("{rendered} -- {uncertainty}{SEP}Next: check this session for the turn. Do not resend while delivery is uncertain."),
+            view,
+          );
           if let Some(row) = view.chat.last() {
             self.carried_rows.push(row.clone());
             self.maybe_sent = Some((note.text, row.clone()));
@@ -923,6 +912,10 @@ fn refused_row_text(rendered: &str, draft: RetainedDraft) -> String {
         }
     };
   format!("{rendered}{SEP}{step}")
+}
+
+fn delivery_uncertain(error: &anyhow::Error) -> bool {
+  eukhe_client::daemon_client::is_daemon_timeout(error) || sent_before_link_closed(error)
 }
 
 fn sent_before_link_closed(error: &anyhow::Error) -> bool {

@@ -8,11 +8,12 @@ use eukhe_ai::providers::faux::{
 use eukhe_ai::utils::text::MessageContent;
 use eukhe_chord::context::BACKGROUND_CONTEXT;
 use eukhe_durable::entries::{CompactionData, CompactionSummary, COMPACTION_ENTRY};
-use eukhe_durable::harness::types::CompactionReason;
+use eukhe_durable::harness::types::{CompactionReason, ContextOptions};
 use eukhe_durable::harness::types::{InputSubmissionDraft, ModelRef};
 use eukhe_durable::harness::{ConversationEntryQuery, SubmissionHandle, COMPACTION_TASK};
 use eukhe_durable::types::{
-  CommitChange, CommitPublication, EntryHead, SubmissionStatus, TaskStatus, TypedEntryDraft,
+  CommitChange, CommitPublication, EntryHead, SubmissionStatus, TaskOutcome, TaskStatus,
+  TypedEntryDraft,
 };
 use eukhe_types::pi_ai::{AssistantMessage, Message, StopReason, UserContent, UserMessage};
 use tempfile::TempDir;
@@ -167,6 +168,93 @@ async fn the_summary_lands_wrapped_and_streams_its_deltas() {
     .unwrap_or_else(PoisonError::into_inner)
     .clone();
   assert_eq!(deltas.concat(), "the story of the turn".to_owned());
+  session.close(cx()).await.unwrap();
+}
+
+#[tokio::test]
+async fn empty_summaries_leave_the_previous_summary_and_new_instructions_intact() {
+  let fixture = Fixture::new();
+  let session = fixture.open().await;
+  let root = session.root();
+  fixture.turn(&session, "one", "answer one").await;
+  fixture.reply("keep the original constraints");
+  root.compact(None, cx()).await.unwrap();
+  root.wait_for_idle(cx()).await.unwrap();
+  fixture
+    .turn(&session, "never change the API", "noted")
+    .await;
+  let before = root.context(cx(), ContextOptions::default()).await.unwrap();
+  assert_eq!(
+    head::compaction_summary_text(before.head.as_deref().expect("previous summary")).unwrap(),
+    "keep the original constraints"
+  );
+  let empty_length = faux_assistant_message(
+    vec![],
+    FauxAssistantMessageOptions {
+      stop_reason: Some(StopReason::Length),
+      ..FauxAssistantMessageOptions::default()
+    },
+  );
+  let mut aborted = stop_message("partial summary that must not replace history");
+  aborted.stop_reason = StopReason::Aborted;
+  for reply in [
+    empty_length,
+    aborted,
+    stop_message(""),
+    stop_message(" \n\t"),
+  ] {
+    let calls = fixture.faux.state().call_count;
+    fixture.faux.append_responses(vec![reply.into()]);
+    let task = root
+      .compact(Some("retain all constraints".to_owned()), cx())
+      .await
+      .unwrap();
+    let settled = session.harness().wait_for_task(task, cx()).await.unwrap();
+    assert!(matches!(settled.outcome, TaskOutcome::Completed { .. }));
+    assert_eq!(fixture.faux.state().call_count, calls + 1);
+    assert_eq!(
+      root.context(cx(), ContextOptions::default()).await.unwrap(),
+      before
+    );
+  }
+  session.close(cx()).await.unwrap();
+}
+
+#[tokio::test]
+async fn a_nonempty_length_summary_uses_custom_instructions_and_preserves_the_reply() {
+  let fixture = Fixture::new();
+  let session = fixture.open().await;
+  fixture.turn(&session, "one", "answer one").await;
+  let instructions = "Remember verbatim:\nAPI v2";
+  let text = "## Goal\nKeep API v2\n";
+  let mut reply = stop_message(text);
+  reply.stop_reason = StopReason::Length;
+  let requests = Arc::default();
+  fixture
+    .faux
+    .append_responses(vec![recorded(&requests, &Arc::new(Notify::new()), reply)]);
+  session
+    .root()
+    .compact(Some(instructions.to_owned()), cx())
+    .await
+    .unwrap();
+  session.root().wait_for_idle(cx()).await.unwrap();
+  {
+    let requests = requests.lock().unwrap_or_else(PoisonError::into_inner);
+    let Some(Message::User(prompt)) = requests[0].0.messages().last() else {
+      panic!("expected a user summary request");
+    };
+    let prompt = prompt.content.content_text("");
+    assert!(prompt.contains("<user-instructions>"));
+    assert!(prompt.contains(&format!("\n{instructions}\n</user-instructions>")));
+  }
+  let view = session
+    .root()
+    .context(cx(), ContextOptions::default())
+    .await
+    .unwrap();
+  let summary = view.head.as_deref().expect("compaction entry");
+  assert_eq!(head::compaction_summary_text(summary).unwrap(), text);
   session.close(cx()).await.unwrap();
 }
 

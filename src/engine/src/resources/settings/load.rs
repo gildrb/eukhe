@@ -54,7 +54,7 @@ pub(crate) fn load_document(document: &Map<String, Value>) -> Loaded {
         kept.insert(key.clone(), value);
       }
     }
-    let settings = parse(&kept);
+    let settings = parse(&kept, &mut rejected);
     let round = document_value(&settings);
     (settings, round, &kept)
   };
@@ -77,7 +77,7 @@ pub(crate) fn load_document(document: &Map<String, Value>) -> Loaded {
       remove(&mut round, path);
     }
     let empty = Map::new();
-    settings = parse(round.as_object().unwrap_or(&empty));
+    settings = parse(round.as_object().unwrap_or(&empty), &mut rejected);
     round = document_value(&settings);
   }
   let mut good = Vec::new();
@@ -126,11 +126,27 @@ pub(crate) fn load_document(document: &Map<String, Value>) -> Loaded {
 static KNOWN_FIELDS: LazyLock<Value> =
   LazyLock::new(|| serde_json::to_value(Settings::default()).unwrap_or_default());
 
-fn parse(object: &Map<String, Value>) -> Settings {
-  match Settings::deserialize(object) {
-    Ok(settings) => settings,
-    Err(error) => panic!("settings fields that parse alone do not parse together: {error}"),
+fn parse(object: &Map<String, Value>, rejected: &mut Vec<CvarError>) -> Settings {
+  if let Ok(settings) = Settings::deserialize(object) {
+    return settings;
   }
+  let mut compatible = Map::new();
+  let mut settings = Settings::default();
+  for (key, value) in object {
+    compatible.insert(key.clone(), value.clone());
+    match Settings::deserialize(&compatible) {
+      Ok(parsed) => settings = parsed,
+      Err(error) => {
+        compatible.remove(key);
+        rejected.push(CvarError::BadValue {
+          id: key.clone(),
+          value: value_text(value),
+          expected: format!("compatible with the other settings: {error}"),
+        });
+      }
+    }
+  }
+  settings
 }
 
 pub(super) fn single_setting<'a>(

@@ -159,6 +159,7 @@ impl SessionUi {
       match picker.handle_key(&id, kb) {
         EffortPickerAction::None => {}
         EffortPickerAction::Cancel => {
+          self.cancel_menu_load();
           view.effort_picker = None;
           self.dirty = true;
         }
@@ -432,7 +433,7 @@ impl SessionUi {
       if let Some(action) = armed {
         if action == "tree" {
           self.escape_tree_shortcut_spent = true;
-          self.open_tree_selector(view, None).await?;
+          self.open_tree_selector(view, None);
         } else {
           view.editor.set_text("");
         }
@@ -605,12 +606,12 @@ impl SessionUi {
     }
     if view.editor.get_text().trim().is_empty() {
       if bound("app.session.tree") {
-        self.open_tree_selector(view, None).await?;
+        self.open_tree_selector(view, None);
         self.dirty = true;
         return Ok(());
       }
       if bound("app.session.fork") {
-        self.open_fork_selector(view).await?;
+        self.open_fork_selector(view);
         self.dirty = true;
         return Ok(());
       }
@@ -674,11 +675,7 @@ impl SessionUi {
             self.picker_restored_draft = true;
           });
           self.sync_queue_selection(view);
-          self.open_mcp_view("/mcp", view, partial.trim()).await;
-          let _ = view
-            .mcp_view
-            .is_none()
-            .then(|| self.picker_restored_draft = false);
+          self.open_mcp_view("/mcp", view, partial.trim());
           self.dirty = true;
           return Ok(());
         }

@@ -20,6 +20,8 @@ Use the Python REPL. For full signatures and storage see the [API reference](./r
 3. `keep` requires improvement. Otherwise use `discard` (flat/worse), `crash` (run failed), or `checks_failed` (checks failed). Normally those reset the tree. On protected branches the baseline commits nothing, later keeps require independent approval of the measured trees, and non-keeps preserve the worktree. Isolate each cut.
 4. `await autoresearch.notes(idea="...")` records lessons and next ideas. After reset, `await autoresearch.state()` gives the goal, runs, best, pending run and notes.
 
+Challenge guards before competing edits. Freeze `f = await autoresearch.trials(spec)`, then `await autoresearch.trials(spec, proposals, baseline=f["baseline"])`. A winner suggests an index, not a keep.
+
 ## Rules
 
 - NEVER game the benchmark or overfit to its workload. Preserve correctness.

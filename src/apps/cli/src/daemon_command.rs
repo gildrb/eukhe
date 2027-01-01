@@ -360,6 +360,29 @@ fn run_list(
     }
     return Ok(());
   }
+  if command == "list" {
+    let Some(sessions) = list_sessions(&data) else {
+      return print_json(&data);
+    };
+    if sessions.is_empty() {
+      println!(
+        "{}",
+        if all {
+          "No agents."
+        } else {
+          "No active agents."
+        }
+      );
+      return Ok(());
+    }
+    return match format_session_list_table(sessions) {
+      Ok(table) => {
+        println!("{table}");
+        Ok(())
+      }
+      Err(_) => print_json(&data),
+    };
+  }
   let Some(sessions) = get_session_summaries(&data) else {
     return print_json(&data);
   };
@@ -372,8 +395,6 @@ fn run_list(
         "No active agents."
       }
     );
-  } else if command == "list" {
-    println!("{}", format_session_list_table(sessions));
   } else {
     println!(
       "{}",

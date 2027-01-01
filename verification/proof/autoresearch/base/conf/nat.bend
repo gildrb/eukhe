@@ -420,14 +420,14 @@ def ac.and_i(-a: Bool, -b: Bool, ha: {a == True{} : Bool}, hb: {b == True{} : Bo
   %Equal.sym(Bool, a, True{}, ha) : {Bool.and(_, b) == True{} : Bool}
   hb
 
-def ac.dm_go_eq(a: Nat, +m: Nat, +d: Nat, +r: Nat, +bp: Nat, +h: {Nat.add(m, r) == bp : Nat}) -> {Nat.add(Nat.mul(Pair.fst(Nat, Nat, Nat.divmod.go(a, m, d, r)), 1n+bp), Pair.snd(Nat, Nat, Nat.divmod.go(a, m, d, r))) == Nat.add(a, Nat.add(Nat.mul(d, 1n+bp), r)) : Nat}:
+def ac.dm_go_eq(a: Nat, +m: Nat, +d: Nat, +r: Nat, +bp: Nat, +h: {Nat.add(m, r) == bp : Nat}) -> {Nat.add(Nat.mul(Nat.div.go(Nat.divmod.go(a, m, d, r)), 1n+bp), Nat.mod.go(Nat.divmod.go(a, m, d, r))) == Nat.add(a, Nat.add(Nat.mul(d, 1n+bp), r)) : Nat}:
   match a:
     case 0n:
       {==}
     case 1n++ap:
       match m:
         case 0n:
-          +lhs = Nat.add(Nat.mul(Pair.fst(Nat, Nat, Nat.divmod.go(ap, r, 1n+d, 0n)), 1n+bp), Pair.snd(Nat, Nat, Nat.divmod.go(ap, r, 1n+d, 0n)))
+          +lhs = Nat.add(Nat.mul(Nat.div.go(Nat.divmod.go(ap, r, 1n+d, 0n)), 1n+bp), Nat.mod.go(Nat.divmod.go(ap, r, 1n+d, 0n)))
           +dm = Nat.mul(d, 1n+bp)
           +h2 = {%Equal.sym(Nat, Nat.add(r, 0n), r, ac.add_zero(r)) : {_ == bp : Nat}; h : {Nat.add(r, 0n) == bp : Nat}}
           +ih = ac.dm_go_eq(ap, r, 1n+d, 0n, bp, h2)
@@ -438,7 +438,7 @@ def ac.dm_go_eq(a: Nat, +m: Nat, +d: Nat, +r: Nat, +bp: Nat, +h: {Nat.add(m, r) 
           %ac.add_zero(y) : {lhs == Nat.add(ap, 1n+_) : Nat}
           ih
         case 1n++mp:
-          +lhs = Nat.add(Nat.mul(Pair.fst(Nat, Nat, Nat.divmod.go(ap, mp, d, 1n+r)), 1n+bp), Pair.snd(Nat, Nat, Nat.divmod.go(ap, mp, d, 1n+r)))
+          +lhs = Nat.add(Nat.mul(Nat.div.go(Nat.divmod.go(ap, mp, d, 1n+r)), 1n+bp), Nat.mod.go(Nat.divmod.go(ap, mp, d, 1n+r)))
           +dm = Nat.mul(d, 1n+bp)
           +h3 = Equal.trans(Nat, Nat.add(mp, 1n+r), 1n+Nat.add(mp, r), bp, ac.add_succ(mp, r), h)
           +ih = ac.dm_go_eq(ap, mp, d, 1n+r, bp, h3)
@@ -446,7 +446,7 @@ def ac.dm_go_eq(a: Nat, +m: Nat, +d: Nat, +r: Nat, +bp: Nat, +h: {Nat.add(m, r) 
           %ac.add_succ(dm, r) : {lhs == Nat.add(ap, _) : Nat}
           ih
 
-def ac.dm_go_le(a: Nat, +m: Nat, +d: Nat, +r: Nat, +bp: Nat, +h: {Nat.add(m, r) == bp : Nat}) -> {Nat.is_le(Pair.snd(Nat, Nat, Nat.divmod.go(a, m, d, r)), bp) == True{} : Bool}:
+def ac.dm_go_le(a: Nat, +m: Nat, +d: Nat, +r: Nat, +bp: Nat, +h: {Nat.add(m, r) == bp : Nat}) -> {Nat.is_le(Nat.mod.go(Nat.divmod.go(a, m, d, r)), bp) == True{} : Bool}:
   match a:
     case 0n:
       %h : {Nat.is_le(r, _) == True{} : Bool}

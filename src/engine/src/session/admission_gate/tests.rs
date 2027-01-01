@@ -14,16 +14,17 @@ use eukhe_chord::context::AbortController;
 use eukhe_types::daemon::agent_roster::ModelAdmission;
 use eukhe_types::daemon::AdmissionPriority;
 use eukhe_types::pi_ai::{
-  Api, AssistantMessageEvent, DoneReason, Model, ModelCost, ProviderId, StopReason,
-  TranscriptContext,
+  Api, AssistantMessageDiagnostic, AssistantMessageEvent, DiagnosticKind, DoneReason, ErrorReason,
+  Model, ModelCost, ProviderId, StopReason, TranscriptContext,
 };
 use futures::{FutureExt as _, StreamExt as _};
 use tempfile::TempDir;
+use tokio_util::sync::CancellationToken;
 
 use super::{gate_stream_fn, wrap_models_with_admission, AdmissionGate, AdmissionStateSink};
 use crate::session::admission::{
-  AdmissionError, AdmissionHandle, AdmissionRegistry, AdmissionRequest, LocalAdmission,
-  ModelPermit, ProviderAdmission, QueuedNotice,
+  AdmissionError, AdmissionFeedback, AdmissionHandle, AdmissionOutcome, AdmissionRegistry,
+  AdmissionRequest, LocalAdmission, ModelPermit, ProviderAdmission, QueuedNotice,
 };
 use crate::session::settings::EukheSettings;
 
@@ -545,6 +546,14 @@ impl ParkedGate {
       Arc::new(AdmissionRegistry::default()),
       move || limits_settings.manager().get_admission_limits(),
     )));
+    Self::with_admission(settings, dir, admission)
+  }
+
+  fn with_admission(
+    settings: Arc<EukheSettings>,
+    dir: TempDir,
+    admission: AdmissionHandle,
+  ) -> Self {
     let (states, state_receiver) = tokio::sync::watch::channel(None);
     let sink: AdmissionStateSink = Arc::new(move |state| {
       let _ = states.send_replace(state);
@@ -764,4 +773,153 @@ async fn dropping_an_unlimited_consumer_releases_its_background_exclusion() {
   })
   .await
   .expect("an abandoned unlimited response releases its slot or pending acquire");
+}
+
+#[derive(Default)]
+struct ReportingAdmission {
+  preempted: CancellationToken,
+  reports: Arc<Mutex<Vec<AdmissionFeedback>>>,
+}
+
+impl ProviderAdmission for ReportingAdmission {
+  fn acquire(
+    &self,
+    request: AdmissionRequest,
+  ) -> impl Future<Output = Result<ModelPermit, AdmissionError>> + Send {
+    assert_eq!(request.priority, AdmissionPriority::Interactive);
+    let reports = Arc::clone(&self.reports);
+    std::future::ready(Ok(ModelPermit::reporting_feedback(
+      self.preempted.clone(),
+      move |feedback| reports.lock().unwrap().push(feedback),
+    )))
+  }
+}
+
+fn reporting_gate() -> (Arc<ReportingAdmission>, ParkedGate) {
+  let (settings, dir) = settings(&serde_json::json!({ "providerMaxInFlight": { "test": 1 } }));
+  let recorder = Arc::new(ReportingAdmission::default());
+  let admission = AdmissionHandle::new(Arc::clone(&recorder));
+  (
+    recorder,
+    ParkedGate::with_admission(settings, dir, admission),
+  )
+}
+
+impl ParkedRequest {
+  fn rate_limit(&self) {
+    let mut error = super::failure(&model("test"), StopReason::Error, "limited".into());
+    error.diagnostics = Some(vec![AssistantMessageDiagnostic {
+      kind: DiagnosticKind::ProviderStreamFailure,
+      error: None,
+      details: serde_json::json!({ "status": 429, "retryAfterMs": 2_500 })
+        .as_object()
+        .cloned(),
+    }]);
+    self.sink.push(AssistantMessageEvent::Error {
+      reason: ErrorReason::Error,
+      error,
+    });
+  }
+}
+
+#[tokio::test]
+async fn terminal_events_and_result_only_streams_report_each_outcome_once() {
+  let (recorder, mut gate) = reporting_gate();
+  let success = gate.call();
+  gate.requests.recv().await.unwrap().finish();
+  assert_eq!(success.into_result().await.stop_reason, StopReason::Stop);
+  let limited = gate.call();
+  gate.requests.recv().await.unwrap().rate_limit();
+  assert_eq!(limited.into_result().await.stop_reason, StopReason::Error);
+  let rejected = gate.call();
+  let request = gate.requests.recv().await.unwrap();
+  request.sink.end(Some(super::failure(
+    &model("test"),
+    StopReason::Error,
+    "rejected".into(),
+  )));
+  assert_eq!(rejected.into_result().await.stop_reason, StopReason::Error);
+  gate.state(None).await;
+  assert_eq!(
+    *recorder.reports.lock().unwrap(),
+    [
+      AdmissionOutcome::Success.into(),
+      AdmissionFeedback {
+        outcome: AdmissionOutcome::RateLimited,
+        retry_after_ms: Some(2_500),
+      },
+      AdmissionOutcome::Rejected.into(),
+    ]
+  );
+}
+
+#[tokio::test(start_paused = true)]
+async fn retry_after_delays_the_next_provider_start_until_success_resets_pacing() {
+  let mut gate = ParkedGate::new(true);
+  let first = gate.call();
+  gate.requests.recv().await.unwrap().rate_limit();
+  assert_eq!(first.into_result().await.stop_reason, StopReason::Error);
+  let start = tokio::time::Instant::now();
+  let second = gate.call();
+  let admitted = gate.requests.recv().await.unwrap();
+  assert_eq!(start.elapsed(), Duration::from_millis(2_500));
+  admitted.finish();
+  assert_eq!(second.into_result().await.stop_reason, StopReason::Stop);
+  let third = gate.call();
+  gate.requests.recv().await.unwrap().finish();
+  assert_eq!(start.elapsed(), Duration::from_millis(2_500));
+  assert_eq!(third.into_result().await.stop_reason, StopReason::Stop);
+}
+
+#[tokio::test]
+async fn interrupted_streams_cancel_the_provider_and_release_each_permit_once() {
+  let (recorder, mut gate) = reporting_gate();
+  let dropped = gate.call();
+  let request = gate.requests.recv().await.unwrap();
+  drop(dropped);
+  gate.state(None).await;
+  assert!(request.signal.aborted());
+
+  let closed = gate.call();
+  gate.requests.recv().await.unwrap().sink.end(None);
+  gate.state(None).await;
+  assert_eq!(
+    closed.into_result().now_or_never().unwrap().stop_reason,
+    StopReason::Aborted
+  );
+
+  let controller = AbortController::new();
+  let mut options = ProviderStreamOptions::default();
+  options.stream.request.signal = Some(controller.signal());
+  let cancelled = call(&gate.stream, "test", options);
+  let request = gate.requests.recv().await.unwrap();
+  controller.abort(None);
+  request.finish();
+  assert_eq!(
+    cancelled.into_result().await.stop_reason,
+    StopReason::Aborted
+  );
+
+  let preempted = gate.call();
+  let request = gate.requests.recv().await.unwrap();
+  recorder.preempted.cancel();
+  request.rate_limit();
+  assert_eq!(
+    preempted.into_result().await.stop_reason,
+    StopReason::Aborted
+  );
+  gate.state(None).await;
+  assert!(request.signal.aborted());
+
+  let before_start = gate.call();
+  assert_eq!(
+    before_start.into_result().await.stop_reason,
+    StopReason::Aborted
+  );
+  gate.state(None).await;
+  assert!(gate.requests.try_recv().is_err());
+  assert_eq!(
+    *recorder.reports.lock().unwrap(),
+    [AdmissionFeedback::from(AdmissionOutcome::Cancelled); 5]
+  );
 }

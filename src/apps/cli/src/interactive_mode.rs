@@ -206,7 +206,6 @@ pub fn run_interactive_mode(options: &RunOptions) -> Result<i32> {
   if let Some(relaunch) = relaunch {
     return Err(start_again(&relaunch, options));
   }
-  std::thread::sleep(Duration::from_millis(300));
   Ok(0)
 }
 
@@ -467,6 +466,8 @@ fn build_tui_options(
   let default_thinking_level = settings
     .get_default_thinking_level()
     .map(|level| level.wire_name().to_string());
+  let theme = settings.get_theme().unwrap_or_default();
+  let update_auto_download = settings.get_update_auto_download();
   let provider_auth = eukhe_tui::provider_auth::ProviderAuthCommandsHandle(std::sync::Arc::new(
     crate::provider_login::ProviderAuth::new(config.cwd.clone(), config.agent_dir.clone()),
   ));
@@ -501,8 +502,9 @@ fn build_tui_options(
     } else {
       eukhe_tui::studio::Layout::Terminal
     },
-    theme: settings.get_theme().unwrap_or_default(),
-    client_settings: Some(crate::client_settings::CliClientSettings::new(
+    theme,
+    client_settings: Some(crate::client_settings::CliClientSettings::from_manager(
+      settings,
       config.cwd.clone(),
       config.agent_dir.clone(),
       crate::client_settings::CliThemeFlags {
@@ -534,7 +536,7 @@ fn build_tui_options(
       daemon_launcher,
     )),
     restart: Some(crate::update_command::launch_restarter(
-      settings.get_update_auto_download(),
+      update_auto_download,
     )),
   };
   Ok(tui_options_value)

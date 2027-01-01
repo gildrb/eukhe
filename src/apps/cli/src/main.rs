@@ -25,7 +25,6 @@ fn main() {
   }
   eukhe_platform::subprocess::claim_startup_stderr();
   eukhe_daemon::platform::take_allocator_options();
-  let _ = eukhe_core::resources::settings::cvar::registry();
   let code = eukhe_cli::main_with_runtime(&args, &eukhe_cli::PrintRuntime);
   std::process::exit(code);
 }

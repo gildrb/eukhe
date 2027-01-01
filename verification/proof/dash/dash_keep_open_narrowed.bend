@@ -8,7 +8,7 @@ import ./dash_stored_spec.bend as PDashStoredSpec
 def kon.has(+f: Da.Disk, -x: Bool, e: {Dash.sp_has(Dash.sp_stored(f)) == x : Bool}) -> {Dash.sp_has(Da.stored(f)) == x : Bool}:
   Equal.trans(Bool, Dash.sp_has(Da.stored(f)), Dash.sp_has(Dash.sp_stored(f)), x, Equal.cong(Maybe<&2, List<&2, Nat>>, Bool, z => Dash.sp_has(z), Da.stored(f), Dash.sp_stored(f), Dash.dash_stored_spec(f)), e)
 
-def km.d(n: Nat, m: Nat, +d: Nat, +e: Nat, +r: Nat) -> {Pair.snd(Nat, Nat, Nat.divmod.go(n, m, d, r)) == Pair.snd(Nat, Nat, Nat.divmod.go(n, m, e, r)) : Nat}:
+def km.d(n: Nat, m: Nat, +d: Nat, +e: Nat, +r: Nat) -> {Nat.mod.go(Nat.divmod.go(n, m, d, r)) == Nat.mod.go(Nat.divmod.go(n, m, e, r)) : Nat}:
   match n:
     case 0n:
       {==}
@@ -19,7 +19,7 @@ def km.d(n: Nat, m: Nat, +d: Nat, +e: Nat, +r: Nat) -> {Pair.snd(Nat, Nat, Nat.d
         case 1n+mp:
           km.d(np, mp, d, e, 1n+r)
 
-def km.shift(u: Nat, +r: Nat, +d: Nat) -> {Pair.snd(Nat, Nat, Nat.divmod.go(Nat.add(Nat.mul(u, 64n), r), 63n, d, 0n)) == Pair.snd(Nat, Nat, Nat.divmod.go(r, 63n, 0n, 0n)) : Nat}:
+def km.shift(u: Nat, +r: Nat, +d: Nat) -> {Nat.mod.go(Nat.divmod.go(Nat.add(Nat.mul(u, 64n), r), 63n, d, 0n)) == Nat.mod.go(Nat.divmod.go(r, 63n, 0n, 0n)) : Nat}:
   match u:
     case 0n:
       km.d(r, 63n, d, 0n, 0n)
@@ -33,12 +33,12 @@ def kn.lt0(-G: Type, q: Nat, e: {Nat.is_lt(q, 0n) == True{} : Bool}) -> G:
     case 1n+p:
       Logic.absurd(G, e)
 
-def kn.low(g: Nat, o: Nat, gd: {Nat.is_lt(g, 8n) == True{} : Bool}, od: {Nat.is_lt(o, 8n) == True{} : Bool}, open: {Nat.is_eq(Nat.add(g, o), 0n) == False{} : Bool}) -> {Da.keep.private(Nat.is_eq(Pair.snd(Nat, Nat, Nat.divmod.go(Nat.add(Nat.mul(g, 8n), o), 63n, 0n, 0n)), 0n)) == Da.Restrict{} : Da.Keep}:
+def kn.low(g: Nat, o: Nat, gd: {Nat.is_lt(g, 8n) == True{} : Bool}, od: {Nat.is_lt(o, 8n) == True{} : Bool}, open: {Nat.is_eq(Nat.add(g, o), 0n) == False{} : Bool}) -> {Da.keep.private(Nat.is_eq(Nat.mod.go(Nat.divmod.go(Nat.add(Nat.mul(g, 8n), o), 63n, 0n, 0n)), 0n)) == Da.Restrict{} : Da.Keep}:
   match g:
     case 0n:
       match o:
         case 0n:
-          Logic.absurd_true({Da.keep.private(Nat.is_eq(Pair.snd(Nat, Nat, Nat.divmod.go(Nat.add(Nat.mul(0n, 8n), 0n), 63n, 0n, 0n)), 0n)) == Da.Restrict{} : Da.Keep}, open)
+          Logic.absurd_true({Da.keep.private(Nat.is_eq(Nat.mod.go(Nat.divmod.go(Nat.add(Nat.mul(0n, 8n), 0n), 63n, 0n, 0n)), 0n)) == Da.Restrict{} : Da.Keep}, open)
         case 1n:
           {==}
         case 2n:
@@ -54,7 +54,7 @@ def kn.low(g: Nat, o: Nat, gd: {Nat.is_lt(g, 8n) == True{} : Bool}, od: {Nat.is_
         case 7n:
           {==}
         case 8n+q:
-          kn.lt0({Da.keep.private(Nat.is_eq(Pair.snd(Nat, Nat, Nat.divmod.go(Nat.add(Nat.mul(0n, 8n), 8n+q), 63n, 0n, 0n)), 0n)) == Da.Restrict{} : Da.Keep}, q, od)
+          kn.lt0({Da.keep.private(Nat.is_eq(Nat.mod.go(Nat.divmod.go(Nat.add(Nat.mul(0n, 8n), 8n+q), 63n, 0n, 0n)), 0n)) == Da.Restrict{} : Da.Keep}, q, od)
     case 1n:
       match o:
         case 0n:
@@ -74,7 +74,7 @@ def kn.low(g: Nat, o: Nat, gd: {Nat.is_lt(g, 8n) == True{} : Bool}, od: {Nat.is_
         case 7n:
           {==}
         case 8n+q:
-          kn.lt0({Da.keep.private(Nat.is_eq(Pair.snd(Nat, Nat, Nat.divmod.go(Nat.add(Nat.mul(1n, 8n), 8n+q), 63n, 0n, 0n)), 0n)) == Da.Restrict{} : Da.Keep}, q, od)
+          kn.lt0({Da.keep.private(Nat.is_eq(Nat.mod.go(Nat.divmod.go(Nat.add(Nat.mul(1n, 8n), 8n+q), 63n, 0n, 0n)), 0n)) == Da.Restrict{} : Da.Keep}, q, od)
     case 2n:
       match o:
         case 0n:
@@ -94,7 +94,7 @@ def kn.low(g: Nat, o: Nat, gd: {Nat.is_lt(g, 8n) == True{} : Bool}, od: {Nat.is_
         case 7n:
           {==}
         case 8n+q:
-          kn.lt0({Da.keep.private(Nat.is_eq(Pair.snd(Nat, Nat, Nat.divmod.go(Nat.add(Nat.mul(2n, 8n), 8n+q), 63n, 0n, 0n)), 0n)) == Da.Restrict{} : Da.Keep}, q, od)
+          kn.lt0({Da.keep.private(Nat.is_eq(Nat.mod.go(Nat.divmod.go(Nat.add(Nat.mul(2n, 8n), 8n+q), 63n, 0n, 0n)), 0n)) == Da.Restrict{} : Da.Keep}, q, od)
     case 3n:
       match o:
         case 0n:
@@ -114,7 +114,7 @@ def kn.low(g: Nat, o: Nat, gd: {Nat.is_lt(g, 8n) == True{} : Bool}, od: {Nat.is_
         case 7n:
           {==}
         case 8n+q:
-          kn.lt0({Da.keep.private(Nat.is_eq(Pair.snd(Nat, Nat, Nat.divmod.go(Nat.add(Nat.mul(3n, 8n), 8n+q), 63n, 0n, 0n)), 0n)) == Da.Restrict{} : Da.Keep}, q, od)
+          kn.lt0({Da.keep.private(Nat.is_eq(Nat.mod.go(Nat.divmod.go(Nat.add(Nat.mul(3n, 8n), 8n+q), 63n, 0n, 0n)), 0n)) == Da.Restrict{} : Da.Keep}, q, od)
     case 4n:
       match o:
         case 0n:
@@ -134,7 +134,7 @@ def kn.low(g: Nat, o: Nat, gd: {Nat.is_lt(g, 8n) == True{} : Bool}, od: {Nat.is_
         case 7n:
           {==}
         case 8n+q:
-          kn.lt0({Da.keep.private(Nat.is_eq(Pair.snd(Nat, Nat, Nat.divmod.go(Nat.add(Nat.mul(4n, 8n), 8n+q), 63n, 0n, 0n)), 0n)) == Da.Restrict{} : Da.Keep}, q, od)
+          kn.lt0({Da.keep.private(Nat.is_eq(Nat.mod.go(Nat.divmod.go(Nat.add(Nat.mul(4n, 8n), 8n+q), 63n, 0n, 0n)), 0n)) == Da.Restrict{} : Da.Keep}, q, od)
     case 5n:
       match o:
         case 0n:
@@ -154,7 +154,7 @@ def kn.low(g: Nat, o: Nat, gd: {Nat.is_lt(g, 8n) == True{} : Bool}, od: {Nat.is_
         case 7n:
           {==}
         case 8n+q:
-          kn.lt0({Da.keep.private(Nat.is_eq(Pair.snd(Nat, Nat, Nat.divmod.go(Nat.add(Nat.mul(5n, 8n), 8n+q), 63n, 0n, 0n)), 0n)) == Da.Restrict{} : Da.Keep}, q, od)
+          kn.lt0({Da.keep.private(Nat.is_eq(Nat.mod.go(Nat.divmod.go(Nat.add(Nat.mul(5n, 8n), 8n+q), 63n, 0n, 0n)), 0n)) == Da.Restrict{} : Da.Keep}, q, od)
     case 6n:
       match o:
         case 0n:
@@ -174,7 +174,7 @@ def kn.low(g: Nat, o: Nat, gd: {Nat.is_lt(g, 8n) == True{} : Bool}, od: {Nat.is_
         case 7n:
           {==}
         case 8n+q:
-          kn.lt0({Da.keep.private(Nat.is_eq(Pair.snd(Nat, Nat, Nat.divmod.go(Nat.add(Nat.mul(6n, 8n), 8n+q), 63n, 0n, 0n)), 0n)) == Da.Restrict{} : Da.Keep}, q, od)
+          kn.lt0({Da.keep.private(Nat.is_eq(Nat.mod.go(Nat.divmod.go(Nat.add(Nat.mul(6n, 8n), 8n+q), 63n, 0n, 0n)), 0n)) == Da.Restrict{} : Da.Keep}, q, od)
     case 7n:
       match o:
         case 0n:
@@ -194,13 +194,13 @@ def kn.low(g: Nat, o: Nat, gd: {Nat.is_lt(g, 8n) == True{} : Bool}, od: {Nat.is_
         case 7n:
           {==}
         case 8n+q:
-          kn.lt0({Da.keep.private(Nat.is_eq(Pair.snd(Nat, Nat, Nat.divmod.go(Nat.add(Nat.mul(7n, 8n), 8n+q), 63n, 0n, 0n)), 0n)) == Da.Restrict{} : Da.Keep}, q, od)
+          kn.lt0({Da.keep.private(Nat.is_eq(Nat.mod.go(Nat.divmod.go(Nat.add(Nat.mul(7n, 8n), 8n+q), 63n, 0n, 0n)), 0n)) == Da.Restrict{} : Da.Keep}, q, od)
     case 8n+q:
-      kn.lt0({Da.keep.private(Nat.is_eq(Pair.snd(Nat, Nat, Nat.divmod.go(Nat.add(Nat.mul(8n+q, 8n), o), 63n, 0n, 0n)), 0n)) == Da.Restrict{} : Da.Keep}, q, gd)
+      kn.lt0({Da.keep.private(Nat.is_eq(Nat.mod.go(Nat.divmod.go(Nat.add(Nat.mul(8n+q, 8n), o), 63n, 0n, 0n)), 0n)) == Da.Restrict{} : Da.Keep}, q, gd)
 
 def Dash.dash_keep_open_narrowed(s, u, g, o, holds, gd, od, open):
   +r = Nat.add(Nat.mul(g, 8n), o)
   +h2 = kon.has(Da.Holds{s}, True{}, holds)
   %Equal.sym(Da.Keep, Da.keep.held(Da.stored(Da.Holds{s}), Nat.add(Nat.mul(u, 64n), r)), Da.keep.mode(Nat.add(Nat.mul(u, 64n), r)), LA.pa.held_some(Da.stored(Da.Holds{s}), Nat.add(Nat.mul(u, 64n), r), h2)) : {_ == Da.Restrict{} : Da.Keep}
-  %Equal.sym(Nat, Pair.snd(Nat, Nat, Nat.divmod.go(Nat.add(Nat.mul(u, 64n), r), 63n, 0n, 0n)), Pair.snd(Nat, Nat, Nat.divmod.go(r, 63n, 0n, 0n)), km.shift(u, r, 0n)) : {Da.keep.private(Nat.is_eq(_, 0n)) == Da.Restrict{} : Da.Keep}
+  %Equal.sym(Nat, Nat.mod.go(Nat.divmod.go(Nat.add(Nat.mul(u, 64n), r), 63n, 0n, 0n)), Nat.mod.go(Nat.divmod.go(r, 63n, 0n, 0n)), km.shift(u, r, 0n)) : {Da.keep.private(Nat.is_eq(_, 0n)) == Da.Restrict{} : Da.Keep}
   kn.low(g, o, gd, od, open)

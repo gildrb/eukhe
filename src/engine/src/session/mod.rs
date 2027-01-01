@@ -38,7 +38,9 @@ pub use models::{
   DEFAULT_MODEL_NOTICE_CUSTOM_TYPE, MODEL_BACKUP_SWITCH_CUSTOM_TYPE,
 };
 pub use open::{open_session, session_artifact_dir_for_log, EukheSession, OpenError};
-pub use prompt::{CLOSING_KEYS, PROMPT_EXTENSION, SECTION_KEYS, SHARED_SECTIONS};
+pub use prompt::{
+  root_prompt_tools, CLOSING_KEYS, PROMPT_EXTENSION, SECTION_KEYS, SHARED_SECTIONS,
+};
 pub use registry::create_eukhe_registry;
 pub use session_commands::{
   classify_prompt_command, classify_removed_command, classify_session_command,

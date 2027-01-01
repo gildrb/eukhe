@@ -252,6 +252,12 @@ daemon_commands! {
         #[serde(default)]
         priority: AdmissionPriority,
     },
+    ProviderAdmissionFinish => Control "provider_admission_finish" {
+        acquire_id: String,
+        outcome: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        retry_after_ms: Option<u64>,
+    },
     RosterUnsubscribe => Control "roster_unsubscribe",
     Create => Control "create" {
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -796,6 +802,28 @@ pub enum CycleDirection {
 pub enum ForkPosition {
   Before,
   At,
+}
+
+#[test]
+fn provider_admission_finish_roundtrips_optional_retry() -> serde_json::Result<()> {
+  for retry_after_ms in [None, Some(250)] {
+    let command = DaemonCommand::ProviderAdmissionFinish {
+      id: None,
+      acquire_id: "a".into(),
+      outcome: "rate_limited".into(),
+      retry_after_ms,
+      rest: JsonMap::new(),
+    };
+    let wire = serde_json::to_value(&command)?;
+    assert_eq!(wire["type"], "provider_admission_finish");
+    assert_eq!(wire["acquireId"], "a");
+    assert_eq!(
+      wire.get("retryAfterMs"),
+      retry_after_ms.map(Value::from).as_ref()
+    );
+    assert_eq!(serde_json::from_value::<DaemonCommand>(wire)?, command);
+  }
+  Ok(())
 }
 
 #[cfg(test)]

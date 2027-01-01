@@ -86,7 +86,7 @@ def pcu.bit1(b: Bool) -> {Nat.is_eq(pcu.bit(b), 1n) == b : Bool}:
 
 def pcu.odd1(+m: Nat) -> {CU.key.odd(1n+m) == pcu.pr(m) : Bool}:
   %Equal.sym(Nat, Nat.sub(m, 0n), m, pcu.sub0(m)) : {Nat.is_eq(Nat.mod(_, 2n), 1n) == pcu.pr(m) : Bool}
-  %Equal.sym(Nat & Nat, Nat.divmod.go(m, 1n, 0n, 0n), (Nat.add(pcu.hf(m), 0n), pcu.bit(pcu.pr(m))), pcu.dm(m, 0n)) : {Nat.is_eq(Pair.snd(Nat, Nat, _), 1n) == pcu.pr(m) : Bool}
+  %Equal.sym(Nat & Nat, Nat.divmod.go(m, 1n, 0n, 0n), (Nat.add(pcu.hf(m), 0n), pcu.bit(pcu.pr(m))), pcu.dm(m, 0n)) : {Nat.is_eq(Nat.mod.go(_), 1n) == pcu.pr(m) : Bool}
   pcu.bit1(pcu.pr(m))
 
 def pcu.add0(n: Nat) -> {Nat.add(n, 0n) == n : Nat}:
@@ -98,7 +98,7 @@ def pcu.add0(n: Nat) -> {Nat.add(n, 0n) == n : Nat}:
 
 def pcu.half1(+m: Nat) -> {CU.key.half(1n+m) == pcu.hf(m) : Nat}:
   %Equal.sym(Nat, Nat.sub(m, 0n), m, pcu.sub0(m)) : {Nat.div(_, 2n) == pcu.hf(m) : Nat}
-  %Equal.sym(Nat & Nat, Nat.divmod.go(m, 1n, 0n, 0n), (Nat.add(pcu.hf(m), 0n), pcu.bit(pcu.pr(m))), pcu.dm(m, 0n)) : {Pair.fst(Nat, Nat, _) == pcu.hf(m) : Nat}
+  %Equal.sym(Nat & Nat, Nat.divmod.go(m, 1n, 0n, 0n), (Nat.add(pcu.hf(m), 0n), pcu.bit(pcu.pr(m))), pcu.dm(m, 0n)) : {Nat.div.go(_) == pcu.hf(m) : Nat}
   pcu.add0(pcu.hf(m))
 
 def pcu.and_f(x: Bool) -> {False{} == Bool.and(x, False{}) : Bool}:

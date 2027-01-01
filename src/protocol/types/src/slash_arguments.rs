@@ -417,7 +417,7 @@ const HEARTBEAT: Grammar = Grammar {
 const AUTO: Grammar = Grammar {
   words: &[
     word("status", "Show autonomous mode", &NOTHING),
-    word("on", "Turn autonomous mode on", &NOTHING),
+    word("on", "Turn autonomous mode on", &text("<task>")),
     word("off", "Turn autonomous mode off", &NOTHING),
   ],
   options: &[],
@@ -425,6 +425,31 @@ const AUTO: Grammar = Grammar {
   live: None,
   usage: Some("<task>"),
 };
+
+const SWARM_SIZE: Grammar = Grammar {
+  words: &[
+    word("1", "1 agent at once", &NOTHING),
+    word("2", "2 agents at once", &NOTHING),
+    word("3", "3 agents at once", &NOTHING),
+    word("4", "4 agents at once", &NOTHING),
+    word("5", "5 agents at once", &NOTHING),
+    word("6", "6 agents at once", &NOTHING),
+    word("7", "7 agents at once", &NOTHING),
+    word("8", "8 agents at once", &NOTHING),
+    word("9", "9 agents at once", &NOTHING),
+    word("10", "10 agents at once", &NOTHING),
+    word("11", "11 agents at once", &NOTHING),
+    word("12", "12 agents at once", &NOTHING),
+  ],
+  ..text("[1..12]")
+};
+
+const SWARM: Grammar = words(&[
+  word("on", "Enable parallel agents", &NOTHING),
+  word("off", "Disable parallel agents", &NOTHING),
+  word("status", "Show swarm mode and size", &NOTHING),
+  word("size", "Show or set the agent limit", &SWARM_SIZE),
+]);
 
 const EFFECT_ID: Grammar = Grammar {
   words: &[],
@@ -440,6 +465,7 @@ const GRAMMARS: &[(&str, &Grammar)] = &[
   ("loop", &LOOP),
   ("heartbeat", &HEARTBEAT),
   ("autonomous", &AUTO),
+  ("swarm", &SWARM),
   (
     "rules",
     &Grammar {

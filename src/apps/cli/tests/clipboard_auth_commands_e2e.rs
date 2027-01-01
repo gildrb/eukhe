@@ -706,11 +706,31 @@ async fn tui_login_and_logout_run_the_provider_flows() {
   let plan = eukhe_tui::interactive::HeadlessPlan {
     steps: vec![
       eukhe_tui::interactive::HeadlessStep::Submit("/login".to_string()),
+      eukhe_tui::interactive::HeadlessStep::WaitRender {
+        needle: "OpenAI - api key".to_string(),
+        timeout_ms: 5_000,
+      },
       enter(),
+      eukhe_tui::interactive::HeadlessStep::WaitRender {
+        needle: "Enter API key:".to_string(),
+        timeout_ms: 5_000,
+      },
       eukhe_tui::interactive::HeadlessStep::Type("sk-test-key".to_string()),
       enter(),
+      eukhe_tui::interactive::HeadlessStep::WaitRender {
+        needle: "Saved API key for OpenAI.".to_string(),
+        timeout_ms: 5_000,
+      },
       eukhe_tui::interactive::HeadlessStep::Submit("/logout".to_string()),
+      eukhe_tui::interactive::HeadlessStep::WaitRender {
+        needle: "OpenAI - api key".to_string(),
+        timeout_ms: 5_000,
+      },
       enter(),
+      eukhe_tui::interactive::HeadlessStep::WaitRender {
+        needle: "Removed key from openai (0 left).".to_string(),
+        timeout_ms: 5_000,
+      },
     ],
     width: 120,
     height: 36,
@@ -770,7 +790,15 @@ async fn tui_login_and_logout_run_the_provider_flows() {
   let plan = eukhe_tui::interactive::HeadlessPlan {
     steps: vec![
       eukhe_tui::interactive::HeadlessStep::Submit("/login arg".to_string()),
+      eukhe_tui::interactive::HeadlessStep::WaitRender {
+        needle: "Unknown provider 'arg'. Known: openai".to_string(),
+        timeout_ms: 5_000,
+      },
       eukhe_tui::interactive::HeadlessStep::Submit("/logout arg".to_string()),
+      eukhe_tui::interactive::HeadlessStep::WaitRender {
+        needle: "arg has no stored accounts.".to_string(),
+        timeout_ms: 5_000,
+      },
     ],
     width: 120,
     height: 36,
@@ -821,9 +849,13 @@ async fn tui_logout_with_no_stored_credentials_reports_the_ts_status() {
     Some(ScriptedProviderAuth::new().handle()),
   );
   let plan = eukhe_tui::interactive::HeadlessPlan {
-    steps: vec![eukhe_tui::interactive::HeadlessStep::Submit(
-      "/logout".to_string(),
-    )],
+    steps: vec![
+      eukhe_tui::interactive::HeadlessStep::Submit("/logout".to_string()),
+      eukhe_tui::interactive::HeadlessStep::WaitRender {
+        needle: "No stored credentials to remove.".to_string(),
+        timeout_ms: 5_000,
+      },
+    ],
     width: 120,
     height: 36,
   };

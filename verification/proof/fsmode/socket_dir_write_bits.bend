@@ -65,31 +65,31 @@ def sw.go2(h: Nat, +c: Nat, +d: Nat) -> {Nat.divmod.go(Nat.add(Nat.mul(h, 64n), 
         sw.go2(j, c, 32n+d),
         Equal.cong(Nat, Nat & Nat, z => Nat.divmod.go(c, 1n, z, 0n), sw.q32(j, 32n+d), 32n+sw.q32(j, d), sw.q32_more(j, d)))
 
-def sw.fst4(n: Nat, +m: Nat, +h: Nat, +d: Nat, +r: Nat) -> {Pair.fst(Nat, Nat, Nat.divmod.go(n, m, sw.q4(h, d), r)) == sw.q4(h, Pair.fst(Nat, Nat, Nat.divmod.go(n, m, d, r))) : Nat}:
+def sw.fst4(n: Nat, +m: Nat, +h: Nat, +d: Nat, +r: Nat) -> {Nat.div.go(Nat.divmod.go(n, m, sw.q4(h, d), r)) == sw.q4(h, Nat.div.go(Nat.divmod.go(n, m, d, r))) : Nat}:
   match n:
     case 0n:
       {==}
     case 1n++np:
       match m:
         case 0n:
-          %sw.q4_succ(h, d) : {Pair.fst(Nat, Nat, Nat.divmod.go(np, r, _, 0n)) == sw.q4(h, Pair.fst(Nat, Nat, Nat.divmod.go(np, r, 1n+d, 0n))) : Nat}
+          %sw.q4_succ(h, d) : {Nat.div.go(Nat.divmod.go(np, r, _, 0n)) == sw.q4(h, Nat.div.go(Nat.divmod.go(np, r, 1n+d, 0n))) : Nat}
           sw.fst4(np, r, h, 1n+d, 0n)
         case 1n++mp:
           sw.fst4(np, mp, h, d, 1n+r)
 
-def sw.fst32(n: Nat, +m: Nat, +h: Nat, +d: Nat, +r: Nat) -> {Pair.fst(Nat, Nat, Nat.divmod.go(n, m, sw.q32(h, d), r)) == sw.q32(h, Pair.fst(Nat, Nat, Nat.divmod.go(n, m, d, r))) : Nat}:
+def sw.fst32(n: Nat, +m: Nat, +h: Nat, +d: Nat, +r: Nat) -> {Nat.div.go(Nat.divmod.go(n, m, sw.q32(h, d), r)) == sw.q32(h, Nat.div.go(Nat.divmod.go(n, m, d, r))) : Nat}:
   match n:
     case 0n:
       {==}
     case 1n++np:
       match m:
         case 0n:
-          %sw.q32_succ(h, d) : {Pair.fst(Nat, Nat, Nat.divmod.go(np, r, _, 0n)) == sw.q32(h, Pair.fst(Nat, Nat, Nat.divmod.go(np, r, 1n+d, 0n))) : Nat}
+          %sw.q32_succ(h, d) : {Nat.div.go(Nat.divmod.go(np, r, _, 0n)) == sw.q32(h, Nat.div.go(Nat.divmod.go(np, r, 1n+d, 0n))) : Nat}
           sw.fst32(np, r, h, 1n+d, 0n)
         case 1n++mp:
           sw.fst32(np, mp, h, d, 1n+r)
 
-def sw.snd(n: Nat, +m: Nat, +d: Nat, +e: Nat, +r: Nat) -> {Pair.snd(Nat, Nat, Nat.divmod.go(n, m, d, r)) == Pair.snd(Nat, Nat, Nat.divmod.go(n, m, e, r)) : Nat}:
+def sw.snd(n: Nat, +m: Nat, +d: Nat, +e: Nat, +r: Nat) -> {Nat.mod.go(Nat.divmod.go(n, m, d, r)) == Nat.mod.go(Nat.divmod.go(n, m, e, r)) : Nat}:
   match n:
     case 0n:
       {==}
@@ -100,36 +100,36 @@ def sw.snd(n: Nat, +m: Nat, +d: Nat, +e: Nat, +r: Nat) -> {Pair.snd(Nat, Nat, Na
         case 1n++mp:
           sw.snd(np, mp, d, e, 1n+r)
 
-def sw.par4(h: Nat, +x: Nat, +e: Nat) -> {Pair.snd(Nat, Nat, Nat.divmod.go(sw.q4(h, x), 1n, e, 0n)) == Pair.snd(Nat, Nat, Nat.divmod.go(x, 1n, e, 0n)) : Nat}:
+def sw.par4(h: Nat, +x: Nat, +e: Nat) -> {Nat.mod.go(Nat.divmod.go(sw.q4(h, x), 1n, e, 0n)) == Nat.mod.go(Nat.divmod.go(x, 1n, e, 0n)) : Nat}:
   match h:
     case 0n:
       {==}
     case 1n++j:
-      Equal.trans(Nat, Pair.snd(Nat, Nat, Nat.divmod.go(sw.q4(j, x), 1n, 2n+e, 0n)), Pair.snd(Nat, Nat, Nat.divmod.go(sw.q4(j, x), 1n, e, 0n)), Pair.snd(Nat, Nat, Nat.divmod.go(x, 1n, e, 0n)),
+      Equal.trans(Nat, Nat.mod.go(Nat.divmod.go(sw.q4(j, x), 1n, 2n+e, 0n)), Nat.mod.go(Nat.divmod.go(sw.q4(j, x), 1n, e, 0n)), Nat.mod.go(Nat.divmod.go(x, 1n, e, 0n)),
         sw.snd(sw.q4(j, x), 1n, 2n+e, e, 0n),
         sw.par4(j, x, e))
 
-def sw.par32(h: Nat, +x: Nat, +e: Nat) -> {Pair.snd(Nat, Nat, Nat.divmod.go(sw.q32(h, x), 1n, e, 0n)) == Pair.snd(Nat, Nat, Nat.divmod.go(x, 1n, e, 0n)) : Nat}:
+def sw.par32(h: Nat, +x: Nat, +e: Nat) -> {Nat.mod.go(Nat.divmod.go(sw.q32(h, x), 1n, e, 0n)) == Nat.mod.go(Nat.divmod.go(x, 1n, e, 0n)) : Nat}:
   match h:
     case 0n:
       {==}
     case 1n++j:
-      Equal.trans(Nat, Pair.snd(Nat, Nat, Nat.divmod.go(sw.q32(j, x), 1n, 16n+e, 0n)), Pair.snd(Nat, Nat, Nat.divmod.go(sw.q32(j, x), 1n, e, 0n)), Pair.snd(Nat, Nat, Nat.divmod.go(x, 1n, e, 0n)),
+      Equal.trans(Nat, Nat.mod.go(Nat.divmod.go(sw.q32(j, x), 1n, 16n+e, 0n)), Nat.mod.go(Nat.divmod.go(sw.q32(j, x), 1n, e, 0n)), Nat.mod.go(Nat.divmod.go(x, 1n, e, 0n)),
         sw.snd(sw.q32(j, x), 1n, 16n+e, e, 0n),
         sw.par32(j, x, e))
 
 def sw.w16(+h: Nat, +c: Nat) -> {Fsmode.wbit(c, 16n) == Fsmode.wbit(Nat.add(Nat.mul(h, 64n), c), 16n) : Bool}:
-  +y = {Pair.fst(Nat, Nat, Nat.divmod.go(c, 15n, 0n, 0n)) : Nat}
-  %Equal.sym(Nat & Nat, Nat.divmod.go(Nat.add(Nat.mul(h, 64n), c), 15n, 0n, 0n), Nat.divmod.go(c, 15n, sw.q4(h, 0n), 0n), sw.go16(h, c, 0n)) : {Fsmode.wbit(c, 16n) == Nat.is_eq(Pair.snd(Nat, Nat, Nat.divmod.go(Pair.fst(Nat, Nat, _), 1n, 0n, 0n)), 1n) : Bool}
-  %Equal.sym(Nat, Pair.fst(Nat, Nat, Nat.divmod.go(c, 15n, sw.q4(h, 0n), 0n)), sw.q4(h, y), sw.fst4(c, 15n, h, 0n, 0n)) : {Fsmode.wbit(c, 16n) == Nat.is_eq(Pair.snd(Nat, Nat, Nat.divmod.go(_, 1n, 0n, 0n)), 1n) : Bool}
-  %Equal.sym(Nat, Pair.snd(Nat, Nat, Nat.divmod.go(sw.q4(h, y), 1n, 0n, 0n)), Pair.snd(Nat, Nat, Nat.divmod.go(y, 1n, 0n, 0n)), sw.par4(h, y, 0n)) : {Fsmode.wbit(c, 16n) == Nat.is_eq(_, 1n) : Bool}
+  +y = {Nat.div.go(Nat.divmod.go(c, 15n, 0n, 0n)) : Nat}
+  %Equal.sym(Nat & Nat, Nat.divmod.go(Nat.add(Nat.mul(h, 64n), c), 15n, 0n, 0n), Nat.divmod.go(c, 15n, sw.q4(h, 0n), 0n), sw.go16(h, c, 0n)) : {Fsmode.wbit(c, 16n) == Nat.is_eq(Nat.mod.go(Nat.divmod.go(Nat.div.go(_), 1n, 0n, 0n)), 1n) : Bool}
+  %Equal.sym(Nat, Nat.div.go(Nat.divmod.go(c, 15n, sw.q4(h, 0n), 0n)), sw.q4(h, y), sw.fst4(c, 15n, h, 0n, 0n)) : {Fsmode.wbit(c, 16n) == Nat.is_eq(Nat.mod.go(Nat.divmod.go(_, 1n, 0n, 0n)), 1n) : Bool}
+  %Equal.sym(Nat, Nat.mod.go(Nat.divmod.go(sw.q4(h, y), 1n, 0n, 0n)), Nat.mod.go(Nat.divmod.go(y, 1n, 0n, 0n)), sw.par4(h, y, 0n)) : {Fsmode.wbit(c, 16n) == Nat.is_eq(_, 1n) : Bool}
   {==}
 
 def sw.w2(+h: Nat, +c: Nat) -> {Fsmode.wbit(c, 2n) == Fsmode.wbit(Nat.add(Nat.mul(h, 64n), c), 2n) : Bool}:
-  +y = {Pair.fst(Nat, Nat, Nat.divmod.go(c, 1n, 0n, 0n)) : Nat}
-  %Equal.sym(Nat & Nat, Nat.divmod.go(Nat.add(Nat.mul(h, 64n), c), 1n, 0n, 0n), Nat.divmod.go(c, 1n, sw.q32(h, 0n), 0n), sw.go2(h, c, 0n)) : {Fsmode.wbit(c, 2n) == Nat.is_eq(Pair.snd(Nat, Nat, Nat.divmod.go(Pair.fst(Nat, Nat, _), 1n, 0n, 0n)), 1n) : Bool}
-  %Equal.sym(Nat, Pair.fst(Nat, Nat, Nat.divmod.go(c, 1n, sw.q32(h, 0n), 0n)), sw.q32(h, y), sw.fst32(c, 1n, h, 0n, 0n)) : {Fsmode.wbit(c, 2n) == Nat.is_eq(Pair.snd(Nat, Nat, Nat.divmod.go(_, 1n, 0n, 0n)), 1n) : Bool}
-  %Equal.sym(Nat, Pair.snd(Nat, Nat, Nat.divmod.go(sw.q32(h, y), 1n, 0n, 0n)), Pair.snd(Nat, Nat, Nat.divmod.go(y, 1n, 0n, 0n)), sw.par32(h, y, 0n)) : {Fsmode.wbit(c, 2n) == Nat.is_eq(_, 1n) : Bool}
+  +y = {Nat.div.go(Nat.divmod.go(c, 1n, 0n, 0n)) : Nat}
+  %Equal.sym(Nat & Nat, Nat.divmod.go(Nat.add(Nat.mul(h, 64n), c), 1n, 0n, 0n), Nat.divmod.go(c, 1n, sw.q32(h, 0n), 0n), sw.go2(h, c, 0n)) : {Fsmode.wbit(c, 2n) == Nat.is_eq(Nat.mod.go(Nat.divmod.go(Nat.div.go(_), 1n, 0n, 0n)), 1n) : Bool}
+  %Equal.sym(Nat, Nat.div.go(Nat.divmod.go(c, 1n, sw.q32(h, 0n), 0n)), sw.q32(h, y), sw.fst32(c, 1n, h, 0n, 0n)) : {Fsmode.wbit(c, 2n) == Nat.is_eq(Nat.mod.go(Nat.divmod.go(_, 1n, 0n, 0n)), 1n) : Bool}
+  %Equal.sym(Nat, Nat.mod.go(Nat.divmod.go(sw.q32(h, y), 1n, 0n, 0n)), Nat.mod.go(Nat.divmod.go(y, 1n, 0n, 0n)), sw.par32(h, y, 0n)) : {Fsmode.wbit(c, 2n) == Nat.is_eq(_, 1n) : Bool}
   {==}
 
 def sw.big(-G: Type, q: Nat, e: {Nat.is_lt(8n+q, 8n) == True{} : Bool}) -> G:

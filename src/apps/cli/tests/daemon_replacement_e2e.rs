@@ -101,8 +101,12 @@ fn launcher_report(output: &Output) -> Vec<String> {
   );
   String::from_utf8_lossy(&output.stdout)
     .lines()
-    .filter(|line| line.starts_with("ready: ") || line.starts_with("error: "))
-    .map(str::to_string)
+    .filter_map(|line| {
+      let line = line
+        .strip_prefix("test launcher_child_mode ... ")
+        .unwrap_or(line);
+      (line.starts_with("ready: ") || line.starts_with("error: ")).then(|| line.to_string())
+    })
     .collect()
 }
 
@@ -206,7 +210,7 @@ fn spawn_foreign_daemon(root: &Path, socket: &Path) -> Child {
   let mut child = command.spawn().expect("spawn foreign daemon");
   let stdout = child.stdout.take().expect("foreign stdout");
   let mut lines = BufReader::new(stdout).lines().map_while(Result::ok);
-  let ready = lines.any(|line| line == FOREIGN_READY);
+  let ready = lines.any(|line| line == FOREIGN_READY || line.ends_with(FOREIGN_READY));
   assert!(ready, "the foreign daemon never listened");
   std::thread::spawn(move || lines.for_each(drop));
   child

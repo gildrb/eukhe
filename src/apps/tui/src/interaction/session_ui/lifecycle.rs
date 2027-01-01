@@ -179,6 +179,7 @@ impl SessionUi {
       factory_refresh_queued: false,
       factory_list_epoch: 0,
       factory_updates: activity_updates.factory,
+      menu_load: tokio::task::JoinSet::new(),
       workflow_lane: super::workflows::WorkflowLane::default(),
       workflow_updates: activity_updates.workflows,
       factory_selected_run: None,
@@ -469,31 +470,12 @@ impl SessionUi {
     self.roster.clear();
     self.subagents_focused = false;
     self.subscribe_roster().await;
-    if matches!(dock_fold, DockFold::FirstFrame) {
-      self.heartbeat_catalog.clear();
-      self.fetch_heartbeat_catalog().await;
-    } else if matches!(dock_fold, DockFold::Fresh) {
-      self.heartbeat_catalog.clear();
-      self.spawn_heartbeat_refresh();
+    if matches!(dock_fold, DockFold::FirstFrame | DockFold::Fresh) {
+      self.reset_heartbeat_catalog(dock_fold).await;
+      self.clear_dock_snapshot();
     }
-    self.spawn_command_catalog_refresh();
-    self.attached_model = attached_model(state);
-    let partial = self.attached_model.is_none() && state.get("model").is_some_and(|m| !m.is_null());
-    if !matches!(self.mount, Mount::Opening) || partial {
-      self.spawn_model_catalog_refresh();
-    }
-    self.activity_group = crate::status::chrome::ActivityGroup::Subagents;
-    match dock_fold {
-      DockFold::FirstFrame => {
-        self.clear_dock_snapshot();
-        self.fetch_bash_activities().await;
-      }
-      DockFold::Fresh => {
-        self.clear_dock_snapshot();
-        self.spawn_bash_activity_refresh();
-      }
-      DockFold::Held => self.spawn_bash_activity_refresh(),
-    }
+    self.refresh_attach_catalogs(state);
+    self.spawn_bash_activity_refresh();
     self.spawn_factory_refresh();
     self.spawn_workflow_refresh();
     self.memory = None;
@@ -575,6 +557,11 @@ impl SessionUi {
       .then(|| std::mem::take(&mut view.pending_bash))
       .unwrap_or_default();
     if matches!(kind, RebuildKind::Rebind) {
+      self.cancel_menu_load();
+      view.tree_selector = None;
+      view.fork_selector = None;
+      view.mcp_view = None;
+      view.provider_auth = None;
       view.bash_view = None;
       view.tty_pane = None;
       if self
@@ -591,6 +578,7 @@ impl SessionUi {
       view.info_panel = None;
       view.model_hub = None;
       view.scoped_models = None;
+      view.effort_picker = None;
       view.memory_tree = None;
       self.speed_stats = None;
       view.chrome.speed_text = None;
@@ -757,6 +745,16 @@ impl SessionUi {
       .await;
       client.close();
     });
+  }
+
+  fn refresh_attach_catalogs(&mut self, state: &Value) {
+    self.spawn_command_catalog_refresh();
+    self.attached_model = attached_model(state);
+    let partial = self.attached_model.is_none() && state.get("model").is_some_and(|m| !m.is_null());
+    if !matches!(self.mount, Mount::Opening) || partial {
+      self.spawn_model_catalog_refresh();
+    }
+    self.activity_group = crate::status::chrome::ActivityGroup::Subagents;
   }
 
   fn clear_dock_snapshot(&mut self) {

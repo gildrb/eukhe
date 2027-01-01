@@ -10,6 +10,10 @@ fn registry_resolves_aliases() {
   assert_eq!(registry.resolve_name("side"), Some("btw"));
   assert_eq!(registry.resolve_name("autonomous"), Some("autonomous"));
   assert_eq!(registry.resolve_name("auto"), Some("autonomous"));
+  for name in ["quit", "exit", "q"] {
+    assert_eq!(registry.resolve_name(name), Some("quit"));
+    assert!(!registry.takes_argument(name));
+  }
   assert_eq!(registry.resolve_name("goal"), None);
   assert!(!registry.is_builtin("goal"));
   assert!(registry.is_builtin("model"));
@@ -62,6 +66,55 @@ fn session_commands_execute_in_session() {
       registry.get(name).unwrap().execution,
       SlashCommandExecution::Session
     );
+  }
+}
+
+#[test]
+fn session_catalog_lists_each_canonical_command_once() {
+  let registry = SlashCommandRegistry::builtin();
+  let mut expected = Vec::new();
+  for command in registry.all() {
+    let session = command.execution == SlashCommandExecution::Session;
+    for name in std::iter::once(&command.name).chain(command.aliases) {
+      assert_eq!(is_session_slash_command_name(name), session, "{name}");
+    }
+    if session {
+      expected.push(command.name);
+    }
+  }
+  expected.sort_unstable();
+  let mut names = SESSION_SLASH_COMMAND_NAMES;
+  names.sort_unstable();
+  assert_eq!(expected, names);
+}
+
+#[test]
+fn swarm_and_workflow_have_one_spelling_each() {
+  let registry = SlashCommandRegistry::builtin();
+  for (name, args) in [("workflow", "--size large review"), ("swarm", "size 12")] {
+    assert!(registry.get(name).is_some_and(|command| {
+      command.execution == SlashCommandExecution::Session
+        && command.takes_argument
+        && command.aliases.is_empty()
+    }));
+    assert_eq!(
+      registry.parse(&format!("/{name} {args}")),
+      Some(ResolvedSlashCommand {
+        name,
+        original_name: name.to_string(),
+        is_alias: false,
+        args: args.to_string(),
+      })
+    );
+  }
+  for name in [
+    "dynamic-workflow",
+    "wf",
+    "swarm-autonomous",
+    "swarm-autoresearch",
+  ] {
+    assert!(!registry.is_builtin(name));
+    assert!(!is_session_slash_command_name(name));
   }
 }
 

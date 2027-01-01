@@ -16,17 +16,24 @@ impl ModelPicker {
   }
 
   pub(crate) fn resolve_scope_positions(&mut self) {
+    if self.scoped_models.is_empty() {
+      return;
+    }
+    let mut positions = std::collections::HashMap::with_capacity(self.catalog_order.len());
+    for &index in &self.catalog_order {
+      positions.entry(self.key_at(index)).or_insert(index);
+    }
     self.scoped_positions = self
       .scoped_models
       .iter()
-      .filter_map(|key| self.catalog_positions.get(key).copied())
+      .filter_map(|key| positions.get(key.as_str()).copied())
       .collect();
   }
 
-  pub(super) fn active_indices(&self) -> Vec<usize> {
+  pub(super) fn active_indices(&self) -> &[usize] {
     match self.scope {
-      ModelScope::All => (0..self.all_models.len()).collect(),
-      ModelScope::Scoped => self.scoped_positions.clone(),
+      ModelScope::All => &self.catalog_order,
+      ModelScope::Scoped => &self.scoped_positions,
     }
   }
 

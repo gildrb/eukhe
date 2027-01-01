@@ -3,6 +3,7 @@ use super::{
   Serialize, SessionHeader, Usage, Value,
 };
 use crate::types::MessageRole;
+use crate::workspace::session_scan::TextCapture;
 use eukhe_core::storage::SessionLocation;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -118,6 +119,7 @@ const MAX_LINE_BYTES: u64 = 16 * 1024 * 1024;
 #[derive(Default)]
 pub(super) struct SessionInfoScanCache {
   pub(super) states: HashMap<PathBuf, SessionScanState>,
+  summaries: HashMap<PathBuf, SessionScanState>,
   pub(super) order: std::collections::BTreeMap<u64, PathBuf>,
   pub(super) ordinal_by_path: HashMap<PathBuf, u64>,
   pub(super) next_ordinal: u64,
@@ -127,7 +129,11 @@ pub(super) struct SessionInfoScanCache {
 
 impl SessionInfoScanCache {
   pub(super) fn drop_state(&mut self, path: &Path) {
-    if let Some(state) = self.states.remove(path) {
+    if let Some(state) = self
+      .states
+      .remove(path)
+      .or_else(|| self.summaries.remove(path))
+    {
       self.retained_usage_entries -= state.accounted_usage_entries;
       self.retained_bytes -= state.accounted_bytes;
     }
@@ -159,7 +165,7 @@ impl SessionInfoScanCache {
   }
 
   pub(super) fn touch(&mut self, path: &Path) {
-    if self.states.contains_key(path) {
+    if self.ordinal_by_path.contains_key(path) {
       self.remove_ordinal(path);
       self.mark_recent(path);
     }
@@ -198,11 +204,15 @@ impl SessionInfoScanCache {
     self.retained_bytes += state.accounted_bytes;
     state.accounted_usage_entries = state.acc.usage_scan.retained_entries();
     self.retained_usage_entries += state.accounted_usage_entries;
-    self.states.insert(path.to_path_buf(), state);
+    let rows = match state.acc.capture {
+      TextCapture::Search => &mut self.states,
+      TextCapture::Summary => &mut self.summaries,
+    };
+    rows.insert(path.to_path_buf(), state);
     self.mark_recent(path);
     while self.retained_usage_entries > SESSION_SCAN_MAX_RETAINED_USAGE_ENTRIES
       || self.retained_bytes > SESSION_SCAN_CACHE_BYTES
-      || self.states.len() > SESSION_SCAN_MAX_CACHED_STATES
+      || self.order.len() > SESSION_SCAN_MAX_CACHED_STATES
     {
       let Some((_, front)) = self.order.first_key_value() else {
         break;
@@ -223,6 +233,8 @@ pub(super) const SESSION_SCAN_RESUME_TAIL_BYTES: usize = 16;
 
 #[derive(Clone, Default, Serialize, Deserialize)]
 pub(super) struct SessionScanAccumulator {
+  #[serde(skip)]
+  capture: TextCapture,
   header: Option<SessionHeader>,
   name: Option<String>,
   state: Option<String>,
@@ -362,7 +374,7 @@ pub fn read_session_info(path: &Path) -> Option<SessionInfo> {
   match SessionLocation::from_path(path.to_owned()).saved().ok()?? {
     SessionLocation::Durable(dir) => super::durable_info::read_durable_session_info_blocking(&dir),
     SessionLocation::Legacy(file) => {
-      read_session_info_from(&mut fs::File::open(&file).ok()?, &file)
+      read_session_info_from(&mut fs::File::open(&file).ok()?, &file, TextCapture::Search)
         .inspect_err(|error| eprintln!("eukhe-daemon: {error}"))
         .ok()
         .flatten()
@@ -373,8 +385,9 @@ pub fn read_session_info(path: &Path) -> Option<SessionInfo> {
 pub(crate) fn read_session_info_from(
   file: &mut fs::File,
   path: &Path,
+  capture: TextCapture,
 ) -> anyhow::Result<Option<SessionInfo>> {
-  Ok(read_session_info_cached(file, path)?.map(resolve_parent_link))
+  Ok(read_session_info_cached(file, path, capture)?.map(resolve_parent_link))
 }
 
 fn resolve_parent_link(mut info: SessionInfo) -> SessionInfo {
@@ -388,6 +401,7 @@ fn resolve_parent_link(mut info: SessionInfo) -> SessionInfo {
 fn read_session_info_cached(
   file: &mut fs::File,
   path: &Path,
+  capture: TextCapture,
 ) -> anyhow::Result<Option<SessionInfo>> {
   let Ok(metadata) = file.metadata() else {
     return Ok(None);
@@ -398,7 +412,11 @@ fn read_session_info_cached(
     let mut cache = session_info_cache()
       .lock()
       .unwrap_or_else(std::sync::PoisonError::into_inner);
-    match cache.states.get(path) {
+    let rows = match capture {
+      TextCapture::Search => &cache.states,
+      TextCapture::Summary => &cache.summaries,
+    };
+    match rows.get(path) {
       Some(cached) if cached.generation == generation => {
         let info = cached.info.clone();
         cache.touch(path);
@@ -420,6 +438,11 @@ fn read_session_info_cached(
       })
       .unwrap_or_else(|| SessionScanState::fresh(generation))
   });
+  if capture == TextCapture::Summary {
+    state.acc.capture = TextCapture::Summary;
+    state.acc.all_messages_text = String::new();
+    state.acc.search_text_chars = 0;
+  }
   if std::io::Seek::seek(file, std::io::SeekFrom::Start(state.offset)).is_err() {
     return Ok(None);
   }
@@ -663,10 +686,14 @@ pub(super) fn fold_scan_entry(acc: &mut SessionScanAccumulator, raw: &str) -> Op
       if let Some(timestamp) = raw_u64(message.timestamp) {
         acc.last_activity_ms = Some(acc.last_activity_ms.unwrap_or(0).max(timestamp));
       }
-      if first_user || acc.search_text_chars < SESSION_LIST_SEARCH_TEXT_MAX_CHARS {
+      let search = acc.capture == TextCapture::Search
+        && acc.search_text_chars < SESSION_LIST_SEARCH_TEXT_MAX_CHARS;
+      if first_user || search {
         let text = message_content_text(message.content);
-        acc.search_text_chars =
-          append_capped_search_text(&mut acc.all_messages_text, &text, acc.search_text_chars);
+        if search {
+          acc.search_text_chars =
+            append_capped_search_text(&mut acc.all_messages_text, &text, acc.search_text_chars);
+        }
         if first_user {
           acc.first_message = text;
         }
@@ -684,16 +711,14 @@ pub(super) fn fold_scan_entry(acc: &mut SessionScanAccumulator, raw: &str) -> Op
 #[must_use]
 pub fn find_most_recent_session_for_cwd(session_dir: &Path, cwd: &str) -> Option<PathBuf> {
   let mut found = None;
-  crate::workspace::session_scan::scan_sessions(session_dir, None, None, |_, _, info| {
+  let target = Path::new(cwd)
+    .canonicalize()
+    .unwrap_or_else(|_| PathBuf::from(cwd));
+  crate::workspace::session_scan::scan_summaries(session_dir, None, None, |_, _, info| {
     if !info.cwd.is_empty()
-      && Path::new(&info.cwd).canonicalize().map_or_else(
-        |_| info.cwd == cwd,
-        |p| {
-          p == Path::new(cwd)
-            .canonicalize()
-            .unwrap_or_else(|_| PathBuf::from(cwd))
-        },
-      )
+      && Path::new(&info.cwd)
+        .canonicalize()
+        .map_or_else(|_| info.cwd == cwd, |p| p == target)
     {
       found = Some(info.path);
       return Ok(false);

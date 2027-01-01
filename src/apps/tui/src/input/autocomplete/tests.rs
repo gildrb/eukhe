@@ -57,6 +57,30 @@ fn slash_suggestions_filter_fuzzily() {
 }
 
 #[test]
+fn workflow_and_swarm_offer_distinct_arguments() {
+  let provider = provider("/tmp");
+  let lookup = |line: &str| provider.get_suggestions(&[line.to_owned()], 0, line.len(), false);
+  let values = |line: &str| {
+    ready(lookup(line))
+      .items
+      .into_iter()
+      .map(|item| item.value)
+      .collect::<Vec<_>>()
+  };
+  assert_eq!(values("/workflow "), ["--size"]);
+  assert_eq!(values("/swarm s"), ["status", "size"]);
+  for line in [
+    "/swarm --",
+    "/swarm size 13",
+    "/swarm size 2 ",
+    "/wf ",
+    "/dynamic-workflow ",
+  ] {
+    assert!(lookup(line).is_none(), "{line}");
+  }
+}
+
+#[test]
 fn hidden_commands_drop_rows_from_the_menu() {
   let mut provider = provider("/tmp");
   let visible = provider.get_suggestions(&["/f".to_string()], 0, 2, false);

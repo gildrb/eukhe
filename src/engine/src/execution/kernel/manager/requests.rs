@@ -101,19 +101,11 @@ impl ReplKernelManager {
       return Err(anyhow!("Kernel has been shut down"));
     }
 
-    let timeout_signal = execution_timeout_ms.map(|ms| {
-      let signal = AbortSignal::new();
-      let timer_signal = signal.clone();
-      tokio::spawn(async move {
-        tokio::time::sleep(Duration::from_millis(ms)).await;
-        timer_signal.abort();
-      });
-      signal
-    });
-    let merged = merge_signals(opts.signal.as_ref(), timeout_signal.clone());
+    let timeout = execution_timeout_ms.map(Duration::from_millis);
+    let timeout_signal = timeout.map(|_| AbortSignal::new());
     let mut opts = opts;
-    opts.signal = merged;
-    let result = self.execute_inner(request, opts, started).await;
+    opts.signal = merge_signals(opts.signal.as_ref(), timeout_signal.clone());
+    let result = self.execute_inner(request, opts, started, timeout).await;
     if let Some(signal) = &timeout_signal {
       signal.abort();
     }
@@ -126,6 +118,7 @@ impl ReplKernelManager {
     request: Request,
     opts: ExecuteOptions,
     started: Instant,
+    timeout: Option<Duration>,
   ) -> anyhow::Result<InternalExecuteResult> {
     let request_id = uuid::Uuid::new_v4().to_string();
 
@@ -151,12 +144,18 @@ impl ReplKernelManager {
       | Request::Call { .. }
       | Request::Shutdown => (Arc::default(), false),
     };
+    let mut buffers = ExecBuffers::default();
+    let watcher = opts.signal.as_ref().map(|signal| {
+      let (tx, rx) = oneshot::channel();
+      buffers.watcher_done = Some(tx);
+      (signal.clone(), rx)
+    });
     let execution = Arc::new(ActiveExecution {
       request_id,
       code,
       started,
       invalidates_capture,
-      buffers: Mutex::new(ExecBuffers::default()),
+      buffers: Mutex::new(buffers),
       result_tx: Mutex::new(Some(result_tx)),
       opts,
     });
@@ -165,11 +164,15 @@ impl ReplKernelManager {
       g.active_execution = Some(Arc::clone(&execution));
     }
 
-    if let Some(signal) = execution.opts.signal.clone() {
+    if let Some((signal, mut finished)) = watcher {
       let inner = Arc::downgrade(&self.inner);
       let weak_exec = Arc::downgrade(&execution);
       tokio::spawn(async move {
-        signal.cancelled().await;
+        tokio::select! {
+          biased;
+          _ = &mut finished => return,
+          () = wait_for_abort(&signal, timeout) => {},
+        }
         let Some(execution) = weak_exec.upgrade() else {
           return;
         };
@@ -181,8 +184,10 @@ impl ReplKernelManager {
             _ = inner.interrupt(Some(&execution.request_id)) => {},
             () = tokio::time::sleep_until(deadline) => {}
         }
-        tokio::time::sleep_until(deadline).await;
-        inner.kill_after_abort_grace(&execution);
+        tokio::select! {
+          _ = finished => {},
+          () = tokio::time::sleep_until(deadline) => inner.kill_after_abort_grace(&execution),
+        }
       });
     }
 
@@ -234,8 +239,45 @@ impl ReplKernelManager {
   }
 }
 
+async fn wait_for_abort(signal: &AbortSignal, timeout: Option<Duration>) {
+  if let Some(limit) = timeout {
+    if tokio::time::timeout(limit, signal.cancelled())
+      .await
+      .is_err()
+    {
+      signal.abort();
+    }
+  } else {
+    signal.cancelled().await;
+  }
+}
+
 fn write_result(sent: Result<anyhow::Result<()>, tokio::task::JoinError>) -> anyhow::Result<()> {
   sent.unwrap_or_else(|error| Err(anyhow!("{error}")))
+}
+
+#[cfg(test)]
+#[tokio::test(start_paused = true)]
+async fn cleared_execution_releases_its_watcher_without_cancelling_the_caller() {
+  let runtime = tokio::runtime::Handle::current().metrics();
+  let before = runtime.num_alive_tasks();
+  let manager = ReplKernelManager::new(super::KernelManagerOptions::default());
+  let caller = AbortSignal::new();
+  let result = manager
+    .execute_inner(
+      Request::ListNames,
+      ExecuteOptions {
+        signal: Some(caller.clone()),
+        ..Default::default()
+      },
+      Instant::now(),
+      None,
+    )
+    .await;
+  assert!(result.is_err());
+  tokio::task::yield_now().await;
+  assert_eq!(runtime.num_alive_tasks(), before);
+  assert!(!caller.is_aborted());
 }
 
 #[cfg(test)]

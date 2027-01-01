@@ -24,8 +24,8 @@ fn stream_pace_reads_the_terminal_settings() {
 }
 
 /// The seam over the real settings store: every write persists through
-/// the eukhe-core manager and the next read (a fresh manager over the same
-/// dirs, exactly what every call does) sees it.
+/// the eukhe-core manager and the setter refreshes the cached manager
+/// so the next read sees it.
 #[test]
 fn seam_round_trips_through_the_settings_store() {
   let dir = tempfile::TempDir::new().expect("temp dir");
@@ -84,6 +84,33 @@ fn seam_round_trips_through_the_settings_store() {
   assert_eq!(value["factory"]["enabled"], false);
 }
 
+#[test]
+fn getters_serve_the_cached_manager_and_setters_refresh_it() {
+  let dir = tempfile::TempDir::new().expect("temp dir");
+  let agent_dir = dir.path().join("agent");
+  std::fs::create_dir_all(&agent_dir).expect("agent dir");
+  let settings = CliClientSettings::new(
+    dir.path().to_path_buf(),
+    agent_dir.clone(),
+    CliThemeFlags::default(),
+  );
+  assert!(settings.show_images());
+  std::fs::write(
+    agent_dir.join("settings.json"),
+    r#"{ "terminal": { "showImages": false } }"#,
+  )
+  .expect("settings file");
+  assert!(
+    settings.show_images(),
+    "getters reuse the loaded manager until a setter refreshes it"
+  );
+  settings.set_theme("dark").expect("theme");
+  assert!(
+    !settings.show_images(),
+    "a setter refreshes the manager from the settings files"
+  );
+}
+
 /// Every non-chat role's global key, in `ModelRole::ALL` order.
 const ROLE_KEYS: [(ModelRole, &str); 12] = [
   (ModelRole::Memory, "memory.model"),
@@ -111,7 +138,7 @@ fn role_settings(dir: &std::path::Path) -> Arc<CliClientSettings> {
 #[test]
 fn each_model_role_reads_its_key() {
   let dir = tempfile::TempDir::new().expect("temp dir");
-  let settings = role_settings(dir.path());
+  std::fs::create_dir_all(dir.path().join("agent")).expect("agent dir");
   let mut document = serde_json::json!({
       "defaultProvider": "p",
       "defaultModel": "chat-model",
@@ -133,6 +160,7 @@ fn each_model_role_reads_its_key() {
     document.to_string(),
   )
   .expect("settings.json");
+  let settings = role_settings(dir.path());
   let read = |role| settings.model_role(role, "").expect("store");
   assert_eq!(
     (read(ModelRole::Chat).selector, read(ModelRole::Chat).source),
@@ -250,12 +278,13 @@ fn clearing_a_model_role_falls_back() {
 #[test]
 fn roles_without_their_own_model_read_the_all_roles_model() {
   let dir = tempfile::TempDir::new().expect("temp dir");
-  let settings = role_settings(dir.path());
+  std::fs::create_dir_all(dir.path().join("agent")).expect("agent dir");
   std::fs::write(
     dir.path().join("agent").join("config.cfg"),
     "set modelRoles.all p/all\nset memory.model p/own\n",
   )
   .expect("config.cfg");
+  let settings = role_settings(dir.path());
   let sources: Vec<(ModelRole, Option<String>, ModelRoleSource)> = ModelRole::ALL
     .into_iter()
     .map(|role| {
@@ -335,14 +364,21 @@ fn a_setting_picked_in_the_ui_sticks_and_a_project_override_says_so() {
   let error = in_project
     .set_theme("dusk")
     .expect_err("the project sets it");
+  let persisted = CliClientSettings::new(
+    dir.path().to_path_buf(),
+    agent_dir.clone(),
+    CliThemeFlags::default(),
+  );
   assert_eq!(
     (
       settings.theme(),
+      persisted.theme(),
       std::fs::read_to_string(agent_dir.join("config.cfg")).expect("config.cfg"),
       error.to_string(),
       in_project.theme(),
     ),
     (
+      Some("dark".to_owned()),
       Some("dusk".to_owned()),
       "set theme dusk\n".to_owned(),
       format!(
@@ -418,4 +454,36 @@ fn theme_warnings_go_to_the_agent_log() {
       &serde_json::json!("Theme \"x\" unavailable"),
     )
   );
+}
+
+#[test]
+fn theme_discovery_is_cached_across_clones_until_the_next_write() {
+  let root = tempfile::tempdir().unwrap();
+  let settings = role_settings(root.path());
+  let peer = (*settings).clone();
+  let first = settings.theme_sources();
+  let themes = root.path().join("agent/themes");
+  std::fs::create_dir_all(&themes).unwrap();
+  let path = themes.join("new.json");
+  std::fs::write(&path, "{}").unwrap();
+  assert_eq!(peer.theme_sources(), first);
+  peer.set_theme("dark").unwrap();
+  assert_eq!(settings.theme_sources().registered, [path]);
+}
+
+#[test]
+fn a_write_sees_changed_and_removed_project_documents() {
+  let root = tempfile::tempdir().unwrap();
+  let project = root.path().join(".eukhe");
+  std::fs::create_dir_all(&project).unwrap();
+  let document = project.join("settings.json");
+  std::fs::write(&document, r#"{"terminal":{"showImages":true}}"#).unwrap();
+  let settings = role_settings(root.path());
+  assert!(settings.read(|manager| !manager.needs_reload_after_write()));
+  std::fs::write(&document, r#"{"terminal":{"showImages":false}}"#).unwrap();
+  settings.set_theme("dark").unwrap();
+  assert!(!settings.show_images());
+  std::fs::remove_file(document).unwrap();
+  settings.set_theme("dark").unwrap();
+  assert!(settings.show_images());
 }

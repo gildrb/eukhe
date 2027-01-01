@@ -440,8 +440,11 @@ def auto.kw(status: Bool, on: Bool, off: Bool, ws: List<&2, String>, args: Strin
             case False{}:
               ATask{args}
 
+def auto.enable(+l: String) -> Bool:
+  Bool.or(String.eq(l, "on"), Bool.or(String.eq(l, "enable"), String.eq(l, "enabled")))
+
 def auto.first(+l: String, ws: List<&2, String>, args: String) -> Auto:
-  auto.kw(String.eq(l, "status"), Bool.or(String.eq(l, "on"), Bool.or(String.eq(l, "enable"), String.eq(l, "enabled"))), Bool.or(String.eq(l, "off"), Bool.or(String.eq(l, "disable"), String.eq(l, "disabled"))), ws, args)
+  auto.kw(String.eq(l, "status"), auto.enable(l), Bool.or(String.eq(l, "off"), Bool.or(String.eq(l, "disable"), String.eq(l, "disabled"))), ws, args)
 
 def auto.words(ws: List<&2, String>, args: String) -> Auto:
   match ws:
@@ -452,3 +455,47 @@ def auto.words(ws: List<&2, String>, args: String) -> Auto:
 
 def auto(+args: String) -> Auto:
   auto.words(words(args), args)
+
+def command.skip.at(skip: Bool, c: Char, t: String, more: Unit -> String) -> String:
+  match skip:
+    case True{}:
+      more(Unit{})
+    case False{}:
+      SCon{c, t}
+
+def command.skip(s: String, white: Bool) -> String:
+  match s:
+    case SNil{}:
+      SNil{}
+    case SCon{+c, +t}:
+      match white:
+        case True{}:
+          command.skip.at(Ga.space(c), c, t, u => command.skip(t, True{}))
+        case False{}:
+          command.skip.at(Bool.not(Ga.space(c)), c, t, u => command.skip(t, False{}))
+
+def command.tail(s: String) -> String:
+  command.skip(command.skip(command.skip(s, True{}), False{}), True{})
+
+def command.pick(on: Bool, dash: Bool, literal: Bool, ws: List<&2, String>, args: String) -> Auto:
+  match on dash literal:
+    case True{} False{} _:
+      ATask{command.tail(args)}
+    case True{} True{} True{}:
+      ATask{command.tail(command.tail(args))}
+    case True{} True{} False{}:
+      auto.words(ws, args)
+    case False{} _ _:
+      auto.words(ws, args)
+
+def command.words(ws: List<&2, String>, args: String) -> Auto:
+  match ws:
+    case Nil{}:
+      auto.words(Nil{}, args)
+    case w <> Nil{}:
+      auto.words([w], args)
+    case +w <> +x <> +t:
+      command.pick(auto.enable(String.to_lower(w)), String.starts_with(x, "-"), Bool.and(String.eq(x, "--"), Bool.not(List.is_empty(&2, String, t))), w <> x <> t, args)
+
+def auto_command(+args: String) -> Auto:
+  command.words(words(args), args)

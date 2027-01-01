@@ -1,5 +1,5 @@
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Stdio;
 
 use anyhow::{ensure, Context as _};
@@ -15,6 +15,15 @@ pub(super) struct Measured {
   parent: String,
   base: String,
   tree: String,
+}
+
+pub(super) struct Prepared {
+  pub(super) branch: String,
+  pub(super) parent: String,
+  pub(super) tree: String,
+  pub(super) commit: String,
+  pub(super) index: PathBuf,
+  pub(super) lock: tempfile::NamedTempFile,
 }
 
 async fn checked(command: &mut Command) -> anyhow::Result<String> {
@@ -113,17 +122,17 @@ impl Measured {
     Ok(())
   }
 
-  pub(super) async fn keep(
+  pub(super) async fn prepare(
     &self,
     ws: &Workspace,
     script: Option<&Path>,
     baseline: bool,
     message: &str,
-  ) -> anyhow::Result<String> {
+  ) -> anyhow::Result<Option<Prepared>> {
     if baseline {
       self.require_baseline(ws).await?;
       self.unchanged(ws).await?;
-      return Ok("clean baseline measured; nothing committed".into());
+      return Ok(None);
     }
     ensure!(self.tree != self.base, "no erasure change to verify");
     self.unchanged(ws).await?;
@@ -215,8 +224,13 @@ impl Measured {
       message,
     ]))
     .await?;
-    checked(git_command(root).args(["update-ref", &self.branch, &commit, &self.parent])).await?;
-    lock.persist(index)?;
-    Ok(format!("committed {commit}"))
+    Ok(Some(Prepared {
+      branch: self.branch.clone(),
+      parent: self.parent.clone(),
+      tree: self.tree.clone(),
+      commit,
+      index: index.to_owned(),
+      lock,
+    }))
   }
 }

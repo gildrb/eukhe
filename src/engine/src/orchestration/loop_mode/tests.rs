@@ -1193,6 +1193,306 @@ async fn a_duration_past_the_wire_keeps_the_loop_going() {
   lab.close().await;
 }
 
+#[test]
+fn stop_does_not_wait_for_funding() {
+  tokio::runtime::Builder::new_current_thread()
+    .enable_all()
+    .max_blocking_threads(1)
+    .build()
+    .expect("runtime")
+    .block_on(async {
+      let lab = open(vec![]).await;
+      lab.run("/loop 1").await;
+      let (release, released) = std::sync::mpsc::channel::<()>();
+      let worker = tokio::task::spawn_blocking(move || released.recv());
+      let main = lab.session.main();
+      let stopped = tokio::time::timeout(
+        std::time::Duration::from_secs(2),
+        super::execute_loop_command(lab.session.deps(), &main, "--stop", cx()),
+      )
+      .await;
+      drop(release);
+      let _ = worker.await.expect("worker");
+      stopped
+        .expect("stop does not need the ledger")
+        .expect("stop");
+      assert!(!lab.status().await.state.phase.is_on());
+      lab.close().await;
+    });
+}
+
+async fn settle_during_funding(
+  lab: &Lab,
+  action: impl std::future::Future<Output = ()>,
+) -> Option<(String, InputOrigin)> {
+  use super::drive::{Input, Mode, Turn};
+  use eukhe_bend::rules::loop_mode::TurnOutcome;
+  use eukhe_durable::harness::LIVE_DOC;
+
+  let main = lab.session.main();
+  let run = read_doc(lab.session.harness(), &LIVE_DOC, main.id(), cx())
+    .await
+    .expect("read live")
+    .and_then(|live| live.run)
+    .expect("running");
+  let mut host = super::host_of(lab.session.deps());
+  let reached = Arc::new(tokio::sync::Notify::new());
+  let started = Arc::clone(&reached);
+  let (release, released) = tokio::sync::watch::channel(false);
+  host.funded = Arc::new(move || {
+    started.notify_one();
+    futures::executor::block_on(released.clone().wait_for(|ready| *ready)).is_ok()
+  });
+  let doc = read_doc(lab.session.harness(), &LOOP_MODE_DOC, main.id(), cx())
+    .await
+    .expect("read loop")
+    .expect("pending");
+  let settle = host.drive(
+    &main,
+    Input::TurnSettled(Turn::from(&doc), TurnOutcome::Ran),
+    Mode::Yield(run.task_id),
+    None,
+    cx(),
+  );
+  let (result, ()) = tokio::join!(settle, async {
+    reached.notified().await;
+    action.await;
+    release.send_replace(true);
+  });
+  result.expect("settlement")
+}
+
+#[tokio::test]
+async fn uninterrupted_funding_and_replayed_yield_advance_once() {
+  let (first, mut reached, release) = gated("one");
+  let lab = open(vec![first, answer("two")]).await;
+  lab.run("/loop 1 go").await;
+  reached.wait_for(|ready| *ready).await.expect("first turn");
+  let (_, origin) = settle_during_funding(&lab, async {})
+    .await
+    .expect("continuation");
+  assert_eq!(origin, InputOrigin::Loop { iteration: 2 });
+  assert_eq!(lab.status().await.state.iteration, 2);
+  release.send_replace(true);
+  lab.idle().await;
+  assert_eq!(lab.sent().await, sends("go", &[1, 2]));
+  assert_eq!(
+    lab.status().await.state.phase,
+    LoopPhase::Ended {
+      end: LoopEnd::OutOfTurns
+    }
+  );
+  lab.close().await;
+}
+
+#[tokio::test]
+async fn queued_input_after_yield_resumes_unplaced_iteration_once() {
+  for when_busy in [WhenBusy::FollowUp, WhenBusy::Steer] {
+    let (first, mut reached, release) = gated("one");
+    let lab = open(vec![first, answer("side answer"), answer("two")]).await;
+    lab.run("/loop 1 go").await;
+    reached.wait_for(|ready| *ready).await.expect("first turn");
+    let (_, origin) = settle_during_funding(&lab, async {}).await.expect("yield");
+    assert_eq!(origin, InputOrigin::Loop { iteration: 2 });
+    assert_eq!(lab.sent().await, sends("go", &[1]));
+    let mut question = InputSubmissionDraft::new(UserContent::Text("question".to_owned()));
+    question.when_busy = Some(when_busy);
+    lab
+      .session
+      .main()
+      .submit(question, cx())
+      .await
+      .expect("queued");
+    release.send_replace(true);
+    lab.idle().await;
+    assert_eq!(
+      lab.sent().await,
+      vec![
+        ("go".to_owned(), Some(1)),
+        ("question".to_owned(), None),
+        ("go".to_owned(), Some(2)),
+      ]
+    );
+    assert_eq!(
+      lab.status().await.state.phase,
+      LoopPhase::Ended {
+        end: LoopEnd::OutOfTurns
+      }
+    );
+    lab.close().await;
+  }
+}
+
+#[tokio::test]
+async fn cancelled_yield_resumes_unplaced_iteration_unless_interrupted() {
+  for interrupt in [false, true] {
+    let (first, mut reached, _release) = gated("one");
+    let lab = open(vec![first, answer("two")]).await;
+    lab.run("/loop 1 go").await;
+    reached.wait_for(|ready| *ready).await.expect("first turn");
+    let (_, origin) = settle_during_funding(&lab, async {}).await.expect("yield");
+    assert_eq!(origin, InputOrigin::Loop { iteration: 2 });
+    if interrupt {
+      lab.interrupt().await;
+      lab.idle().await;
+      assert_eq!(lab.status().await.state.phase, LoopPhase::Paused);
+      assert_eq!(lab.sent().await, sends("go", &[1]));
+    } else {
+      lab
+        .session
+        .main()
+        .abort(ConversationAbortOptions::default(), cx())
+        .await
+        .expect("cancel generation");
+      lab
+        .until(|status| matches!(status.state.phase, LoopPhase::Ended { .. }))
+        .await;
+      lab.idle().await;
+      assert_eq!(lab.sent().await, sends("go", &[1, 2]));
+    }
+    lab.close().await;
+  }
+}
+
+#[tokio::test]
+async fn queued_input_during_funding_defers_and_resumes_once() {
+  for when_busy in [WhenBusy::FollowUp, WhenBusy::Steer] {
+    let (first, mut reached, release) = gated("one");
+    let lab = open(vec![first, answer("side answer"), answer("two")]).await;
+    lab.run("/loop 1 go").await;
+    reached.wait_for(|ready| *ready).await.expect("first turn");
+    let initial = lab.status().await;
+    let next = settle_during_funding(&lab, async {
+      lab
+        .session
+        .main()
+        .submit(
+          InputSubmissionDraft {
+            request_id: None,
+            content: UserContent::Text("question".to_owned()),
+            when_busy: Some(when_busy),
+            origin: InputOrigin::User,
+            entry: None,
+          },
+          cx(),
+        )
+        .await
+        .expect("queued");
+    })
+    .await;
+    assert_eq!(lab.status().await.state, initial.state);
+    assert_eq!(next, None);
+    release.send_replace(true);
+    lab.idle().await;
+    assert_eq!(
+      lab.sent().await,
+      vec![
+        ("go".to_owned(), Some(1)),
+        ("question".to_owned(), None),
+        ("go".to_owned(), Some(2)),
+      ]
+    );
+    assert_eq!(
+      lab.status().await.state.phase,
+      LoopPhase::Ended {
+        end: LoopEnd::OutOfTurns
+      }
+    );
+    lab.close().await;
+  }
+}
+
+#[tokio::test]
+async fn queued_input_before_launch_preserves_iteration() {
+  let (user, mut reached, release) = gated("side answer");
+  let lab = open(vec![user, answer("one"), answer("two")]).await;
+  let main = lab.session.main();
+  main
+    .submit(
+      InputSubmissionDraft::new(UserContent::Text("question".to_owned())),
+      cx(),
+    )
+    .await
+    .expect("human input");
+  reached.wait_for(|ready| *ready).await.expect("human turn");
+  let doc = loop_in_turn(1, Some(1));
+  lab.write_loop(doc.clone()).await;
+  let host = super::host_of(lab.session.deps());
+  host
+    .start(&main, &doc, 1, "go".to_owned(), cx())
+    .await
+    .expect("launch");
+  let inbox = read_doc(
+    lab.session.harness(),
+    &eukhe_durable::harness::INBOX_DOC,
+    main.id(),
+    cx(),
+  )
+  .await
+  .expect("read inbox")
+  .unwrap_or_default();
+  assert_eq!(inbox.items, Vec::new());
+  assert_eq!(lab.status().await.state, doc.state);
+  release.send_replace(true);
+  lab.idle().await;
+  assert_eq!(
+    lab.sent().await,
+    vec![
+      ("question".to_owned(), None),
+      ("go".to_owned(), Some(1)),
+      ("go".to_owned(), Some(2)),
+    ]
+  );
+  lab.close().await;
+}
+
+#[tokio::test]
+async fn stale_settlement_cannot_advance_replacement() {
+  let (first, mut reached, release) = gated("one");
+  let lab = open(vec![first, answer("new")]).await;
+  lab.run("/loop 1 go").await;
+  reached.wait_for(|ready| *ready).await.expect("first turn");
+  let replacement = loop_in_turn(1, Some(1));
+  let next = settle_during_funding(&lab, async {
+    lab.run("/loop --stop").await;
+    lab.write_loop(replacement.clone()).await;
+  })
+  .await;
+  assert_eq!(lab.status().await.state, replacement.state);
+  assert_eq!(next, None);
+  lab.run("/loop --stop").await;
+  release.send_replace(true);
+  lab.idle().await;
+  assert_eq!(lab.sent().await, sends("go", &[1]));
+  lab.close().await;
+}
+
+#[tokio::test]
+async fn stop_or_abort_during_funding_prevents_launch() {
+  for abort in [false, true] {
+    let (first, mut reached, release) = gated("one");
+    let lab = open(vec![first, answer("unused")]).await;
+    lab.run("/loop 1 --until 'true' go").await;
+    reached.wait_for(|ready| *ready).await.expect("first turn");
+    let next = settle_during_funding(&lab, async {
+      if abort {
+        lab.interrupt().await;
+      } else {
+        lab.run("/loop --stop").await;
+      }
+    })
+    .await;
+    assert_eq!(next, None);
+    release.send_replace(true);
+    lab.idle().await;
+    let status = lab.status().await;
+    assert_eq!(status.verdict, None);
+    assert_eq!(status.state.phase == LoopPhase::Paused, abort);
+    assert_eq!(lab.sent().await, sends("go", &[1]));
+    lab.close().await;
+  }
+}
+
 #[tokio::test]
 async fn a_queued_user_message_runs_before_the_next_iteration() {
   let (first, mut reached, release) = gated("1");

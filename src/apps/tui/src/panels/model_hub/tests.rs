@@ -191,3 +191,28 @@ fn a_speech_role_lists_only_its_local_models() {
     ["local/kokoro"]
   );
 }
+
+#[test]
+fn a_catalog_replacement_reindexes_search_and_preserves_a_nested_selected_id() {
+  let choices = LocalRoleChoices {
+    models: Vec::new(),
+    takes_remote: true,
+  };
+  let items =
+    |ids: [&str; 2]| local_choice_items(&choices, &ids.map(|id| ("p".to_owned(), id.to_owned())));
+  let mut hub = ModelHub::new(rows(), 30);
+  hub.open_choices(
+    ModelRole::Titles,
+    items(["alpha", "alt/a"]),
+    Some("p/alt/a"),
+  );
+  hub.paste("a");
+  hub.open_choices(ModelRole::Titles, items(["alt/a", "azure"]), None);
+  let selected = |id: &str| ModelHubAction::EditFallback {
+    role: ModelRole::Titles,
+    selector: Some(format!("p/{id}")),
+  };
+  assert_eq!(hub.handle_key("ctrl+f", &kb()), selected("alt/a"));
+  hub.handle_key("z", &kb());
+  assert_eq!(hub.handle_key("ctrl+f", &kb()), selected("azure"));
+}

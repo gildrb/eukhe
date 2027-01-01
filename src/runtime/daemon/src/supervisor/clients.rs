@@ -1,3 +1,7 @@
+use std::sync::PoisonError;
+
+use eukhe_types::daemon::DaemonServerCapability;
+
 use super::{
   broadcast, current_protocol_info, daemon_closing_shutdown_event, json, local_reply,
   parse_supervisor_command_line, response_failure, response_line, response_success, subscribers,
@@ -129,6 +133,34 @@ fn retain_roster_rows(
 }
 
 impl Supervisor {
+  fn client_capabilities(&self) -> Vec<DaemonServerCapability> {
+    crate::observation::factory_activity::advertised_server_capabilities(&self.options.agent_dir)
+  }
+
+  async fn write_dispatch<W: AsyncWriteExt + Unpin>(
+    &self,
+    writer: &mut W,
+    lines: Vec<Outbound>,
+    subscribed: &mut bool,
+  ) -> Result<()> {
+    if lines.is_empty() {
+      return Ok(());
+    }
+    let mut buffer = Vec::new();
+    for outbound in lines {
+      match outbound {
+        Outbound::Line(mut value) => {
+          self.prepare_roster_response(&mut value, subscribed);
+          serde_json::to_writer(&mut buffer, &value)?;
+          buffer.push(b'\n');
+        }
+        Outbound::Raw(line) if buffer.is_empty() => buffer = line,
+        Outbound::Raw(line) => buffer.extend_from_slice(&line),
+      }
+    }
+    write_raw_line(writer, &buffer).await
+  }
+
   fn prepare_roster_response(&self, value: &mut Value, subscribed: &mut bool) {
     if value.get("type").and_then(Value::as_str) != Some("response")
       || value.get("success").and_then(Value::as_bool) != Some(true)
@@ -137,7 +169,12 @@ impl Supervisor {
     }
     match value.get("command").and_then(Value::as_str) {
       Some("roster_subscribe") => {
-        value["data"] = json!({ "roster": self.roster.lock().unwrap().entries() });
+        let roster = self
+          .roster
+          .lock()
+          .unwrap_or_else(PoisonError::into_inner)
+          .entries();
+        value["data"] = json!({ "roster": roster });
         *subscribed = true;
       }
       Some("roster_unsubscribe") => *subscribed = false,
@@ -147,18 +184,42 @@ impl Supervisor {
 
   fn current_roster_push<'a>(&self, payload: &'a Value) -> Option<std::borrow::Cow<'a, Value>> {
     let mut payload = std::borrow::Cow::Borrowed(payload);
-    let roster = self.roster.lock().unwrap();
+    let roster = self.roster.lock().unwrap_or_else(PoisonError::into_inner);
+    let mut published = self
+      .last_published_roster
+      .lock()
+      .unwrap_or_else(PoisonError::into_inner);
     retain_roster_rows(&mut payload, "changed", |entry| {
       let Some(id) = entry.get("agentId").and_then(Value::as_str) else {
         return false;
       };
-      roster
+      let Some(revision) = roster.row_revision(id) else {
+        return false;
+      };
+      let cached = published.get_mut(id);
+      if let Some(row) = &cached {
+        if row.revision == Some(revision) {
+          return row.value == *entry;
+        }
+      }
+      let Some(current) = roster
         .get(id)
-        .is_some_and(|current| serde_json::to_value(current).as_ref().ok() == Some(entry))
+        .and_then(|row| serde_json::to_value(row).ok())
+      else {
+        return false;
+      };
+      if let Some(row) = cached {
+        if row.value == current {
+          row.revision = Some(revision);
+        }
+      }
+      current == *entry
     });
+    drop(published);
     retain_roster_rows(&mut payload, "removed", |id| {
       id.as_str().is_some_and(|id| roster.get(id).is_none())
     });
+    drop(roster);
     let empty = |key| {
       payload
         .get(key)
@@ -172,7 +233,12 @@ impl Supervisor {
   }
 
   async fn ensure_shutdown_if_owner(self: &Arc<Self>, connection_id: &str) {
-    let is_shutdown_owner = self.shutdown_owner.lock().unwrap().as_deref() == Some(connection_id);
+    let is_shutdown_owner = self
+      .shutdown_owner
+      .lock()
+      .unwrap_or_else(PoisonError::into_inner)
+      .as_deref()
+      == Some(connection_id);
     if is_shutdown_owner {
       self.ensure_shutdown_started().await;
     }
@@ -200,12 +266,11 @@ impl Supervisor {
   ) -> Result<()> {
     let connection_id = client.id.to_owned();
     let (reader, mut writer) = stream.split();
-    let agent_dir = self.options.agent_dir.clone();
-    let factory_capabilities = tokio::task::spawn_blocking(move || {
-      crate::observation::factory_activity::advertised_server_capabilities(&agent_dir)
-    })
-    .await
-    .map_err(|error| anyhow::anyhow!("the factory settings read failed: {error:#}"))?;
+    let supervisor = Arc::clone(&self);
+    let factory_capabilities =
+      tokio::task::spawn_blocking(move || supervisor.client_capabilities())
+        .await
+        .map_err(|error| anyhow::anyhow!("the factory settings read failed: {error:#}"))?;
     let hello = DaemonOutbound::DaemonHello {
       socket_path: self.options.socket_path.to_string_lossy().to_string(),
       protocol: current_protocol_info(),
@@ -246,18 +311,18 @@ impl Supervisor {
     let dispatch_slots = Arc::new(tokio::sync::Semaphore::new(
       crate::transport::backpressure::CLIENT_DISPATCH_CONCURRENCY,
     ));
-    let served = 'serve: loop {
+    let served = loop {
       tokio::select! {
           biased;
-          read = reader.next_line(), if dispatch_slots.available_permits() > 0 => {
-              let Ok(Some(line)) = read else { break Ok(()) };
+          read = async {
+              let dispatch_slot = Arc::clone(&dispatch_slots).acquire_owned().await;
+              (reader.next_line().await, dispatch_slot)
+          } => {
+              let (Ok(Some(line)), Ok(dispatch_slot)) = read else { break Ok(()) };
               let trimmed = line.trim();
               if trimmed.is_empty() {
                   continue;
               }
-              let dispatch_slot = Arc::clone(&dispatch_slots)
-                  .try_acquire_owned()
-                  .expect("the read arm's guard held a dispatch slot");
               let supervisor = Arc::clone(&self);
               let parsed = parse_supervisor_command_line(trimmed)
                   .and_then(|envelope| ClientRequest::bind(&self, &connection_id, &connection, envelope));
@@ -296,20 +361,11 @@ impl Supervisor {
           }
           dispatched = dispatch_rx.recv() => {
               let Some((lines, stop)) = dispatched else { break Ok(()) };
-              for mut outbound in lines {
-                  let written = match &mut outbound {
-                      Outbound::Line(value) => {
-                          self.prepare_roster_response(value, &mut roster_subscribed);
-                          write_line(&mut writer, value).await
-                      }
-                      Outbound::Raw(line) => write_raw_line(&mut writer, line).await,
-                  };
-                  if let Err(error) = written {
-                      if stop {
-                          self.ensure_shutdown_started().await;
-                      }
-                      break 'serve Err(error);
+              if let Err(error) = self.write_dispatch(&mut writer, lines, &mut roster_subscribed).await {
+                  if stop {
+                      self.ensure_shutdown_started().await;
                   }
+                  break Err(error);
               }
               if stop {
                   self.ensure_shutdown_started().await;
@@ -561,7 +617,10 @@ impl Supervisor {
           std::sync::Arc::new(closing.clone()),
         ));
         lines.push(closing);
-        *self.shutdown_owner.lock().unwrap() = Some(connection_id.to_string());
+        *self
+          .shutdown_owner
+          .lock()
+          .unwrap_or_else(PoisonError::into_inner) = Some(connection_id.to_string());
         self.shutting_down.store(true, Ordering::SeqCst);
         self.schedule_shutdown_start(connection_id.to_string());
         self.replacement_gate.open();
@@ -710,6 +769,18 @@ impl Supervisor {
           .await;
         local_reply(&response)
       }
+      DaemonCommand::ProviderAdmissionFinish {
+        acquire_id,
+        outcome,
+        retry_after_ms,
+        ..
+      } => local_reply(&self.handle_provider_admission_finish(
+        &command_id,
+        connection_id,
+        acquire_id,
+        outcome,
+        *retry_after_ms,
+      )),
       DaemonCommand::Create { .. } => (self.handle_create(command, client_id).await).map_or_else(
         |error| {
           let (message, error_info) =

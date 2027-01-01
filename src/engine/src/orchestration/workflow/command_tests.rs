@@ -27,7 +27,7 @@ fn parses_the_size_flag_and_the_request() {
 
 #[test]
 fn rejects_an_unknown_size_and_an_empty_request() {
-  let usage = "Usage: /dynamic-workflow [--size small|medium|large] <request>";
+  let usage = "Usage: /workflow [--size small|medium|large] <request>";
   let text = |args| parse_dynamic_workflow_args(args).map_err(|error| error.to_string());
   assert_eq!(
     [

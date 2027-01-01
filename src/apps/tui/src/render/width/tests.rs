@@ -81,3 +81,28 @@ fn clipping_keeps_graphemes_across_printable_runs_and_escapes() {
     "src/\x1b[32mhi\x1b[0m"
   );
 }
+
+#[test]
+fn capped_width_cache_matches_direct_measurement() {
+  let long = format!("{}界", "a".repeat(WIDTH_CACHE_KEY));
+  let inputs = [
+    "café\u{301}",
+    "src/\x1b[32mexample\x1b[0m.rs",
+    "a\tb",
+    "👨‍👩‍👧‍👦 family 🇯🇵",
+    "αβγδε",
+    long.as_str(),
+  ];
+  for input in inputs {
+    let expected = measure_width(input);
+    for cap in [0, 1, 2, 5, expected, expected + 1, usize::MAX] {
+      for _ in 0..3 {
+        assert_eq!(
+          capped_width(input, cap),
+          expected.min(cap),
+          "{input:?} cap {cap}"
+        );
+      }
+    }
+  }
+}

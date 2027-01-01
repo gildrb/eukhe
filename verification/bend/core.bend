@@ -134,6 +134,7 @@ import ./ffi_tool_result.bend as ffi_tool_result
 import ./ffi_tool_surface.bend as ffi_tool_surface
 import ./ffi_tools.bend as ffi_tools
 import ./ffi_tree.bend as ffi_tree
+import ./ffi_trial_gate.bend as ffi_trial_gate
 import ./ffi_tui_color.bend as ffi_tui_color
 import ./ffi_undo.bend as ffi_undo
 import ./ffi_verify.bend as ffi_verify
@@ -420,6 +421,8 @@ def ffi.go(+entry: U32, input: String) -> String:
       ffi_verify_defaults.ffi(input)
     case 484:
       ffi_doc_page.ffi(input)
+    case 485:
+      ffi_trial_gate.ffi(input)
     case _:
       W.err("unknown entry")
 

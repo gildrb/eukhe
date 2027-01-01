@@ -1,11 +1,16 @@
 use std::collections::HashSet;
+use std::fs::{self, File};
+use std::os::unix::fs::MetadataExt as _;
 use std::path::{Path, PathBuf};
 use std::process::{Output, Stdio};
 
 use anyhow::{bail, Context as _};
+use eukhe_platform::fs::{missing, sync_directory};
+use sha2::{Digest as _, Sha256};
 use unicode_normalization::char::is_combining_mark;
 use unicode_normalization::UnicodeNormalization;
 
+use super::erasure::Prepared;
 use crate::storage::workspace_snapshot::{git::read_pipe_capped, SnapshotLimits};
 
 pub(crate) const BRANCH_PREFIX: &str = "autoresearch/";
@@ -50,9 +55,18 @@ impl Workspace {
         branch: None,
       });
     };
-    let repo = Repo {
-      root: PathBuf::from(String::from_utf8_lossy(&top.stdout).trim()),
+    let root = top
+      .stdout
+      .strip_suffix(b"\n")
+      .context("incomplete Git workspace root")?;
+    #[cfg(unix)]
+    let root = {
+      use std::os::unix::ffi::OsStrExt as _;
+      PathBuf::from(std::ffi::OsStr::from_bytes(root))
     };
+    #[cfg(not(unix))]
+    let root = PathBuf::from(std::str::from_utf8(root)?);
+    let repo = Repo { root };
     let branch = repo.branch().await?;
     Ok(Self {
       root: repo.root.clone(),
@@ -302,6 +316,196 @@ impl Repo {
       );
     }
     Ok(out)
+  }
+}
+
+#[derive(serde::Serialize, serde::Deserialize, PartialEq, Eq)]
+struct IndexFile {
+  device: u64,
+  inode: u64,
+  digest: [u8; 32],
+}
+
+impl IndexFile {
+  fn read(path: &Path) -> anyhow::Result<Self> {
+    anyhow::ensure!(
+      path.symlink_metadata()?.is_file(),
+      "not a regular Git index"
+    );
+    let mut file = File::open(path)?;
+    let meta = file.metadata()?;
+    let mut hash = Sha256::new();
+    std::io::copy(&mut file, &mut hash)?;
+    Ok(Self {
+      device: meta.dev(),
+      inode: meta.ino(),
+      digest: hash.finalize().into(),
+    })
+  }
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
+pub(super) struct Publication {
+  root: PathBuf,
+  branch: String,
+  parent: String,
+  tree: String,
+  commit: String,
+  index: PathBuf,
+  old: IndexFile,
+  new: IndexFile,
+}
+
+impl Publication {
+  pub(super) fn prepare(ws: &Workspace, prepared: &Prepared) -> anyhow::Result<Self> {
+    let old = IndexFile::read(&prepared.index)?;
+    let new = IndexFile::read(prepared.lock.path())?;
+    let meta = prepared.lock.as_file().metadata()?;
+    anyhow::ensure!(
+      new.device == meta.dev() && new.inode == meta.ino(),
+      "lost protected Git index lock"
+    );
+    prepared.lock.as_file().sync_all()?;
+    sync_directory(
+      prepared
+        .index
+        .parent()
+        .context("missing Git index directory")?,
+    )?;
+    let publication = Self {
+      root: ws.root.canonicalize()?,
+      branch: prepared.branch.clone(),
+      parent: prepared.parent.clone(),
+      tree: prepared.tree.clone(),
+      commit: prepared.commit.clone(),
+      index: prepared.index.clone(),
+      old,
+      new,
+    };
+    anyhow::ensure!(
+      publication.lock() == prepared.lock.path(),
+      "unexpected Git index lock"
+    );
+    Ok(publication)
+  }
+
+  fn lock(&self) -> PathBuf {
+    let mut path = self.index.as_os_str().to_owned();
+    path.push(".lock");
+    PathBuf::from(path)
+  }
+
+  async fn repo<'a>(&self, ws: &'a Workspace) -> anyhow::Result<&'a Repo> {
+    anyhow::ensure!(
+      ws.root.canonicalize()? == self.root
+        && self.branch.strip_prefix("refs/heads/") == ws.branch.as_deref()
+        && ws.protected().await?,
+      "protected Keep workspace or branch changed"
+    );
+    let repo = ws.repo.as_ref().context("missing protected repository")?;
+    let branch = repo.run(&["symbolic-ref", "--no-recurse", "HEAD"]).await?;
+    anyhow::ensure!(
+      branch.stdout.strip_suffix(b"\n") == Some(self.branch.as_bytes()),
+      "indirect protected branch"
+    );
+    let index = repo
+      .run(&["rev-parse", "--path-format=absolute", "--git-path", "index"])
+      .await?;
+    anyhow::ensure!(
+      index.stdout.strip_suffix(b"\n") == Some(self.index.as_os_str().as_encoded_bytes()),
+      "protected Git index path changed"
+    );
+    Ok(repo)
+  }
+
+  pub(super) async fn advance(&self, ws: &Workspace) -> anyhow::Result<()> {
+    let repo = self.repo(ws).await?;
+    let lease = File::open(self.lock())?;
+    lease.try_lock()?;
+    anyhow::ensure!(
+      self.new == IndexFile::read(&self.lock())? && self.old == IndexFile::read(&self.index)?,
+      "protected Git index changed"
+    );
+    let out = capture(git_command(&repo.root).stdin(lease).args([
+      "-c",
+      "core.fsync=reference",
+      "update-ref",
+      "--no-deref",
+      &self.branch,
+      &self.commit,
+      &self.parent,
+    ]))
+    .await?;
+    anyhow::ensure!(
+      out.status.success(),
+      "protected Keep failed: {}",
+      String::from_utf8_lossy(&out.stderr)
+    );
+    Ok(())
+  }
+
+  pub(super) async fn reconcile(&self, ws: &Workspace, logged: bool) -> anyhow::Result<bool> {
+    let repo = self.repo(ws).await?;
+    let path = self.lock();
+    let lease = missing(path.symlink_metadata())?
+      .map(|meta| -> anyhow::Result<File> {
+        anyhow::ensure!(meta.is_file(), "not a regular Git index lock");
+        Ok(File::open(&path)?)
+      })
+      .transpose()?;
+    if let Some(lock) = lease.as_ref() {
+      lock
+        .try_lock()
+        .context("protected publication in progress")?;
+    }
+    let index = IndexFile::read(&self.index)?;
+    let head = repo
+      .run(&[
+        "--no-replace-objects",
+        "rev-parse",
+        "--verify",
+        "HEAD^{commit}",
+      ])
+      .await?;
+    let head = head.stdout.strip_suffix(b"\n").context("invalid HEAD")?;
+    let published = head == self.commit.as_bytes();
+    if published {
+      let commit = repo
+        .run(&["--no-replace-objects", "cat-file", "commit", &self.commit])
+        .await?;
+      let headers = format!("tree {}\nparent {}\n", self.tree, self.parent);
+      anyhow::ensure!(
+        commit.stdout.starts_with(headers.as_bytes()),
+        "protected Keep commit changed"
+      );
+    } else {
+      anyhow::ensure!(
+        !logged && head == self.parent.as_bytes(),
+        "protected Keep refused: unexpected HEAD"
+      );
+    }
+    if lease.is_some() {
+      anyhow::ensure!(
+        !logged && index == self.old && IndexFile::read(&path)? == self.new,
+        "protected Keep refused: index or lock changed"
+      );
+      if published {
+        fs::rename(&path, &self.index)?;
+      } else {
+        fs::remove_file(&path)?;
+      }
+    } else {
+      anyhow::ensure!(
+        if published {
+          index == self.new
+        } else {
+          index == self.old
+        },
+        "protected Keep refused: unexpected Git index"
+      );
+    }
+    sync_directory(self.index.parent().context("missing Git index directory")?)?;
+    Ok(published)
   }
 }
 

@@ -85,6 +85,9 @@ fn flatten_model_catalog<T>(
 }
 
 fn tagged_model<T: DeserializeOwned>(json: &str, kind: ModelType) -> Option<(String, T)> {
+  if !json.starts_with('{') {
+    return None;
+  }
   let head: ModelHead = serde_json::from_str(json).ok()?;
   (head.model_type == kind).then(|| {
     let parsed = serde_json::from_str(json)
@@ -96,13 +99,7 @@ fn tagged_model<T: DeserializeOwned>(json: &str, kind: ModelType) -> Option<(Str
 /// # Panics
 #[must_use]
 pub fn flatten_chat_model_catalog(_provider: &str, groups: &ModelGroups) -> ChatModelCatalog {
-  flatten_model_catalog(groups, ModelType::Chat, |json, kind| {
-    if let Ok(model) = serde_json::from_str::<Model>(json) {
-      return (model.model_type.is_some() && json.starts_with('{'))
-        .then(|| (model.id.to_string(), model));
-    }
-    tagged_model(json, kind)
-  })
+  flatten_model_catalog(groups, ModelType::Chat, tagged_model)
 }
 
 /// # Panics

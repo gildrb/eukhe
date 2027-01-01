@@ -260,7 +260,12 @@ fn project_path(
       diags: listing.diags,
     });
   }
-  if !metadata.is_file() {
+  #[cfg(unix)]
+  let readable =
+    metadata.is_file() || std::os::unix::fs::FileTypeExt::is_fifo(&metadata.file_type());
+  #[cfg(not(unix))]
+  let readable = metadata.is_file();
+  if !readable {
     return Err(io(std::io::Error::other("expected a regular file")));
   }
   let (text, shown, size, digest) = match file::read(open, &display, selector)? {

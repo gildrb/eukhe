@@ -592,14 +592,16 @@ impl MemoryUpdates {
   }
 }
 
+const PARTS_PROBE_DEADLINE: Duration = Duration::from_millis(250);
+
 pub(crate) async fn live_parts(dir: &Path) -> Option<Vec<(u32, u64)>> {
-  let stream = connect_lock(&dir.join("lock")).await.ok()?;
-  let client = Client::connect(stream);
-  let Ok(Ok(Outcome::Ok(Reply::Parts { parts }))) = answered(
-    Some(Request::Parts.reply_deadline()),
-    client.request(&Request::Parts),
-  )
-  .await
+  let probe = async {
+    let stream = connect_lock(&dir.join("lock")).await.ok()?;
+    let client = Client::connect(stream);
+    client.request(&Request::Parts).await.ok()
+  };
+  let Ok(Some(Outcome::Ok(Reply::Parts { parts }))) =
+    answered(Some(PARTS_PROBE_DEADLINE), probe).await
   else {
     return None;
   };
@@ -664,4 +666,18 @@ fn unexpected(reply: &Reply) -> anyhow::Error {
 
 fn default_settle_ms() -> u64 {
   u64::try_from(super::SETTLE_TIMEOUT.as_millis()).unwrap_or(u64::MAX)
+}
+
+#[tokio::test(start_paused = true)]
+async fn live_parts_abandons_a_stuck_owner_before_a_second() -> anyhow::Result<()> {
+  let dir = tempfile::tempdir()?;
+  let _stuck = eukhe_platform::transport::bind_transport(
+    &dir.path().join("lock"),
+    eukhe_bend::rules::fsmode::peer_verdict,
+  )
+  .await?;
+  let start = tokio::time::Instant::now();
+  assert_eq!(live_parts(dir.path()).await, None);
+  assert!(start.elapsed() < Duration::from_secs(1));
+  Ok(())
 }

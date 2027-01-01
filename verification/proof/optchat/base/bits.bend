@@ -60,7 +60,7 @@ def ob.dm(n: Nat, +d: Nat) -> {Nat.divmod.go(n, 1n, d, 0n) == (Nat.add(ob.hf(n),
           Equal.trans(Nat & Nat, Nat.divmod.go(q, 1n, 1n+d, 0n), (Nat.add(ob.hf(q), 1n+d), ob.b(ob.pr(q))), (1n+Nat.add(ob.hf(q), d), ob.b(ob.pr(q))), ob.dm(q, 1n+d), Equal.cong(Nat, Nat & Nat, x => (x, ob.b(ob.pr(q))), Nat.add(ob.hf(q), 1n+d), 1n+Nat.add(ob.hf(q), d), ob.add_succ(ob.hf(q), d)))
 
 def ob.div2(+m: Nat) -> {Nat.div(m, 2n) == ob.hf(m) : Nat}:
-  %Equal.sym(Nat & Nat, Nat.divmod.go(m, 1n, 0n, 0n), (Nat.add(ob.hf(m), 0n), ob.b(ob.pr(m))), ob.dm(m, 0n)) : {Pair.fst(Nat, Nat, _) == ob.hf(m) : Nat}
+  %Equal.sym(Nat & Nat, Nat.divmod.go(m, 1n, 0n, 0n), (Nat.add(ob.hf(m), 0n), ob.b(ob.pr(m))), ob.dm(m, 0n)) : {Nat.div.go(_) == ob.hf(m) : Nat}
   ob.add0(ob.hf(m))
 
 def ob.is_one(b: Bool) -> {Nat.is_eq(ob.b(b), 1n) == b : Bool}:
@@ -71,7 +71,7 @@ def ob.is_one(b: Bool) -> {Nat.is_eq(ob.b(b), 1n) == b : Bool}:
       {==}
 
 def ob.mod2(+m: Nat) -> {Nat.is_eq(Nat.mod(m, 2n), 1n) == ob.pr(m) : Bool}:
-  %Equal.sym(Nat & Nat, Nat.divmod.go(m, 1n, 0n, 0n), (Nat.add(ob.hf(m), 0n), ob.b(ob.pr(m))), ob.dm(m, 0n)) : {Nat.is_eq(Pair.snd(Nat, Nat, _), 1n) == ob.pr(m) : Bool}
+  %Equal.sym(Nat & Nat, Nat.divmod.go(m, 1n, 0n, 0n), (Nat.add(ob.hf(m), 0n), ob.b(ob.pr(m))), ob.dm(m, 0n)) : {Nat.is_eq(Nat.mod.go(_), 1n) == ob.pr(m) : Bool}
   ob.is_one(ob.pr(m))
 
 def ob.recompose.two(b: Bool, -x: Nat, -q: Nat, e: {OBits.bit(b, x) == q : Nat}) -> {OBits.bit(b, 2n+x) == 2n+q : Nat}:

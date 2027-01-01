@@ -1,3 +1,4 @@
+use std::ops::{Bound, RangeBounds};
 use std::path::PathBuf;
 use std::time::Duration;
 
@@ -5,8 +6,9 @@ use anyhow::{anyhow, Context, Result};
 use eukhe_chord::context::BACKGROUND_CONTEXT;
 use eukhe_core::storage::history::discovery::looks_like_session_path;
 use eukhe_core::storage::{
-  read_main_transcript, resolve_session, ResolvedListing, SessionLocation,
+  read_main_transcript, resolve_session, ResolvedListing, SessionLocation, SESSION_DOC,
 };
+use eukhe_durable::storage::jsonl::JsonlGeneration;
 use eukhe_durable::types::EntryRecord;
 
 use crate::public_command::usage_error;
@@ -129,8 +131,14 @@ fn print_message_lines(command: &ReadCommand) -> Result<()> {
 fn print_event_lines(command: &ReadCommand) -> Result<()> {
   let runtime = command_runtime()?;
   let location = resolve_location(&runtime, &command.selector)?;
-  let (lines, mut printed) = event_lines(&runtime, &location, command.from, command.limit)?;
-  for line in &lines {
+  let generation = if command.follow {
+    runtime.block_on(JsonlGeneration::current(&location.storage_dir()))?
+  } else {
+    None
+  };
+  let (lines, last) = event_lines(&runtime, &location, command.from, command.limit)?;
+  let mut cursor = FollowCursor::new(command, generation, lines.len(), last);
+  for line in lines {
     println!("{line}");
   }
   if !command.follow {
@@ -138,13 +146,56 @@ fn print_event_lines(command: &ReadCommand) -> Result<()> {
   }
   loop {
     std::thread::sleep(FOLLOW_POLL);
-    for entry in transcript_entries(&runtime, &location)? {
-      if entry.id.get() <= printed {
-        continue;
-      }
+    for entry in runtime.block_on(cursor.poll(&location))? {
       println!("{}", entry_line(&entry)?);
-      printed = entry.id.get();
     }
+  }
+}
+
+struct FollowCursor {
+  start: Bound<u64>,
+  generation: Option<JsonlGeneration>,
+}
+
+impl FollowCursor {
+  fn new(
+    command: &ReadCommand,
+    generation: Option<JsonlGeneration>,
+    count: usize,
+    last: u64,
+  ) -> Self {
+    Self {
+      start: if count == 0 {
+        command.from.map_or(Bound::Unbounded, Bound::Included)
+      } else {
+        Bound::Excluded(last)
+      },
+      generation: generation.filter(|_| count < limit_take(command.limit)),
+    }
+  }
+
+  async fn poll(&mut self, location: &SessionLocation) -> Result<Vec<EntryRecord>> {
+    if let Some(previous) = &self.generation {
+      let current = JsonlGeneration::current(&location.storage_dir()).await?;
+      if current.as_ref() == Some(previous) {
+        return Ok(Vec::new());
+      }
+    }
+    let mut entries = Vec::new();
+    let mut start = self.start;
+    let (_, _, generation) = location
+      .read_main_with_document(&SESSION_DOC, &BACKGROUND_CONTEXT, |entry| {
+        if (start, Bound::Unbounded).contains(&entry.id.get()) {
+          start = Bound::Excluded(entry.id.get());
+          entries.push(entry);
+        }
+        true
+      })
+      .await
+      .map_err(|error| anyhow!("{error:#}"))?;
+    self.start = start;
+    self.generation = Some(generation);
+    Ok(entries)
   }
 }
 
@@ -186,7 +237,7 @@ fn event_lines(
     .take(limit_take(limit))
   {
     lines.push(entry_line(entry)?);
-    last = entry.id.get();
+    last = last.max(entry.id.get());
   }
   Ok((lines, last))
 }

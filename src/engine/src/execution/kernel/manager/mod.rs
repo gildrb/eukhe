@@ -277,6 +277,7 @@ struct ExecBuffers {
   error: Option<KernelError>,
   status: ExecuteStatus,
   done_fields: Option<Value>,
+  watcher_done: Option<oneshot::Sender<()>>,
   settled: bool,
 }
 
@@ -340,10 +341,11 @@ impl MemoSlot {
 
   async fn wait(&self) -> anyhow::Result<()> {
     loop {
+      let notified = self.notify.notified();
       if self.done.load(Ordering::SeqCst) {
         return self.outcome();
       }
-      self.notify.notified().await;
+      notified.await;
     }
   }
 
@@ -681,51 +683,61 @@ impl ReplKernelManager {
 
   /// # Errors
   pub async fn start(&self, options: KernelStartOptions) -> anyhow::Result<()> {
+    enum Startup {
+      Join(Arc<MemoSlot>),
+      Begin(Arc<MemoSlot>),
+    }
     if !AbortSignal::is_active(options.signal.as_ref()) {
       return Err(anyhow!("Kernel startup aborted"));
     }
-    let existing = lock(&self.inner.start_memo).as_ref().cloned();
-    if let Some(existing) = existing {
-      return existing
-        .wait_or_abort(options.signal.as_ref())
-        .await
-        .unwrap_or_else(|| Err(anyhow!("Kernel startup aborted")));
-    }
-    let slot = {
+    let startup = {
       let mut memo = lock(&self.inner.start_memo);
-      let slot = MemoSlot::new();
-      *memo = Some(Arc::clone(&slot));
-      slot
+      if let Some(current) = &*memo {
+        Startup::Join(Arc::clone(current))
+      } else {
+        let slot = MemoSlot::new();
+        *memo = Some(Arc::clone(&slot));
+        Startup::Begin(slot)
+      }
+    };
+    let slot = match startup {
+      Startup::Join(existing) => {
+        return existing
+          .wait_or_abort(options.signal.as_ref())
+          .await
+          .unwrap_or_else(|| Err(anyhow!("Kernel startup aborted")))
+      }
+      Startup::Begin(slot) => slot,
     };
     let inner = Arc::clone(&self.inner);
     let run_slot = Arc::clone(&slot);
     let wait_signal = options.signal.clone();
+    let kernel = Arc::clone(&inner);
+    let worker = tokio::spawn(async move { kernel.do_start(&options).await });
     let task = tokio::spawn(async move {
-      let result = inner.do_start(&options).await;
+      let result = worker.await.unwrap_or_else(|error| Err(anyhow!(error)));
       run_slot.finish(result.as_ref().err().map(|e| anyhow!("{e:#}")));
       if result.is_err() {
         run_slot.clear_if_current(&inner.start_memo);
       }
       result
     });
-    if let Some(signal) = wait_signal.as_ref() {
-      {
-        let wait = slot.wait();
-        tokio::select! {
-            r = wait => {
-                let _ = task.await;
-                r
-            }
-            () = signal.cancelled() => {
-                Err(anyhow!("Kernel startup aborted"))
-            }
-        }
+    let joined = if let Some(signal) = wait_signal.as_ref() {
+      tokio::select! {
+        result = task => result,
+        () = signal.cancelled() => return Err(anyhow!("Kernel startup aborted")),
       }
     } else {
-      task.await.unwrap_or_else(|join_error| {
+      task.await
+    };
+    match joined {
+      Ok(_) if wait_signal.is_some() => slot.outcome(),
+      Ok(result) => result,
+      Err(join_error) => {
         slot.finish(Some(anyhow!("{join_error}")));
-        Err(anyhow!("{join_error}"))
-      })
+        slot.clear_if_current(&self.inner.start_memo);
+        Err(anyhow!(join_error))
+      }
     }
   }
 
@@ -1114,4 +1126,44 @@ impl ReplKernelManager {
   pub fn kill(&self) {
     self.inner.kill();
   }
+}
+
+#[cfg(test)]
+#[tokio::test(start_paused = true)]
+async fn startup_worker_panic_settles_waiters_and_allows_retry() {
+  struct PanicOnDrop;
+
+  impl Drop for PanicOnDrop {
+    fn drop(&mut self) {
+      panic!("startup worker fault");
+    }
+  }
+
+  let manager = ReplKernelManager::new(KernelManagerOptions::default());
+  lock(&manager.inner.guarded).state = KernelState::Running;
+  let fault = PanicOnDrop;
+  let owner = manager.start(KernelStartOptions {
+    signal: Some(AbortSignal::new()),
+    on_bootstrap_progress: Some(Arc::new(move |_| {
+      let _ = &fault;
+    })),
+  });
+  tokio::pin!(owner);
+  assert!(futures::poll!(&mut owner).is_pending());
+  let waiter = manager.start(KernelStartOptions::default());
+  tokio::pin!(waiter);
+  assert!(futures::poll!(&mut waiter).is_pending());
+  let (owner, waiter) = tokio::time::timeout(Duration::from_secs(1), async {
+    tokio::join!(owner, waiter)
+  })
+  .await
+  .expect("both callers settle");
+  let error = owner.expect_err("worker panic").to_string();
+  assert!(error.contains("startup worker fault"));
+  assert_eq!(waiter.expect_err("shared failure").to_string(), error);
+  assert!(lock(&manager.inner.start_memo).is_none());
+  manager
+    .start(KernelStartOptions::default())
+    .await
+    .expect("fresh startup");
 }

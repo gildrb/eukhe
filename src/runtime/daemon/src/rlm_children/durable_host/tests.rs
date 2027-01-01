@@ -30,6 +30,8 @@ struct Supervisor {
   child_unhosted: bool,
   outcome: Option<RlmChildRunState>,
   overloaded_child: Option<WorkerLiveness>,
+  leader_response: Option<bool>,
+  leader_read: Arc<tokio::sync::Notify>,
 }
 
 type Shared = Arc<Mutex<Supervisor>>;
@@ -93,6 +95,24 @@ fn answer(shared: &Shared, id: &str, command: &Value) -> crate::protocol::Daemon
       ),
       None,
     ),
+    "prompt"
+      if command["rlmFirstPrompt"] == CHILD_SESSION && lock(shared).leader_response.is_some() =>
+    {
+      response_success(
+        Some(id),
+        command_type,
+        Some(json!({"rlmFirstPrompt": {"submission": 7}})),
+      )
+    }
+    "get_state" if command["rlmFirstPrompt"]["submission"] == 7 => {
+      let state = lock(shared);
+      state.leader_read.notify_one();
+      response_success(
+        Some(id),
+        command_type,
+        Some(json!({"busy": true, "rlmFirstPrompt": state.leader_response})),
+      )
+    }
     "prompt" | "wait_for_idle" | "abort" | "kill" | "rename" => {
       response_success(Some(id), command_type, None)
     }
@@ -291,6 +311,46 @@ async fn a_restarted_parent_finds_its_resident_child() {
   let child = sessions.spawn(spawn_request()).await.unwrap();
   assert_eq!(child.active_session_id, "child-still-live");
   assert_eq!(commands_of(&shared, "create").len(), 0);
+}
+
+#[tokio::test]
+async fn same_cwd_follower_starts_on_response_while_leader_is_busy() -> anyhow::Result<()> {
+  let dir = tempfile::tempdir()?;
+  let shared = Shared::default();
+  lock(&shared).leader_response = Some(false);
+  let sessions = host(&shared, dir.path()).await;
+  let leader = spawn_request();
+  let mut sibling = spawn_request();
+  sibling.child.session_id = "0192a000-0000-7000-8000-00000000c002".to_owned();
+  sibling.child.rlm_child_id = "sub-0192a001".to_owned();
+  sibling.idempotency_key = "rlm:8:spawn".to_owned();
+  sessions.spawn(leader.clone()).await?;
+  sessions.spawn(sibling.clone()).await?;
+  let prompt = |key: &str, spawn: RlmChildSpawnRequest| {
+    RlmChildPromptRequest::task(
+      key.to_owned(),
+      spawn.child.session_id,
+      spawn.child.rlm_child_id,
+      spawn.prompt,
+    )
+  };
+  sessions.prompt(prompt("rlm:7:prompt", leader)).await?;
+  let mut follow = sessions.prompt(prompt("rlm:8:prompt", sibling));
+  let timeout = std::time::Duration::from_secs(3);
+  let probe = Arc::clone(&lock(&shared).leader_read);
+  for _ in 0..2 {
+    assert!(futures::poll!(follow.as_mut()).is_pending());
+    tokio::time::timeout(timeout, probe.notified()).await?;
+  }
+  assert_eq!(commands_of(&shared, "prompt").len(), 1);
+  assert_eq!(
+    commands_of(&shared, "get_session_stats"),
+    Vec::<Value>::new()
+  );
+  lock(&shared).leader_response = Some(true);
+  tokio::time::timeout(timeout, follow).await??;
+  assert_eq!(commands_of(&shared, "prompt").len(), 2);
+  Ok(())
 }
 
 #[tokio::test]
@@ -865,6 +925,60 @@ fn timeless(run: CheckRun) -> CheckRun {
       workspace,
     },
   }
+}
+
+#[tokio::test]
+async fn split_spawn_projects_only_assigned_repositories_when_path_bytes_overflow(
+) -> anyhow::Result<()> {
+  use eukhe_types::daemon::agent_tree::{TreePlace, TreeRole};
+  use std::fs;
+
+  let agent = tempfile::tempdir()?;
+  let parent = tempfile::tempdir()?;
+  let base = parent.path();
+  for repo in ["one", "two"] {
+    fs::create_dir_all(base.join(repo).join(".git"))?;
+    fs::write(base.join(repo).join("input"), repo)?;
+  }
+  let long = "x".repeat(220);
+  let sibling = base.join("other").join(&long).join(&long).join(&long);
+  fs::create_dir_all(&sibling)?;
+  for i in 0..26_000 {
+    fs::File::create_new(sibling.join(i.to_string()))?;
+  }
+  let shared = Shared::default();
+  let dir = agent.path().join("agent");
+  fs::create_dir_all(&dir)?;
+  let sessions = host(&shared, &dir).await;
+  sessions.set_identity(ParentIdentity {
+    model: Some("mock/mock-1".to_owned()),
+    cwd: Some(base.to_string_lossy().into_owned()),
+    session_id: Some("parent-session".to_owned()),
+    ..ParentIdentity::with_default_depth()
+  });
+  let mut request = spawn_request();
+  request.workspace = WorkspaceMode::Isolated;
+  request.tree = Some(TreePlace {
+    role: TreeRole::Left,
+    scope: vec!["one/input".to_owned(), "two/new".to_owned()],
+    path: "L".to_owned(),
+    deadline: None,
+  });
+  sessions.spawn(request).await?;
+  let commands = commands_of(&shared, "create");
+  let [create] = commands.as_slice() else {
+    anyhow::bail!("expected one child")
+  };
+  let cwd = create["config"]["cwd"]
+    .as_str()
+    .ok_or_else(|| anyhow::anyhow!("missing child cwd"))?;
+  let tree = Path::new(cwd);
+  assert!(tree.join(".jj").is_dir());
+  assert!(!tree.join("other").exists());
+  assert_eq!(fs::read(tree.join("two/input"))?, b"two");
+  fs::write(tree.join("one/input"), "child")?;
+  assert_eq!(fs::read(base.join("one/input"))?, b"one");
+  Ok(())
 }
 
 #[tokio::test]

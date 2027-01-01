@@ -29,16 +29,22 @@ pub(crate) struct AutoRefineState {
 
 #[derive(Default)]
 struct Inner {
-  pending: bool,
+  refine: Refine,
   last_review_at: Option<u64>,
   settled_turns_since_review: u64,
-  in_flight: bool,
+}
+
+#[derive(Default)]
+enum Refine {
+  #[default]
+  Dormant,
+  Armed,
+  Running,
 }
 
 impl Inner {
   fn ready(&self, gates: &AutoRefineGates, now: u64) -> bool {
-    self.pending
-      && !self.in_flight
+    matches!(self.refine, Refine::Armed)
       && self.settled_turns_since_review >= gates.turn_interval
       && self
         .last_review_at
@@ -53,7 +59,23 @@ impl AutoRefineState {
   }
 
   pub(crate) fn arm(&self) {
-    lock(self).pending = true;
+    let mut inner = lock(self);
+    if matches!(inner.refine, Refine::Dormant) {
+      inner.refine = Refine::Armed;
+    }
+  }
+}
+
+struct RestoreArmed<'a> {
+  state: &'a AutoRefineState,
+}
+
+impl Drop for RestoreArmed<'_> {
+  fn drop(&mut self) {
+    let mut inner = lock(self.state);
+    if matches!(inner.refine, Refine::Running) {
+      inner.refine = Refine::Armed;
+    }
   }
 }
 
@@ -91,26 +113,32 @@ pub(crate) async fn consume(
       return Ok(Consumed::Settled);
     }
     let Some(local_dir) = review_dir(deps, &gates) else {
-      inner.pending = false;
+      inner.refine = Refine::Dormant;
       return Ok(Consumed::Settled);
     };
-    inner.in_flight = true;
+    inner.refine = Refine::Running;
     (inner.settled_turns_since_review, local_dir)
+  };
+  let guard = RestoreArmed {
+    state: &runtime.autorefine,
   };
   let outcome = run_round(deps, conversation, local_dir, settled_turns, cx).await;
   let mut inner = lock(&runtime.autorefine);
-  inner.in_flight = false;
   if let Ok(Consumed::Busy) = outcome {
-    return Ok(Consumed::Busy);
-  }
-  inner.last_review_at = Some(now_millis());
-  inner.settled_turns_since_review = inner
-    .settled_turns_since_review
-    .saturating_sub(settled_turns);
-  if outcome.is_ok() {
-    inner.pending = false;
+    inner.refine = Refine::Armed;
+  } else {
+    inner.last_review_at = Some(now_millis());
+    inner.settled_turns_since_review = inner
+      .settled_turns_since_review
+      .saturating_sub(settled_turns);
+    inner.refine = if outcome.is_ok() {
+      Refine::Dormant
+    } else {
+      Refine::Armed
+    };
   }
   drop(inner);
+  drop(guard);
   outcome
 }
 
@@ -222,5 +250,21 @@ mod tests {
     state.note_settled_turn();
     assert!(!lock(&state).ready(&gates, 59));
     assert!(lock(&state).ready(&gates, 60));
+  }
+
+  #[test]
+  fn refine_running_is_restored_to_armed_when_a_review_unwinds() {
+    let state = AutoRefineState::default();
+    assert!(matches!(lock(&state).refine, Refine::Dormant));
+    state.arm();
+    assert!(matches!(lock(&state).refine, Refine::Armed));
+    lock(&state).refine = Refine::Running;
+    state.arm();
+    assert!(matches!(lock(&state).refine, Refine::Running));
+    drop(RestoreArmed { state: &state });
+    assert!(matches!(lock(&state).refine, Refine::Armed));
+    lock(&state).refine = Refine::Dormant;
+    drop(RestoreArmed { state: &state });
+    assert!(matches!(lock(&state).refine, Refine::Dormant));
   }
 }

@@ -272,7 +272,7 @@ async fn run_interactive_surface(
   let mut git_rx = crate::status::git_placement::watch(options.cwd.clone());
   let (ui_tx, mut ui_rx) = mpsc::unbounded_channel::<UiInput>();
   let _surface_restore = crate::terminal::exit_restore::SurfaceRestore::armed();
-  let mut renderer = Renderer::setup(ui, ui_tx, exit_guard.clone(), &surface_mounted)?;
+  let mut renderer = Renderer::setup(ui, ui_tx, exit_guard.clone(), &surface_mounted, &mut view)?;
   let headless = !renderer.is_terminal();
   let frame_gated = renderer.frame_gated();
   let new_session = matches!(
@@ -812,6 +812,7 @@ async fn run_interactive_surface(
             push_warning_notice(&mut session, &mut view, notice);
         }
         Some(note) = notes_rx.recv() => session.apply_background_note(note, &mut view),
+        Some(update) = session.next_menu_update() => session.apply_menu_update(update, &mut view),
         Some(outcome) = compaction_abort_rx.recv() => {
             session.apply_compaction_abort_outcome(outcome, &mut view);
         }

@@ -403,3 +403,28 @@ fn global_cvars_from_a_project_never_apply() {
     }
   }
 }
+
+#[test]
+fn an_unresolvable_trust_grant_is_reported_without_granting_access() {
+  let (_root, cwd, agent_dir) = layout(None, Some(&json!({"shellPath": "unsafe"})));
+  let missing = cwd.join("missing");
+  let error = missing.canonicalize().unwrap_err();
+  std::fs::write(
+    agent_dir.join("settings.json"),
+    json!({"trustedProjects": [&missing]}).to_string(),
+  )
+  .unwrap();
+  let manager = SettingsManager::create(&cwd, &agent_dir);
+  assert_eq!(manager.project_trust().level, TrustLevel::Untrusted);
+  assert_eq!(manager.settings().shell_path, None);
+  assert_eq!(
+    errors(&manager)[0],
+    (
+      SettingsScope::Global,
+      format!(
+        "trustedProjects entry \"{}\" cannot be resolved: {error}; it does not trust any project",
+        missing.display()
+      )
+    )
+  );
+}

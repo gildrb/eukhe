@@ -1,5 +1,6 @@
 import Base
 import ../../base/logic/logic.bend as Logic
+import ../../arg_repair/base.bend as ArgBase
 import ../../../bend/privacy/token.bend as Tk
 import ../../../spec/harness/privacy.bend as S
 import ../../../spec/harness/privacy_map.bend as Sm
@@ -109,7 +110,7 @@ def pmp.str_sound(+a: String, +b: String, c: Cmp, e: {Cmp.is_eq(String.order.go(
           Logic.absurd({SCon{Chr{x}, t1} == SCon{Chr{y}, t2} : String} & {GT{} == EQ{} : Cmp}, e)
 
 def pmp.str_eq(+a: String, +b: String, e: {String.eq(a, b) == True{} : Bool}) -> {a == b : String}:
-  pmp.fst({a == b : String}, {EQ{} == EQ{} : Cmp}, pmp.str_sound(a, b, EQ{}, e))
+  ArgBase.ab.str_eq(a, b, e)
 
 def pmp.same_go(a: String, b: String, c: Cmp) -> {Cmp.is_eq(String.order.go(a, b, c)) == Bool.and(Cmp.is_eq(c), Tk.same(a, b)) : Bool}:
   match a b:
@@ -146,8 +147,23 @@ def pmp.same_go(a: String, b: String, c: Cmp) -> {Cmp.is_eq(String.order.go(a, b
         case GT{}:
           {==}
 
+def pmp.same_step(hit: Bool, -a: String, -b: String, ih: {Tk.same(a, b) == String.eq(a, b) : Bool}) -> {Bool.and(hit, Tk.same(a, b)) == String.eq.go(a, b, hit) : Bool}:
+  match hit:
+    case False{}:
+      {==}
+    case True{}:
+      ih
+
 def pmp.same(+a: String, +b: String) -> {Tk.same(a, b) == String.eq(a, b) : Bool}:
-  Equal.sym(Bool, String.eq(a, b), Tk.same(a, b), pmp.same_go(a, b, EQ{}))
+  match a b:
+    case SNil{} SNil{}:
+      {==}
+    case SNil{} SCon{h, t}:
+      {==}
+    case SCon{h, t} SNil{}:
+      {==}
+    case SCon{x, at} SCon{y, bt}:
+      pmp.same_step(Char.is_eq(x, y), at, bt, pmp.same(at, bt))
 
 def pmp.tag(c: Tk.Class) -> {Tk.Class.tag(c) == Sm.ord(c) : Nat}:
   match c:

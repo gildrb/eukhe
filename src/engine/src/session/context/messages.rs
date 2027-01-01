@@ -188,8 +188,20 @@ fn preview_line(line: &str) -> Cow<'_, str> {
   }
 }
 
-#[must_use]
+fn preview_byte_edge(chars: impl Iterator<Item = char>, budget: usize) -> String {
+  let mut edge = String::new();
+  for ch in chars {
+    if edge.len() + ch.len_utf8() > budget {
+      break;
+    }
+    edge.push(ch);
+  }
+  edge
+}
+
 fn preview_job_output(output: &str, lines: usize) -> String {
+  const HEAD: usize = 2;
+  const TAIL: usize = 8;
   let bytes = output.len();
   if lines == 1 {
     if output.starts_with("$ ") {
@@ -201,22 +213,36 @@ fn preview_job_output(output: &str, lines: usize) -> String {
     return format!("{head}\n... ({omitted} bytes omitted, {bytes} bytes total)\n{tail}");
   }
 
-  let mut preview = String::new();
-  for line in output.lines().take(2) {
-    preview.push_str(&preview_line(line));
-    preview.push('\n');
+  let mut remaining = output.lines();
+  let mut selected = Vec::with_capacity(HEAD + TAIL + 1);
+  selected.extend(remaining.by_ref().take(HEAD).map(preview_line));
+  selected.extend(remaining.rev().take(TAIL).map(preview_line));
+  selected[HEAD..].reverse();
+  let earlier = lines - selected.len();
+  let size = selected.iter().map(|line| line.len()).sum::<usize>() + selected.len() - 1;
+  if earlier == 0 && size <= JOB_OUTPUT_PREVIEW_BYTES {
+    return selected.join("\n");
   }
-  let earlier = lines.saturating_sub(10);
-  let _ = write!(
-    preview,
-    "... (+{earlier} earlier lines, {bytes} bytes total)"
-  );
-  let mut reversed = output.lines().rev();
-  let tail: [_; 8] = std::array::from_fn(|_| reversed.next());
-  for line in tail.into_iter().rev().flatten() {
-    preview.push('\n');
-    preview.push_str(&preview_line(line));
+  let marker = if earlier > 0 {
+    format!("... (+{earlier} earlier lines, {bytes} bytes total)")
+  } else {
+    format!("... ({bytes} bytes total)")
+  };
+  if size + marker.len() < JOB_OUTPUT_PREVIEW_BYTES {
+    selected.insert(HEAD, Cow::Owned(marker));
+    return selected.join("\n");
   }
+
+  let budget = (JOB_OUTPUT_PREVIEW_BYTES - marker.len() - 2) / 2;
+  let mut chars = selected
+    .iter()
+    .flat_map(|line| line.chars().chain(std::iter::once('\n')));
+  chars.next_back();
+  let mut preview = preview_byte_edge(chars.clone(), budget);
+  preview.push('\n');
+  preview.push_str(&marker);
+  preview.push('\n');
+  preview.extend(preview_byte_edge(chars.rev(), budget).chars().rev());
   preview
 }
 
@@ -419,6 +445,24 @@ pub fn convert_to_llm(messages: &[AgentMessage]) -> Vec<AgentMessage> {
     out.push(converted);
   }
   out
+}
+
+#[test]
+fn multiline_previews_bound_the_marker_and_keep_disjoint_edges() {
+  for lines in 2..=13 {
+    let output = format!("first\n{}{}last", "x\n".repeat(lines - 2), "𐐀".repeat(400));
+    let preview = preview_job_output(&output, lines);
+    assert!(preview.len() <= JOB_OUTPUT_PREVIEW_BYTES);
+    assert!(preview.starts_with("first\n"));
+    assert!(preview.ends_with("last"));
+    assert_eq!(preview.matches("first").count(), 1);
+    assert_eq!(preview.matches("bytes total").count(), 1);
+  }
+  let command = format!("first\n$ {}\nlast", "x".repeat(1500));
+  let preview = preview_job_output(&command, command.lines().count());
+  assert_eq!(preview.lines().count(), 3);
+  assert!(preview.starts_with("first\n$ "));
+  assert!(preview.ends_with("\nlast"));
 }
 
 #[cfg(test)]

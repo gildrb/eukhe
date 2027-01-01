@@ -1,7 +1,8 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
+use std::sync::{Mutex, PoisonError};
 
 use super::chat::Chat;
 use super::view::Part;
@@ -89,9 +90,12 @@ pub(crate) struct Loaded {
   pub problems: Vec<String>,
 }
 
+const CACHED_DAYS: usize = 8;
+
 #[derive(Debug)]
 pub(crate) struct Store {
   files: Vec<PathBuf>,
+  readers: Mutex<VecDeque<(usize, File)>>,
   main: Appender,
   tree: Appender,
 }
@@ -169,6 +173,7 @@ impl Store {
     Ok((
       Store {
         files,
+        readers: Mutex::default(),
         main: Appender {
           dir: main_dir,
           open: None,
@@ -237,10 +242,21 @@ impl Store {
         "message file index out of range",
       )));
     };
-    let mut file = File::open(path)?;
+    let mut readers = self.readers.lock().unwrap_or_else(PoisonError::into_inner);
+    let hit = readers.iter().position(|(index, _)| *index == meta.file);
+    let mut file = if let Some((_, file)) = hit.and_then(|index| readers.remove(index)) {
+      file
+    } else {
+      if readers.len() == CACHED_DAYS {
+        readers.pop_back();
+      }
+      File::open(path)?
+    };
     file.seek(SeekFrom::Start(meta.offset))?;
     let mut line = vec![0; meta.len];
     file.read_exact(&mut line)?;
+    readers.push_front((meta.file, file));
+    drop(readers);
     serde_json::from_slice(&line).map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))
   }
 }

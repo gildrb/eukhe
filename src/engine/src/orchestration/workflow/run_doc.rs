@@ -180,6 +180,26 @@ impl RunRecord {
       .map_or_else(|| run_task_id(run_id), |id| Ok(TaskId::from_number(id)))
   }
 
+  pub(super) fn live_agent(&mut self, ordinal: u32) -> SessionResult<&mut AgentRow> {
+    self
+      .agents
+      .get_mut(&ordinal)
+      .filter(|agent| !agent.status.is_terminal())
+      .ok_or_else(|| SessionError::error(format!("workflow agent {ordinal} is no longer live")))
+  }
+
+  pub(super) fn update_agent(
+    &mut self,
+    ordinal: u32,
+    status: WorkflowAgentStatus,
+    session_id: Option<String>,
+  ) -> SessionResult<&mut AgentRow> {
+    let agent = self.live_agent(ordinal)?;
+    agent.status = status;
+    agent.child_session_id = session_id;
+    Ok(agent)
+  }
+
   pub(crate) fn cancel_live_agents(&mut self) {
     for agent in self.agents.values_mut() {
       if !agent.status.is_terminal() {
@@ -303,16 +323,14 @@ impl RunRecord {
         },
       })
       .collect();
-    let failed = self
-      .agents
-      .values()
-      .filter(|agent| {
-        matches!(
-          agent.status,
-          WorkflowAgentStatus::Failed | WorkflowAgentStatus::Cancelled
-        )
-      })
-      .count();
+    let count = |status| {
+      let n = self
+        .agents
+        .values()
+        .filter(|agent| agent.status == status)
+        .count();
+      u32::try_from(n).unwrap_or(u32::MAX)
+    };
     WorkflowRunSnapshot {
       run_id: run_id.to_owned(),
       session_id: session_id.to_owned(),
@@ -334,8 +352,8 @@ impl RunRecord {
         })
         .collect(),
       spawned: self.spawned(),
-      done: u32::try_from(self.reusable()).unwrap_or(u32::MAX),
-      failed: u32::try_from(failed).unwrap_or(u32::MAX),
+      done: count(WorkflowAgentStatus::Done),
+      failed: count(WorkflowAgentStatus::Failed),
       concurrency: self.concurrency,
       logs: self.logs.clone(),
     }

@@ -43,17 +43,16 @@ pub(super) struct Actor {
   next_waiter: u64,
   scopes: HashMap<String, ScopeMark>,
   failures: HashMap<Part, Failure>,
-  waiting: HashSet<Part>,
+  waiting: HashMap<Part, Retry>,
   builds: HashMap<Part, (u64, tokio::task::AbortHandle)>,
   next_build: u64,
   subscribers: Vec<tokio::sync::mpsc::UnboundedSender<MemoryUpdate>>,
   built_lines: Vec<MemoryLine>,
   quiescence: Quiescence,
+  saved_messages: u64,
   save_error: Option<String>,
   gate: PrefixGate,
-  persisting: bool,
-  persist_again: bool,
-  persist_reported: bool,
+  persistence: Persistence,
   calls: Calls,
   closers: Vec<(Instant, oneshot::Sender<Outcome>)>,
 }
@@ -62,6 +61,59 @@ pub(super) struct Actor {
 enum Calls {
   Start,
   Closing,
+}
+
+#[derive(Default)]
+enum Persistence {
+  #[default]
+  Idle,
+  Failed,
+  Running(Warning),
+  Again(Warning),
+}
+
+enum Warning {
+  New,
+  Reported,
+}
+
+impl Persistence {
+  fn requested(self) -> Self {
+    match self {
+      Self::Idle => Self::Running(Warning::New),
+      Self::Failed => Self::Running(Warning::Reported),
+      Self::Running(warning) | Self::Again(warning) => Self::Again(warning),
+    }
+  }
+
+  fn finished(self, result: Result<(), MemoryCommitError>) -> Self {
+    match (self, result) {
+      (Self::Again(_), Ok(())) => Self::Running(Warning::New),
+      (Self::Running(_), Ok(())) => Self::Idle,
+      (Self::Running(warning) | Self::Again(warning), Err(error)) => {
+        if matches!(warning, Warning::New) {
+          tracing::warn!(target: "chat_memory", "cannot commit the chat: {error}");
+        }
+        Self::Failed
+      }
+      (idle @ (Self::Idle | Self::Failed), _) => idle,
+    }
+  }
+}
+
+enum Retry {
+  Turn(tokio::task::AbortHandle),
+  Background(tokio::task::AbortHandle),
+  Ready,
+}
+
+impl Drop for Retry {
+  fn drop(&mut self) {
+    match self {
+      Self::Turn(task) | Self::Background(task) => task.abort(),
+      Self::Ready => {}
+    }
+  }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -116,6 +168,7 @@ impl Actor {
     }
     let mut actor = Actor {
       dir: dir.to_path_buf(),
+      saved_messages: chat.total(),
       chat,
       store,
       summarizer,
@@ -126,7 +179,7 @@ impl Actor {
       next_waiter: 0,
       scopes,
       failures: HashMap::new(),
-      waiting: HashSet::new(),
+      waiting: HashMap::new(),
       builds: HashMap::new(),
       next_build: 0,
       subscribers: Vec::new(),
@@ -134,14 +187,11 @@ impl Actor {
       quiescence: Quiescence::Working,
       save_error: None,
       gate: PrefixGate::default(),
-      persisting: false,
-      persist_again: false,
-      persist_reported: false,
+      persistence: Persistence::Idle,
       calls: Calls::Start,
       closers: Vec::new(),
     };
     actor.pump();
-    actor.built_lines.clear();
     Ok(actor)
   }
 
@@ -183,17 +233,27 @@ impl Actor {
             .failures
             .get(&part)
             .is_some_and(|failure| failure.generation == generation);
-          if current && self.turn_waits() && self.waiting.remove(&part) {
-            self.chat.release(part);
-            self.pump();
+          if current && self.waiting.remove(&part).is_some() {
+            if self.turn_waits() {
+              self.chat.release(part);
+              self.pump();
+            } else {
+              self.waiting.insert(part, Retry::Ready);
+              self.announce_if_quiet();
+            }
           }
         }
-        Ok(Command::Persisted(result)) => self.persisted(result),
-        Ok(Command::Shutdown) | Err(mpsc::RecvTimeoutError::Disconnected) => return,
+        Ok(Command::Persisted(result)) => {
+          let next = std::mem::take(&mut self.persistence).finished(result);
+          self.persist(next);
+        }
+        Ok(Command::Shutdown) | Err(mpsc::RecvTimeoutError::Disconnected) => {
+          self.save_view();
+          return;
+        }
         Err(mpsc::RecvTimeoutError::Timeout) => self.expire_waiters(),
       }
       self.answer_closers();
-      self.publish_built();
     }
   }
 
@@ -257,7 +317,9 @@ impl Actor {
         status: self.status(),
       }),
       Request::Persist => {
-        self.persist();
+        self.save_view();
+        let next = std::mem::take(&mut self.persistence).requested();
+        self.persist(next);
         Ok(Reply::Persisting)
       }
       Request::Parts => Ok(Reply::Parts {
@@ -302,7 +364,10 @@ impl Actor {
         }
       }
     }
-    let id = self.write_message(kind, text, images, date, key)?;
+    let (id, batch) = self.write_message(kind, text, images, date, key)?;
+    if batch.is_some_and(|batch| !batch.merged.is_empty()) {
+      self.save_view();
+    }
     self.after_append();
     Ok(id)
   }
@@ -314,7 +379,7 @@ impl Actor {
     images: &[ImageContent],
     date: String,
     key: Option<AppendKey>,
-  ) -> anyhow::Result<u64> {
+  ) -> anyhow::Result<(u64, Option<Batch>)> {
     let day = local_date()?;
     let i = self.chat.total();
     saved::save_images(&self.dir, i, images)?;
@@ -329,13 +394,13 @@ impl Actor {
     let meta = self.store.append_message(&record, &day)?;
     note_scope(&mut self.scopes, record.key, i);
     let (id, batch) = self.chat.push_message(meta);
-    if let Some(batch) = batch {
+    if let Some(batch) = &batch {
       self.store.append_merge(&batch.record(), &day)?;
       if !batch.merged.is_empty() {
-        self.publish_batch(&batch);
+        self.publish_batch(batch);
       }
     }
-    Ok(id)
+    Ok((id, batch))
   }
 
   fn import(&mut self, items: Vec<ImportItem>) -> anyhow::Result<Reply> {
@@ -344,17 +409,20 @@ impl Actor {
     for item in items {
       self.write_message(item.kind, item.text, &[], item.date, None)?;
     }
+    self.save_view();
     self.after_append();
     Ok(Reply::Imported { first, count })
   }
 
   fn after_append(&mut self) {
-    self.save_view();
     self.retry_failed();
     self.pump();
   }
 
   fn save_view(&mut self) {
+    if self.chat.total() == self.saved_messages {
+      return;
+    }
     if let Err(error) = saved::save_view(&self.dir, self.chat.view().parts()) {
       let error = format!("cannot save {}: {error}", saved::VIEW_FILE);
       if self.save_error.as_deref() != Some(error.as_str()) {
@@ -362,12 +430,13 @@ impl Actor {
       }
       self.save_error = Some(error);
     } else {
+      self.saved_messages = self.chat.total();
       self.save_error = None;
     }
   }
 
   fn retry_failed(&mut self) {
-    self.waiting.drain().for_each(|part| {
+    self.waiting.drain().for_each(|(part, _)| {
       if let Some(failure) = self.failures.get_mut(&part) {
         failure.generation += 1;
       }
@@ -407,7 +476,18 @@ impl Actor {
     Ok(labeled(record.kind, cut(&record.text)))
   }
 
+  fn running(&self) -> usize {
+    let active_retries = self
+      .waiting
+      .values()
+      .filter(|retry| matches!(retry, Retry::Turn(_) | Retry::Background(_)))
+      .count();
+    self.builds.len() + active_retries
+  }
+
   fn status(&mut self) -> MemoryStatus {
+    let running = self.running();
+    debug_assert!(running <= self.chat.busy_count());
     let first = self.chat.first();
     MemoryStatus {
       messages: self.chat.total(),
@@ -415,7 +495,7 @@ impl Actor {
       view_lines: self.chat.view().parts().len() as u64,
       view_bytes: self.chat.view().size() as u64,
       unsummarized: self.chat.total() - first,
-      running: self.chat.busy_count() as u64,
+      running: running as u64,
       last_error: self.save_error.clone().or_else(|| {
         self
           .failures
@@ -489,12 +569,18 @@ impl Actor {
         break;
       }
     }
-    if self.quiescence == Quiescence::Working && self.chat.busy_count() == 0 {
+    self.publish_built();
+    self.announce_if_quiet();
+  }
+
+  fn announce_if_quiet(&mut self) {
+    if self.quiescence == Quiescence::Working && self.running() == 0 {
       self.publish(&MemoryUpdate::Quiesced);
     }
   }
 
   fn spawn_build(&mut self, part: Part, request: NodeRequest) {
+    self.quiescence = Quiescence::Working;
     let summarizer = Arc::clone(&self.summarizer);
     let commands = self.commands.clone();
     let build = self.next_build;
@@ -652,17 +738,22 @@ impl Actor {
       );
     }
     self.chat.mark_busy(part);
-    self.waiting.insert(part);
-    if self.turn_waits() {
-      let commands = self.commands.clone();
-      self.runtime.spawn(async move {
-        tokio::time::sleep(RETRY).await;
-        let _ = commands.send(Command::Retry { part, generation });
-      });
-    }
+    let commands = self.commands.clone();
+    let task = self.runtime.spawn(async move {
+      tokio::time::sleep(RETRY).await;
+      let _ = commands.send(Command::Retry { part, generation });
+    });
+    let retry = if self.view_waiters.is_empty() {
+      Retry::Background(task.abort_handle())
+    } else {
+      Retry::Turn(task.abort_handle())
+    };
+    self.waiting.insert(part, retry);
   }
 
   fn add_view_waiter(&mut self, reply: oneshot::Sender<Outcome>, within: Duration, verbatim: u64) {
+    let deadline = deadline(within);
+    self.save_view();
     let end = self.chat.total().saturating_sub(verbatim);
     self.calls = Calls::Start;
     self.due = self.due.max(end);
@@ -672,10 +763,15 @@ impl Actor {
     }
     self
       .view_waiters
-      .insert((deadline(within), self.next_waiter), Waiter { end, reply });
+      .insert((deadline, self.next_waiter), Waiter { end, reply });
     self.next_waiter += 1;
     self.hold_for_turn();
-    self.retry_failed();
+    for (part, _) in self
+      .waiting
+      .extract_if(|_, retry| matches!(retry, Retry::Ready))
+    {
+      self.chat.release(part);
+    }
     self.pump();
   }
 
@@ -688,7 +784,7 @@ impl Actor {
       .iter()
       .filter_map(|part| self.builds.remove(part))
       .for_each(|(_, task)| task.abort());
-    self.waiting.retain(|part| !held.contains(part));
+    self.waiting.retain(|part, _| !held.contains(part));
     for (part, request) in self.gate.cancel(|part| held.contains(&part)) {
       self.spawn_build(part, request);
     }
@@ -704,6 +800,7 @@ impl Actor {
   fn close(&mut self, reply: oneshot::Sender<Outcome>, within: Duration) {
     self.calls = Calls::Closing;
     self.closers.push((deadline(within), reply));
+    self.save_view();
     self.answer_closers();
   }
 
@@ -768,34 +865,17 @@ impl Actor {
       .into()
   }
 
-  fn persist(&mut self) {
-    if self.persisting {
-      self.persist_again = true;
+  fn persist(&mut self, next: Persistence) {
+    self.persistence = next;
+    if !matches!(self.persistence, Persistence::Running(_)) {
       return;
     }
-    self.persisting = true;
     let dir = self.dir.clone();
     let commands = self.commands.clone();
     self.runtime.spawn_blocking(move || {
       let result = commit(&dir, &dir.join(".git"));
       let _ = commands.send(Command::Persisted(result));
     });
-  }
-
-  fn persisted(&mut self, result: Result<(), MemoryCommitError>) {
-    self.persisting = false;
-    if let Err(error) = result {
-      if !self.persist_reported {
-        self.persist_reported = true;
-        tracing::warn!(target: "chat_memory", "cannot commit the chat: {error}");
-      }
-    } else {
-      self.persist_reported = false;
-    }
-    if self.persist_again {
-      self.persist_again = false;
-      self.persist();
-    }
   }
 }
 
@@ -916,4 +996,60 @@ fn now_millis() -> u64 {
   SystemTime::now()
     .duration_since(std::time::UNIX_EPOCH)
     .map_or(0, |duration| duration.as_millis() as u64)
+}
+
+#[cfg(test)]
+mod tests {
+  use std::time::Duration;
+
+  use crate::session::memory::compactor::tests::Scripted;
+  use crate::session::memory::{Kind, Memory, NODE};
+
+  use super::{MemoryCommitError, Persistence, Warning};
+
+  #[test]
+  fn coalesced_persists_run_only_after_success() {
+    let queued = Persistence::Idle.requested().requested().requested();
+    let failed = queued.finished(Err(MemoryCommitError::Spawn(std::io::Error::other("git"))));
+    assert!(matches!(failed, Persistence::Failed));
+    let retry = failed.requested();
+    assert!(matches!(retry, Persistence::Running(Warning::Reported)));
+    let again = retry.requested().requested().finished(Ok(()));
+    assert!(matches!(again, Persistence::Running(Warning::New)));
+    assert!(matches!(again.finished(Ok(())), Persistence::Idle));
+  }
+
+  #[tokio::test]
+  async fn a_burst_checkpoints_the_view_on_close() -> anyhow::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let memory = Memory::open(dir.path(), Scripted::with(Vec::new())).await?;
+    let view = dir.path().join(super::saved::VIEW_FILE);
+    let initial = std::fs::read(&view)?;
+    memory.append(Kind::User, "one").await?;
+    memory.append(Kind::User, "two").await?;
+    assert_eq!(std::fs::read(&view)?, initial);
+    memory.finish_calls(Duration::ZERO).await?;
+    let parts: Vec<(u32, u64)> = serde_json::from_slice(&std::fs::read(view)?)?;
+    assert_eq!(parts, [(0, 0), (0, 1)]);
+    Ok(())
+  }
+
+  #[tokio::test]
+  async fn more_turns_do_not_skip_the_retry_delay() -> anyhow::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let script = Scripted::with(vec![Err(anyhow::anyhow!("overloaded"))]);
+    let memory = Memory::open(dir.path(), script.clone()).await?;
+    memory.append(Kind::User, &"x".repeat(NODE)).await?;
+    memory.settled_history(Duration::ZERO, 0).await?;
+    script.requested(1).await;
+    assert_eq!(
+      memory.status().await?.last_error.as_deref(),
+      Some("overloaded")
+    );
+    for _ in 0..3 {
+      memory.settled_history(Duration::ZERO, 0).await?;
+    }
+    assert_eq!(script.requests().len(), 1);
+    Ok(())
+  }
 }

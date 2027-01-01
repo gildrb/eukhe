@@ -33,6 +33,7 @@ const DEFAULT_TIMEOUT: Duration = Duration::from_mins(10);
 enum Request {
   Init,
   Run,
+  Trials,
   Log,
   Flag,
   Notes,
@@ -76,6 +77,7 @@ pub(crate) fn register_host_requests(deps: &Arc<HostDeps>) {
   for (name, request) in [
     ("autoresearch.init", Request::Init),
     ("autoresearch.run", Request::Run),
+    ("autoresearch.trials", Request::Trials),
     ("autoresearch.log", Request::Log),
     ("autoresearch.flag", Request::Flag),
     ("autoresearch.notes", Request::Notes),
@@ -110,6 +112,34 @@ async fn handle(deps: &Arc<HostDeps>, request: Request, call: HostCall) -> anyho
   };
   let reply = match request {
     Request::Init => lab.init(init_args(data)?).await?,
+    Request::Trials => {
+      let payload = data["batch"].as_str().context("missing trial batch")?;
+      let harness = deps.harness.require()?;
+      let mode =
+        crate::orchestration::workflow::swarm::state(&harness, conversation, &BACKGROUND_CONTEXT)
+          .await?;
+      let width = if mode.width().is_some() {
+        mode
+          .limits(
+            eukhe_types::workflow::WorkflowSize::Large,
+            deps.settings.manager().get_subagent_max_concurrency(),
+          )
+          .concurrency
+      } else {
+        1
+      };
+      let steps = run_steps(deps, &call, conversation);
+      let screening = lab.trials(payload, &steps, width as usize);
+      return if let Some(signal) = &call.signal {
+        tokio::select! {
+          biased;
+          () = signal.cancelled() => bail!("trial batch cancelled"),
+          result = screening => result,
+        }
+      } else {
+        screening.await
+      };
+    }
     Request::Run => {
       let timeout = optional(data, "timeout_s")
         .map(|value| {

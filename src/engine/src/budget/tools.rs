@@ -12,6 +12,8 @@ use super::notices::{self, NoticeKind};
 use super::{Admission, BudgetGate};
 use crate::execution::tool_contract;
 
+const TOOL_CANCEL_GRACE: Duration = Duration::from_secs(2);
+
 pub(super) const TOOL_OFFER: BudgetAmounts = BudgetAmounts {
   cost_micros: 0,
   tokens: 0,
@@ -80,7 +82,7 @@ impl BudgetGate {
           result = &mut call => ToolOutcome::Ran(result),
           () = tokio::time::sleep(stop_after) => {
               stop.cancel(None);
-              drop(call.await);
+              drop(tokio::time::timeout(TOOL_CANCEL_GRACE, call).await);
               ToolOutcome::Refused(notices::TOOL_STOPPED.to_owned())
           }
       }
@@ -122,4 +124,29 @@ pub(super) fn tool_label(name: &str) -> String {
   } else {
     format!("tool:{name}")
   }
+}
+
+#[cfg(test)]
+#[tokio::test(start_paused = true)]
+async fn an_unresponsive_tool_cannot_block_deadline_settlement() {
+  let dir = tempfile::tempdir().expect("budget directory");
+  let gate = BudgetGate::open(dir.path(), "session", None).expect("budget gate");
+  gate
+    .set(eukhe_types::budget::BudgetLimits {
+      time_ms: Some(60_000),
+      ..Default::default()
+    })
+    .expect("deadline");
+  let call = gate.gated_call(
+    "tool:probe".to_owned(),
+    eukhe_chord::context::BACKGROUND_CONTEXT.clone(),
+    |_cx| std::future::pending::<()>(),
+  );
+  let outcome = tokio::time::timeout(Duration::from_secs(63), call)
+    .await
+    .expect("the cancelled tool cannot hold the reservation indefinitely");
+  assert_eq!(
+    outcome,
+    ToolOutcome::Refused(notices::TOOL_STOPPED.to_owned())
+  );
 }

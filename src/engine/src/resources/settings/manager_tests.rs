@@ -502,3 +502,28 @@ fn memory_settle_timeout_zero_takes_the_default() {
   assert_eq!(settle(Some(0)), crate::session::memory::SETTLE_TIMEOUT);
   assert_eq!(settle(Some(1_500)), std::time::Duration::from_millis(1_500));
 }
+
+#[test]
+fn reload_refreshes_load_errors_and_preserves_pending_profile_errors() {
+  let store = Arc::new(super::super::storage::InMemorySettingsStorage::default());
+  store
+    .with_lock(SettingsScope::Global, &mut |_| Some("{".into()))
+    .unwrap();
+  let mut manager = SettingsManager::from_storage(store.clone());
+  let profile = SettingsError {
+    scope: SettingsScope::Global,
+    message: "profile error".into(),
+  };
+  manager.push_errors([profile.clone()]);
+  let initial = manager.errors().to_vec();
+  manager.reload().unwrap();
+  manager.reload().unwrap();
+  assert_eq!(manager.errors(), initial);
+  store
+    .with_lock(SettingsScope::Global, &mut |_| Some("{}".into()))
+    .unwrap();
+  manager.reload().unwrap();
+  assert_eq!(manager.drain_errors(), [profile]);
+  manager.reload().unwrap();
+  assert_eq!(manager.errors(), []);
+}

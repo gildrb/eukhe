@@ -207,6 +207,116 @@ impl Setup {
   }
 }
 
+struct Recording {
+  reports: std::sync::mpsc::Sender<AdmissionFeedback>,
+  invalidate: Option<PathBuf>,
+}
+
+impl ProviderAdmission for Recording {
+  fn acquire(
+    &self,
+    request: AdmissionRequest,
+  ) -> impl Future<Output = Result<ModelPermit, AdmissionError>> + Send {
+    assert_eq!(request.priority, AdmissionPriority::Background);
+    if let Some(settings) = &self.invalidate {
+      request.on_queued.notify();
+      std::fs::write(settings, r#"{"memory":{"model":"local/gone"}}"#).unwrap();
+    }
+    let reports = self.reports.clone();
+    std::future::ready(Ok(ModelPermit::reporting_feedback(
+      tokio_util::sync::CancellationToken::new(),
+      move |feedback| reports.send(feedback).unwrap(),
+    )))
+  }
+}
+
+fn recording_call(
+  setup: &Setup,
+  invalidate: Option<PathBuf>,
+) -> (
+  SummarizerFuture,
+  std::sync::mpsc::Receiver<AdmissionFeedback>,
+) {
+  let (reports, feedback) = std::sync::mpsc::channel();
+  let admission = AdmissionHandle::new(Arc::new(Recording {
+    reports,
+    invalidate,
+  }));
+  let summarizer = SettingsSummarizer::new(setup.dir.path().to_path_buf(), admission);
+  let call = summarizer.complete(context("hi"), ResponseStarted::default());
+  (call, feedback)
+}
+
+#[tokio::test]
+async fn completed_call_reports_success_once() {
+  let setup = setup(json!({})).await;
+  let (call, reports) = recording_call(&setup, None);
+  let call = tokio::spawn(call);
+  let mut socket = setup.accept().await;
+  within(read_body(&mut socket)).await;
+  reply_with(socket, "summary").await;
+  assert_eq!(text(&within(call).await.unwrap().unwrap()), "summary");
+  assert_eq!(
+    reports.try_iter().collect::<Vec<_>>(),
+    [AdmissionFeedback::from(AdmissionOutcome::Success)]
+  );
+}
+
+#[tokio::test]
+async fn rate_limited_call_reports_retry_after_in_milliseconds_once() {
+  let setup = setup(json!({})).await;
+  let (call, reports) = recording_call(&setup, None);
+  let call = tokio::spawn(call);
+  let mut socket = setup.accept().await;
+  within(read_body(&mut socket)).await;
+  let answer = concat!(
+    "HTTP/1.1 429 Too Many Requests\r\ncontent-type: application/json\r\n",
+    "Retry-After: 7\r\nconnection: close\r\n\r\n",
+    r#"{"error":{"message":"Rate limit reached","type":"rate_limit_error"}}"#,
+  );
+  socket.write_all(answer.as_bytes()).await.unwrap();
+  drop(socket);
+  assert_eq!(
+    within(call).await.unwrap().unwrap().stop_reason,
+    pi_ai::StopReason::Error
+  );
+  assert_eq!(
+    reports.try_iter().collect::<Vec<_>>(),
+    [AdmissionFeedback {
+      outcome: AdmissionOutcome::RateLimited,
+      retry_after_ms: Some(7_000),
+    }]
+  );
+}
+
+#[tokio::test]
+async fn dropping_a_streaming_call_reports_cancellation_once() {
+  let setup = setup(json!({})).await;
+  let (call, reports) = recording_call(&setup, None);
+  let call = tokio::spawn(call);
+  let mut socket = setup.accept().await;
+  within(read_body(&mut socket)).await;
+  socket.write_all(STALLED.as_bytes()).await.unwrap();
+  call.abort();
+  assert!(within(call).await.unwrap_err().is_cancelled());
+  assert_eq!(
+    reports.try_iter().collect::<Vec<_>>(),
+    [AdmissionFeedback::from(AdmissionOutcome::Cancelled)]
+  );
+}
+
+#[tokio::test]
+async fn failing_to_resolve_after_queueing_reports_rejection_once() {
+  let setup = setup(json!({})).await;
+  let (call, reports) = recording_call(&setup, Some(setup.dir.path().join("settings.json")));
+  let error = within(call).await.unwrap_err();
+  assert!(error.to_string().contains("local/gone"));
+  assert_eq!(
+    reports.try_iter().collect::<Vec<_>>(),
+    [AdmissionFeedback::from(AdmissionOutcome::Rejected)]
+  );
+}
+
 /// A compactor call asks for at most the default `high` thinking budget
 /// plus [`MIN_ANSWER_TOKENS`] (16384 + 1024), however large the
 /// model's own budget, and dropping it mid-stream closes its request:

@@ -62,11 +62,89 @@ pub(crate) fn fill_height(rows: &mut Vec<crate::Line>, height: usize) {
   rows.resize_with(height, Vec::new);
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum SurfaceState {
+  InlineUntouched,
+  InlinePainted,
+  FullscreenPending,
+  FullscreenPainted,
+}
+
+impl SurfaceState {
+  fn from_mode(mode: ScreenMode) -> Self {
+    match mode {
+      ScreenMode::Inline => SurfaceState::InlineUntouched,
+      ScreenMode::Fullscreen => SurfaceState::FullscreenPending,
+    }
+  }
+
+  fn is_fullscreen(self) -> bool {
+    matches!(
+      self,
+      SurfaceState::FullscreenPending | SurfaceState::FullscreenPainted
+    )
+  }
+
+  fn paint(
+    self,
+    term: &mut InlineTerminal,
+    out: &mut impl Write,
+    width: u16,
+    height: u16,
+  ) -> io::Result<Self> {
+    match self {
+      SurfaceState::InlineUntouched => {
+        if leave_alt_screen(out) {
+          *term = InlineTerminal::new(width, height);
+        }
+        Ok(SurfaceState::InlinePainted)
+      }
+      SurfaceState::InlinePainted => Ok(SurfaceState::InlinePainted),
+      SurfaceState::FullscreenPending => {
+        enter_alt_screen(out)?;
+        clear_for_repaint(out)?;
+        *term = InlineTerminal::new(width, height);
+        Ok(SurfaceState::FullscreenPainted)
+      }
+      SurfaceState::FullscreenPainted => Ok(SurfaceState::FullscreenPainted),
+    }
+  }
+
+  fn resize(
+    self,
+    term: &mut InlineTerminal,
+    out: &mut impl Write,
+    width: u16,
+    height: u16,
+  ) -> io::Result<Self> {
+    match self {
+      SurfaceState::InlineUntouched | SurfaceState::InlinePainted => {
+        term.set_width(width);
+        term.set_height(height);
+        term.clear_live(out)?;
+        Ok(self)
+      }
+      SurfaceState::FullscreenPending | SurfaceState::FullscreenPainted => {
+        Ok(SurfaceState::FullscreenPending)
+      }
+    }
+  }
+
+  fn clear(self, term: &mut InlineTerminal, out: &mut impl Write) -> io::Result<Self> {
+    match self {
+      SurfaceState::InlineUntouched | SurfaceState::InlinePainted => {
+        term.clear_live(out)?;
+        Ok(self)
+      }
+      SurfaceState::FullscreenPending | SurfaceState::FullscreenPainted => Ok(self),
+    }
+  }
+}
+
 #[derive(Debug)]
 pub(crate) struct SurfaceTerminal {
   term: InlineTerminal,
-  mode: ScreenMode,
-  ready: bool,
+  state: SurfaceState,
 }
 
 impl SurfaceTerminal {
@@ -74,8 +152,7 @@ impl SurfaceTerminal {
   pub(crate) fn new(mode: ScreenMode, width: u16, height: u16) -> Self {
     SurfaceTerminal {
       term: InlineTerminal::new(width, height),
-      mode,
-      ready: false,
+      state: SurfaceState::from_mode(mode),
     }
   }
 
@@ -88,22 +165,10 @@ impl SurfaceTerminal {
     width: u16,
     height: u16,
   ) -> io::Result<()> {
-    match self.mode {
-      ScreenMode::Inline => {
-        if !self.ready && leave_alt_screen(out) {
-          self.term = InlineTerminal::new(width, height);
-        }
-      }
-      ScreenMode::Fullscreen => {
-        fill_height(&mut rows, usize::from(height));
-        if !self.ready {
-          enter_alt_screen(out)?;
-          clear_for_repaint(out)?;
-          self.term = InlineTerminal::new(width, height);
-        }
-      }
+    if self.state.is_fullscreen() {
+      fill_height(&mut rows, usize::from(height));
     }
-    self.ready = true;
+    self.state = self.state.paint(&mut self.term, out, width, height)?;
     self.term.set_width(width);
     self.term.set_height(height);
     let _painted = self.term.paint(
@@ -119,25 +184,14 @@ impl SurfaceTerminal {
 
   /// # Errors
   pub(crate) fn resize(&mut self, out: &mut impl Write, width: u16, height: u16) -> io::Result<()> {
-    match self.mode {
-      ScreenMode::Inline => {
-        self.term.set_width(width);
-        self.term.set_height(height);
-        self.term.clear_live(out)
-      }
-      ScreenMode::Fullscreen => {
-        self.ready = false;
-        Ok(())
-      }
-    }
+    self.state = self.state.resize(&mut self.term, out, width, height)?;
+    Ok(())
   }
 
   /// # Errors
   pub(crate) fn clear(&mut self, out: &mut impl Write) -> io::Result<()> {
-    match self.mode {
-      ScreenMode::Inline => self.term.clear_live(out),
-      ScreenMode::Fullscreen => Ok(()),
-    }
+    self.state = self.state.clear(&mut self.term, out)?;
+    Ok(())
   }
 }
 

@@ -1,6 +1,8 @@
+use std::sync::LazyLock;
+
 use eukhe_bend::wire::{Reader, WireError};
 use eukhe_bend::{decide, expect_core, Entry};
-use eukhe_types::slash_commands::SESSION_SLASH_COMMAND_NAMES;
+use eukhe_types::slash_commands::{SlashCommandExecution, SlashCommandRegistry};
 use eukhe_types::undo::DiffScope;
 
 #[derive(Debug, PartialEq, Eq)]
@@ -30,6 +32,14 @@ pub(crate) enum Parsed {
 }
 
 pub(crate) fn parse(text: &str) -> Parsed {
+  static SESSION_NAMES: LazyLock<Vec<&str>> = LazyLock::new(|| {
+    SlashCommandRegistry::builtin_cached()
+      .all()
+      .iter()
+      .filter(|command| command.execution == SlashCommandExecution::Session)
+      .flat_map(|command| std::iter::once(command.name).chain(command.aliases.iter().copied()))
+      .collect()
+  });
   type PhoneParse = fn(&mut Reader<'_>) -> Result<PhoneCommand, WireError>;
   const PHONE_COMMANDS: [PhoneParse; 15] = [
     |_| Ok(PhoneCommand::Help),
@@ -58,8 +68,8 @@ pub(crate) fn parse(text: &str) -> Parsed {
   decide(
     Entry::GatewayCommands,
     |request| {
-      request.str(text).count(SESSION_SLASH_COMMAND_NAMES.len());
-      for name in SESSION_SLASH_COMMAND_NAMES {
+      request.str(text).count(SESSION_NAMES.len());
+      for name in SESSION_NAMES.iter() {
         request.str(name);
       }
     },

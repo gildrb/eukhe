@@ -42,11 +42,23 @@ pub enum AutoArgs {
 const GOAL: u32 = 0;
 const AUTO: u32 = 1;
 const WORDS: u32 = 2;
+const AUTO_COMMAND: u32 = 3;
 const AUTONOMOUS: u32 = 4;
 
 #[must_use]
 pub fn auto(name: AutoName, args: &str) -> AutoArgs {
   Entry::SlashArgs.evaluate(Writer::new().tag(name_tag(name)).str(args), answer)
+}
+
+#[must_use]
+pub fn auto_command(name: AutoName, args: &str) -> AutoArgs {
+  Entry::SlashArgs.evaluate(
+    Writer::new()
+      .tag(AUTO_COMMAND)
+      .bool(name == AutoName::Autonomous)
+      .str(args),
+    answer,
+  )
 }
 
 #[must_use]

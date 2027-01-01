@@ -134,6 +134,76 @@ pub(crate) fn is_admission_capacity_failure(
     .any(|diagnostic| diagnostic.kind.as_str() == ADMISSION_CAPACITY_DIAGNOSTIC)
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AdmissionOutcome {
+  Success,
+  RateLimited,
+  Rejected,
+  Cancelled,
+}
+
+impl AdmissionOutcome {
+  #[must_use]
+  pub fn of(message: &eukhe_types::pi_ai::AssistantMessage) -> Self {
+    use eukhe_ai::utils::retry::FailureFacts;
+    use eukhe_types::pi_ai::{StopReason, StreamFailureKind};
+
+    match message.stop_reason {
+      StopReason::Pending | StopReason::Aborted => Self::Cancelled,
+      StopReason::Stop | StopReason::Length | StopReason::ToolUse | StopReason::Deferred => {
+        Self::Success
+      }
+      StopReason::Error => {
+        if FailureFacts::of(message).is_some_and(|facts| {
+          facts.status == Some(429) || facts.kind == Some(StreamFailureKind::RateLimit)
+        }) {
+          Self::RateLimited
+        } else {
+          Self::Rejected
+        }
+      }
+    }
+  }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AdmissionFeedback {
+  pub outcome: AdmissionOutcome,
+  pub retry_after_ms: Option<u64>,
+}
+
+impl From<AdmissionOutcome> for AdmissionFeedback {
+  fn from(outcome: AdmissionOutcome) -> Self {
+    Self {
+      outcome,
+      retry_after_ms: None,
+    }
+  }
+}
+
+impl AdmissionFeedback {
+  #[must_use]
+  pub fn of(message: &eukhe_types::pi_ai::AssistantMessage) -> Self {
+    let outcome = AdmissionOutcome::of(message);
+    if outcome != AdmissionOutcome::RateLimited {
+      return outcome.into();
+    }
+    #[expect(
+      clippy::cast_possible_truncation,
+      clippy::cast_sign_loss,
+      reason = "positive finite milliseconds round up and saturate at u64::MAX"
+    )]
+    let retry_after_ms = eukhe_ai::utils::retry::server_retry_after_ms(message)
+      .filter(|ms| ms.is_finite() && *ms > 0.0)
+      .map(|ms| ms.ceil() as u64);
+    Self {
+      outcome,
+      retry_after_ms,
+    }
+  }
+}
+
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct AdmissionSnapshot {
   pub active: u32,
@@ -172,6 +242,8 @@ struct ControllerState {
   tokens: HashMap<u64, CancellationToken>,
   wakers: HashMap<u64, Waker>,
   pending_interactive: usize,
+  pacing: offer::Pacing,
+  pacing_epoch: u64,
 }
 
 impl ControllerState {
@@ -179,6 +251,20 @@ impl ControllerState {
     self.tokens.entry(number).or_default().clone()
   }
 
+  fn feedback(&mut self, permit_epoch: u64, feedback: AdmissionFeedback) {
+    match feedback.outcome {
+      AdmissionOutcome::RateLimited => {
+        self.pacing.feedback(feedback);
+        self.pacing_epoch = self.pacing_epoch.saturating_add(1);
+      }
+      AdmissionOutcome::Success => {
+        if permit_epoch == self.pacing_epoch {
+          self.pacing.feedback(feedback);
+        }
+      }
+      AdmissionOutcome::Rejected | AdmissionOutcome::Cancelled => {}
+    }
+  }
   fn apply(&mut self, op: live::Op) -> Effects {
     let after = self.rule.step(op);
     let before = std::mem::replace(&mut self.live, after);
@@ -198,7 +284,7 @@ impl ControllerState {
         .map(|old| old.status);
       effects.capacity_changed |= prior != Some(ticket.status);
       match (prior, ticket.status) {
-        (Some(live::Status::Queued) | None, live::Status::Granted) => {
+        (Some(live::Status::Queued | live::Status::Granted) | None, live::Status::Granted) => {
           effects.wake.extend(self.wakers.remove(&ticket.number));
         }
         (Some(live::Status::Held), live::Status::Preempted) => {
@@ -253,6 +339,8 @@ impl AdmissionController {
         tokens: HashMap::new(),
         wakers: HashMap::new(),
         pending_interactive: 0,
+        pacing: offer::Pacing::Open,
+        pacing_epoch: 0,
       }),
       provider_id,
       capacity: watch::Sender::new(()),
@@ -261,7 +349,9 @@ impl AdmissionController {
   }
 
   fn lock(&self) -> MutexGuard<'_, ControllerState> {
-    self.state.lock().unwrap_or_else(PoisonError::into_inner)
+    let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+    state.pacing.expire();
+    state
   }
 
   fn apply(&self, op: live::Op) {
@@ -285,15 +375,20 @@ impl AdmissionController {
     let ticket = state.live.next;
     let effects = state.apply(live::Op::Admit(priority));
     let admission = match state.live.status(ticket) {
-      Some(live::Status::Held) => Ok(Admission::Granted(ProviderPermit {
-        controller: Arc::clone(self),
-        ticket,
-        preempted: state.token(ticket),
-      })),
+      Some(live::Status::Held) => {
+        state.pacing.started();
+        let pacing_epoch = state.pacing_epoch;
+        let preempted = state.token(ticket);
+        Ok(Admission::Granted(ProviderPermit {
+          controller: Arc::clone(self),
+          state: PermitState::Held(ticket),
+          preempted,
+          pacing_epoch,
+        }))
+      }
       Some(live::Status::Queued | live::Status::Granted) => Ok(Admission::Queued(QueuedPermit {
         controller: Arc::clone(self),
-        ticket,
-        collected: false,
+        state: QueuedState::Waiting { ticket, priority },
       })),
       Some(live::Status::Preempted) | None => Err(AdmissionRejected {
         provider_id: self.provider_id.clone(),
@@ -343,8 +438,15 @@ impl AdmissionController {
 #[derive(Debug)]
 pub struct ProviderPermit {
   controller: Arc<AdmissionController>,
-  ticket: u64,
+  state: PermitState,
   preempted: CancellationToken,
+  pacing_epoch: u64,
+}
+
+#[derive(Debug)]
+enum PermitState {
+  Held(u64),
+  Released,
 }
 
 impl ProviderPermit {
@@ -352,60 +454,128 @@ impl ProviderPermit {
   pub fn preemption(&self) -> CancellationToken {
     self.preempted.clone()
   }
+
+  pub fn finish(self, outcome: AdmissionOutcome) {
+    self.finish_feedback(outcome.into());
+  }
+
+  pub fn finish_feedback(mut self, feedback: AdmissionFeedback) {
+    self.release(feedback);
+  }
+
+  fn release(&mut self, feedback: AdmissionFeedback) {
+    let PermitState::Held(ticket) = std::mem::replace(&mut self.state, PermitState::Released)
+    else {
+      return;
+    };
+    let effects = {
+      let mut state = self.controller.lock();
+      if state.live.status(ticket) == Some(live::Status::Held) {
+        state.feedback(self.pacing_epoch, feedback);
+      }
+      state.apply(live::Op::Release(ticket))
+    };
+    effects.fire(&self.controller.capacity);
+  }
 }
 
 impl Drop for ProviderPermit {
   fn drop(&mut self) {
-    self.controller.apply(live::Op::Release(self.ticket));
+    self.release(AdmissionOutcome::Cancelled.into());
   }
 }
 
 #[derive(Debug)]
 pub struct QueuedPermit {
   controller: Arc<AdmissionController>,
-  ticket: u64,
-  collected: bool,
+  state: QueuedState,
 }
 
-impl ControllerState {
-  fn poll_ticket(&mut self, ticket: u64, cx: &Context<'_>) -> Poll<(CancellationToken, Effects)> {
-    match self.live.status(ticket) {
-      Some(live::Status::Granted) => {
-        let effects = self.apply(live::Op::Collect(ticket));
-        Poll::Ready((self.token(ticket), effects))
-      }
-      Some(live::Status::Queued) => {
-        self.wakers.insert(ticket, cx.waker().clone());
-        Poll::Pending
-      }
-      Some(live::Status::Held | live::Status::Preempted) | None => Poll::Pending,
+#[derive(Debug)]
+enum QueuedState {
+  Waiting {
+    ticket: u64,
+    priority: AdmissionPriority,
+  },
+  Paced {
+    ticket: u64,
+    priority: AdmissionPriority,
+    timer: Pin<Box<tokio::time::Sleep>>,
+  },
+  Collected,
+}
+
+impl QueuedState {
+  fn ticket(&self) -> Option<(u64, AdmissionPriority)> {
+    match self {
+      Self::Waiting { ticket, priority }
+      | Self::Paced {
+        ticket, priority, ..
+      } => Some((*ticket, *priority)),
+      Self::Collected => None,
     }
   }
 }
 
-impl QueuedPermit {
-  fn finish_poll(&mut self, outcome: Poll<(CancellationToken, Effects)>) -> Poll<ProviderPermit> {
-    outcome.map(|(preempted, effects)| {
-      self.collected = true;
-      let permit = ProviderPermit {
-        controller: Arc::clone(&self.controller),
-        ticket: self.ticket,
-        preempted,
-      };
-      effects.fire(&self.controller.capacity);
-      permit
-    })
-  }
+#[derive(Clone, Copy)]
+enum Collection {
+  Ticket,
+  BackgroundOffer,
+}
 
-  fn poll_background(&mut self, cx: &Context<'_>) -> Poll<Option<ProviderPermit>> {
-    let outcome = {
-      let mut state = self.controller.lock();
-      if state.pending_interactive != 0 {
-        return Poll::Ready(None);
-      }
-      state.poll_ticket(self.ticket, cx)
+impl QueuedPermit {
+  fn poll_grant(
+    &mut self,
+    cx: &mut Context<'_>,
+    collection: Collection,
+  ) -> Poll<Option<ProviderPermit>> {
+    let Some((ticket, priority)) = self.state.ticket() else {
+      return Poll::Pending;
     };
-    self.finish_poll(outcome).map(Some)
+    let mut state = self.controller.lock();
+    if matches!(collection, Collection::BackgroundOffer) && state.pending_interactive != 0 {
+      return Poll::Ready(None);
+    }
+    if state.live.status(ticket) != Some(live::Status::Granted) {
+      state.wakers.insert(ticket, cx.waker().clone());
+      drop(state);
+      self.state = QueuedState::Waiting { ticket, priority };
+      return Poll::Pending;
+    }
+    if let Some(deadline) = state.pacing_deadline(priority, ticket) {
+      state.wakers.insert(ticket, cx.waker().clone());
+      drop(state);
+      if let QueuedState::Paced { timer, .. } = &mut self.state {
+        timer.as_mut().reset(deadline);
+      } else {
+        self.state = QueuedState::Paced {
+          ticket,
+          priority,
+          timer: Box::pin(tokio::time::sleep_until(deadline)),
+        };
+      }
+      if let QueuedState::Paced { timer, .. } = &mut self.state {
+        if timer.as_mut().poll(cx).is_ready() {
+          cx.waker().wake_by_ref();
+        }
+      }
+      return Poll::Pending;
+    }
+    state.pacing.started();
+    let pacing_epoch = state.pacing_epoch;
+    state.wakers.remove(&ticket);
+    let effects = state.apply(live::Op::Collect(ticket));
+    self.state = QueuedState::Collected;
+    let preempted = state.token(ticket);
+    let permit = ProviderPermit {
+      controller: Arc::clone(&self.controller),
+      state: PermitState::Held(ticket),
+      preempted,
+      pacing_epoch,
+    };
+    drop(state);
+    effects.fire(&self.controller.capacity);
+    Poll::Ready(Some(permit))
   }
 }
 
@@ -413,16 +583,17 @@ impl Future for QueuedPermit {
   type Output = ProviderPermit;
 
   fn poll(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<ProviderPermit> {
-    let this = self.get_mut();
-    let outcome = this.controller.lock().poll_ticket(this.ticket, cx);
-    this.finish_poll(outcome)
+    match self.get_mut().poll_grant(cx, Collection::Ticket) {
+      Poll::Ready(Some(permit)) => Poll::Ready(permit),
+      Poll::Ready(None) | Poll::Pending => Poll::Pending,
+    }
   }
 }
 
 impl Drop for QueuedPermit {
   fn drop(&mut self) {
-    if !self.collected {
-      self.controller.apply(live::Op::Leave(self.ticket));
+    if let Some((ticket, _)) = self.state.ticket() {
+      self.controller.apply(live::Op::Leave(ticket));
     }
   }
 }
@@ -493,7 +664,12 @@ impl AdmissionRegistry {
       .acquire(request.priority, request.on_queued)
       .await;
     let preempted = permit.preemption();
-    Ok(ModelPermit::preemptible(permit, preempted))
+    Ok(ModelPermit::reporting_feedback(
+      preempted,
+      move |feedback| {
+        permit.finish_feedback(feedback);
+      },
+    ))
   }
 }
 
@@ -511,8 +687,19 @@ impl QueuedNotice {
 }
 
 pub struct ModelPermit {
-  _held: Box<dyn Send>,
+  report: Report,
   preempted: CancellationToken,
+}
+
+enum Report {
+  Pending(Box<dyn FnOnce(AdmissionFeedback) + Send>),
+  Finished,
+}
+
+impl Drop for ModelPermit {
+  fn drop(&mut self) {
+    self.deliver(AdmissionOutcome::Cancelled.into());
+  }
 }
 
 impl ModelPermit {
@@ -523,9 +710,39 @@ impl ModelPermit {
 
   #[must_use]
   pub fn preemptible(held: impl Send + 'static, preempted: CancellationToken) -> Self {
+    Self::reporting(preempted, move |_| drop(held))
+  }
+
+  #[must_use]
+  pub fn reporting(
+    preempted: CancellationToken,
+    finish: impl FnOnce(AdmissionOutcome) + Send + 'static,
+  ) -> Self {
+    Self::reporting_feedback(preempted, move |feedback| finish(feedback.outcome))
+  }
+
+  #[must_use]
+  pub fn reporting_feedback(
+    preempted: CancellationToken,
+    finish: impl FnOnce(AdmissionFeedback) + Send + 'static,
+  ) -> Self {
     Self {
-      _held: Box::new(held),
+      report: Report::Pending(Box::new(finish)),
       preempted,
+    }
+  }
+
+  pub fn finish(self, outcome: AdmissionOutcome) {
+    self.finish_feedback(outcome.into());
+  }
+
+  pub fn finish_feedback(mut self, feedback: AdmissionFeedback) {
+    self.deliver(feedback);
+  }
+
+  fn deliver(&mut self, feedback: AdmissionFeedback) {
+    if let Report::Pending(report) = std::mem::replace(&mut self.report, Report::Finished) {
+      report(feedback);
     }
   }
 

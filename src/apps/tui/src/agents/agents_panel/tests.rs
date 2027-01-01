@@ -7,6 +7,7 @@ use eukhe_types::workflow::{
 };
 
 use super::*;
+use crate::render::view::AgentView;
 
 const NOW: &str = "2026-10-21T10:00:00.000Z";
 
@@ -231,7 +232,7 @@ fn the_title_hides_empty_categories_and_preserves_active_counts() {
   let agents_only = built(now);
   assert_eq!(
     title(&agents_only, 100),
-    format!("5 agents  {WARN} 1 quiet")
+    format!("5 agents  {WARN} 1 quiet  2 active  2 waiting  1 queued  4 direct, 1 nested")
   );
   let jobs_only = AgentsPanel {
     jobs: vec![job("one"), job("two")],
@@ -252,7 +253,7 @@ fn the_title_hides_empty_categories_and_preserves_active_counts() {
   mixed.agents.push(settled);
   assert_eq!(
     title(&mixed, 100),
-    format!("5 agents (1 settled), 1 job  {WARN} 1 quiet")
+    format!("5 agents (1 settled), 1 job  {WARN} 1 quiet  2 active  2 waiting  1 queued  4 direct, 1 nested")
   );
   assert!(title(&mixed, 12).ends_with(ELLIPSIS));
   assert!(title(&mixed, 12).chars().count() <= 12);
@@ -520,6 +521,11 @@ fn running_shells_session_jobs_and_workflow_runs_are_jobs() {
           done: 1,
           failed: 1,
           spawned: 3,
+          concurrency: 3,
+          running: 0,
+          queued: 0,
+          cached: 0,
+          cancelled: 0,
         },
       ],
       ..AgentsPanel::default()
@@ -710,4 +716,217 @@ fn a_scope_shortens_to_fit() {
       "...ker/summary.rs +1".to_string(),
     ]
   );
+}
+
+fn dock(view: &mut AgentView, width: usize) -> Vec<String> {
+  view
+    .render_dock(width)
+    .into_iter()
+    .map(|line| line.iter().map(|span| span.content.as_str()).collect())
+    .collect()
+}
+
+#[test]
+fn retained_relatives_need_terminal_evidence_for_an_outcome() {
+  let mut view = AgentView::new(Theme::builtin(
+    "forge",
+    crate::preferences::theme::ColorMode::TrueColor,
+  ));
+  view.pinned_agents = PinnedAgents::Full;
+  let roster = [
+    child("a", "parent", "running", "s1", &json!({})),
+    child(
+      "b",
+      "missing",
+      "idle",
+      "a-live",
+      &json!({
+        "created": at("09:59:00"), "lastActivityAt": at("09:59:59")
+      }),
+    ),
+    child(
+      "c",
+      "stale",
+      "inactive",
+      "a-live",
+      &json!({
+        "treeStatus": "running", "isStreaming": true, "admission": "generating"
+      }),
+    ),
+    child(
+      "d",
+      "success",
+      "idle",
+      "a-live",
+      &json!({"taskState": "completed"}),
+    ),
+    child(
+      "e",
+      "failure",
+      "idle",
+      "a-live",
+      &json!({"taskState": "error"}),
+    ),
+    child(
+      "f",
+      "aborted",
+      "inactive",
+      "a-live",
+      &json!({"treeStatus": "cancelled"}),
+    ),
+  ];
+  view.agents_panel = AgentsPanel::build(&roster, &root(), &sources(&[]), Instant::now(), ms(NOW));
+  assert_eq!(view.agents_panel.running_nested, 0);
+  for row in &view.agents_panel.agents[1..3] {
+    assert_eq!(row.elapsed_secs, None);
+    assert_eq!(row.activity, AgentActivity::Idle);
+  }
+  let lines = dock(&mut view, 120);
+  assert!(lines[0].contains("1 agent (1 idle, 1 inactive, 3 settled)"));
+  assert!(lines[2].contains("missing  idle"));
+  assert!(lines[3].contains("stale  inactive"));
+  assert!(lines[4].contains("success  finished"));
+  assert!(lines[5].contains("failure  failed"));
+  assert!(lines[6].contains("aborted  cancelled"));
+}
+
+#[test]
+fn only_provider_admission_distinguishes_generation_from_other_work() {
+  let mut view = AgentView::new(Theme::builtin(
+    "forge",
+    crate::preferences::theme::ColorMode::TrueColor,
+  ));
+  view.pinned_agents = PinnedAgents::Full;
+  let running = |name, extra: Value| child(name, name, "running", "s1", &extra);
+  let roster = [
+    running(
+      "child",
+      json!({"entry.queuedChild": true, "admission": "generating"}),
+    ),
+    running(
+      "provider",
+      json!({"admission": "queued", "isStreaming": true}),
+    ),
+    running("admitted", json!({"admission": "generating"})),
+    running("stream", json!({"isStreaming": true})),
+    running("tool", json!({"isRunningTools": true})),
+    running("unknown", json!({"admission": "unknown"})),
+  ];
+  view.agents_panel = AgentsPanel::build(&roster, &root(), &sources(&[]), Instant::now(), ms(NOW));
+  let lines = dock(&mut view, 120);
+  assert!(lines[0].contains("2 active  1 generating  1 waiting  1 queued  1 provider queued"));
+  assert!(lines[1].contains("child  Child queued"));
+  assert!(lines[2].contains("provider  Provider queued"));
+  assert!(lines[3].contains("admitted  Generating"));
+  assert!(lines[4].contains("stream  Thinking"));
+  assert!(lines[5].contains("tool  Executing"));
+  assert!(lines[6].contains("unknown  Waiting"));
+}
+
+#[test]
+fn mixed_work_in_the_dock_keeps_tasks_progress_and_expansion_reachable() {
+  let mut run = workflow("audit", WorkflowRunState::Running);
+  run.concurrency = 12;
+  run.agents = [
+    WorkflowAgentStatus::Running,
+    WorkflowAgentStatus::Queued,
+    WorkflowAgentStatus::Cached,
+    WorkflowAgentStatus::Cancelled,
+    WorkflowAgentStatus::Done,
+    WorkflowAgentStatus::Failed,
+  ]
+  .into_iter()
+  .enumerate()
+  .map(|(index, status)| eukhe_types::workflow::WorkflowAgent {
+    ordinal: u32::try_from(index + 1).expect("small fixture"),
+    label: if index == 0 {
+      "review\nparser"
+    } else {
+      "other"
+    }
+    .to_owned(),
+    child_session_id: (index == 0).then(|| "a-sess".to_owned()),
+    phase: None,
+    note: None,
+    status,
+  })
+  .collect();
+  run.done = 2;
+  run.failed = 2;
+  run.spawned = 5;
+  let mut view = AgentView::new(Theme::builtin(
+    "forge",
+    crate::preferences::theme::ColorMode::TrueColor,
+  ));
+  view.stuck_after_secs = 0;
+  let jobs = [session_job("cell-1", WaitingJobKind::Cell, "train model")];
+  view.agents_panel = AgentsPanel::build(
+    &roster()[..5],
+    &root(),
+    &PanelSources {
+      workflows: &[run],
+      session_jobs: &jobs,
+      ..sources(&[])
+    },
+    Instant::now(),
+    ms(NOW),
+  );
+  let lines = dock(&mut view, 80);
+  assert!(lines[0].contains("4 agents, 2 jobs  2 active  2 waiting  3 direct, 1 nested"));
+  assert!(
+    lines[1].contains("worker-1")
+      && lines[1].contains("bash")
+      && lines[1].contains("review parser")
+  );
+  assert!(lines[2].contains("worker-2") && lines[2].contains("overloaded"));
+  assert!(lines[3].contains("workflow audit  1/12 running, 1 queued, 1 failed, 1 cancelled"));
+  assert!(lines[4].contains("3 more") && lines[4].contains("expand"));
+  view.pinned_agents = view.pinned_agents.toggled();
+  let lines = dock(&mut view, 150);
+  assert!(lines[4].contains("worker-4") && lines[4].contains("Parked"));
+  assert!(lines[5].contains("cell cell-1  train model"));
+  assert!(lines[6].contains("1 cached  1/5 done  list  /workflows"));
+  view.agents_panel = AgentsPanel::default();
+  let empty = dock(&mut view, 80).join("\n");
+  assert!(
+    !empty.contains("worker-1") && !empty.contains("audit") && !empty.contains("train model")
+  );
+}
+
+#[test]
+fn long_names_and_scope_leave_room_for_work_in_short_rows() {
+  let mut view = AgentView::new(Theme::builtin(
+    "forge",
+    crate::preferences::theme::ColorMode::TrueColor,
+  ));
+  let entry = child(
+    "a",
+    "检查-very-long-agent-name",
+    "running",
+    "s1",
+    &json!({
+      "treeRole": "left", "treeScope": ["an/extremely/long/path"],
+      "currentTool": {"name": "bash"}, "note": "scan imports"
+    }),
+  );
+  view.agents_panel = AgentsPanel::build(&[entry], &root(), &sources(&[]), Instant::now(), ms(NOW));
+  let lines = dock(&mut view, 45);
+  assert!(
+    lines[1].contains("检查") && lines[1].contains("bash") && lines[1].contains("scan imports")
+  );
+  let panel = PanelView {
+    mode: PinnedAgents::Collapsed,
+    stuck_after_secs: 0,
+    focused: false,
+    open_key: "",
+    expand_key: "",
+    expand_reach: ExpandReach::Blocked,
+    frame: 0,
+    now: Instant::now(),
+    now_ms: ms(NOW),
+  };
+  for width in 0..=45 {
+    let rows = render_agents_panel(&view.agents_panel, &panel, &view.theme, width);
+    assert!(rows.iter().all(|row| line_width(row) <= width));
+  }
 }

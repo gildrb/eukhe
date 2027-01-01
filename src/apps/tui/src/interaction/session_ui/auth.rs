@@ -1,3 +1,4 @@
+use super::menu_load::MenuUpdate;
 use super::{
   picker_viewport_rows, AgentView, AuthSelectorAction, AuthSelectorKind, DaemonCommand, Duration,
   Map, ModelSelectionApplied, SessionUi, UI_REQUEST_TIMEOUT_MS,
@@ -25,7 +26,7 @@ pub(super) struct PendingModelSignIn {
 }
 
 impl SessionUi {
-  pub(crate) async fn open_provider_auth(&mut self, kind: AuthSelectorKind, view: &mut AgentView) {
+  pub(crate) fn open_provider_auth(&mut self, kind: AuthSelectorKind, view: &mut AgentView) {
     let Some(auth) = self.provider_auth.clone() else {
       let command = if kind == AuthSelectorKind::Login {
         "/login"
@@ -38,21 +39,16 @@ impl SessionUi {
       );
       return;
     };
-    let rows = match kind {
-      AuthSelectorKind::Login => auth.0.login_options().await,
-      AuthSelectorKind::Logout => auth.0.logout_options().await,
-    };
-    if kind == AuthSelectorKind::Logout && rows.is_empty() {
-      self.note(
-                "No stored credentials to remove. /logout only removes credentials saved by /login; environment variables and models.json config are unchanged.",
-                view,
-            );
-      return;
-    }
     view.editor.set_text("");
     view.provider_auth =
-      Some(crate::preferences::provider_auth::ProviderAuthSelector::new(kind, rows));
-    self.dirty = true;
+      Some(crate::preferences::provider_auth::ProviderAuthSelector::loading(kind));
+    self.load_menu(async move {
+      let rows = match kind {
+        AuthSelectorKind::Login => auth.0.login_options().await,
+        AuthSelectorKind::Logout => auth.0.logout_options().await,
+      };
+      Ok(MenuUpdate::Providers(kind, rows))
+    });
   }
 
   pub(crate) async fn login_provider(&mut self, provider_id: &str, view: &mut AgentView) {
@@ -132,6 +128,7 @@ impl SessionUi {
     match action {
       AuthSelectorAction::None => {}
       AuthSelectorAction::Cancel => {
+        self.cancel_menu_load();
         view.provider_auth = None;
         self.pending_model_sign_in = None;
       }
@@ -303,7 +300,7 @@ impl SessionUi {
     self.dirty = true;
   }
 
-  pub(crate) async fn handle_mcp_command(
+  pub(crate) fn handle_mcp_command(
     &mut self,
     resolved: &eukhe_types::slash_commands::ResolvedSlashCommand,
     view: &mut AgentView,
@@ -315,7 +312,7 @@ impl SessionUi {
       self.error_row("Usage: /mcp (Tab filters the menu)", view);
       return;
     }
-    self.open_mcp_view("/mcp", view, "").await;
+    self.open_mcp_view("/mcp", view, "");
   }
 
   pub(crate) fn run_mcp_auth(&mut self, view: &mut AgentView) {
@@ -342,31 +339,35 @@ impl SessionUi {
     });
   }
 
-  pub(crate) async fn open_mcp_view(&mut self, command: &str, view: &mut AgentView, search: &str) {
-    let Some(data) = self
-      .request_or_note(
-        Duration::from_millis(UI_REQUEST_TIMEOUT_MS),
-        DaemonCommand::GetMcpConnections {
-          id: None,
-          active_session_id: self.active_session_id.clone(),
-          rest: Map::default(),
-        },
-        view,
-        &format!("{command} failed: "),
-      )
-      .await
-    else {
-      return;
-    };
-    let mut mcp_view = crate::panels::mcp_view::McpView::from_response(
-      &data,
-      picker_viewport_rows(view.terminal_rows()),
-    );
+  pub(crate) fn open_mcp_view(
+    &mut self,
+    command: &'static str,
+    view: &mut AgentView,
+    search: &str,
+  ) {
+    let rows = picker_viewport_rows(view.terminal_rows());
+    let mut mcp_view = crate::panels::mcp_view::McpView::loading(rows);
     if !search.trim().is_empty() {
       mcp_view.set_search(search);
     }
     view.mcp_view = Some(mcp_view);
-    self.dirty = true;
+    let client = self.client.clone();
+    let request = DaemonCommand::GetMcpConnections {
+      id: None,
+      active_session_id: self.active_session_id.clone(),
+      rest: Map::default(),
+    };
+    self.load_menu(async move {
+      let data = super::bounded_refresh(
+        Duration::from_millis(UI_REQUEST_TIMEOUT_MS),
+        client.request_ok(request),
+      )
+      .await
+      .map_err(|error| anyhow::anyhow!("{command} failed: {error}"))?;
+      Ok(MenuUpdate::Mcp(Box::new(
+        crate::panels::mcp_view::McpView::from_response(&data, rows),
+      )))
+    });
   }
 
   pub(super) fn apply_mcp_view_action(
@@ -388,6 +389,7 @@ impl SessionUi {
         title: format!("Connect {label}"),
       }),
     };
+    self.cancel_menu_load();
     view.mcp_view = None;
     self.dirty = true;
     let restored = self.picker_restored_draft;

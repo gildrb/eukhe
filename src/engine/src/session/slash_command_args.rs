@@ -25,7 +25,7 @@ pub fn parse_auto_command(
   name: AutoName,
   args: &str,
 ) -> Result<AutonomousCommand, SlashArgsRefusal> {
-  command(slash_args::auto(name, args))
+  command(slash_args::auto_command(name, args))
 }
 
 #[must_use]
