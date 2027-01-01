@@ -50,3 +50,71 @@ fn grep_matches_like_gnu_grep() {
     ]
   );
 }
+
+#[test]
+fn recursive_grep_follows_operand_links_but_not_workspace_aliases() {
+  use std::os::unix::fs::symlink;
+
+  let dir = tempfile::tempdir().unwrap();
+  let cwd = dir.path();
+  let tree = cwd.join("tree");
+  std::fs::create_dir(&tree).unwrap();
+  std::fs::write(tree.join("a"), "hit\n").unwrap();
+  symlink("tree", cwd.join("root")).unwrap();
+  symlink("a", tree.join("alias")).unwrap();
+  symlink(".", tree.join("loop")).unwrap();
+  symlink("missing", tree.join("z")).unwrap();
+  let search = |flags, path| captured(&argv(&["grep", flags, "hit", path]), cwd, b"").unwrap();
+  assert_eq!(
+    search("-rn", "./root"),
+    Output {
+      stdout: b"./root/a:1:hit\n".to_vec(),
+      ..Output::default()
+    }
+  );
+  assert_eq!(
+    search("-Rl", "root"),
+    Output {
+      stdout: b"root/a\nroot/alias\n".to_vec(),
+      stderr: b"grep: root/loop: warning: recursive directory loop\ngrep: root/z: No such file or directory\n".to_vec(),
+      status: 2,
+    }
+  );
+  assert_eq!(search("-Rq", "root"), Output::default());
+}
+
+#[test]
+fn cancelled_walk_stops_before_reading_the_next_file() {
+  use std::cell::Cell;
+  use std::ops::ControlFlow::{Break, Continue};
+
+  let dir = tempfile::tempdir().unwrap();
+  let cwd = dir.path();
+  for name in ["b", "a"] {
+    std::fs::write(cwd.join(name), "miss\n").unwrap();
+  }
+  let cancelled = Cell::new(false);
+  let mut files = Vec::new();
+  let status = super::walk(&["."], cwd, Some('r'), &|| cancelled.get(), |name, _| {
+    files.push(name.to_owned());
+    cancelled.set(true);
+    Continue(())
+  });
+  assert_eq!(status, Break(130));
+  assert_eq!(files, ["./a"]);
+}
+
+#[test]
+fn oversized_record_fails_without_losing_matches_in_later_files() {
+  let dir = tempfile::tempdir().unwrap();
+  let cwd = dir.path();
+  std::fs::File::create(cwd.join("giant"))
+    .unwrap()
+    .set_len((super::LINE_BUFFER_LIMIT * 2) as u64)
+    .unwrap();
+  std::fs::write(cwd.join("small"), "match\n").unwrap();
+  let got = captured(&argv(&["grep", "-l", "match", "giant", "small"]), cwd, b"").unwrap();
+  assert_eq!(got.status, 2);
+  assert!(got.stderr.starts_with(b"grep: giant: "));
+  assert_eq!(got.stdout, b"small\n");
+}

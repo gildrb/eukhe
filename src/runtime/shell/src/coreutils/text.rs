@@ -88,6 +88,30 @@ pub(super) fn cat(args: &[String], cwd: &Path, io: &mut Io) -> Option<i32> {
   ))
 }
 
+fn head(input: &mut dyn Read, output: &mut dyn Write, mut remaining: usize) -> Result<(), Failure> {
+  let mut reader = BufReader::new(input);
+  while remaining != 0 {
+    let bytes = match reader.fill_buf() {
+      Ok([]) => break,
+      Ok(bytes) => bytes,
+      Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
+      Err(error) => return Err(Failure::Read(error)),
+    };
+    for (index, &byte) in bytes.iter().enumerate() {
+      if byte == b'\n' {
+        remaining -= 1;
+        if remaining == 0 {
+          return output.write_all(&bytes[..=index]).map_err(Failure::Write);
+        }
+      }
+    }
+    output.write_all(bytes).map_err(Failure::Write)?;
+    let consumed = bytes.len();
+    reader.consume(consumed);
+  }
+  Ok(())
+}
+
 pub(super) fn head_tail(name: &str, args: &[String], cwd: &Path, io: &mut Io) -> Option<i32> {
   let mut count = 10usize;
   let mut operand = None;
@@ -104,32 +128,25 @@ pub(super) fn head_tail(name: &str, args: &[String], cwd: &Path, io: &mut Io) ->
       return None;
     }
   }
-  let tail = name == "tail";
   Some(stream(
     name,
     operand.as_slice(),
     cwd,
     io,
     |input, output| {
+      if name == "head" {
+        return head(input, output, count);
+      }
       let mut lines = BufReader::new(input);
       let mut kept = VecDeque::new();
       let mut line = Vec::new();
-      let mut taken = 0;
-      while tail || taken < count {
-        if lines.read_until(b'\n', &mut line).map_err(Failure::Read)? == 0 {
-          break;
-        }
-        if tail {
-          kept.push_back(line);
-          line = if kept.len() > count {
-            kept.pop_front().unwrap_or_default()
-          } else {
-            Vec::new()
-          };
+      while lines.read_until(b'\n', &mut line).map_err(Failure::Read)? != 0 {
+        kept.push_back(line);
+        line = if kept.len() > count {
+          kept.pop_front().unwrap_or_default()
         } else {
-          output.write_all(&line).map_err(Failure::Write)?;
-          taken += 1;
-        }
+          Vec::new()
+        };
         line.clear();
       }
       for line in kept {

@@ -614,7 +614,8 @@ impl Shell {
       }
       let env = std::sync::Arc::clone(&env);
       let cwd = self.cwd.clone();
-      running.spawn(async move { (at, command(argv, env, assigns, cwd, wired).await) });
+      let output = chunks.clone();
+      running.spawn(async move { (at, command(argv, env, assigns, cwd, wired, output).await) });
     }
     drop(chunks);
     while let Some(chunk) = arrived.recv().await {
@@ -764,6 +765,7 @@ async fn command(
   assigns: Vec<(String, String)>,
   cwd: PathBuf,
   mut wired: Wired,
+  output: mpsc::Sender<Chunk>,
 ) -> i32 {
   let builtin = tokio::task::spawn_blocking(move || {
     let mut empty = std::io::empty();
@@ -779,6 +781,7 @@ async fn command(
         stdin: input,
         stdout: &mut wired.stdout,
         stderr: &mut wired.stderr,
+        cancelled: &|| output.is_closed(),
       },
     );
     // The streams close here when the coreutil ran: a reader

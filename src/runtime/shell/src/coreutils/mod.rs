@@ -11,6 +11,7 @@ pub(crate) struct Io<'a> {
   pub stdin: &'a mut dyn Read,
   pub stdout: &'a mut dyn Write,
   pub stderr: &'a mut dyn Write,
+  pub cancelled: &'a dyn Fn() -> bool,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -172,6 +173,7 @@ fn captured(words: &[String], cwd: &Path, stdin: &[u8]) -> Option<Output> {
       stdin: &mut &stdin[..],
       stdout: &mut stdout,
       stderr: &mut stderr,
+      cancelled: &|| false,
     },
   )?;
   Some(Output {
@@ -229,4 +231,46 @@ fn option_boundaries_and_partial_failures() {
     run(&["mv", "one", "two", "missing"]),
     output("", "mv: target 'missing': Not a directory\n", 1)
   );
+}
+
+#[test]
+fn head_stops_reading_as_soon_as_the_first_byte_hits_a_closed_pipe() {
+  let (first, mut writer) = std::io::pipe().unwrap();
+  writer.write_all(b"x").unwrap();
+  drop(writer);
+  let mut rest = std::io::repeat(b'y').take(8 * 1024 * 1024);
+  let mut stdin = first.chain(&mut rest);
+  let (reader, mut stdout) = std::io::pipe().unwrap();
+  drop(reader);
+  let mut stderr = Vec::new();
+  let status = run(
+    &["head".into(), "-1".into()],
+    Path::new("."),
+    &mut Io {
+      stdin: &mut stdin,
+      stdout: &mut stdout,
+      stderr: &mut stderr,
+      cancelled: &|| false,
+    },
+  );
+  assert_eq!(status, Some(BROKEN_PIPE));
+  assert_eq!(stderr, b"");
+  assert_eq!(rest.limit(), 8 * 1024 * 1024);
+}
+
+#[test]
+fn head_preserves_binary_lines_and_stops_at_the_requested_newline() {
+  let mut long = vec![0xff; 64 * 1024];
+  long.extend_from_slice(b"\0\r\n\nlast");
+  for (count, expected) in [
+    ("-0", &long[..0]),
+    ("-2", &long[..long.len() - 4]),
+    ("-3", &long[..]),
+    ("-4", &long[..]),
+  ] {
+    let result = captured(&["head".into(), count.into()], Path::new("."), &long).unwrap();
+    assert_eq!(result.status, 0);
+    assert_eq!(result.stderr, b"");
+    assert_eq!(result.stdout, expected);
+  }
 }

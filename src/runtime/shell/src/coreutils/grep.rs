@@ -1,13 +1,17 @@
 use std::borrow::Cow;
 use std::fmt::Write as _;
 use std::io::Write as _;
-use std::path::{Path, PathBuf};
+use std::ops::ControlFlow::{self, Break, Continue};
+use std::path::Path;
 
 use grep_regex::RegexMatcherBuilder;
 use grep_searcher::sinks::Bytes;
 use grep_searcher::SearcherBuilder;
+use walkdir::WalkDir;
 
 use super::{broken, message, operands_or, options, reason, Io, Options, Syntax};
+
+const LINE_BUFFER_LIMIT: usize = 16 * 1024 * 1024;
 
 fn basic(pattern: &str) -> String {
   const OPERATORS: &str = "(){}|+?";
@@ -35,17 +39,69 @@ fn basic(pattern: &str) -> String {
   out
 }
 
-fn walk(path: PathBuf, visit: &mut impl FnMut(PathBuf)) {
-  let entries = path.is_dir().then(|| std::fs::read_dir(&path));
-  if let Some(Ok(entries)) = entries {
-    let mut children: Vec<PathBuf> = entries.filter_map(Result::ok).map(|e| e.path()).collect();
-    children.sort();
-    for child in children {
-      walk(child, visit);
-    }
-  } else {
-    visit(path);
+enum Input<'a> {
+  Stdin,
+  File(&'a Path),
+  Error(&'a std::io::Error),
+  Loop,
+}
+
+fn shown<'a>(path: &'a Path, cwd: &Path, dotted: bool) -> Cow<'a, str> {
+  match path.strip_prefix(cwd) {
+    Ok(relative) if dotted => Cow::Owned(format!("./{}", relative.display())),
+    Ok(relative) => relative.to_string_lossy(),
+    Err(_) => path.to_string_lossy(),
   }
+}
+
+fn walk(
+  operands: &[&str],
+  cwd: &Path,
+  recursion: Option<char>,
+  cancelled: &dyn Fn() -> bool,
+  mut visit: impl FnMut(&str, Input<'_>) -> ControlFlow<i32>,
+) -> ControlFlow<i32> {
+  for &operand in operands {
+    if cancelled() {
+      return Break(130);
+    }
+    if operand == "-" {
+      visit("(standard input)", Input::Stdin)?;
+      continue;
+    }
+    let path = cwd.join(operand);
+    if !path.is_dir() {
+      visit(operand, Input::File(&path))?;
+      continue;
+    }
+    let Some(mode) = recursion else {
+      visit(
+        operand,
+        Input::Error(&std::io::ErrorKind::IsADirectory.into()),
+      )?;
+      continue;
+    };
+    let dotted = operand == "." || operand.starts_with("./");
+    let entries = WalkDir::new(&path)
+      .follow_links(mode == 'R')
+      .sort_by_file_name();
+    for entry in entries {
+      if cancelled() {
+        return Break(130);
+      }
+      match entry {
+        Ok(file) if file.file_type().is_file() => {
+          visit(&shown(file.path(), cwd, dotted), Input::File(file.path()))?;
+        }
+        Ok(_) => {}
+        Err(error) => {
+          let name = shown(error.path().unwrap_or(&path), cwd, dotted);
+          visit(&name, error.io_error().map_or(Input::Loop, Input::Error))?;
+        }
+      }
+    }
+  }
+  Continue(())
 }
 
 #[allow(clippy::too_many_lines)] // Option parsing, matching and the output modes of one command.
@@ -65,9 +121,11 @@ pub(super) fn grep(args: &[String], cwd: &Path, io: &mut Io) -> Option<i32> {
     stdin,
     stdout,
     stderr,
+    cancelled,
   } = io;
   let has = |flag: char| set.contains(flag);
-  let recursive = set.contains(['r', 'R']);
+  let recursion = set.chars().rfind(|flag| matches!(flag, 'r' | 'R'));
+  let recursive = recursion.is_some();
   let pattern = if set.contains(['F', 'E']) {
     patterns.join("\n")
   } else {
@@ -91,46 +149,17 @@ pub(super) fn grep(args: &[String], cwd: &Path, io: &mut Io) -> Option<i32> {
     }
   };
   let mut searcher = SearcherBuilder::new()
+    .heap_limit(Some(LINE_BUFFER_LIMIT))
     .line_number(true)
     .invert_match(has('v'))
     .build();
-  let mut inputs = Vec::new();
   let operands = operands_or(operands, if recursive { &["."] } else { &["-"] });
   let mut failed = false;
-  let mut fail = |name: &str, error: &std::io::Error| {
-    failed = true;
+  let fail = |name: &str, error: &std::io::Error, stderr: &mut dyn std::io::Write| {
     if !has('s') {
-      message(*stderr, "grep", &format!("{name}: {}", reason(error)));
+      message(stderr, "grep", &format!("{name}: {}", reason(error)));
     }
   };
-  for &operand in operands {
-    if operand == "-" {
-      inputs.push((Cow::Borrowed("(standard input)"), None));
-      continue;
-    }
-    let path = cwd.join(operand);
-    if !path.is_dir() {
-      inputs.push((Cow::Borrowed(operand), Some(path)));
-    } else if recursive {
-      let dotted = operand.starts_with("./") || operand == ".";
-      walk(path, &mut |file| {
-        let shown = file.strip_prefix(cwd).map_or_else(
-          |_| file.display().to_string(),
-          |relative| {
-            let relative = relative.to_string_lossy();
-            if dotted {
-              format!("./{}", relative.trim_start_matches("./"))
-            } else {
-              relative.into_owned()
-            }
-          },
-        );
-        inputs.push((Cow::Owned(shown), Some(file)));
-      });
-    } else {
-      fail(operand, &std::io::ErrorKind::IsADirectory.into());
-    }
-  }
   let quiet = has('q');
   let stop_at_first = quiet || has('l');
   let counts = has('c');
@@ -139,10 +168,29 @@ pub(super) fn grep(args: &[String], cwd: &Path, io: &mut Io) -> Option<i32> {
   let numbers = has('n');
   let mut found = false;
   let mut text = String::new();
-  for (name, path) in inputs {
+  let result = walk(operands, cwd, recursion, *cancelled, |name, input| {
+    let path = match input {
+      Input::Stdin => None,
+      Input::File(path) => Some(path),
+      Input::Error(error) => {
+        failed = true;
+        fail(name, error, *stderr);
+        return Continue(());
+      }
+      Input::Loop => {
+        if !has('s') {
+          message(
+            *stderr,
+            "grep",
+            &format!("{name}: warning: recursive directory loop"),
+          );
+        }
+        return Continue(());
+      }
+    };
     text.clear();
     if named {
-      text.push_str(&name);
+      text.push_str(name);
       text.push(':');
     }
     let prefix = text.len();
@@ -169,39 +217,45 @@ pub(super) fn grep(args: &[String], cwd: &Path, io: &mut Io) -> Option<i32> {
       }
       Ok(!stop_at_first)
     });
-    let outcome = if let Some(path) = &path {
+    let outcome = if let Some(path) = path {
       searcher.search_path(&matcher, path, sink)
     } else {
       searcher.search_reader(&matcher, &mut **stdin, sink)
     };
     if let Some(error) = unwritten {
-      return Some(broken("grep", &error, *stderr));
+      return Break(broken("grep", &error, *stderr));
     }
     if let Err(error) = outcome {
-      fail(&name, &error);
-      continue;
+      failed = true;
+      fail(name, &error, *stderr);
+      return Continue(());
     }
     let has_match = count > 0;
     found |= has_match;
     if stop_at_first {
       if !has_match {
-        continue;
+        return Continue(());
       }
       if quiet {
-        return Some(0);
+        return Break(0);
       }
-      text.push_str(&name);
+      text.push_str(name);
     } else if counts {
       let _ = write!(text, "{count}");
     } else {
-      continue;
+      return Continue(());
     }
     text.push('\n');
     if let Err(error) = stdout.write_all(text.as_bytes()) {
-      return Some(broken("grep", &error, *stderr));
+      return Break(broken("grep", &error, *stderr));
     }
-  }
-  Some(if failed { 2 } else { i32::from(!found) })
+    Continue(())
+  });
+  Some(match result {
+    Break(status) => status,
+    Continue(()) if failed => 2,
+    Continue(()) => i32::from(!found),
+  })
 }
 
 #[cfg(test)]
