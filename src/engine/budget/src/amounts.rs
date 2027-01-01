@@ -1,6 +1,15 @@
 use eukhe_bend::rules::budget::{Amt, Ask};
 use eukhe_types::budget::{BudgetAmounts, BudgetDimension, BudgetLimits, BUDGET_AMOUNT_MAX};
 
+pub(crate) fn balance(amounts: BudgetAmounts) -> Amt {
+  Amt {
+    cost: amounts.cost_micros,
+    tok: amounts.tokens,
+    calls: amounts.tool_calls,
+    reqs: amounts.requests,
+  }
+}
+
 pub(crate) fn to_amt(amounts: BudgetAmounts) -> Amt {
   Amt {
     cost: amounts.cost_micros.min(BUDGET_AMOUNT_MAX),

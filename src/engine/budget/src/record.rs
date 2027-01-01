@@ -8,7 +8,7 @@ use eukhe_types::budget::{
 pub use eukhe_types::budget::{BudgetRefusal as RefusalRecord, BudgetUse as UseRecord};
 use serde::{Deserialize, Serialize};
 
-use crate::amounts::{add, from_amt, to_amt};
+use crate::amounts::{add, balance, from_amt};
 
 pub const PROGRAM_LABEL: &str = "program:";
 
@@ -36,16 +36,16 @@ pub struct Account {
 impl Account {
   pub(crate) fn to_acct(&self) -> Acct {
     Acct {
-      free: to_amt(self.free),
-      spent: to_amt(self.spent),
-      lent: to_amt(self.lent),
-      over: to_amt(self.over),
+      free: balance(self.free),
+      spent: balance(self.spent),
+      lent: balance(self.lent),
+      over: balance(self.over),
       holds: self
         .holds
         .iter()
         .map(|hold| Hold {
           id: hold.id,
-          amt: to_amt(hold.amount),
+          amt: balance(hold.amount),
         })
         .collect(),
       until: self.until,

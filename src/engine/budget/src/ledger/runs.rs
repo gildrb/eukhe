@@ -7,7 +7,7 @@ use eukhe_types::budget::{
 use super::{
   resume, standing, step::checked_amounts, Ledger, LedgerError, Locked, OpenMode, Standing,
 };
-use crate::amounts::{add, deadline_ms, mask, to_amt, to_ask, unlimited};
+use crate::amounts::{add, balance, deadline_ms, mask, to_ask, unlimited};
 use crate::record::{Account, Op, RunRecord, State};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -55,7 +55,7 @@ pub(super) fn renewed(
   state.account.until = BUDGET_AMOUNT_MAX;
   let acct = renew(
     &lims(limits),
-    to_amt(mask(mark, limits)),
+    balance(mask(mark, limits)),
     now_ms,
     &state.account.to_acct(),
   )?;

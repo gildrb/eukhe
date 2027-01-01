@@ -143,6 +143,35 @@ fn a_run_opens_the_account_and_the_next_run_renews_it() {
 }
 
 #[test]
+fn retries_and_renewals_preserve_cumulative_spending_above_the_run_limit(
+) -> Result<(), Box<dyn std::error::Error>> {
+  use eukhe_types::budget::BUDGET_AMOUNT_MAX;
+
+  let dir = tempfile::tempdir()?;
+  let ledger = at(dir.path(), "root");
+  let maximum = BudgetAmounts {
+    requests: BUDGET_AMOUNT_MAX,
+    ..BudgetAmounts::default()
+  };
+  ledger.start_run(requests(maximum.requests), run(RunKind::Interactive))?;
+  let first = reserve(&ledger, "first", maximum);
+  ledger.settle(first, maximum)?;
+  ledger.start_run(requests(2), run(RunKind::Interactive))?;
+  let second = reserve(&ledger, "second", one_request());
+  let charged = ledger.settle(second, one_request())?;
+  assert_eq!(charged.spent.requests, 1);
+  drop(ledger);
+  let reopened = at(dir.path(), "root");
+  assert_eq!(reopened.settle(second, maximum)?, charged);
+  let next = reopened.start_run(requests(2), run(RunKind::Scheduled))?;
+  assert_eq!((next.free.requests, next.spent.requests), (2, 0));
+  let audit = reopened.audit()?;
+  assert_eq!(audit.spent.requests, maximum.requests + 1);
+  assert_eq!(audit.first_mismatch, None);
+  Ok(())
+}
+
+#[test]
 fn what_is_still_held_stays_out_of_the_renewed_run() {
   let dir = tempfile::tempdir().unwrap();
   let ledger = at(dir.path(), "root");
