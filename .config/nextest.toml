@@ -67,5 +67,9 @@ test-group = "e2e"
 [profile.pre-push]
 default-filter = 'not binary(/_e2e$/)'
 
+[[profile.nightly.overrides]]
+filter = 'package(eukhe-daemon) & binary(/^(stale_lease_release|supervisor_ended_run|stop_escalation)_e2e$/)'
+priority = 1
+
 [profile.nightly.junit]
 path = "junit.xml"
