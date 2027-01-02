@@ -85,6 +85,108 @@ async fn a_finished_split_child_hands_back_its_scope() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn uncertified_and_missing_verdicts_keep_the_patch_without_applying_it() {
+  use eukhe_bend::rules::agent_tree::{Dir, Status};
+  use eukhe_types::acceptance::AcceptanceLabel;
+
+  let setup = setup();
+  let host = FakeHost::new();
+  let opened = open(Arc::new(MemoryStorage::new()), &setup, Arc::clone(&host)).await;
+  let reply = request_turn(
+    &opened,
+    &setup,
+    "rlm.split",
+    json!({
+      "left": { "scope": ["a"], "task": "edit a", "name": "left", "accept": [] },
+      "right": { "scope": ["b"], "task": "edit b", "name": "right", "accept": [] },
+    }),
+  )
+  .await;
+  assert!(!reply.starts_with("error:"), "{reply}");
+  eventually(|| async { host.prompt_keys().len() == 2 }).await;
+  let children = read_children(&opened.harness, ROOT_CONVERSATION_ID, cx())
+    .await
+    .unwrap();
+  for (name, dir, reason) in [
+    ("left", Dir::Left, "checks passed, not certified"),
+    ("right", Dir::Right, "no verdict"),
+  ] {
+    let row = children
+      .children
+      .values()
+      .find(|row| row.session_name == name)
+      .unwrap();
+    let patch = if dir == Dir::Left {
+      vec![None, Some(1), None]
+    } else {
+      vec![None, None, Some(1)]
+    };
+    {
+      let mut state = lock(&host.state);
+      state.patch = Some(patch.clone());
+      state
+        .answers
+        .insert(row.session_id.clone(), "partial work".to_owned());
+      if dir == Dir::Left {
+        state.verdicts.insert(
+          row.session_id.clone(),
+          RlmChildVerdict {
+            label: AcceptanceLabel::ChecksPassedNotCertified,
+            confirmed: 1,
+            checks: 1,
+            open: Vec::new(),
+          },
+        );
+      }
+    }
+    setup.faux.append_responses(vec![answer("noted")]);
+    host.settle(
+      &row.session_id,
+      RlmChildRunState::Answered {
+        answer_preview: Some("partial".to_owned()),
+      },
+      None,
+    );
+    opened
+      .harness
+      .wait_for_task(TaskId::<Value>::from_number(row.task_id), cx())
+      .await
+      .unwrap();
+    opened.root.wait_for_idle(cx()).await.unwrap();
+    let state = handle(&opened, "rlm.answer", json!({ "target": row.rlm_child_id }))
+      .await
+      .unwrap();
+    assert_eq!(state["status"], "error");
+    assert_eq!(state["failure"], json!({ "cause": "acceptance" }));
+    assert_eq!(state["answer"], "partial work");
+    assert_eq!(state["patch"], json!(patch));
+    assert!(state["error"].as_str().unwrap().contains(reason), "{state}");
+    let local = super::super::tree::read_local(&opened.harness, ROOT_CONVERSATION_ID, cx())
+      .await
+      .unwrap()
+      .unwrap();
+    assert_eq!(
+      local.crown().tree.at(&[dir]).unwrap().info().status,
+      Status::Failed
+    );
+  }
+  assert_eq!(
+    user_texts(&opened.root, "[child-failed: acceptance")
+      .await
+      .len(),
+    2
+  );
+  assert_eq!(
+    user_texts(&opened.root, "[child-exited").await,
+    Vec::<String>::new()
+  );
+  assert_eq!(lock(&host.state).handbacks.len(), 2);
+  assert_eq!(lock(&host.state).checks, []);
+  assert_eq!(lock(&host.state).closes, []);
+  opened.harness.close(cx()).await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_failed_handback_keeps_the_answer_and_fails_the_split_even_after_a_reply() {
   use eukhe_bend::rules::agent_tree::{Dir, Status};
 

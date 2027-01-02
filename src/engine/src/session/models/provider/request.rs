@@ -2,24 +2,25 @@ use std::sync::Arc;
 
 use eukhe_ai::types::RequestAccount;
 use eukhe_ai::utils::event_stream::WeakAssistantMessageEventStream;
-use eukhe_ai::utils::retry::{is_retryable_assistant_error, server_retry_after_ms};
+use eukhe_ai::utils::retry::{server_retry_after_ms, FailureFacts};
 use eukhe_bend::rules::fallback::Why;
 use eukhe_bend::rules::retry::{Switch, Tried};
 use eukhe_chord::context::AbortSignal;
 use eukhe_types::model_roles::ModelRole;
 use eukhe_types::pi_ai::{
-  AssistantMessageEvent, DoneReason, ErrorReason, Modality, Model, StopReason, TranscriptContext,
+  AssistantMessageEvent, DiagnosticKind, DoneReason, ErrorReason, Modality, Model, StopReason,
+  TranscriptContext,
 };
 use futures::{FutureExt as _, StreamExt as _};
 
 use super::{
-  account_turn, context_has_images, failover_chain, failover_note, failover_policy, fallback,
-  final_error_of, finish_error, finish_failure, image_route, login_failed_message,
-  login_failed_stream, mark_dead_login, model_move, model_reference, next_switch,
-  original_dispatch, poisoned, provider_dead_login, record_switch, resume_if_parked, retry_limit,
-  sticky_backup, take_login_failure, terminal_message, timing, waited_out, AccountRoute,
-  AccountSwitch, AccountTurn, CarriedOptions, DeadLogin, ImageRoute, Inner, Move, MoveRequest,
-  OriginalDispatch, ProviderWireEvent,
+  account_turn, admits, context_has_images, failover_chain, failover_note, failover_policy,
+  fallback, final_error_of, finish_error, finish_failure, image_route, lasting,
+  login_failed_message, login_failed_stream, mark_dead_login, model_move, model_reference,
+  next_switch, original_dispatch, poisoned, provider_dead_login, record_switch, resume_if_parked,
+  retry_limit, sticky_backup, take_login_failure, terminal_message, timing, waited_out,
+  AccountRoute, AccountSwitch, AccountTurn, CarriedOptions, DeadLogin, ImageRoute, Inner, Move,
+  MoveRequest, OriginalDispatch, ProviderWireEvent, Transmission,
 };
 
 async fn pulled<S>(
@@ -54,7 +55,16 @@ pub(super) async fn run_request(
   let epoch = inner
     .routing_epoch
     .load(std::sync::atomic::Ordering::Relaxed);
-  let (session_reference, model) = sticky_backup(&inner, model);
+  let primary_lasting = lasting(&inner, &model);
+  let launch = Transmission {
+    durable: carried.launch.is_some(),
+    primary_lasting,
+    candidate_lasting: primary_lasting,
+    unsent: true,
+    emitted: false,
+    status: None,
+  };
+  let (session_reference, model) = sticky_backup(&inner, model, launch);
   let images = context_has_images(&context);
   let primary = match image_route::resolve(
     images,
@@ -63,7 +73,19 @@ pub(super) async fn run_request(
     &inner.models,
   ) {
     ImageRoute::None => model,
-    ImageRoute::Route(routed) => routed,
+    ImageRoute::Route(routed) if admits(&inner, &routed, launch) => routed,
+    ImageRoute::Route(_) => {
+      finish_error(
+        &out,
+        ErrorReason::Error,
+        terminal_message(
+          &model,
+          StopReason::Error,
+          Some("Image routing cannot change this request's deduplication target".to_owned()),
+        ),
+      );
+      return;
+    }
     ImageRoute::Refuse(text) => {
       finish_error(
         &out,
@@ -81,11 +103,7 @@ pub(super) async fn run_request(
       clock
     });
   let mut failover = failover_policy(&settings);
-  if inner
-    .models
-    .get_provider(primary.provider.as_str())
-    .is_some_and(|provider| provider.dedups_requests)
-  {
+  if lasting(&inner, &primary) {
     failover.enabled = false;
   }
   let mut primary_route = AccountRoute::default();
@@ -124,6 +142,7 @@ pub(super) async fn run_request(
     scope == super::FallbackScope::Automatic
       && failover.enabled
       && (!images || dead.moved_to.input.contains(&Modality::Image))
+      && admits(&inner, &dead.moved_to, launch)
   });
   if let Some(dead) = dead {
     let _recorded = take_login_failure(&inner.logins, &primary.provider, &primary_route.account);
@@ -161,6 +180,7 @@ pub(super) async fn run_request(
       };
     let mut events = response.events();
     let cancelled = carried.signal.as_ref().map(AbortSignal::cancellation_token);
+    let mut emitted = false;
     let mut message = loop {
       let event = match pulled(&mut events, cancelled.as_ref()).await {
         None => {
@@ -187,13 +207,14 @@ pub(super) async fn run_request(
         AssistantMessageEvent::Done { message, .. }
         | AssistantMessageEvent::Error { error: message, .. } => break message,
         AssistantMessageEvent::PromptProgress { progress, .. } => {
+          emitted = true;
           let _ = inner
             .events
             .send(ProviderWireEvent::PromptProgress(progress));
           out.push(event);
         }
-        AssistantMessageEvent::Start { .. }
-        | AssistantMessageEvent::TextStart { .. }
+        AssistantMessageEvent::Start { .. } => out.push(event),
+        AssistantMessageEvent::TextStart { .. }
         | AssistantMessageEvent::TextDelta { .. }
         | AssistantMessageEvent::TextEnd { .. }
         | AssistantMessageEvent::ThinkingStart { .. }
@@ -201,7 +222,10 @@ pub(super) async fn run_request(
         | AssistantMessageEvent::ThinkingEnd { .. }
         | AssistantMessageEvent::ToolCallStart { .. }
         | AssistantMessageEvent::ToolCallDelta { .. }
-        | AssistantMessageEvent::ToolCallEnd { .. } => out.push(event),
+        | AssistantMessageEvent::ToolCallEnd { .. } => {
+          emitted = true;
+          out.push(event);
+        }
       }
     };
     if crate::session::admission::is_admission_capacity_failure(&message) {
@@ -272,14 +296,33 @@ pub(super) async fn run_request(
       return;
     }
 
+    let mut failure = FailureFacts::of(&message);
+    let transmission = Transmission {
+      unsent: message
+        .diagnostics
+        .iter()
+        .flatten()
+        .any(|diagnostic| diagnostic.kind == DiagnosticKind::LoginExpired),
+      emitted: emitted || !message.content.is_empty() || message.response_id.is_some(),
+      status: failure.and_then(|facts| facts.status),
+      ..launch
+    };
+    if !admits(&inner, serving, transmission) {
+      if let Some(clock) = timing_clock.as_mut() {
+        clock.failed(&message);
+      }
+      finish_error(&out, ErrorReason::Error, message);
+      return;
+    }
     let reference = model_reference(serving);
     let on_primary = reference == primary_reference;
     if matches!(route.account, RequestAccount::Stored(_))
       && (!on_primary || session_reference != primary_reference || route.account != carried.account)
-      && eukhe_ai::utils::retry::FailureFacts::of(&message)
+      && failure
         .is_some_and(|facts| facts.kind == Some(eukhe_types::pi_ai::StreamFailureKind::Auth))
     {
       message = login_failed_message(serving, final_error_of(&message));
+      failure = FailureFacts::of(&message);
     }
     if on_primary {
       primary_failure = None;
@@ -345,8 +388,7 @@ pub(super) async fn run_request(
         AccountTurn::Out(why) => Some(why),
         AccountTurn::Stays => None,
       };
-    let retryable =
-      message.stop_reason == StopReason::Error && is_retryable_assistant_error(&message);
+    let retryable = failure.is_some_and(FailureFacts::retryable);
     if retryable && failover.enabled && moved.is_empty() && accounts_out.is_none() {
       if chain.is_empty() {
         chain = failover_chain(&inner, &primary, &settings, &carried, scope, images).await;
@@ -361,7 +403,9 @@ pub(super) async fn run_request(
         at: serving_at,
         server_wait_ms,
       });
-      if let Some(Switch { to, delay_ms }) = next_switch(chain.len(), &tried, &failover) {
+      if let Some(Switch { to, delay_ms }) = next_switch(chain.len(), &tried, &failover)
+        .filter(|switch| admits(&inner, &chain[switch.to], transmission))
+      {
         let candidate = &chain[to];
         start_retry(candidate, delay_ms, final_error_of(&message).to_owned());
         if waited_out(&carried, delay_ms).await {
@@ -396,6 +440,7 @@ pub(super) async fn run_request(
         failed_backups: &backup_failures,
         images,
         accounts_out: accounts_out.filter(|_| on_primary || !moved.is_empty()),
+        transmission,
       };
       match model_move(&inner, &settings, &carried, &request, failing, failure).await {
         Move::To {

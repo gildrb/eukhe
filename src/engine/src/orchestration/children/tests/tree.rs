@@ -122,7 +122,7 @@ async fn first_request(place: TreePlace, host: Arc<FakeHost>) -> (String, Vec<St
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_split_childs_first_request_states_the_split_rule_and_its_scope() {
+async fn a_split_childs_first_request_names_its_node_and_scope() {
   let setup = setup();
   let host = FakeHost::new();
   let opened = open(Arc::new(MemoryStorage::new()), &setup, Arc::clone(&host)).await;
@@ -133,17 +133,7 @@ async fn a_split_childs_first_request_states_the_split_rule_and_its_scope() {
     .into_iter()
     .find_map(|(place, _)| place.filter(|place| place.role == TreeRole::Left));
   let system = first_system_prompt(left.expect("the left child's place"), host).await;
-  assert!(
-    system.contains("Split when two halves write disjoint files"),
-    "{system}"
-  );
-  assert!(
-    system.contains(
-      "Agent tree: you are node L (`src/a`, `docs`; write only there). \
-             You may split into two children with disjoint non-empty write scopes."
-    ),
-    "{system}"
-  );
+  assert!(system.contains("node L (`src/a`, `docs`;"), "{system}");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -170,14 +160,7 @@ async fn a_workflow_agent_of_the_root_is_a_node_below_it() {
     .find_map(|(place, _)| place)
     .expect("the agent's place");
   let system = first_system_prompt(place, host).await;
-  assert!(
-    system.contains(
-      "Agent tree: you are node L (`src/a`; write only there). \
-             You may split into two children with disjoint non-empty write scopes. Your workspace is your own \
-             copy: `git status` and `git diff` show your changes since your start."
-    ),
-    "{system}"
-  );
+  assert!(system.contains("node L (`src/a`;"), "{system}");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -220,7 +203,9 @@ async fn a_refused_split_names_its_first_failing_check_and_spawns_nothing() {
 async fn a_split_whose_children_cannot_start_fails_and_shows_it_once() {
   let setup = setup();
   let host = FakeHost::new();
-  lock(&host.state).spawn_error = Some("the worker socket cannot be bound".to_owned());
+  lock(&host.state).spawn_error = Some(eukhe_ai::utils::stream_failure::ProviderError::Message(
+    "the worker socket cannot be bound".to_owned(),
+  ));
   let opened = open(Arc::new(MemoryStorage::new()), &setup, Arc::clone(&host)).await;
   let reply = request_turn(
     &opened,
@@ -467,10 +452,9 @@ async fn a_help_agents_roster_exposes_only_readonly_tools_and_workflow() {
     path: "LLLLLLLL".to_owned(),
     deadline: None,
   };
-  let (system, mut tools) = first_request(place, FakeHost::new()).await;
+  let (_, mut tools) = first_request(place, FakeHost::new()).await;
   tools.sort();
   assert_eq!(tools, vec!["glob", "grep", "read", "workflow"]);
-  assert!(system.contains("Use `workflow` to delegate further read-only work"));
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

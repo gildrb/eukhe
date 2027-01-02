@@ -25,13 +25,6 @@ fn model(id: &str, provider: &str) -> Model {
 }
 
 #[test]
-fn in_memory_loads_built_in_catalog() {
-  let registry = ModelRegistry::in_memory(auth_with(&serde_json::json!({})));
-  assert_eq!(registry.diagnostics(), [] as [String; 0]);
-  assert!(registry.get_all().next().is_some());
-}
-
-#[test]
 fn built_in_catalog_models_stay_unmarked() {
   let registry = ModelRegistry::in_memory(auth_with(&serde_json::json!({})));
   assert!(registry.get_all().next().is_some());

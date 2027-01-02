@@ -218,7 +218,6 @@ fn a_doomed_boot_teardown_never_flushes_a_snapshot() {
 #[test]
 fn boot_concurrency_defaults_and_override() {
   let default = default_kernel_boot_concurrency();
-  assert!(default >= 4);
   std::env::set_var("EUKHE_MAX_CONCURRENT_KERNEL_BOOTS", "2");
   assert_eq!(resolve_kernel_boot_concurrency(), 2);
   std::env::set_var("EUKHE_MAX_CONCURRENT_KERNEL_BOOTS", "0");

@@ -4,32 +4,22 @@ fn palette(raw: &str) -> Palette {
   Palette::parse(raw, crate::resources::theme_rules::THEME_RULES).expect("a valid theme")
 }
 
-/// The bundled forge theme: `--accent` through the `accent` variable,
-/// its `paper` text, and, its export section empty, the backgrounds
-/// derived from its user-message surface.
 #[test]
-fn the_default_theme_exports_its_variables_and_backgrounds() {
-  let theme = export_theme(&Palette::default_theme(
-    crate::resources::theme_rules::THEME_RULES,
+fn exported_css_preserves_each_palette_color() {
+  let palette = palette(include_str!(
+    "../../../../protocol/theme/tests/fixtures/dusk-apple-theme.json"
   ));
-  let lines: Vec<&str> = theme.theme_vars.split("\n      ").collect();
-  assert_eq!(lines.len(), Token::ALL.len());
-  assert_eq!(
-    [
-      lines.contains(&"--accent: #d4af5d;"),
-      lines.contains(&"--text: #e0d6c6;"),
-      lines.contains(&"--background: #1e1711;"),
-    ],
-    [true, true, true]
-  );
-  assert_eq!(
-    (theme.body_bg, theme.container_bg, theme.info_bg),
-    (
-      Rgb::new(21, 16, 12),
-      Rgb::new(26, 20, 14),
-      Rgb::new(50, 38, 17)
-    )
-  );
+  let theme = export_theme(&palette);
+  let mut colors = std::collections::BTreeMap::new();
+  for declaration in theme.theme_vars.split_terminator(';') {
+    let (name, value) = declaration.trim().split_once(':').expect("CSS declaration");
+    let name = name.strip_prefix("--").expect("custom property");
+    assert_eq!(colors.insert(name, value.trim()), None);
+  }
+  for token in Token::ALL {
+    assert_eq!(colors[token.name()], palette.rgb(token).to_string());
+  }
+  assert_eq!(colors.len(), Token::ALL.len());
 }
 
 /// Without an `export` section the backgrounds derive from the

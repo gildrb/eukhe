@@ -41,6 +41,7 @@ use std::time::Duration;
 use tokio::sync::broadcast;
 
 use eukhe_bend::rules::fallback::Why;
+use eukhe_bend::rules::transmission::{self, Facts as Transmission};
 
 use super::accounts::{AccountBook, AccountFailure, AccountRoute, AccountStep};
 use super::backups;
@@ -100,6 +101,7 @@ struct CarriedOptions {
   stream_clock: Option<StreamClock>,
   account: RequestAccount,
   no_tools: bool,
+  launch: Option<(String, Option<u32>)>,
   bound: Option<BoundDispatch>,
 }
 
@@ -110,6 +112,12 @@ impl CarriedOptions {
       stream_clock: request.stream_clock.clone(),
       account: request.account.clone(),
       no_tools: false,
+      launch: request
+        .headers
+        .as_ref()
+        .and_then(|headers| headers.get(IDEMPOTENCY_KEY_HEADER))
+        .and_then(Option::as_ref)
+        .map(|key| (key.clone(), request.max_retries)),
       bound: None,
     }
   }
@@ -119,6 +127,7 @@ impl CarriedOptions {
       signal: self.signal.clone(),
       stream_clock: self.stream_clock.clone(),
       no_tools: self.no_tools,
+      launch: self.launch.clone(),
       ..Self::default()
     }
   }
@@ -524,8 +533,6 @@ fn take_login_failure(
   logins.remove(&key)
 }
 
-pub(super) const LOGIN_EXPIRED_DIAGNOSTIC: &str = "login_expired";
-
 fn login_failed_stream(model: &Model, error: &str) -> AssistantMessageEventStream {
   let out = create_assistant_message_event_stream();
   finish_error(
@@ -539,7 +546,7 @@ fn login_failed_stream(model: &Model, error: &str) -> AssistantMessageEventStrea
 fn login_failed_message(model: &Model, error: &str) -> AssistantMessage {
   let mut message = terminal_message(model, StopReason::Error, Some(error.to_owned()));
   message.diagnostics = Some(vec![AssistantMessageDiagnostic {
-    kind: DiagnosticKind::parse(LOGIN_EXPIRED_DIAGNOSTIC),
+    kind: DiagnosticKind::LoginExpired,
     error: None,
     details: None,
   }]);
@@ -567,18 +574,8 @@ fn wrapped_stream<Options: Clone + Send + Sync + 'static>(
     let original = Arc::clone(&original);
     let bound: BoundDispatch = Arc::new(move |model, context, replacement| {
       let mut attempt = options.clone();
-      if let Some(mut next) = replacement {
+      if let Some(next) = replacement {
         let initial = request(&mut attempt);
-        if let Some(key) = initial
-          .headers
-          .as_mut()
-          .and_then(|headers| headers.shift_remove(IDEMPOTENCY_KEY_HEADER))
-        {
-          next
-            .headers
-            .get_or_insert_with(Default::default)
-            .insert(IDEMPOTENCY_KEY_HEADER.to_owned(), key);
-        }
         initial.account = next.account;
         initial.api_key = next.api_key;
         initial.headers = next.headers;
@@ -645,9 +642,16 @@ impl Transport {
     &self,
     model: &Model,
     context: &TranscriptContext,
-    request: ProviderRequestOptions,
+    mut request: ProviderRequestOptions,
     carried: &CarriedOptions,
   ) -> AssistantMessageEventStream {
+    if let Some((key, max_retries)) = &carried.launch {
+      request.max_retries = *max_retries;
+      request
+        .headers
+        .get_or_insert_with(Default::default)
+        .insert(IDEMPOTENCY_KEY_HEADER.to_owned(), Some(key.clone()));
+    }
     if let Some(bound) = &carried.bound {
       return bound(model, context, Some(request));
     }
@@ -755,13 +759,7 @@ fn original_dispatch(
           },
         )
         .await?
-        .ok_or_else(|| {
-          eukhe_ai::utils::diagnostics::ErrorObject::new(format!(
-            "{MISSING_KEY_PREFIX}{}",
-            request_model.provider
-          ))
-          .thrown()
-        })?;
+        .ok_or_else(|| eukhe_ai::api::no_api_key_error(&request_model.provider))?;
       if let Some(base_url) = resolution.auth.base_url.filter(|url| !url.is_empty()) {
         request_model.base_url = base_url;
       }
@@ -1089,6 +1087,7 @@ struct MoveRequest<'a> {
   failed_backups: &'a [(String, String)],
   images: bool,
   accounts_out: Option<Why>,
+  transmission: Transmission,
 }
 
 impl MoveRequest<'_> {
@@ -1119,10 +1118,31 @@ enum Move {
   Ends(Why),
 }
 
-fn sticky_backup(inner: &Inner, requested: Model) -> (String, Model) {
+fn lasting(inner: &Inner, model: &Model) -> bool {
+  inner
+    .models
+    .get_provider(model.provider.as_str())
+    .is_some_and(|provider| provider.dedups_requests)
+}
+
+fn admits(inner: &Inner, candidate: &Model, facts: Transmission) -> bool {
+  eukhe_bend::expect_core(
+    eukhe_bend::Entry::Transmission,
+    transmission::admit(Transmission {
+      candidate_lasting: lasting(inner, candidate),
+      ..facts
+    }),
+  )
+}
+
+fn sticky_backup(inner: &Inner, requested: Model, facts: Transmission) -> (String, Model) {
   let reference = model_reference(&requested);
   let serving = inner.backup_serving.lock().unwrap_or_else(poisoned);
-  let model = serving.get(&reference).cloned().unwrap_or(requested);
+  let model = serving
+    .get(&reference)
+    .filter(|model| admits(inner, model, facts))
+    .cloned()
+    .unwrap_or(requested);
   (reference, model)
 }
 
@@ -1196,7 +1216,7 @@ async fn backup_move(
           tried: reference == request.primary_reference || request.failed_backup(model),
           dead: parked.contains_key(&reference),
           credentialed: credentialed(model),
-          allowed: allowlist_allows(settings, model),
+          allowed: allowlist_allows(settings, model) && admits(inner, model, request.transmission),
           images: model_serves_images(request.images, model),
           exhausted: backups::quota_exhausted(
             QuotaBoard::latest(model.provider.as_str()).as_ref(),
@@ -1248,6 +1268,7 @@ async fn model_move(
         && model_serves_images(request.images, model)
         && !request.failed_backup(model)
         && !parked.contains_key(&model_reference(model))
+        && admits(inner, model, request.transmission)
     };
     let candidates: Vec<Model> = fallback::configured_models(settings, &available)
       .into_iter()
@@ -1297,8 +1318,6 @@ async fn model_move(
     Step::Keep | Step::Hold { .. } => Move::Stays,
   }
 }
-
-pub(super) const MISSING_KEY_PREFIX: &str = "No API key for provider: ";
 
 fn failure_why(
   inner: &Inner,

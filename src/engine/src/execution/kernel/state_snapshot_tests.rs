@@ -22,8 +22,8 @@ fn storage_snapshots_move_to_the_work_root() {
   let storage = agent_dir.join("sessions/019a");
   let old = storage.join("kernels/conv-1");
   std::fs::create_dir_all(&old).unwrap();
-  std::fs::write(snapshot_path_in(&old), "dill").unwrap();
-  std::fs::write(manifest_path_in(&old), "{}").unwrap();
+  std::fs::write(old.join("kernel-state.dill"), "dill").unwrap();
+  std::fs::write(old.join("kernel-state.json"), "{}").unwrap();
   std::fs::write(storage.join("main.jsonl"), "{}\n").unwrap();
   move_storage_snapshots(&agent_dir, &storage).unwrap();
   move_storage_snapshots(&agent_dir, &storage).unwrap();
@@ -46,17 +46,5 @@ fn storage_snapshots_move_to_the_work_root() {
       Some("{}\n".to_owned()),
       true,
     )
-  );
-}
-
-#[test]
-fn paths_match_ts_layout() {
-  assert_eq!(
-    snapshot_path_in("/tmp/art"),
-    PathBuf::from("/tmp/art/kernel-state.dill")
-  );
-  assert_eq!(
-    manifest_path_in("/tmp/art"),
-    PathBuf::from("/tmp/art/kernel-state.json")
   );
 }

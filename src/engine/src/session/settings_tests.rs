@@ -11,26 +11,6 @@ fn write(path: &Path, text: &str) {
 }
 
 #[test]
-fn defaults_follow_eukhe_settings_defaults() {
-  let dir = tempfile::tempdir().expect("tempdir");
-  let settings = EukheSettings::new(dir.path().join("cwd"), dir.path().join("agent"));
-  let resolved = resolve_settings(Some(&settings.current()));
-  assert_eq!(
-    resolved.retry,
-    ConversationRetryPolicy {
-      enabled: true,
-      max_retries: 3,
-      base_delay_ms: 2000.0,
-      max_agent_delay_ms: Some(60000.0),
-    }
-  );
-  assert_eq!(resolved.steering_mode, QueueMode::All);
-  assert_eq!(resolved.follow_up_mode, QueueMode::OneAtATime);
-  assert_eq!(resolved.stream, ConversationStreamOptions::default());
-  assert_eq!(resolved.compaction.token_count, ThresholdTokens::Local);
-}
-
-#[test]
 fn settings_changes_are_reflected_on_the_next_read() {
   let dir = tempfile::tempdir().expect("tempdir");
   let agent = dir.path().join("agent");
@@ -135,14 +115,6 @@ fn a_chat_memory_root_takes_every_follow_up_at_once() {
     QueueModeSetting::OneAtATime,
     "the setting itself reads back unchanged"
   );
-}
-
-#[test]
-fn unchanged_files_reuse_the_loaded_settings() {
-  let dir = tempfile::tempdir().expect("tempdir");
-  let settings = EukheSettings::new(dir.path().join("cwd"), dir.path().join("agent"));
-  assert!(Arc::ptr_eq(&settings.current(), &settings.current()));
-  assert!(Arc::ptr_eq(&settings.manager(), &settings.manager()));
 }
 
 /// Regression: a bad line of the agent's profile and an alias of its

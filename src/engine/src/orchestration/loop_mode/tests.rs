@@ -387,7 +387,7 @@ async fn a_condition_in_words_is_decided_by_a_model_judge() {
 
 #[tokio::test]
 async fn a_judge_that_cannot_decide_ends_the_loop() {
-  let lab = open(vec![answer("one"), answer("Maybe."), answer("no")]).await;
+  let lab = open(vec![answer("one"), answer("PASS2"), answer("no")]).await;
   lab
     .run("/loop 5 --until the README explains every flag")
     .await;
@@ -396,13 +396,7 @@ async fn a_judge_that_cannot_decide_ends_the_loop() {
     lab.sent().await,
     sends("the README explains every flag", &[1])
   );
-  assert_eq!(
-        lab.notices().await,
-        vec![
-            "Loop stopped: the judge could not decide (its reply starts with neither PASS nor FAIL: Maybe.)."
-                .to_owned()
-        ]
-    );
+  assert!(matches!(lab.notices().await.as_slice(), [notice] if notice.contains("PASS2")));
   let status = lab.status().await;
   assert_eq!(
     (status.state.phase, status.verdict),

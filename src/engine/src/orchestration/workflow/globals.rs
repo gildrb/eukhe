@@ -133,7 +133,7 @@ async fn update_run(
 
 #[derive(Debug, Clone, PartialEq)]
 pub(super) struct AgentOptions {
-  pub(super) label: Option<String>,
+  pub(super) label: String,
   pub(super) phase: Option<String>,
   pub(super) schema: Option<Value>,
   pub(super) model: Option<String>,
@@ -145,6 +145,18 @@ pub(super) struct AgentOptions {
 pub(super) enum Access {
   ReadOnly,
   Writes(Vec<String>),
+}
+
+fn assignment(access: &Access, phase: Option<&str>, ordinal: u32) -> String {
+  let (role, path) = match access {
+    Access::ReadOnly => ("Reader", None),
+    Access::Writes(paths) => ("Writer", paths.first()),
+  };
+  let name = format!("{} {ordinal}", phase.unwrap_or(role));
+  match path {
+    Some(path) => format!("{name} · {path}"),
+    None => name,
+  }
 }
 
 const AGENT_KEYS: [&str; 6] = ["label", "phase", "schema", "model", "effort", "scope"];
@@ -167,7 +179,10 @@ pub(super) enum WorkflowOptionError {
 }
 
 /// # Errors
-pub(super) fn agent_options(options: &Value) -> Result<AgentOptions, WorkflowOptionError> {
+pub(super) fn agent_options(
+  options: &Value,
+  ordinal: u32,
+) -> Result<AgentOptions, WorkflowOptionError> {
   let Value::Object(object) = options else {
     return Err(WorkflowOptionError::NotObject);
   };
@@ -193,9 +208,11 @@ pub(super) fn agent_options(options: &Value) -> Result<AgentOptions, WorkflowOpt
     || WorkflowOptionError::NoScope,
   )?
   .map_or(Access::ReadOnly, Access::Writes);
+  let label = text("label")?;
+  let phase = text("phase")?;
   Ok(AgentOptions {
-    label: text("label")?,
-    phase: text("phase")?,
+    label: label.unwrap_or_else(|| assignment(&access, phase.as_deref(), ordinal)),
+    phase,
     schema,
     model: text("model")?,
     thinking: text("effort")?,
@@ -324,10 +341,11 @@ fn call_of(args: &Value, global: &str) -> SessionResult<Call> {
   };
   let prompt = string_field(args, global, "prompt")?;
   let raw_options = args.get("options").cloned().unwrap_or_else(|| json!({}));
-  let options =
-    agent_options(&raw_options).map_err(|error| SessionError::type_error(error.to_string()))?;
+  let ordinal = number("ordinal")?;
+  let options = agent_options(&raw_options, ordinal)
+    .map_err(|error| SessionError::type_error(error.to_string()))?;
   Ok(Call {
-    ordinal: number("ordinal")?,
+    ordinal,
     occurrence: number("occurrence")?,
     prompt,
     raw_options,
@@ -338,11 +356,7 @@ fn call_of(args: &Value, global: &str) -> SessionResult<Call> {
 fn fresh_row(run_id: &str, call: &Call) -> AgentRow {
   AgentRow {
     ordinal: call.ordinal,
-    label: call
-      .options
-      .label
-      .clone()
-      .unwrap_or_else(|| note_of(&call.prompt).chars().take(48).collect()),
+    label: call.options.label.clone(),
     phase: call.options.phase.clone(),
     status: WorkflowAgentStatus::Queued,
     key: resume_key(&call.prompt, &call.raw_options, call.occurrence),
@@ -548,7 +562,12 @@ async fn batch(
             let failed: std::collections::HashSet<_> = children
               .children
               .values()
-              .filter(|child| child.run.failure() == Some(ChildFailure::Handback))
+              .filter(|child| {
+                matches!(
+                  child.run.failure(),
+                  Some(ChildFailure::Handback | ChildFailure::Acceptance)
+                )
+              })
               .map(|child| child.session_id.as_str())
               .collect();
             if !failed.is_empty() {

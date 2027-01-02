@@ -580,7 +580,9 @@ async fn spawn(
               outcome: TaskOutcome::Failed {
                 error: TaskOutcomeError {
                   message: format!("{error:#}"),
-                  detail: None,
+                  detail: crate::execution::kernel::shared::host_failure_kind(&error)
+                    .map(|kind| to_json(&ChildFailure::Provider { kind }))
+                    .transpose()?,
                 },
                 result: None,
               },
@@ -765,6 +767,7 @@ enum Seen {
   Answered {
     answer_preview: Option<String>,
     acceptance: Option<RlmChildVerdict>,
+    rejection: Option<String>,
     work: HandBack,
   },
 }
@@ -796,27 +799,37 @@ fn watched_next(
     Call::Settles(why) => (why, false),
   };
   let report = match (seen, why) {
-        (Seen::Answered { answer_preview, acceptance, work }, None | Some(Report::Completed | Report::Failed)) => {
+        (Seen::Answered { answer_preview, acceptance, rejection, work }, None | Some(Report::Completed | Report::Failed)) => {
             let pending_stopped = match &work {
                 HandBack::Finished => None,
                 HandBack::Stopped(stopped) => Some(stopped.clone()),
             };
             row.answered(answer_preview.clone(), acceptance.clone(), pending_stopped);
-            match (&row.handback, work) {
-                (Some(outcome @ HandbackOutcome::Failed { .. }), _) => ChildReport::Failed {
+            match (rejection, &row.handback, work) {
+                (Some(error), _, _) => {
+                    row.reject_answer(ChildFailure::Acceptance, error.clone());
+                    ChildReport::Failed {
+                        session_name: row.session_name.clone(),
+                        failure: Some(ChildFailure::Acceptance),
+                        error,
+                        handback: None,
+                        acceptance: acceptance.or_else(|| row.run.acceptance().cloned()),
+                    }
+                }
+                (_, Some(outcome @ HandbackOutcome::Failed { .. }), _) => ChildReport::Failed {
                     session_name: row.session_name.clone(),
                     failure: Some(ChildFailure::Handback),
                     error: outcome.text(),
                     handback: None,
                     acceptance,
                 },
-                (_, HandBack::Finished) => ChildReport::CompletedWithoutReply {
+                (_, _, HandBack::Finished) => ChildReport::CompletedWithoutReply {
                     session_name: row.session_name.clone(),
                     last_assistant_text_preview: answer_preview,
                     handback: row.handback.clone(),
                     acceptance,
                 },
-                (_, HandBack::Stopped(stopped)) => ChildReport::Stopped {
+                (_, _, HandBack::Stopped(stopped)) => ChildReport::Stopped {
                     session_name: row.session_name.clone(),
                     stopped,
                     last_assistant_text_preview: answer_preview,
@@ -948,6 +961,15 @@ async fn watch(
         } => (
           Seen::Answered {
             answer_preview,
+            rejection: match &acceptance {
+              Some(verdict) if !verdict.label.passed() => {
+                Some(format!("Child acceptance: {}", verdict.label.text()))
+              }
+              None if task.input.accept.is_some() => {
+                Some("Child returned no verdict for its assigned acceptance checks".to_owned())
+              }
+              _ => None,
+            },
             acceptance,
             work: HandBack::of(&task.input.items, items.as_ref()),
           },
@@ -1067,6 +1089,13 @@ async fn watch(
     None
   };
   let ending = ended && redone.is_none();
+  let rejected = matches!(
+    seen,
+    Seen::Answered {
+      rejection: Some(_),
+      ..
+    }
+  );
   if ending {
     services.release(&runtime, &identity.session_id).await?;
   }
@@ -1076,7 +1105,7 @@ async fn watch(
   let (handback, patch) = if !ending {
     (None, None)
   } else if let Some(request) = writer {
-    if answered {
+    if answered && !rejected {
       let mut integrated =
         interruptible(&signal, hand_back(services.host.as_ref(), request.clone())).await?;
       if let HandbackOutcome::Done { handback } = &mut integrated {
@@ -1121,7 +1150,7 @@ async fn watch(
   let tree_spawn = task.input.tree;
   let recorder = services.semantic_edges.clone();
   let finished = stopped.is_none();
-  let called = if matches!(handback, Some(HandbackOutcome::Failed { .. })) {
+  let called = if rejected || matches!(handback, Some(HandbackOutcome::Failed { .. })) {
     Some(call(Obs::Broke))
   } else {
     called

@@ -6,6 +6,7 @@ use eukhe_ai::api::{
   CancelDeferredFn, ClassifyFn, FetchDeferredFn, GenerateImagesFn, StreamFn, StreamSimpleFn,
 };
 use eukhe_ai::models::{Models, Provider};
+use eukhe_ai::quirks::cache_write_1h_multiplier;
 use eukhe_ai::utils::context_tokens::model_tokenizer;
 use eukhe_ai::utils::event_stream::{AssistantMessageEventStream, StreamCancellation};
 use eukhe_budget::{actual_spend, worst_case_cost_micros, RequestBound, Use, REQUEST_MIN_MS};
@@ -250,6 +251,7 @@ fn gate_classify(gate: Arc<BudgetGate>, inner: ClassifyFn) -> ClassifyFn {
             billed_input_tokens: model.context_window,
             output_cap: CLASSIFY_OUTPUT_CAP,
             price_multiplier: 1.0,
+            cache_write_1h_multiplier: cache_write_1h_multiplier(&model.id),
           },
         ),
         tokens: model.context_window.saturating_add(CLASSIFY_OUTPUT_CAP),

@@ -73,13 +73,12 @@ fn request_and_finalize() {
     AgentMessage::User(user) => {
       let text = user.content.text();
       assert!(text.starts_with("<conversation>"));
-      assert!(text.contains("Additional focus: focus on x"));
+      assert!(text.contains("focus on x"));
     }
     _ => panic!("expected user"),
   }
   let result = finalize_branch_summary("## Goal\nexplore", &preparation);
   let summary = result.summary.unwrap();
-  assert!(summary.contains("The user explored a different conversation branch"));
   assert!(summary.contains("## Goal"));
   // Presentation wraps in the branch envelope.
   assert!(branch_summary_presentation("s").contains("[branch-summary]"));

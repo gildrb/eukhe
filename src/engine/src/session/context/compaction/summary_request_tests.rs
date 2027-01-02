@@ -115,9 +115,7 @@ fn summarization_request_carries_the_recent_state_anchor() {
   let anchor_start = text.find("<recent-state-anchor>").expect("anchor block");
   let anchor_end = text.find("</recent-state-anchor>").expect("anchor close");
   assert!(previous_end < anchor_start && anchor_start < anchor_end);
-  assert!(text.contains(
-            "<recent-state-anchor>\nNewest assistant message that stays retained below the summary. The conversation to summarize is older than this anchor; the retained messages below are authoritative, so treat this anchor, not the conversation above, as the current state.\n\nthe newest kept-tail text\n</recent-state-anchor>\n\n"
-        ));
+  assert!(text[anchor_start..anchor_end].contains("the newest kept-tail text"));
   // Without an anchor the request carries no anchor block.
   let request = build_summarization_request(
     std::slice::from_ref(&user("the conversation")),

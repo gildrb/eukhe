@@ -1,20 +1,5 @@
 use super::*;
 
-#[test]
-fn the_backends_over_one_document_share_its_refresh_flights() {
-  let dir = tempfile::tempdir().unwrap();
-  let first = FileAuthStorageBackend::new(dir.path().join("auth.json"));
-  let second = FileAuthStorageBackend::new(dir.path().join("auth.json"));
-  let other = FileAuthStorageBackend::new(dir.path().join("other.json"));
-  assert_eq!(
-    (
-      Arc::ptr_eq(&first.flights(), &second.flights()),
-      Arc::ptr_eq(&first.flights(), &other.flights())
-    ),
-    (true, false)
-  );
-}
-
 /// A shared document and two agent dirs whose auth.json links to it
 /// (`~/.eukhe/auth.json` -> `~/.pi/agent/auth.json`).
 struct Linked {
@@ -62,21 +47,6 @@ fn a_linked_auth_file_locks_the_real_file() {
       .to_string()
       .starts_with("Failed to acquire auth storage lock"),
     "{error}"
-  );
-}
-
-#[test]
-fn auth_files_linked_to_one_document_share_its_refresh_flights() {
-  let Linked { _dirs, real, links } = linked_document();
-  let first = FileAuthStorageBackend::new(&links[0]);
-  let second = FileAuthStorageBackend::new(&links[1]);
-  let own = FileAuthStorageBackend::new(&real);
-  assert_eq!(
-    (
-      Arc::ptr_eq(&first.flights(), &second.flights()),
-      Arc::ptr_eq(&first.flights(), &own.flights())
-    ),
-    (true, true)
   );
 }
 

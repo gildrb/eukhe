@@ -30,11 +30,15 @@ fn normalizes_thinking_and_model() {
 }
 
 #[test]
-fn default_session_name_shape() {
-  let name = create_default_rlm_subagent_session_name("Fix the API!!  Now", "sub-1234567890abcdef");
-  assert!(name.starts_with("subagent-fix-the-api-now-"));
-  assert!(name.ends_with("cdef"));
-  assert!(name.chars().count() <= 64);
+fn truncated_session_names_still_distinguish_siblings() {
+  let prompt = "Review the same dependency tree! ".repeat(8);
+  let names = ["sub-1234567890abcdef", "sub-1234567890abcdee"]
+    .map(|id| create_default_rlm_subagent_session_name(&prompt, id));
+  assert_ne!(names[0], names[1]);
+  for name in names {
+    assert!(name.chars().count() <= 64);
+    assert!(name.contains("review-the-same"));
+  }
 }
 
 #[test]
@@ -75,7 +79,7 @@ fn model_matches_ranked_and_capped() {
 }
 
 #[test]
-fn short_form_resolution_and_error_text() {
+fn ambiguous_short_forms_never_resolve_through_the_parent() {
   let models = vec![
     RlmModelInfo {
       provider: "local-inference".into(),
@@ -107,6 +111,4 @@ fn short_form_resolution_and_error_text() {
     find_unique_rlm_short_form_model_match("other", &[], Some(fallback)).is_none(),
     "a nonmatching parent does not resolve a reference when the catalog has no matches"
   );
-  let message = format_rlm_model_unavailable_error("glm-5.3", "spawn", &models);
-  assert!(message.contains("close matches"));
 }

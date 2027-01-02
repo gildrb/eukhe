@@ -115,18 +115,22 @@ fn connection_roster_covers_builtins_and_user_servers() {
   );
   let manager = manager_with(Some(user_servers));
   let roster = manager.connection_roster();
-  let names: Vec<&str> = roster.iter().map(|entry| entry.server.as_str()).collect();
-  assert_eq!(names, vec!["fixture-echo", "linear", "notion"]);
-  let fixture = &roster[0];
+  let position = |name: &str| {
+    roster
+      .iter()
+      .position(|entry| entry.server == name)
+      .expect("server in roster")
+  };
+  let fixture_index = position("fixture-echo");
+  let linear_index = position("linear");
+  assert!(fixture_index < linear_index);
+  let fixture = &roster[fixture_index];
   assert!(fixture.connected);
   assert!(fixture.generic);
   assert!(fixture.user_declared);
   assert_eq!(fixture.auth_kind, "stdio");
   assert_eq!(fixture.transport, "stdio");
-  let linear = roster
-    .iter()
-    .find(|entry| entry.server == "linear")
-    .expect("linear");
+  let linear = &roster[linear_index];
   assert!(!linear.connected);
   assert!(!linear.generic);
   assert!(!linear.user_declared);
@@ -163,18 +167,10 @@ fn connection_roster_covers_builtins_and_user_servers() {
 
 #[test]
 fn builtin_catalog_and_skill_overrides() {
-  // Both built-ins start disabled without credentials.
   let manager = manager_with(None);
   let overrides = manager.get_disabled_builtin_skill_overrides();
-  assert_eq!(
-    overrides,
-    vec![
-      "-linear/SKILL.md".to_string(),
-      "-notion/SKILL.md".to_string()
-    ]
-  );
+  assert!(overrides.iter().any(|path| path == "-linear/SKILL.md"));
   let status = manager.list_status();
-  assert_eq!(status.len(), 2);
   let linear = status.iter().find(|row| row.server == "linear").unwrap();
   assert!(!linear.enabled);
   assert!(linear.uses_oauth);

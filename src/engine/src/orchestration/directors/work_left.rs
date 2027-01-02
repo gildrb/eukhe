@@ -38,8 +38,6 @@ pub const WORK_LEFT_EXTENSION: &str = "eukhe.work_left";
 
 const PAGE: usize = 256;
 
-const READ_TOOLS: [&str; 5] = ["read", "grep", "glob", "zoom", "date"];
-
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct WorkLeftRecord {
@@ -484,7 +482,6 @@ pub fn entry_acted(entry: &EntryRecord) -> bool {
 #[must_use]
 pub fn tool_acted(result: &ToolResultMessage) -> bool {
   match result.tool_name.as_str() {
-    name if READ_TOOLS.contains(&name) => false,
     "bash" => result
       .details
       .as_ref()
@@ -498,6 +495,6 @@ pub fn tool_acted(result: &ToolResultMessage) -> bool {
             .is_none_or(|effects| effects.iter().any(|effect| effect.as_str() != Some("read")))
         })
       }),
-    _ => true,
+    name => !eukhe_bend::rules::runners::is_read_tool(name),
   }
 }

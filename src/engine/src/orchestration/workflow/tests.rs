@@ -236,16 +236,16 @@ fn a_write_outside_the_scope_returns_as_a_conflict() {
 
 #[test]
 fn an_agent_without_a_scope_is_a_read_only_help_leaf() {
-  let options = agent_options(&json!({ "label": "look" })).expect("options");
+  let options = agent_options(&json!({ "label": "look" }), 1).expect("options");
   assert_eq!(
     (
       options.clone(),
       spawn_kwargs("wf1-1", &options, &Spawn::Help),
-      agent_options(&json!({ "scope": [] })),
+      agent_options(&json!({ "scope": [] }), 1),
     ),
     (
       AgentOptions {
-        label: Some("look".to_owned()),
+        label: "look".to_owned(),
         phase: None,
         schema: None,
         model: None,
@@ -290,14 +290,7 @@ fn a_writing_leaf_spawns_with_its_place_in_the_batch() {
   .expect("plan");
   let crowned = crown(&batch).expect("crown");
   let right = place(&batch, &crowned, 2).expect("place");
-  let options = AgentOptions {
-    label: None,
-    phase: None,
-    schema: None,
-    model: None,
-    thinking: None,
-    access: Access::Writes(vec!["crates/b".to_owned()]),
-  };
+  let options = agent_options(&json!({"scope": ["crates/b"]}), 2).expect("writer");
   let spawn = Spawn::Leaf {
     batch: tree::batch_key("wf1", 1),
     units: 2,
@@ -319,7 +312,7 @@ fn a_writing_leaf_spawns_with_its_place_in_the_batch() {
       },
       json!({
           "name": "wf1-2",
-          "label": null,
+          "label": "Writer 2 · crates/b",
           "phase": null,
           "model": null,
           "thinking": null,
@@ -1260,11 +1253,30 @@ return JSON.stringify(results);";
 
   #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
   async fn swarm_toggle_composes_with_inline_autonomous_and_research_tasks() -> anyhow::Result<()> {
+    let plain = "square 1 to 12";
+    swarm_tasks(&[
+      ("/autonomous on square 1 to 12", "/autonomous off", plain),
+      ("/autoresearch square 1 to 12", "/autoresearch off", plain),
+    ])
+    .await
+  }
+
+  #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+  async fn slash_args_verbatim_submits_literal_budget_tasks_for_both_aliases() -> anyhow::Result<()>
+  {
+    let literal = "--max-turns=7\t\"平方  1–12\"\n  keep\u{2003}this  \r\n";
+    let short = format!("/auto on\u{2003}\t--\n\u{a0}{literal}");
+    let long = format!("/autonomous on\n\u{3000}--\t\r\n{literal}");
+    swarm_tasks(&[
+      (&short, "/auto off", literal),
+      (&long, "/autonomous off", literal),
+    ])
+    .await
+  }
+
+  async fn swarm_tasks(cases: &[(&str, &str, &str)]) -> anyhow::Result<()> {
     let cx = &BACKGROUND_CONTEXT;
-    for (task, stop) in [
-      ("/autonomous on square 1 to 12", "/autonomous off"),
-      ("/autoresearch square 1 to 12", "/autoresearch off"),
-    ] {
+    for &(task, stop, expected) in cases {
       let dir = tempfile::tempdir()?;
       let load = watch::Sender::new(Load::default());
       let provider = Provider {
@@ -1329,7 +1341,7 @@ return JSON.stringify(results);";
         .entries(ConversationEntryQuery::default(), 100, None, cx)
         .await?;
       let goals = entries.items.iter().flat_map(|entry| entry.model.iter().flatten()).filter(|message| {
-        matches!(message, Message::User(message) if matches!(&message.content, UserContent::Text(text) if text == "square 1 to 12"))
+        matches!(message, Message::User(message) if matches!(&message.content, UserContent::Text(text) if text == expected))
       }).count();
       assert_eq!(goals, 1, "{task}");
       session.close(cx).await?;

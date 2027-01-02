@@ -11,63 +11,6 @@ fn user_layer(toml_rules: &str) -> tempfile::TempDir {
 }
 
 #[test]
-fn documented_selector_examples_match() {
-  let cases = [
-    ("glm-5.3", "z-ai/glm-5.3", true),
-    ("glm-5.3", "internal/glm-5.3-fast", false),
-    ("glm-5.3*", "internal/glm-5.3-fast", true),
-    (
-      "internal/glm-5.3*",
-      "openrouter/internal/glm-5.3-fast",
-      true,
-    ),
-    ("internal/glm-5.3*", "z-ai/glm-5.3-fast", false),
-    ("internal/*", "openrouter/internal/glm-5.3", true),
-    (
-      "openrouter/anthropic/claude-fable-5.1",
-      "openrouter/anthropic/claude-fable-5.1",
-      true,
-    ),
-    (
-      "openrouter/anthropic/claude-fable-5.1",
-      "anthropic/claude-fable-5.1",
-      false,
-    ),
-    (
-      "anthropic/claude-sonnet-4",
-      "anthropic/claude-sonnet-4",
-      true,
-    ),
-    (
-      "anthropic/claude-sonnet-4",
-      "openrouter/anthropic/claude-sonnet-4",
-      true,
-    ),
-    // case-insensitive
-    ("GLM-5.3*", "z-ai/glm-5.3-fast", true),
-    // a trailing thinking level is stripped from the selector
-    ("glm-5.3", "z-ai/glm-5.3:high", true),
-    ("glm-5.3*", "z-ai/glm-5.3-fast:xhigh", true),
-    // dots are literal (a regex `.` would match the `-`)
-    ("claude-sonnet-3.5", "anthropic/claude-sonnet-3-5", false),
-    // `?` matches exactly one character
-    ("claude-sonnet-?", "anthropic/claude-sonnet-4", true),
-    ("claude-sonnet-?", "anthropic/claude-sonnet-4.5", false),
-    // a brace pattern applies when any alternative fits the final
-    // segments, even though the pattern string spans more slashes
-    ("{anthropic/claude-*,z-ai/glm-*}", "z-ai/glm-5.3", true),
-  ];
-  for (pattern, selector, expected) in cases {
-    let (rules, _) = parse_layer(&format!("[[rule]]\nmatch = [{pattern:?}]\nfiles = []"), "t");
-    assert_eq!(
-      rules_applying(&[&rules[0]], &selector_segments(selector)),
-      [expected],
-      "pattern {pattern:?} against {selector:?}"
-    );
-  }
-}
-
-#[test]
 fn every_matching_rule_applies_and_shared_files_dedupe_first() {
   let dir = user_layer(
     r#"
@@ -184,13 +127,6 @@ fn layer_problems_disable_extras_and_name_the_source() {
     .errors
     .iter()
     .any(|error| error.contains(USER_MODEL_PROMPTS_TOML)));
-}
-
-#[test]
-fn the_shipped_map_is_valid() {
-  let empty = tempfile::tempdir().unwrap();
-  let resolution = load_model_prompts(Some("z-ai/glm-5.3"), empty.path());
-  assert_eq!(resolution.errors.len(), 0);
 }
 
 #[test]

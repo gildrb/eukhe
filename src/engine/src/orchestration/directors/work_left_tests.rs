@@ -22,7 +22,7 @@ use futures::FutureExt;
 
 use super::work_left::{work_left_hook, WorkLeftHost};
 use super::{
-  director_state, left_continuation, run_left, tool_acted, DirectorLimits, WorkLeftOutcome,
+  director_state, run_left, tool_acted, DirectorLimits, WorkLeftOutcome,
   DIRECTOR_NOTICE_CUSTOM_TYPE,
 };
 use crate::acceptance::{Judge, JudgeQuestion, JudgeReply, JudgeRequest};
@@ -198,6 +198,20 @@ fn notices(entries: &[eukhe_durable::types::EntryRecord]) -> Vec<String> {
     .collect()
 }
 
+fn assert_work_delivered(entries: &[eukhe_durable::types::EntryRecord], items: &[&str]) {
+  let texts = user_texts(entries);
+  let continuation = &texts[1];
+  let notices = notices(entries);
+  assert_eq!(notices.len(), 1);
+  for &item in items {
+    assert!(
+      continuation.contains(item),
+      "missing from continuation: {item}"
+    );
+    assert!(notices[0].contains(item), "missing from notice: {item}");
+  }
+}
+
 #[tokio::test]
 async fn an_answer_that_asks_to_go_on_continues_the_run_without_the_user() {
   let WorkLeftSetup { setup, judge, .. } = work_left_setup(vec![
@@ -215,23 +229,15 @@ async fn an_answer_that_asks_to_go_on_continues_the_run_without_the_user() {
   harness.wait_for_idle(cx()).await.expect("idle");
 
   let entries = entries(&root).await;
+  assert_work_delivered(&entries, &["step 2: migrate the callers"]);
   assert_eq!(
     (
       user_origins(&entries),
-      user_texts(&entries).get(1).cloned(),
-      notices(&entries),
       judge.asked(),
       setup.faux.get_pending_response_count(),
     ),
     (
       vec![InputOrigin::User, InputOrigin::Director],
-      Some(left_continuation(&[
-        "step 2: migrate the callers".to_owned()
-      ])),
-      vec![
-        "The final answer left task work undone (step 2: migrate the callers); the run went on."
-          .to_owned()
-      ],
       vec![
         "Step 1 is done. Should I continue with step 2?".to_owned(),
         "Step 2 is done: the callers are migrated.".to_owned(),
@@ -363,8 +369,8 @@ async fn an_answer_that_leaves_only_the_users_steps_stands() {
 #[tokio::test]
 async fn a_failing_test_the_agent_can_fix_is_still_work_left() {
   let items = [
-    "Fix the parser panic on empty input lines".to_owned(),
-    "Get the failing parse_empty_line test passing".to_owned(),
+    "Fix the parser panic on empty input lines",
+    "Get the failing parse_empty_line test passing",
   ];
   let WorkLeftSetup { setup, judge, .. } = work_left_setup(vec![
     verdict(&format!("FAIL\n{}", items.join("\n"))),
@@ -382,24 +388,14 @@ async fn a_failing_test_the_agent_can_fix_is_still_work_left() {
   harness.wait_for_idle(cx()).await.expect("idle");
 
   let entries = entries(&root).await;
+  assert_work_delivered(&entries, &items);
   assert_eq!(
     (
       user_origins(&entries),
-      user_texts(&entries).get(1).cloned(),
-      notices(&entries),
       judge.asked().len(),
       setup.faux.get_pending_response_count(),
     ),
-    (
-      vec![InputOrigin::User, InputOrigin::Director],
-      Some(left_continuation(&items)),
-      vec![format!(
-        "The final answer left task work undone ({}); the run went on.",
-        items.join("; ")
-      )],
-      2,
-      0,
-    )
+    (vec![InputOrigin::User, InputOrigin::Director], 2, 0,)
   );
   harness.close(cx()).await.expect("close");
 }
@@ -596,12 +592,22 @@ async fn the_chain_ends_after_stall_steps_continuations_without_new_work() {
   submit(&root, "do both steps").await;
   harness.wait_for_idle(cx()).await.expect("idle");
 
+  let state = director_state(&harness, root.id(), cx())
+    .await
+    .expect("read");
+  assert_eq!(
+    state
+      .work_left
+      .map(|record| (record.stalls, record.outcome)),
+    Some((2, WorkLeftOutcome::Yield))
+  );
+  let left = run_left(&harness, &root, cx()).await.expect("read");
+  assert!(matches!(left.as_deref(), Some([reason]) if reason.contains("no progress")));
   assert_eq!(
     (
       user_origins(&entries(&root).await),
       judge.asked().len(),
       setup.faux.get_pending_response_count(),
-      run_left(&harness, &root, cx()).await.expect("read"),
     ),
     (
       vec![
@@ -611,9 +617,6 @@ async fn the_chain_ends_after_stall_steps_continuations_without_new_work() {
       ],
       2,
       1,
-      Some(vec![
-        "no progress: 2 continuations in a row made no tool call with a new result".to_owned()
-      ]),
     )
   );
   harness.close(cx()).await.expect("close");

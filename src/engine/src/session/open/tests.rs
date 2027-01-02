@@ -434,6 +434,104 @@ async fn a_model_reads_then_edits_through_the_wire_tools() {
   session.close(cx()).await.expect("close");
 }
 
+#[tokio::test]
+async fn restart_and_new_input_preserve_a_returned_automatic_review() -> anyhow::Result<()> {
+  use eukhe_durable::harness::types::ConversationAbortOptions;
+  use eukhe_types::acceptance::{AcceptanceLabel, CheckSpec};
+
+  use crate::orchestration::autonomous::tests::blocked;
+
+  let fixture = fixture();
+  let file = fixture.cwd.join("decoder.py");
+  let source = "def decode(data):\n    return data.strip()\n";
+  std::fs::write(&file, source)?;
+  let tag = eukhe_docs::file_hash(source);
+  let (repair, mut reached) = blocked();
+  fixture.faux.set_responses(vec![
+    tool_call(
+      "read",
+      serde_json::json!({"i": "Reading decoder", "path": "decoder.py"}),
+      "read-decoder",
+    ),
+    tool_call(
+      "edit",
+      serde_json::json!({"i": "Removing decoder", "input": format!("[decoder.py#{tag}]\nREM")}),
+      "remove-decoder",
+    ),
+    answer("Migrated the decoder."),
+    answer("FAIL\nThe replacement is missing."),
+    repair,
+  ]);
+  let mut config = fixture.config(fixture.jsonl());
+  config.model = Some(fixture.model().into());
+  let session = open_session(config.clone(), cx()).await?;
+  let task = "Move the decoder to codec.py.";
+  session
+    .root()
+    .submit(InputSubmissionDraft::new(task), cx())
+    .await?;
+  tokio::time::timeout(std::time::Duration::from_secs(5), reached.wait_for(|v| *v)).await??;
+  assert!(!file.try_exists()?);
+  let returned = session.acceptance_state(&session.main(), cx()).await?;
+  assert_eq!(returned.checks[0].spec, CheckSpec::intent());
+  assert_eq!(
+    (returned.label, returned.tries),
+    (AcceptanceLabel::Failed, 1)
+  );
+  assert!(returned.last_end.is_none());
+  session
+    .root()
+    .abort(ConversationAbortOptions::default(), cx())
+    .await?;
+  session.harness().wait_for_idle(cx()).await?;
+  session.close(cx()).await?;
+
+  let session = open_session(config, cx()).await?;
+  let correction = "Use parser.py instead of codec.py.";
+  let judge = FauxResponseStep::factory(move |context, _, _, _| {
+    let prompt = context
+      .messages()
+      .iter()
+      .rev()
+      .find_map(text_of)
+      .expect("judge prompt");
+    assert!(
+      prompt.contains(task) && prompt.contains(correction),
+      "{prompt}"
+    );
+    assert!(prompt.contains("--- decoder.py\n[removed]"), "{prompt}");
+    Ok(faux_assistant_message(
+      "FAIL\nparser.py is missing.",
+      FauxAssistantMessageOptions::default(),
+    ))
+  });
+  let mut responses = vec![answer("Already done."), judge];
+  responses.extend((returned.tries..returned.max_returns).map(|_| answer("No further edits.")));
+  responses.push(answer("Unexpected extra repair."));
+  fixture.faux.set_responses(responses);
+  ask(&session, correction).await;
+  session.harness().wait_for_idle(cx()).await?;
+  let settled = session.acceptance_state(&session.main(), cx()).await?;
+  assert_eq!(settled.revision, returned.revision);
+  assert_eq!(settled.label, AcceptanceLabel::Failed);
+  assert_eq!(
+    settled.last_end.expect("settled").returns,
+    returned.max_returns
+  );
+  assert_eq!(fixture.faux.get_pending_response_count(), 1);
+
+  fixture
+    .faux
+    .set_responses(vec![answer("A decoder reads encoded data.")]);
+  ask(&session, "What is a decoder?").await;
+  session.harness().wait_for_idle(cx()).await?;
+  let next = session.acceptance_state(&session.main(), cx()).await?;
+  assert_eq!(next.checks, []);
+  assert!(next.last_end.is_none());
+  session.close(cx()).await?;
+  Ok(())
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_session_without_a_kernel_creates_a_file_through_the_write_tool() {
   struct EnvVar(&'static str, Option<std::ffi::OsString>);

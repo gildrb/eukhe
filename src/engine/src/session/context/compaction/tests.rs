@@ -1,10 +1,13 @@
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
+use std::time::Duration;
 
 use eukhe_ai::models::{create_models, CreateModelsOptions, Models};
 use eukhe_ai::providers::faux::{
   faux_assistant_message, faux_provider, faux_text, FauxAssistantMessageOptions,
   FauxProviderHandle, FauxResponseStep, RegisterFauxProviderOptions,
 };
+use eukhe_ai::utils::event_stream::AssistantMessageEventStream;
 use eukhe_ai::utils::text::MessageContent;
 use eukhe_chord::context::BACKGROUND_CONTEXT;
 use eukhe_durable::entries::{CompactionData, CompactionSummary, COMPACTION_ENTRY};
@@ -15,7 +18,9 @@ use eukhe_durable::types::{
   CommitChange, CommitPublication, EntryHead, SubmissionStatus, TaskOutcome, TaskStatus,
   TypedEntryDraft,
 };
-use eukhe_types::pi_ai::{AssistantMessage, Message, StopReason, UserContent, UserMessage};
+use eukhe_types::pi_ai::{
+  AssistantMessage, AssistantMessageEvent, Message, StopReason, UserContent, UserMessage,
+};
 use tempfile::TempDir;
 use tokio::sync::Notify;
 
@@ -56,6 +61,10 @@ impl Fixture {
   }
 
   async fn open(&self) -> EukheSession {
+    self.open_with(|_| {}).await
+  }
+
+  async fn open_with(&self, configure: impl FnOnce(&mut SessionConfig)) -> EukheSession {
     let mut config = SessionConfig::new(
       self.dir.path().join("agent"),
       self.dir.path().join("work"),
@@ -80,6 +89,7 @@ impl Fixture {
         .unwrap_or_else(PoisonError::into_inner)
         .push(delta.to_owned());
     }));
+    configure(&mut config);
     open_session(config, cx()).await.expect("session opens")
   }
 
@@ -169,6 +179,97 @@ async fn the_summary_lands_wrapped_and_streams_its_deltas() {
     .clone();
   assert_eq!(deltas.concat(), "the story of the turn".to_owned());
   session.close(cx()).await.unwrap();
+}
+
+fn emit_delta(stream: &AssistantMessageEventStream, text: &str) {
+  stream.push_partial(&stop_message(text), |partial| {
+    AssistantMessageEvent::TextDelta {
+      content_index: 0,
+      delta: text.to_owned(),
+      partial,
+    }
+  });
+}
+
+#[tokio::test]
+async fn abort_and_deadline_drop_a_stalled_summary_without_placing_or_forwarding_late_text() {
+  for abort in [true, false] {
+    let fixture = Fixture::new();
+    std::fs::write(
+      fixture.dir.path().join("agent").join("settings.json"),
+      r#"{"compaction":{"keepRecentTokens":1,"maxRequestMs":50}}"#,
+    )
+    .expect("summary deadline");
+    let now = Arc::new(AtomicU32::new(1_000));
+    let clock = Arc::clone(&now);
+    let (send_delta, mut deltas) = tokio::sync::mpsc::unbounded_channel();
+    let session = fixture
+      .open_with(move |config| {
+        config.now = Some(Arc::new(move || f64::from(clock.load(Ordering::SeqCst))));
+        config.summary_delta = Some(Arc::new(move |text| {
+          send_delta.send(text.to_owned()).expect("delta receiver");
+        }));
+      })
+      .await;
+    fixture.turn(&session, "keep this request", "answer").await;
+    let root = session.root();
+    let before = root.context(cx(), ContextOptions::default()).await.unwrap();
+    let (send, mut calls) = tokio::sync::mpsc::unbounded_channel();
+    let mut provider = fixture.faux.provider.clone();
+    provider.stream_simple = Arc::new(move |_, _, options| {
+      let stream = AssistantMessageEventStream::new();
+      let signal = options
+        .stream
+        .request
+        .signal
+        .expect("provider cancellation");
+      send.send((stream.clone(), signal)).expect("call receiver");
+      stream
+    });
+    fixture.models.set_provider(provider);
+    tokio::time::timeout(Duration::from_secs(5), async {
+      let task = root.compact(None, cx()).await.unwrap();
+      let (stream, signal) = calls.recv().await.expect("summary request");
+      emit_delta(&stream, "unfinished");
+      assert_eq!(deltas.recv().await.as_deref(), Some("unfinished"));
+      assert!(!signal.aborted());
+      if abort {
+        session
+          .harness()
+          .abort_task(task.erase(), cx())
+          .await
+          .unwrap();
+      } else {
+        now.store(1_050, Ordering::SeqCst);
+      }
+      let settled = session.harness().wait_for_task(task, cx()).await.unwrap();
+      if abort {
+        assert!(matches!(settled.outcome, TaskOutcome::Aborted { .. }));
+      } else {
+        assert!(matches!(settled.outcome, TaskOutcome::Failed { .. }));
+      }
+      signal.cancelled().await;
+      emit_delta(&stream, "late text");
+      if abort {
+        stream.end(Some(stop_message("late summary")));
+      }
+      // On timeout the provider never sends a terminal event. Its receiver
+      // must still disappear, rather than keep a detached drain alive.
+      let receiver = stream.downgrade();
+      drop(stream);
+      receiver.closed().await;
+      root.wait_for_idle(cx()).await.unwrap();
+      assert_eq!(
+        root.context(cx(), ContextOptions::default()).await.unwrap(),
+        before
+      );
+      assert!(calls.is_empty(), "unexpected second summary request");
+      assert!(deltas.is_empty(), "summary delta escaped after settlement");
+    })
+    .await
+    .expect("compaction must settle before the provider responds");
+    session.close(cx()).await.unwrap();
+  }
 }
 
 #[tokio::test]

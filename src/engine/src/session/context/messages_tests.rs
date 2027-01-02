@@ -8,10 +8,9 @@ fn provider_retry_outcome_row_is_the_one_line_and_never_context() {
   let recovered =
     create_provider_retry_outcome_message(true, 3, "429 Too many concurrent requests");
   assert_eq!(recovered.custom_type, PROVIDER_RETRY_OUTCOME_CUSTOM_TYPE);
-  assert_eq!(
-    recovered.content,
-    UserContent::Text("Recovered after 3 retries: 429 Too many concurrent requests".to_string())
-  );
+  let text = recovered.content.text();
+  assert_eq!(text.lines().count(), 1);
+  assert!(text.contains("429 Too many concurrent requests"));
   assert!(recovered.display);
   assert_eq!(
     recovered.details,
@@ -22,12 +21,22 @@ fn provider_retry_outcome_row_is_the_one_line_and_never_context() {
     }))
   );
   let exhausted = create_provider_retry_outcome_message(false, 2, "provider down");
+  let text = exhausted.content.text();
+  assert_eq!(text.lines().count(), 1);
+  assert!(text.contains("provider down"));
   assert_eq!(
-    exhausted.content,
-    UserContent::Text("! Error: Retry failed after 2 attempts: provider down".to_string())
+    exhausted.details,
+    Some(serde_json::json!({
+        "success": false,
+        "attempts": 2,
+        "finalError": "provider down",
+    }))
   );
   // The disclosure never enters the model context.
-  let converted = convert_to_llm(&[AgentMessage::Custom(recovered)]);
+  let converted = convert_to_llm(&[
+    AgentMessage::Custom(recovered),
+    AgentMessage::Custom(exhausted),
+  ]);
   assert!(
     converted.is_empty(),
     "outcome row must not convert to LLM context"
@@ -57,11 +66,13 @@ fn bash_output_fences_and_status() {
     Some("/tmp/full.txt"),
   );
   assert!(rendered.contains("```\nhas `ticks` inside\n```")); // default fence
-  assert!(rendered.contains("Command exited with code 1"));
-  assert!(rendered.ends_with("<harness>\n[info] Output bounded. 9 bytes (2 lines) omitted after line 1. Full output: /tmp/full.txt\n</harness>"));
-  assert!(bash_output_to_text("", None, false, None, None).contains("(no output)"));
-  let cancelled = bash_output_to_text("x", None, true, None, None);
-  assert!(cancelled.contains("(command cancelled)"));
+  assert!(rendered.contains("code 1"));
+  assert!(rendered.contains("9 bytes (2 lines)"));
+  assert!(rendered.contains("after line 1"));
+  assert!(rendered.contains("/tmp/full.txt"));
+  let cancelled = bash_output_to_text("x", Some(17), true, None, None);
+  assert!(cancelled.contains("cancelled"));
+  assert!(!cancelled.contains("17"));
   // A 3-backtick run in the output forces a 4-backtick fence.
   let fenced = bash_output_to_text("a ``` b", None, false, None, None);
   assert!(fenced.contains("````\na ``` b\n````"));
@@ -215,13 +226,9 @@ fn async_bash_completion_message_matches_the_ts_shape() {
   assert_eq!(message.custom_type, "async_bash_completion");
   assert!(message.display);
   assert_eq!(message.timestamp, 1_000);
-  assert_eq!(
-            message.content,
-            UserContent::Text(
-                "[bash-done pid:4321 exit:0]\n\nResume your work using the result below.\n\nCommand: \"sleep 12; echo RW_WAKE_DONE\""
-                    .to_string()
-            )
-        );
+  let text = message.content.text();
+  assert!(text.starts_with("[bash-done pid:4321 exit:0]"));
+  assert!(text.ends_with("\"sleep 12; echo RW_WAKE_DONE\""));
   let details = message.details.unwrap();
   assert_eq!(details["pid"], 4321);
   assert_eq!(details["command"], "sleep 12; echo RW_WAKE_DONE");
@@ -229,8 +236,9 @@ fn async_bash_completion_message_matches_the_ts_shape() {
   // A nonzero exit and embedded quotes round the same shape.
   let message = create_job_settled_message(&bash(11, "echo \"done\" && exit 2", 2), 2_000);
   assert_eq!(message.timestamp, 2_000);
-  assert!(matches!(message.content, UserContent::Text(text)
-            if text.starts_with("[bash-done pid:11 exit:2]\n\nResume your work using the result below.\n\nCommand: \"echo \\\"done\\\" && exit 2\"")));
+  let text = message.content.text();
+  assert!(text.starts_with("[bash-done pid:11 exit:2]"));
+  assert!(text.ends_with(r#""echo \"done\" && exit 2""#));
   let details = message.details.unwrap();
   assert_eq!(details["exitCode"], 2);
 }
@@ -246,21 +254,18 @@ fn a_stopped_bash_completion_names_its_stopper() {
     stopped_by: Some(eukhe_types::job::BashStopper::Agent),
   };
   let message = create_job_settled_message(&settled, 3_000);
+  let text = message.content.text();
+  assert!(text.starts_with("[bash-done pid:77 exit:-15 stopped-by:agent]"));
+  assert!(text.ends_with("\"python -m http.server 8774\""));
   assert_eq!(
-            (message.content, message.details),
-            (
-                UserContent::Text(
-                    "[bash-done pid:77 exit:-15 stopped-by:agent]\n\nResume your work using the result below.\n\nCommand: \"python -m http.server 8774\""
-                        .to_string()
-                ),
-                Some(serde_json::json!({
-                    "pid": 77,
-                    "command": "python -m http.server 8774",
-                    "exitCode": -15,
-                    "stoppedBy": "agent",
-                })),
-            )
-        );
+    message.details,
+    Some(serde_json::json!({
+        "pid": 77,
+        "command": "python -m http.server 8774",
+        "exitCode": -15,
+        "stoppedBy": "agent",
+    }))
+  );
 }
 
 #[test]
@@ -272,13 +277,10 @@ fn a_settled_bash_row_previews_a_long_command() {
     stopped_by: None,
   };
   let message = create_job_settled_message(&settled, 3_000);
-  assert_eq!(
-            message.content,
-            UserContent::Text(
-                "[bash-done pid:99 exit:0]\n\nResume your work using the result below.\n\nCommand: \"echo hi ... (+3 more lines)\""
-                    .to_string()
-            )
-        );
+  let text = message.content.text();
+  assert!(text.starts_with("[bash-done pid:99 exit:0]"));
+  assert!(text.ends_with("\"echo hi ... (+3 more lines)\""));
+  assert!(!text.contains("echo there"));
   // The ledger keeps the whole script for undo, /effects and checks.
   assert_eq!(
     message
@@ -301,13 +303,9 @@ fn a_settled_cell_row_carries_its_report_and_output() {
   };
   let message = create_job_settled_message(&settled, 3_000);
   assert_eq!(message.custom_type, JOB_SETTLED_CUSTOM_TYPE);
-  assert_eq!(
-    message.content,
-    UserContent::Text(
-      "[job-settled job:cell-1 status:ok]\n\nResume your work using the result below.\n\nslept\n42"
-        .to_owned()
-    )
-  );
+  let text = message.content.text();
+  assert!(text.starts_with("[job-settled job:cell-1 status:ok]"));
+  assert!(text.ends_with("slept\n42"));
   assert_eq!(
     message.details,
     Some(serde_json::json!({
@@ -367,14 +365,12 @@ fn a_single_oversized_utf8_output_line_is_bounded_at_character_boundaries() {
   };
 
   let message = create_job_settled_message(&settled, 5_000);
-  assert_eq!(
-            message.content,
-            UserContent::Text(format!(
-                "[job-settled job:cell-3 status:ok]\n\nResume your work using the result below.\n\n{}\n... (604 bytes omitted, 1800 bytes total)\n{}",
-                "a".repeat(599),
-                "c".repeat(597),
-            ))
-        );
+  let text = message.content.text();
+  assert!(text.ends_with(&format!(
+    "{}\n... (604 bytes omitted, 1800 bytes total)\n{}",
+    "a".repeat(599),
+    "c".repeat(597),
+  )));
   assert_eq!(
     message.details,
     Some(serde_json::json!({
@@ -385,6 +381,23 @@ fn a_single_oversized_utf8_output_line_is_bounded_at_character_boundaries() {
         "outputTruncated": true,
     }))
   );
+}
+
+#[test]
+fn shell_output_with_a_prompt_prefix_keeps_both_edges() {
+  for (prefix, suffix) in [("", ""), ("first\n", "\nlast")] {
+    let output = format!("{prefix}$ {}{}{suffix}", "a".repeat(850), "b".repeat(850));
+    let settled = JobSettled::Shell {
+      job: eukhe_types::job::JobId::new("shell-1").expect("id"),
+      status: eukhe_types::job::CellStatus::Ok,
+      output,
+    };
+    let message = create_job_settled_message(&settled, 5_000);
+    let text = message.content.text();
+    assert!(text.contains(&format!("{prefix}$ {}", "a".repeat(200))));
+    assert!(text.ends_with(&format!("{}{suffix}", "b".repeat(200))));
+    assert!(!text.contains("aaaabbbb"));
+  }
 }
 
 #[test]
@@ -402,7 +415,7 @@ fn bash_execution_becomes_user_text() {
   let converted = convert_to_llm(std::slice::from_ref(&bash));
   match &converted[0] {
     AgentMessage::User(user) => {
-      assert!(user.content.text().starts_with("Ran `cargo test`"));
+      assert!(user.content.text().contains("`cargo test`"));
       assert!(user.content.text().contains("```"));
     }
     _ => panic!("expected user"),

@@ -15,8 +15,6 @@ use super::resolver::model_key;
 
 static BUILT_IN_CATALOG: LazyLock<ModelCatalog> = LazyLock::new(ModelCatalog::new);
 
-pub(crate) const LOGIN_EXPIRED_REPORT: &str = "The stored login expired and its refresh failed.";
-
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct ResolvedRequestAuth {
   pub ok: bool,
@@ -261,7 +259,9 @@ impl ModelRegistry {
       .api_key
       .or_else(|| config.and_then(ProviderConfig::configured_api_key));
     if let (None, Some(refresh_error)) = (&api_key, stored.refresh_error) {
-      return failure(format!("{refresh_error}\n\n{LOGIN_EXPIRED_REPORT}"));
+      return failure(format!(
+        "{refresh_error}\n\nThe stored login expired and its refresh failed."
+      ));
     }
     let mut headers: BTreeMap<String, String> = BTreeMap::new();
     if let Some(config) = config {

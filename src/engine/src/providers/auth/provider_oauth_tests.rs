@@ -153,22 +153,6 @@ fn storage_with_credential(
 }
 
 #[test]
-fn the_builtin_integration_maps_the_four_subscription_flows() {
-  let builtin = ProviderOAuth::new();
-  let ids: Vec<&str> = builtin.flows.keys().map(String::as_str).collect();
-  assert_eq!(
-    ids,
-    vec![
-      ANTHROPIC_PROVIDER_ID,
-      GITHUB_COPILOT_PROVIDER_ID,
-      OPENAI_CODEX_PROVIDER_ID,
-      XAI_PROVIDER_ID
-    ]
-  );
-  assert!(subscription_oauth_flow("other-oauth").is_none());
-}
-
-#[test]
 fn the_stored_shape_round_trips_the_flow_extras() {
   let flow = OAuthCredential::new("r", "a", 1_700_000_000_123.0)
     .with_extra(

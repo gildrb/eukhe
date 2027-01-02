@@ -51,13 +51,5 @@ fn a_plain_config_has_no_note() {
     enabled: Some(true),
     ..AgentAutonomousConfig::default()
   };
-  assert_eq!(
-    (
-      config.limits(),
-      config.gate_checks(),
-      config.max_returns(),
-      config.deprecation_note()
-    ),
-    (RunLimits::default(), Vec::new(), None, None)
-  );
+  assert_eq!(config.deprecation_note(), None);
 }

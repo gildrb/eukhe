@@ -60,7 +60,7 @@ impl CompactionKernelProbe for ScriptedProbe {
 /// the wire, and the custom role wrapper around it.
 #[test]
 fn notice_row_is_display_false_without_details() {
-  let row = notice_message(notice_content(None, Some(&["v".to_string()])));
+  let row = notice_message(notice_content(None, Some(&["retained_var".to_string()])));
   assert_eq!(row.custom_type, IPYTHON_STATE_CUSTOM_TYPE);
   assert!(!row.display);
   assert_eq!(row.details, None);
@@ -69,10 +69,9 @@ fn notice_row_is_display_false_without_details() {
   assert_eq!(wire["customType"], "ipython_state");
   assert_eq!(wire["display"], false);
   assert!(wire.get("details").is_none());
-  assert_eq!(
-            wire["content"],
-            "[python-state]\n\nYour Python kernel persisted through compaction; its remaining variables, imports, and helpers are still available. These names are still defined: v."
-        );
+  let content = wire["content"].as_str().expect("notice text");
+  assert!(content.starts_with("[python-state]"));
+  assert!(content.contains("retained_var"));
 }
 
 /// The capture guards (TS `_syncKernelStateAfterCompaction`'s early
@@ -93,11 +92,5 @@ async fn capture_guards_match_ts() {
   // without the detail arm.
   let listing_failed = ScriptedProbe::running(None, None);
   let content = capture_notice_content(&listing_failed).await;
-  assert_eq!(
-            content,
-            Some(
-                "[python-state]\n\nYour Python kernel persisted through compaction; its remaining variables, imports, and helpers are still available."
-                    .to_string()
-            )
-        );
+  assert_eq!(content, Some(notice_content(None, None)));
 }

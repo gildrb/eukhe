@@ -708,10 +708,7 @@ impl LoopHost {
       (_, JudgeReply::Unavailable(why)) => (LoopEvidence::Unruled, why),
       (_, JudgeReply::Text(text)) => (
         LoopEvidence::Unruled,
-        format!(
-          "its reply starts with neither PASS nor FAIL: {}",
-          text.trim()
-        ),
+        format!("expected PASS or FAIL, got: {}", text.trim()),
       ),
     }))
   }

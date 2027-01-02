@@ -3,6 +3,32 @@ use eukhe_types::pi_ai::StreamFailureKind;
 use eukhe_types::workflow::{WorkflowRunState, WorkflowSize};
 
 #[test]
+fn unlabeled_calls_keep_prompts_out_of_both_rosters_without_changing_replay_keys(
+) -> anyhow::Result<()> {
+  let prompt = "Private task: inspect the incident";
+  for (options, responsibility) in [
+    (json!({}), "Reader 7"),
+    (json!({"phase": "Triage"}), "Triage"),
+    (json!({"scope": ["src/計測.rs"]}), "src/計測.rs"),
+    (json!({"label": "Coverage", "phase": "Proofs"}), "Coverage"),
+  ] {
+    let args = json!({"ordinal": 7, "occurrence": 2, "prompt": prompt, "options": options});
+    let call = call_of(&args, "wf.agent")?;
+    let row = fresh_row("31", &call);
+    assert_eq!(row.key, resume_key(prompt, &options, 2));
+    assert!(row.label.contains(responsibility), "{}", row.label);
+    assert!(!row.label.contains("Private"));
+    assert_eq!(row.child_name.as_deref(), Some("wf31-7"));
+    for name in ["wf31-7", "wf31-7r"] {
+      let kwargs = spawn_kwargs(name, &call.options, &Spawn::Help);
+      assert_eq!(kwargs["name"], name);
+      assert_eq!(kwargs["label"], row.label);
+    }
+  }
+  Ok(())
+}
+
+#[test]
 fn settlement_before_first_observation_never_publishes_running() -> anyhow::Result<()> {
   let mut attempt = Attempt {
     ordinal: 1,
@@ -93,6 +119,7 @@ fn cancellation_between_observation_and_commit_preserves_terminal_rows() -> anyh
 fn every_child_failure_is_failed_or_restartable_never_an_answer() {
   let failures = [
     ChildFailure::Aborted,
+    ChildFailure::Acceptance,
     ChildFailure::Handback,
     ChildFailure::Interrupted,
     ChildFailure::WorkerExited,

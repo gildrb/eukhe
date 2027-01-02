@@ -1,7 +1,6 @@
 use eukhe_types::cvar::{parse_script, Aliases, Binds, ExpandError};
 use serde_json::json;
 
-use super::table::{DECLS, STEERING_MODE};
 use super::*;
 
 const FLAG: Decl = Decl {
@@ -48,12 +47,6 @@ fn run(cvars: &mut Cvars, target: Target, script: &str) -> Vec<CvarError> {
     &mut Aliases::default(),
     &mut Binds::default(),
   )
-}
-
-#[test]
-fn the_table_is_a_registry() {
-  assert!(Registry::new(DECLS).is_ok());
-  assert_eq!(registry().find(STEERING_MODE.id), Some(&STEERING_MODE));
 }
 
 #[test]

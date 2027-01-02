@@ -184,9 +184,12 @@ pub fn answer_from_reply(
   question: &ClassifierQuestion,
   labels: &[String],
   keys: &[String],
-  reply: &str,
+  reply: &eukhe_tiny::ChatReply,
 ) -> Option<ClassifierAnswer> {
-  let index = eukhe_tiny::parse_label(reply, labels)?;
+  if reply.stop == eukhe_tiny::StopReason::Length {
+    return None;
+  }
+  let index = eukhe_tiny::parse_label(&reply.text, labels)?;
   let probabilities: Vec<f64> = (0..keys.len())
     .map(|at| if at == index { 1.0 } else { 0.0 })
     .collect();
@@ -223,8 +226,7 @@ pub async fn judge_all(
     let labeled = render_question(context, id).map_err(JudgeError::Render)?;
     let request = eukhe_tiny::judge_request(&labeled.content, &labeled.labels);
     let reply = client.chat(model, request).await?;
-    let Some(answer) = answer_from_reply(question, &labeled.labels, &labeled.keys, &reply.text)
-    else {
+    let Some(answer) = answer_from_reply(question, &labeled.labels, &labeled.keys, &reply) else {
       return Err(JudgeError::NotALabel {
         model: model.id,
         reply: reply.text.trim().to_owned(),
