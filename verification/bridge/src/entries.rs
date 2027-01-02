@@ -320,6 +320,8 @@ pub enum Entry {
   CompactDeadline = 495,
   /// `bend/ffi_vim.bend`: a call.
   Vim = 496,
+  /// `bend/ffi_request_owner.bend`: a call.
+  RequestOwner = 497,
 }
 
 impl Entry {
@@ -482,6 +484,7 @@ impl Entry {
     Entry::ProbeSchedule,
     Entry::CompactDeadline,
     Entry::Vim,
+    Entry::RequestOwner,
   ];
 
   /// The id `bend/core.bend` dispatches on.

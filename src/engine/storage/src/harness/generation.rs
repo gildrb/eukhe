@@ -29,8 +29,8 @@ use eukhe_ai::utils::context_tokens::{message_tokens, model_tokenizer};
 use eukhe_ai::utils::transcript::get_current_tools;
 use eukhe_bend::rules::infer_force::{self, Offer};
 use eukhe_bend::rules::infer_threshold::Over;
-use eukhe_bend::rules::once::Mode;
 use eukhe_bend::rules::overflow;
+use eukhe_bend::rules::request_owner::{Action, Mode};
 use eukhe_chord::context::{create_context_key, Context, ContextKey};
 use eukhe_chord::delta::Draft;
 use eukhe_chord::json::{to_json, JsonValue};
@@ -850,17 +850,19 @@ async fn request(task: Current, runtime: Runtime, cx: Context) -> SessionResult<
     .get_provider(&reference.provider)
     .is_some_and(|provider| provider.dedups_requests);
   let resends = runtime.settings().request_resends;
-  match resend::decide(sends, dedups, resends, Mode::Resume)? {
-    resend::Send::Go => {}
-    resend::Send::Interrupted | resend::Send::Unsent => {
+  match resend::decide(
+    sends,
+    dedups,
+    resends,
+    attempt,
+    runtime.settings().retry.max_retries,
+    Mode::Resume,
+  )? {
+    Action::Go => {}
+    Action::Retry { cut, next } => {
       let target = format!("{}/{}", reference.provider, reference.model_id);
-      let cut = resend::Cut::of(Mode::Resume, dedups);
-      if attempt > u64::from(runtime.settings().retry.max_retries) {
-        return resend::fail_interrupted(&runtime, attempt, &target, key.as_deref(), cut, &cx)
-          .await;
-      }
       let next = GenerationCheckpoint::Prepare {
-        attempt: attempt + 1,
+        attempt: next,
         compacted,
         overflow: None,
         threshold: false,
@@ -870,6 +872,15 @@ async fn request(task: Current, runtime: Runtime, cx: Context) -> SessionResult<
       };
       return resend::go_on_interrupted(&runtime, attempt, &target, key.as_deref(), cut, next, &cx)
         .await;
+    }
+    Action::End { cut } => {
+      let target = format!("{}/{}", reference.provider, reference.model_id);
+      return resend::fail_interrupted(&runtime, attempt, &target, key.as_deref(), cut, &cx).await;
+    }
+    Action::Silent => {
+      return Err(SessionError::error(
+        "A resumable provider request owner returned a stop action",
+      ));
     }
   }
   let history = RequestHistory::new(&runtime, cutoff);

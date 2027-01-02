@@ -103,6 +103,7 @@ import ./ffi_rebase.bend as ffi_rebase
 import ./ffi_redirect_input.bend as ffi_redirect_input
 import ./ffi_refine_plan.bend as ffi_refine_plan
 import ./ffi_replace.bend as ffi_replace
+import ./ffi_request_owner.bend as ffi_request_owner
 import ./ffi_restart_turn.bend as ffi_restart_turn
 import ./ffi_retry.bend as ffi_retry
 import ./ffi_retry_idle.bend as ffi_retry_idle
@@ -456,6 +457,8 @@ def ffi.go(+entry: U32, input: String) -> String:
       ffi_compact_deadline.ffi(input)
     case 496:
       ffi_vim.ffi(input)
+    case 497:
+      ffi_request_owner.ffi(input)
     case _:
       W.err("unknown entry")
 

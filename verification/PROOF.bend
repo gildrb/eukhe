@@ -4896,3 +4896,13 @@ import ./proof/vim_buffer/vim_buffer_x_undo_restores.bend as PVimBufferXUndoRest
 import ./proof/vim_buffer/vim_buffer_yank_line_keeps_history.bend as PVimBufferYankLineKeepsHistory
 import ./proof/vim_buffer/vim_buffer_yank_line_keeps_text.bend as PVimBufferYankLineKeepsText
 import ./proof/vim_buffer/vim_buffer_yank_line_sets_clip.bend as PVimBufferYankLineSetsClip
+import ./proof/request_owner/request_owner_decide_matches_spec.bend as PRequestOwnerDecideMatchesSpec
+import ./proof/request_owner/request_owner_retry_next_attempt.bend as PRequestOwnerRetryNextAttempt
+import ./proof/request_owner/request_owner_stop_never_sends.bend as PRequestOwnerStopNeverSends
+import ./proof/request_owner/request_owner_stop_unsent_silent.bend as PRequestOwnerStopUnsentSilent
+import ./proof/request_owner/request_owner_undeclared_never_sends.bend as PRequestOwnerUndeclaredNeverSends
+import ./proof/request_owner/request_owner_dedup_within_cap_sends.bend as PRequestOwnerDedupWithinCapSends
+import ./proof/request_owner/request_owner_dedup_beyond_cap_stops.bend as PRequestOwnerDedupBeyondCapStops
+import ./proof/request_owner/request_owner_retry_within_bound.bend as PRequestOwnerRetryWithinBound
+import ./proof/request_owner/request_owner_fail_past_bound.bend as PRequestOwnerFailPastBound
+import ./proof/request_owner/request_owner_wire_valid.bend as PRequestOwnerWireValid

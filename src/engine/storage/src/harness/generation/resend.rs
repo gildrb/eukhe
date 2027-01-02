@@ -1,4 +1,5 @@
-use eukhe_bend::rules::once::{self, Dedup, Mode, Policy, Record, Seen, Verdict};
+use eukhe_bend::rules::once;
+use eukhe_bend::rules::request_owner::{self, Action, Cut, Dedup, Mode};
 use eukhe_chord::context::Context;
 use eukhe_chord::json::to_json;
 use eukhe_types::budget::dollars;
@@ -15,60 +16,26 @@ use crate::types::{SubmissionSettlement, TaskId};
 
 pub const IDEMPOTENCY_KEY_HEADER: &str = "Idempotency-Key";
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum Send {
-  Go,
-  Interrupted,
-  Unsent,
-}
-
 /// # Errors
-pub(super) fn decide(sends: u32, dedups: bool, resends: u32, mode: Mode) -> SessionResult<Send> {
-  let journal = std::iter::once(Record::Intended).chain((0..sends).map(|_| Record::Started));
+pub(super) fn decide(
+  sends: u32,
+  dedups: bool,
+  resends: u32,
+  attempt: u64,
+  max_retries: u32,
+  mode: Mode,
+) -> SessionResult<Action> {
   let dedup = if dedups {
     Dedup::Lasting
   } else {
     Dedup::Undeclared
   };
-  let policy = Policy::Keyed {
-    dedup,
-    cap: resends,
-  };
-  let (_, verdict) = once::restart(journal, mode, policy, Seen::Dark);
-  if verdict == Verdict::Launch {
-    Ok(Send::Go)
-  } else if verdict == Verdict::Interrupt {
-    Ok(Send::Interrupted)
-  } else if verdict == Verdict::Abandon {
-    Ok(Send::Unsent)
-  } else {
-    Err(SessionError::error(
-      "A provider request is sent, interrupted or unsent at a restart",
-    ))
-  }
+  request_owner::decide(mode, dedup, sends, resends, attempt, max_retries)
+    .map_err(|error| SessionError::error(format!("the request owner core failed: {error}")))
 }
 
 pub(super) fn key(provider_session: &str, task: TaskId, attempt: u64) -> String {
   once::key(provider_session, &format!("request:{task}:{attempt}"))
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum Cut {
-  Undeclared,
-  Capped,
-  Stopped,
-}
-
-impl Cut {
-  pub(super) fn of(mode: Mode, dedups: bool) -> Self {
-    if mode == Mode::Stop {
-      Self::Stopped
-    } else if dedups {
-      Self::Capped
-    } else {
-      Self::Undeclared
-    }
-  }
 }
 
 fn unknown(
@@ -119,9 +86,19 @@ pub(super) fn cut_by_stop(
   key: Option<&str>,
   sends: u32,
 ) -> SessionResult<Option<UnknownEffect>> {
-  match decide(sends, false, runtime.settings().request_resends, Mode::Stop)? {
-    Send::Interrupted => unknown(runtime, attempt, model, key, Cut::Stopped).map(Some),
-    Send::Go | Send::Unsent => Ok(None),
+  match decide(
+    sends,
+    false,
+    runtime.settings().request_resends,
+    0,
+    0,
+    Mode::Stop,
+  )? {
+    Action::End { cut } => unknown(runtime, attempt, model, key, cut).map(Some),
+    Action::Silent => Ok(None),
+    Action::Go | Action::Retry { .. } => Err(SessionError::error(
+      "A stopped provider request owner returned a send action",
+    )),
   }
 }
 

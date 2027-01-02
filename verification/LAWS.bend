@@ -242,3 +242,4 @@ import ./laws/worker_queue.bend as WorkerQueue
 import ./laws/trial_gate.bend as TrialGate
 import ./laws/vim.bend as Vim
 import ./laws/vim_buffer.bend as VimBuffer
+import ./laws/request_owner.bend as RequestOwner
