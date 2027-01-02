@@ -53,5 +53,5 @@ fn an_unregistered_theme_falls_back_to_the_default() {
     resolved.theme,
     Theme::builtin(eukhe_theme::DEFAULT_THEME_NAME, MODE)
   );
-  assert!(!resolved.warnings.is_empty());
+  assert_ne!(resolved.warnings.len(), 0);
 }

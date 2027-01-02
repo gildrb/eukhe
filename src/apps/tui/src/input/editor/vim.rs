@@ -162,8 +162,8 @@ impl Editor {
           self.move_right();
         }
       }
-      "A" => self.move_to_line_end(),
-      "I" => self.move_to_line_start(),
+      "A" | "$" => self.move_to_line_end(),
+      "I" | "0" => self.move_to_line_start(),
       "o" => {
         self.move_to_line_end();
         self.add_new_line();
@@ -175,14 +175,12 @@ impl Editor {
         self.emit(EditorEvent::Changed(self.get_text()));
         self.refresh_autocomplete_after_edit(true);
       }
-      "h" => self.move_left(),
-      "l" => self.move_right(),
-      "j" => self.move_vertical(1),
-      "k" => self.move_vertical(-1),
+      "h" | "backspace" | "left" => self.move_left(),
+      "l" | "right" => self.move_right(),
+      "j" | "down" => self.move_vertical(1),
+      "k" | "up" => self.move_vertical(-1),
       "w" | "e" => self.move_word_forwards(),
       "b" => self.move_word_backwards(),
-      "0" => self.move_to_line_start(),
-      "$" => self.move_to_line_end(),
       "G" => self.move_to_doc_end(),
       "x" => {
         if self.cursor_col < self.lines[self.cursor_line].chars().count() {
@@ -202,11 +200,6 @@ impl Editor {
       "ctrl+r" => self.redo(),
       "/" => self.insert_text_at_cursor("/"),
       "!" => self.insert_text_at_cursor("!"),
-      "backspace" => self.move_left(),
-      "left" => self.move_left(),
-      "right" => self.move_right(),
-      "up" => self.move_vertical(-1),
-      "down" => self.move_vertical(1),
       key if key.chars().count() == 1 => {}
       _ => return false,
     }

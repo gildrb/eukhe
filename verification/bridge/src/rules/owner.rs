@@ -69,6 +69,30 @@ fn flag(value: bool) -> u64 {
   u64::from(value)
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Flag {
+  No,
+  Yes,
+}
+
+impl Flag {
+  #[must_use]
+  pub fn of(value: bool) -> Self {
+    if value {
+      Self::Yes
+    } else {
+      Self::No
+    }
+  }
+
+  fn wire(self) -> u64 {
+    match self {
+      Self::No => 0,
+      Self::Yes => 1,
+    }
+  }
+}
+
 /// # Errors
 pub fn probe(kind: Kind, landed: bool, clean: bool) -> Result<Seen, Error> {
   let mut request = Writer::new();
@@ -80,24 +104,24 @@ pub fn probe(kind: Kind, landed: bool, clean: bool) -> Result<Seen, Error> {
   Entry::Owner.query(&mut request, parse_seen)
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct RestartFacts {
+  pub stored_safe: Flag,
+  pub current_safe: Flag,
+  pub seen: Seen,
+}
+
 /// # Errors
-pub fn restart(
-  kind: Kind,
-  mode: Mode,
-  stored_safe: bool,
-  current_safe: bool,
-  landed: bool,
-  clean: bool,
-) -> Result<Verdict, Error> {
+pub fn restart(kind: Kind, mode: Mode, facts: RestartFacts) -> Result<Verdict, Error> {
   let mut request = Writer::new();
   request
     .nat(1)
     .nat(kind_tag(kind))
     .nat(mode_tag(mode))
-    .nat(flag(stored_safe))
-    .nat(flag(current_safe))
-    .nat(flag(landed))
-    .nat(flag(clean));
+    .nat(facts.stored_safe.wire())
+    .nat(facts.current_safe.wire())
+    .nat(flag(facts.seen == Seen::Landed))
+    .nat(flag(facts.seen == Seen::Clean));
   Entry::Owner.query(&mut request, parse_verdict)
 }
 
@@ -118,15 +142,23 @@ pub fn job(mode: Mode, exit: bool) -> Result<JobAction, Error> {
   })
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SpawnFacts {
+  pub spawned: Flag,
+  pub done: Flag,
+  pub resident: Flag,
+  pub saved: Flag,
+}
+
 /// # Errors
-pub fn spawn(spawned: bool, done: bool, resident: bool, saved: bool) -> Result<SpawnAction, Error> {
+pub fn spawn(facts: SpawnFacts) -> Result<SpawnAction, Error> {
   let mut request = Writer::new();
   request
     .nat(3)
-    .nat(flag(spawned))
-    .nat(flag(done))
-    .nat(flag(resident))
-    .nat(flag(saved));
+    .nat(facts.spawned.wire())
+    .nat(facts.done.wire())
+    .nat(facts.resident.wire())
+    .nat(facts.saved.wire());
   Entry::Owner.query(&mut request, |reader| {
     Ok(match reader.nat()? {
       0 => SpawnAction::Reuse,

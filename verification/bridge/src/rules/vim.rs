@@ -53,15 +53,6 @@ impl State {
 }
 
 impl Command {
-  const ALL: [Command; 6] = [
-    Command::Escape,
-    Command::InsertCommand,
-    Command::StartDelete,
-    Command::StartYank,
-    Command::Motion,
-    Command::Other,
-  ];
-
   fn code(self) -> u64 {
     match self {
       Command::Escape => 0,

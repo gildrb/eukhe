@@ -70,7 +70,7 @@ pub(crate) fn render(
     .filter(|_| ghost.is_none() && editor_lines.len() == 1 && editor_lines[0].is_empty());
   for (index, line) in visible.iter().enumerate() {
     let lead = if index == 0 && scroll_offset == 0 {
-      Span::styled(prompt.to_string(), prompt_style)
+      Span::styled(prompt.clone(), prompt_style)
     } else {
       Span::raw(" ".repeat(prompt_width))
     };

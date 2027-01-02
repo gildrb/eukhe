@@ -364,7 +364,12 @@ impl durable::RlmSubagentHost for SupervisorChildSessions {
       let saved_dir = child_dir.join(&session_id);
       let existing_path = crate::worker::durable_host::session_exists(&saved_dir)?;
       let resident = this.resident_child(&session_id).await?;
-      let spawn_action = owner::spawn(false, done, resident.is_some(), existing_path)?;
+      let spawn_action = owner::spawn(owner::SpawnFacts {
+        spawned: owner::Flag::No,
+        done: owner::Flag::of(done),
+        resident: owner::Flag::of(resident.is_some()),
+        saved: owner::Flag::of(existing_path),
+      })?;
       let open_saved = matches!(spawn_action, SpawnAction::OpenSaved);
       let endpoint = match spawn_action {
         SpawnAction::Reject => {

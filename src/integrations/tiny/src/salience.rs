@@ -117,7 +117,7 @@ pub fn lexical_scores(query: &str, lines: &[&str]) -> Vec<f32> {
       let mut score = 0.0_f32;
       let mut matched = HashSet::new();
       for token in tokenize(line) {
-        if query_terms.contains(&token) && matched.insert(token.clone()) {
+        if query_terms.contains(&token) && matched.insert(token) {
           score += 1.0;
         }
       }

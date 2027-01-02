@@ -332,14 +332,7 @@ async fn execute(task: Running, runtime: Runtime, cx: Context) -> SessionResult<
     }
     Recover::Missing => return Err(missing(&input)),
   };
-  let journal = begin_call(
-    &runtime,
-    Attempt::Rerun,
-    /*changed*/ None,
-    |checkpoint| Some(checkpoint),
-    &cx,
-  )
-  .await?;
+  let journal = begin_call(&runtime, Attempt::Rerun, /*changed*/ None, Some, &cx).await?;
   run(
     &runtime, &input, &call, &tool, arguments, repairs, journal, &cx,
   )
@@ -440,10 +433,11 @@ async fn probed(
   owner::restart(
     kind,
     mode,
-    stored_safe,
-    current_safe,
-    seen == Seen::Landed,
-    seen == Seen::Clean,
+    owner::RestartFacts {
+      stored_safe: owner::Flag::of(stored_safe),
+      current_safe: owner::Flag::of(current_safe),
+      seen,
+    },
   )
   .unwrap_or(Verdict::Interrupt)
 }

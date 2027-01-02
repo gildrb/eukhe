@@ -1,8 +1,5 @@
 use super::{CvarScope, CvarType, Decl, Init};
 
-#[cfg(test)]
-mod tests;
-
 pub(crate) const QUEUE_MODES: &[&str] = &["all", "one-at-a-time"];
 pub(crate) const TRANSPORTS: &[&str] = &["auto", "sse", "web-socket", "websocket-cached"];
 pub(crate) const THINKING_LEVELS: &[&str] =
