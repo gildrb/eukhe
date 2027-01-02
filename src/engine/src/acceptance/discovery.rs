@@ -67,7 +67,17 @@ pub(super) fn discover(cwd: &Path) -> Vec<CheckSpec> {
   if !python.is_empty() {
     checks.push(python_check(cwd, python));
   }
-  checks.extend(bend_check(cwd));
+  if let Ok(CheckSpec::Command {
+    command: proof,
+    protect,
+    ..
+  }) = super::command::bend_check(cwd, None, None)
+  {
+    checks.push(command(
+      &format!("set -o pipefail; {proof} --verdict | grep -Fx 'ALL PROOFS CHECK'"),
+      protect,
+    ));
+  }
   checks
 }
 
@@ -264,6 +274,47 @@ fn node_command(cwd: &Path) -> Option<&'static str> {
   }
 }
 
+fn unittest_suite(source: &str) -> bool {
+  let mut module = false;
+  let mut direct = false;
+  let mut suite = false;
+  for line in source.lines() {
+    let line = line
+      .split_once('#')
+      .map_or(line, |(code, _)| code)
+      .trim_end();
+    if line.is_empty() || line.starts_with(char::is_whitespace) {
+      continue;
+    }
+    let mut words = line.split_ascii_whitespace();
+    match (words.next(), words.next()) {
+      (Some("import"), Some("unittest")) if words.next().is_none() => module = true,
+      (Some("from"), Some("unittest")) if words.eq(["import", "TestCase"]) => direct = true,
+      (Some("class"), Some(_)) => {
+        let Some((_, rest)) = line.split_once('(') else {
+          return false;
+        };
+        let Some((base, tail)) = rest.split_once(')') else {
+          return false;
+        };
+        let imported = match base.trim() {
+          "unittest.TestCase" => module,
+          "TestCase" => direct,
+          _ => false,
+        };
+        if !imported || !tail.trim_start().starts_with(':') {
+          return false;
+        }
+        suite = true;
+      }
+      (Some("def"), Some(name)) if name.starts_with("test") => return false,
+      (Some("async"), Some("def")) => return false,
+      _ => {}
+    }
+  }
+  suite
+}
+
 fn python_check(cwd: &Path, mut files: Vec<String>) -> CheckSpec {
   let under = |dir: &str| files.iter().all(|f| Path::new(f).starts_with(dir));
   let mut runner = if under("tests") {
@@ -279,7 +330,15 @@ fn python_check(cwd: &Path, mut files: Vec<String>) -> CheckSpec {
       files.push(file.to_owned());
     }
   }
-  if text(&cwd.join("pyproject.toml")).is_some_and(|s| s.contains("[tool.pytest")) {
+  if text(&cwd.join("pyproject.toml")).is_some_and(|s| {
+    s.contains("[tool.pytest")
+      || s.parse::<toml::Table>().is_ok_and(|doc| {
+        doc
+          .get("tool")
+          .and_then(|tool| tool.get("pytest"))
+          .is_some()
+      })
+  }) {
     files.push("pyproject.toml".to_owned());
   }
   let parent = files.first().and_then(|f| Path::new(f).parent());
@@ -291,7 +350,7 @@ fn python_check(cwd: &Path, mut files: Vec<String>) -> CheckSpec {
           .file_name()
           .and_then(|name| name.to_str())
           .is_some_and(|name| name.starts_with("test"))
-        && text(&cwd.join(file)).is_some_and(|s| s.contains("unittest") && s.contains("TestCase"))
+        && text(&cwd.join(file)).is_some_and(|s| unittest_suite(&s))
     })
   {
     runner = match parent.and_then(Path::to_str) {
@@ -333,40 +392,6 @@ fn make_test(cwd: &Path) -> Option<&'static str> {
   None
 }
 
-fn bend_check(cwd: &Path) -> Option<CheckSpec> {
-  for folder in ["", "verification"] {
-    let dir = cwd.join(folder);
-    if !dir.symlink_metadata().is_ok_and(|m| m.is_dir()) {
-      continue;
-    }
-    let entry = Path::new(folder).join("PROOF.bend");
-    let Some(proof) = text(&cwd.join(&entry)) else {
-      continue;
-    };
-    let mut laws = Assets::default();
-    laws.scan(cwd, &dir.join("laws"), 4, |path| extension(path) == "bend");
-    let mut protect = laws.paths;
-    if regular(&dir.join("LAWS.bend"), MAX_DECLARATION) {
-      protect.push(Path::new(folder).join("LAWS.bend").to_str()?.to_owned());
-    }
-    if proof.trim().is_empty()
-      || (protect.is_empty() && !proof.lines().any(|s| s.starts_with("law ")))
-    {
-      continue;
-    }
-    if regular(&dir.join("LAWS.lock"), MAX_DECLARATION) {
-      protect.push(Path::new(folder).join("LAWS.lock").to_str()?.to_owned());
-    }
-    let entry = entry.to_str()?;
-    protect.push(entry.to_owned());
-    return Some(command(
-      &format!("set -o pipefail; bend {entry} --verdict | grep -Fx 'ALL PROOFS CHECK'"),
-      protect,
-    ));
-  }
-  None
-}
-
 #[cfg(test)]
 mod tests {
   use super::*;
@@ -382,6 +407,65 @@ mod tests {
       fs::write(path, body)?;
     }
     Ok(dir)
+  }
+
+  #[test]
+  fn proof_checks_cover_deep_helpers_and_reject_a_broken_import() -> io::Result<()> {
+    let dir = project(&[
+      ("PROOF.bend", "import ./suite/all.bend as Suite"),
+      ("suite/all.bend", "import ../laws/a/b/c/d/e/check.bend as C"),
+      (
+        "LAWS.lock",
+        r#"{"classify":{"code":["product/*"]},"spec":{"src/model.bend::expected":"hash"},"freeze":{"files":{"contract.md":"hash"}}}"#,
+      ),
+      ("contract.md", "frozen requirements"),
+      ("product/current.bend", "def current() -> Nat:\n  4n"),
+      ("src/model.bend", "def expected() -> Nat:\n  4n"),
+      ("suite/support.bend", "import ./model.bend as M"),
+      (
+        "suite/model.bend",
+        "import ../src/model.bend as M\nimport ../product/current.bend as P",
+      ),
+      ("bend/value.bend", "def actual() -> Nat:\n  4n"),
+      ("other.bend", "law other:\n  {1n == 1n : Nat}"),
+      ("laws/a/b/c/d/e/check.bend", ""),
+    ])?;
+    let root = dir.path();
+    let deep = "laws/a/b/c/d/e/check.bend";
+    fs::write(
+      root.join(deep),
+      format!(
+        "# {}\nimport ../../../../../../suite/support.bend as S\n\
+         import ../../../../../../bend/value.bend as V\nlaw value:\n  {{V/actual() == 4n : Nat}}",
+        "x".repeat(usize::try_from(MAX_ASSET).map_err(io::Error::other)?)
+      ),
+    )?;
+    for i in 0..=MAX_FILES {
+      fs::write(root.join(format!("laws/helper{i}.bend")), "import Base")?;
+    }
+    let found = discover(root);
+    let [CheckSpec::Command { protect, .. }] = found.as_slice() else {
+      return Err(io::Error::other("expected a proof check"));
+    };
+    for path in [
+      deep,
+      "contract.md",
+      "suite/all.bend",
+      "suite/support.bend",
+      "suite/model.bend",
+      "src/model.bend",
+      "other.bend",
+    ] {
+      assert!(protect.iter().any(|p| p == path), "{path}");
+    }
+    assert!(!protect.iter().any(|p| p == "bend/value.bend"));
+    assert!(!protect.iter().any(|p| p == "product/current.bend"));
+    fs::remove_file(root.join("suite/model.bend"))?;
+    assert_eq!(discover(root), []);
+    assert!(super::super::command::bend_check(root, Some("PROOF.bend"), None).is_err());
+    fs::write(root.join("PROOF.bend"), "import Base")?;
+    assert_eq!(discover(root), []);
+    Ok(())
   }
 
   #[test]
@@ -467,7 +551,7 @@ mod tests {
   fn python_does_not_mistake_mock_imports_for_a_unittest_suite() -> io::Result<()> {
     let dir = project(&[(
       "tests/test_file.py",
-      "from unittest.mock import patch\ndef test_read(): assert read()",
+      "from unittest.mock import patch\n# unittest.TestCase\ndef test_read(): assert read()",
     )])?;
     let files = || vec!["tests/test_file.py".to_owned()];
     assert_eq!(
@@ -481,6 +565,14 @@ mod tests {
     assert_eq!(
       discover(dir.path()),
       [command("python -m unittest discover -s tests", files())]
+    );
+    fs::write(
+      dir.path().join("tests/test_file.py"),
+      "from unittest import TestCase\nclass TestFile(TestCase): pass\ndef test_write(): assert write()",
+    )?;
+    assert_eq!(
+      discover(dir.path()),
+      [command("python -m pytest tests", files())]
     );
     Ok(())
   }

@@ -1,5 +1,6 @@
 use std::sync::{Arc, Weak};
 
+use eukhe_bend::rules::review::{Disposition, Lifecycle};
 use eukhe_bend::rules::verify::{self, Actor, DefaultFacts, Defaults};
 use eukhe_chord::context::Context;
 use eukhe_durable::harness::define::hook;
@@ -26,6 +27,16 @@ pub(super) struct Automatic {
   input: SubmissionId,
   pub(super) before: Arc<Sources>,
   candidates: Vec<AcceptanceCheck>,
+}
+
+impl Automatic {
+  fn disposition(&self, input: SubmissionId, settled: bool) -> SessionResult<Disposition> {
+    Disposition::try_from(Lifecycle {
+      same_input: self.input == input,
+      settled,
+    })
+    .map_err(core_error)
+  }
 }
 
 struct Capture {
@@ -85,31 +96,42 @@ pub(super) fn tool_hook(verifier: &Verifier) -> HookRegistration {
 impl Verifier {
   pub(super) async fn retire_defaults(&self, api: &HookApi, cx: &Context) -> SessionResult<()> {
     let id = api.conversation_id();
-    let Some(previous) = stored(api, id, cx).await?.and_then(|doc| doc.automatic) else {
+    let Some(doc) = stored(api, id, cx).await? else {
       return Ok(());
     };
-    if run_input(api, id, cx).await? == Some(previous.input) {
+    let Some(auto) = &doc.automatic else {
+      return Ok(());
+    };
+    let Some(input) = run_input(api, id, cx).await? else {
+      return Ok(());
+    };
+    if auto.disposition(input, doc.settled_end().is_some())? == Disposition::Keep {
       return Ok(());
     }
-    let input = previous.input;
+    let previous = auto.input;
+    drop(doc);
     conversation_of(&self.harness.require()?, id, cx)
       .await?
       .commit(
         move |tx| async move {
           let (draft, mut doc) = open_doc(&tx, &ACCEPTANCE_DOC, id).await?;
-          if doc
-            .automatic
-            .as_ref()
-            .is_some_and(|auto| auto.input == input)
-          {
-            if !doc.checks.is_empty() {
-              replace(&mut doc, Actor::Owner, Vec::new())?;
+          let settled = doc.settled_end().is_some();
+          let Some(auto) = doc.automatic.as_mut().filter(|auto| auto.input == previous) else {
+            return Ok(());
+          };
+          match auto.disposition(input, settled)? {
+            Disposition::Keep => return Ok(()),
+            Disposition::Carry => auto.input = input,
+            Disposition::Retire => {
+              if !doc.checks.is_empty() {
+                replace(&mut doc, Actor::Owner, Vec::new())?;
+              }
+              doc.automatic = None;
+              doc.workspace = None;
+              doc.baseline = None;
             }
-            doc.automatic = None;
-            doc.workspace = None;
-            doc.baseline = None;
-            write_doc(&draft, &doc)?;
           }
+          write_doc(&draft, &doc)?;
           Ok(())
         },
         cx,
@@ -223,11 +245,7 @@ impl Verifier {
               .is_some_and(|a| !a.candidates.is_empty()),
           })
           .map_err(core_error)?;
-          let Some(auto) = current
-            .automatic
-            .as_mut()
-            .filter(|auto| auto.input == input)
-          else {
+          let Some(auto) = current.automatic.as_mut() else {
             return Ok(current);
           };
           if !current.checks.is_empty() {
@@ -243,8 +261,16 @@ impl Verifier {
             }
             return Ok(current);
           }
+          if auto.input != input {
+            return Ok(current);
+          }
           let mut checks = match plan {
-            Defaults::Keep => return Ok(current),
+            Defaults::Keep => {
+              current.automatic = None;
+              current.baseline = None;
+              write_doc(&draft, &current)?;
+              return Ok(current);
+            }
             Defaults::Intent => Vec::new(),
             Defaults::Test => std::mem::take(&mut auto.candidates),
           };

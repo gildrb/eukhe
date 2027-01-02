@@ -209,7 +209,8 @@ pub struct PartialCompactionPolicy {
 }
 
 pub const DEFAULT_TRIGGER_TOKENS: f64 = 150_000.0;
-pub const DEFAULT_MAX_REQUEST_MS: f64 = 300_000.0;
+pub const DEFAULT_REQUEST_MILLIS: u32 = 300_000;
+pub const DEFAULT_MAX_REQUEST_MS: f64 = DEFAULT_REQUEST_MILLIS as f64;
 
 #[must_use]
 pub fn default_max_request_ms() -> f64 {

@@ -1,4 +1,6 @@
-use std::io::{self, Read};
+#[path = "proof_dependencies.rs"]
+mod proof_dependencies;
+
 use std::path::Path;
 
 use eukhe_durable::session::SessionResult;
@@ -82,28 +84,8 @@ pub(crate) fn bend_check(
         )
       })?,
   };
-  let mut protect: Vec<String> = [
-    "LAWS.bend",
-    "LAWS.lock",
-    "verification/LAWS.bend",
-    "verification/LAWS.lock",
-  ]
-  .into_iter()
-  .filter(|file| cwd.join(file).is_file())
-  .map(str::to_owned)
-  .collect();
-  let mut laws = Vec::new();
-  law_files(cwd, cwd, &mut laws)
-    .map_err(|error| format!("/accept bend: cannot identify laws: {error}"))?;
-  laws.sort();
-  laws.retain(|file| !protect.contains(file));
-  protect.extend(laws);
-  if !protect
-    .iter()
-    .any(|file| Path::new(file).extension().is_some_and(|ext| ext == "bend"))
-  {
-    return Err("/accept bend: no .bend file holds a `law` block".to_owned());
-  }
+  let (entry, protect) =
+    proof_dependencies::manifest(cwd, entry).map_err(|error| format!("/accept bend: {error}"))?;
   Ok(CheckSpec::Command {
     command: format!("bend {entry}"),
     expect: 0,
@@ -111,44 +93,6 @@ pub(crate) fn bend_check(
     protect,
     strength,
   })
-}
-
-fn law_files(root: &Path, dir: &Path, found: &mut Vec<String>) -> io::Result<()> {
-  const MAX_LAW_BYTES: u64 = 4 << 20;
-  for entry in std::fs::read_dir(dir)? {
-    let entry = entry?;
-    let path = entry.path();
-    let name = entry.file_name();
-    let name = name.to_string_lossy();
-    let kind = entry.file_type()?;
-    let walkable = !name.starts_with('.') && name != "target" && name != "node_modules";
-    if kind.is_dir() && walkable {
-      law_files(root, &path, found)?;
-    } else if kind.is_file() && name.ends_with(".bend") {
-      let mut text = String::new();
-      super::workspace::regular_file(&path)?
-        .take(MAX_LAW_BYTES + 1)
-        .read_to_string(&mut text)?;
-      if text.len() as u64 > MAX_LAW_BYTES {
-        return Err(io::Error::other(format!(
-          "{} exceeds {MAX_LAW_BYTES} bytes; split the file before checking laws",
-          path.display()
-        )));
-      }
-      if !text.lines().any(|line| line.starts_with("law ")) {
-        continue;
-      }
-      if found.len() >= super::workspace::MAX_FILES {
-        return Err(io::Error::other("too many law files; narrow the workspace"));
-      }
-      found.extend(
-        path
-          .strip_prefix(root)
-          .map(|relative| relative.to_string_lossy().replace('\\', "/")),
-      );
-    }
-  }
-  Ok(())
 }
 
 pub(crate) fn parse_accept_command(args: &str) -> Option<AcceptCommand> {

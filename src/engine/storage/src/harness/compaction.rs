@@ -1,5 +1,7 @@
+mod deadline;
 mod prompt;
 mod range;
+mod recovery;
 #[cfg(test)]
 mod tests;
 
@@ -7,7 +9,7 @@ use std::sync::{Arc, LazyLock, Mutex, PoisonError};
 
 use eukhe_ai::utils::context_tokens::model_tokenizer;
 use eukhe_ai::utils::retry::{is_retryable_assistant_error, retry_wait, RetryDelay, RetryWait};
-use eukhe_chord::context::{AbortController, AbortSignal, Context};
+use eukhe_chord::context::Context;
 use eukhe_chord::delta::Draft;
 use eukhe_chord::json::to_json;
 use eukhe_types::pi_ai::{
@@ -32,7 +34,8 @@ use crate::harness::provider::ensure_provider_session_id;
 use crate::harness::submissions::admit_submission;
 use crate::harness::types::{
   default_max_request_ms, CompactionDecision, CompactionHooks, CompactionRequest, CompactionResult,
-  ContextOptions, ConversationStreamOptions, ModelRef, SubmissionDraft, WriteSubmissionDraft,
+  ContextOptions, ContextView, ConversationStreamOptions, ModelRef, SubmissionDraft,
+  WriteSubmissionDraft,
 };
 use crate::harness::usage::{record_usage, UsageBucket};
 use crate::session::{SessionError, SessionResult, Tx};
@@ -57,6 +60,8 @@ pub struct SummaryRequest {
     serialize_with = "eukhe_types::pi_ai::js_number::serialize"
   )]
   pub max_request_ms: f64,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub retry_started_at: Option<f64>,
 }
 
 fn context_edits_without_thinking(
@@ -220,48 +225,6 @@ async fn select(task: Current, runtime: Runtime, cx: Context) -> SessionResult<(
     return complete(&runtime, &cx).await;
   };
   let first_kept = view.entries[cut].id;
-  let CompactionInput {
-    reason,
-    instructions,
-  } = task.input;
-  let compaction = CompactionRequest {
-    reason,
-    entries: view.entries[..cut].iter().map(|e| (**e).clone()).collect(),
-    messages: summarized_messages(&view, cut),
-    first_kept,
-    instructions,
-  };
-  let decision = collect_decision(&runtime, &compaction, &cx).await?;
-  match decision {
-    Some(CompactionDecision::Decline) => return complete(&runtime, &cx).await,
-    Some(CompactionDecision::Summary(summary)) => {
-      return place(
-        &runtime,
-        SummaryPlacement {
-          first_kept,
-          edits: context_edits_without_thinking(&view, cut),
-          summary,
-          typed: None,
-        },
-        &cx,
-      )
-      .await;
-    }
-    Some(CompactionDecision::Rendered { text, summary }) => {
-      return place(
-        &runtime,
-        SummaryPlacement {
-          first_kept,
-          edits: context_edits_without_thinking(&view, cut),
-          summary: text,
-          typed: Some(summary),
-        },
-        &cx,
-      )
-      .await;
-    }
-    None => {}
-  }
   let tail = view
     .entries
     .iter()
@@ -276,7 +239,39 @@ async fn select(task: Current, runtime: Runtime, cx: Context) -> SessionResult<(
     tail,
     first_kept,
     max_request_ms: policy.max_request_ms,
+    retry_started_at: None,
   };
+  let CompactionInput {
+    reason,
+    instructions,
+  } = task.input;
+  let compaction = CompactionRequest {
+    reason,
+    entries: view.entries[..cut].iter().map(|e| (**e).clone()).collect(),
+    messages: summarized_messages(&view, cut),
+    first_kept,
+    instructions,
+  };
+  let attempt = deadline::Attempt {
+    request: &request,
+    started_at: task.started_at,
+    reason,
+    view: &view,
+    cut,
+    model: &model,
+  };
+  let dispatch = &runtime;
+  let Some(decision) = attempt
+    .run(&runtime, &cx, |child| async move {
+      collect_decision(dispatch, &compaction, &child).await
+    })
+    .await?
+  else {
+    return Ok(());
+  };
+  if let Some(decision) = decision? {
+    return apply_decision(&runtime, &view, cut, first_kept, decision, &cx).await;
+  }
   runtime
     .commit(
       move |_tx, _current| async move {
@@ -287,6 +282,46 @@ async fn select(task: Current, runtime: Runtime, cx: Context) -> SessionResult<(
       &cx,
     )
     .await
+}
+
+async fn apply_decision(
+  runtime: &Runtime,
+  view: &ContextView,
+  cut: usize,
+  first_kept: EntryId,
+  decision: CompactionDecision,
+  cx: &Context,
+) -> SessionResult<()> {
+  let edits = context_edits_without_thinking(view, cut);
+  match decision {
+    CompactionDecision::Decline => complete(runtime, cx).await,
+    CompactionDecision::Summary(summary) => {
+      place(
+        runtime,
+        SummaryPlacement {
+          first_kept,
+          edits,
+          summary,
+          typed: None,
+        },
+        cx,
+      )
+      .await
+    }
+    CompactionDecision::Rendered { text, summary } => {
+      place(
+        runtime,
+        SummaryPlacement {
+          first_kept,
+          edits,
+          summary: text,
+          typed: Some(summary),
+        },
+        cx,
+      )
+      .await
+    }
+  }
 }
 
 fn max_tokens(reserve_tokens: f64, model_max_tokens: u64) -> f64 {
@@ -343,7 +378,9 @@ async fn summarize(task: Current, runtime: Runtime, cx: Context) -> SessionResul
     .entries
     .iter()
     .position(|entry| entry.id == request.first_kept)
-    .unwrap_or_else(|| view.contributions.len().saturating_sub(1));
+    .ok_or_else(|| {
+      SessionError::error("Compaction checkpoint refers to a missing retained entry")
+    })?;
   let edits = context_edits_without_thinking(&view, cut);
   let now = timestamp(runtime.now()?)?;
   let messages = vec![
@@ -371,9 +408,14 @@ async fn summarize(task: Current, runtime: Runtime, cx: Context) -> SessionResul
   .simple_stream_options();
   options.stream.cache_retention = Some(CacheRetention::None);
   options.stream.max_tokens = Some(request_max_tokens(request.max_tokens)?);
-  let deadline_controller = AbortController::new();
-  let signal = AbortSignal::any(&[runtime.signal(), deadline_controller.signal()]);
-  options.stream.request.signal = Some(signal.clone());
+  let attempt = deadline::Attempt {
+    request: &request,
+    started_at: task.started_at,
+    reason: task.input.reason,
+    view: &view,
+    cut,
+    model: &model,
+  };
   options.stream.session_id = Some(ensure_provider_session_id(&runtime, &cx).await?);
   options.reasoning = request.thinking_level.reasoning();
   let models = runtime.models();
@@ -382,47 +424,29 @@ async fn summarize(task: Current, runtime: Runtime, cx: Context) -> SessionResul
     messages,
     tools: None,
   };
-  // `sleep` returns a `'static` future, so building it before the race
-  // keeps the select's arms from borrowing `runtime`.
-  let timer = (request.max_request_ms > 0.0)
-    .then(|| -> SessionResult<_> {
-      let until = runtime.now()? + request.max_request_ms;
-      Ok(runtime.sleep(until, &cx))
+  let Some(message) = attempt
+    .run(&runtime, &cx, |child| {
+      options.stream.request.signal = child.abort_signal();
+      models.complete_simple(&model, context, options.into())
     })
-    .transpose()?;
-  let mut completion = std::pin::pin!(models.complete_simple(&model, context, options.into()));
-  let (message, breached) = if let Some(mut timer) = timer {
-    tokio::select! {
-        message = completion.as_mut() => (message, None),
-        outcome = &mut timer => {
-            outcome?;
-            deadline_controller.abort(None);
-            (completion.as_mut().await, Some(request.max_request_ms))
-        }
-    }
-  } else {
-    (completion.as_mut().await, None)
+    .await?
+  else {
+    return Ok(());
   };
-  runtime
-    .signal()
-    .throw_if_aborted()
-    .map_err(SessionError::Aborted)?;
-  classify(runtime, request, message, breached, edits, &cx).await
+  classify(runtime, request, message, edits, &cx).await
 }
 
 async fn classify(
   runtime: Runtime,
   request: SummaryRequest,
   mut message: AssistantMessage,
-  breached: Option<f64>,
   edits: Option<Vec<ContextEdit>>,
   cx: &Context,
 ) -> SessionResult<()> {
   let conversation_id = runtime.conversation_id();
   let summary = summary_text(&message);
   let policy = runtime.settings().retry;
-  let retryable = breached.is_none()
-    && message.stop_reason == StopReason::Error
+  let retryable = message.stop_reason == StopReason::Error
     && is_retryable_assistant_error(&message)
     && policy.enabled
     && request.attempt <= u64::from(policy.max_retries);
@@ -458,13 +482,6 @@ async fn classify(
         )
         .await?;
         let live = tx.doc(&LIVE_DOC, conversation_id).await?;
-        if let Some(ms) = breached {
-          remove_compaction_status(&live, runtime.task_id().erase())?;
-          return Ok(Some(failed(
-            format!("Summarization exceeded its {}s deadline", ms / 1000.0),
-            "summary_deadline",
-          )?));
-        }
         if let Some(summary) = summary {
           return place_summary(
             &tx,
@@ -507,6 +524,7 @@ async fn retry(task: Current, runtime: Runtime, cx: Context) -> SessionResult<()
   };
   runtime.sleep(until, &cx).await?;
   let attempt = request.attempt + 1;
+  let retry_started_at = Some(until);
   let conversation_id = runtime.conversation_id();
   let task_id = runtime.task_id().erase();
   runtime
@@ -518,7 +536,11 @@ async fn retry(task: Current, runtime: Runtime, cx: Context) -> SessionResult<()
           status.delete("retry")?;
         }
         Ok(Some(NextTaskState::Running {
-          checkpoint: CompactionCheckpoint::Summarize(SummaryRequest { attempt, ..request }),
+          checkpoint: CompactionCheckpoint::Summarize(SummaryRequest {
+            attempt,
+            retry_started_at,
+            ..request
+          }),
         }))
       },
       &cx,

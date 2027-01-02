@@ -3,6 +3,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Weak};
 
 use eukhe_bend::rules::attack;
+use eukhe_bend::rules::probe_schedule::{self, Facts};
 use eukhe_bend::rules::strength::{self, Step as StrengthStep, Strength};
 use eukhe_bend::rules::verify::{self, Action, Actor, AnswerFacts, Op, Verdict};
 use eukhe_chord::context::Context;
@@ -24,8 +25,8 @@ use serde_json::json;
 
 use super::docs::{mark_of, strength_of, AcceptanceDoc, YieldRecord, ACCEPTANCE_DOC};
 use super::evidence::{Gatherer, Round, DEFAULT_CHECK_TIMEOUT_MS, MAX_USER_MESSAGE_CHARS};
-use super::ops::{core_error, doc_parts, doc_state, label_of};
-use super::strength::{AttackProbe, Attacker, Breaker, Gauged, Pass, Probe, MAX_ATTACKS};
+use super::ops::{core_error, doc_parts_at, doc_state, label_of};
+use super::strength::{AttackProbe, Attacker, Breaker, Gauged, Pass, Probe};
 use super::workspace::user_messages;
 use super::ACCEPTANCE_CUSTOM_TYPE;
 use crate::orchestration::autonomous::config::now_millis;
@@ -183,7 +184,7 @@ impl Verifier {
       let current = read_doc(&harness, &ACCEPTANCE_DOC, conversation_id, cx)
         .await?
         .unwrap_or_default();
-      let before = doc_parts(conversation, &current, cx).await?;
+      let before = doc_parts_at(conversation, &self.gatherer.cwd, cx).await?;
       let now = before.state();
       let unsettled = (runs >= current.checks.len().saturating_mul(2).saturating_add(4))
         .then(|| unsettled_reason(&movers));
@@ -240,47 +241,43 @@ impl Verifier {
                             }
                             Action::End(ended) => {
                                 let gauges = doc.gauges();
-                                let label = match strength::settle(ended, now, &gauges)
-                                    .map_err(core_error)?
+                                if let StrengthStep::Measure { index } =
+                                    strength::settle(ended, now, &gauges).map_err(core_error)?
                                 {
-                                    StrengthStep::Measure { index } => {
-                                        let index = usize::try_from(index).unwrap_or(usize::MAX);
-                                        let Some(probe) = doc
-                                            .checks
-                                            .get(index)
-                                            .and_then(|check| probe_of(check, &doc, &cwd, now)) else { return Err(::core::convert::Into::into(SessionError::error(format!(
+                                    let index = usize::try_from(index).unwrap_or(usize::MAX);
+                                    let Some(probe) = doc
+                                        .checks
+                                        .get(index)
+                                        .and_then(|check| probe_of(check, &doc, &cwd, now))
+                                    else {
+                                        return Err(SessionError::error(format!(
                                             "the compiled core asked to measure acceptance check {index}, which the session does not hold as a gauged check"
-                                        )))); };
-                                        write_doc(&draft, &doc)?;
-                                        return Ok(Step::Measure {
-                                            revision: doc.revision,
-                                            index,
-                                            probe: Box::new(probe),
-                                        });
-                                    }
-                                    StrengthStep::End(label) => label,
+                                        )));
+                                    };
+                                    write_doc(&draft, &doc)?;
+                                    return Ok(Step::Measure {
+                                        revision: doc.revision,
+                                        index,
+                                        probe: Box::new(probe),
+                                    });
+                                }
+                                let facts = Facts {
+                                    ended,
+                                    refuted: counterexample_at(&doc.attacks, now).is_some(),
+                                    automatic: doc.automatic.is_some(),
+                                    has_command: doc.checks.iter().any(|check| {
+                                        matches!(check.spec, CheckSpec::Command { .. })
+                                    }),
+                                    attempted: doc.attempted(task_id, now),
                                 };
-                                let outcomes = doc.outcomes(now);
-                                let passing = all_checks_passed(label_of(label));
-                                let strengths: Vec<Strength> = if passing {
-                                    gauges
-                                        .iter()
-                                        .map(|&gauge| {
-                                            strength::strength(now, gauge)
-                                                .map_err(SessionError::other)
-                                        })
-                                        .collect::<SessionResult<_>>()?
-                                } else {
-                                    Vec::new()
-                                };
-                                if passing && outcomes.len() < MAX_ATTACKS && clear(&strengths)
-                                    && (doc.automatic.is_none() || doc.checks.iter().any(|check| matches!(check.spec, CheckSpec::Command { .. }))) {
+                                if probe_schedule::launch(facts).map_err(core_error)? {
+                                    let number = doc.reserve_attack(task_id, now, now_millis());
                                     let probe = attack_probe_of(
                                         &doc,
                                         &cwd,
                                         now,
                                         conversation_id,
-                                        outcomes.len() + 1,
+                                        number,
                                     );
                                     write_doc(&draft, &doc)?;
                                     return Ok(Step::Attack {
@@ -289,7 +286,7 @@ impl Verifier {
                                     });
                                 }
                                 let label = label_of(
-                                    attack::label(ended, now, &gauges, &outcomes)
+                                    attack::label(ended, now, &gauges, &doc.outcomes(now))
                                         .map_err(core_error)?,
                                 );
                                 let returns = doc.tries;
@@ -307,7 +304,7 @@ impl Verifier {
                                 let message = format!(
                                     "Acceptance {}: {}.",
                                     label.text(),
-                                    end_line(&doc, now, label, &strengths)
+                                    end_line(&doc, now, label, &gauges)?
                                 );
                                 let row = verdict_row(&doc, now, label.as_str(), message)?;
                                 tx.append_entry(conversation_id, row).await?;
@@ -335,7 +332,9 @@ impl Verifier {
         }
         Step::Attack { revision, probe } => {
           runs += 1;
-          self.attack(conversation, revision, *probe, cx).await?;
+          self
+            .attack(conversation, task_id, revision, *probe, cx)
+            .await?;
           continue;
         }
         Step::Run {
@@ -349,7 +348,7 @@ impl Verifier {
         .gatherer
         .check(conversation, &round.checks[index], &round, cx)
         .await?;
-      let after = doc_parts(conversation, &current, cx).await?;
+      let after = doc_parts_at(conversation, &self.gatherer.cwd, cx).await?;
       let after_state = after.state();
       if after_state != now {
         movers.insert(index);
@@ -387,15 +386,17 @@ impl Verifier {
   async fn attack(
     &self,
     conversation: &Conversation,
+    task_id: TaskId,
     revision: u64,
     mut probe: AttackProbe,
     cx: &Context,
   ) -> SessionResult<()> {
     probe.messages = user_messages(conversation, MAX_USER_MESSAGE_CHARS, cx).await?;
+    let index = probe.number - 1;
     let mark = self.attacker.attack(probe, cx).await?;
     let conversation_id = conversation.id();
     record_on_revision(conversation, conversation_id, revision, cx, move |doc| {
-      doc.add_attack(mark);
+      doc.finish_attack(task_id, index, mark);
       Ok(())
     })
     .await
@@ -591,7 +592,7 @@ fn probe_context(doc: &AcceptanceDoc, cwd: &Path) -> ProbeContext {
       .flat_map(|check| &check.protected)
       .map(|file| file.path.clone())
       .collect(),
-    workspace: doc.workspace.clone().unwrap_or_else(|| cwd.to_path_buf()),
+    workspace: cwd.to_path_buf(),
     baseline: doc.baseline.clone(),
   }
 }
@@ -608,12 +609,6 @@ fn probe_of(check: &AcceptanceCheck, doc: &AcceptanceDoc, cwd: &Path, at: u64) -
     baseline: context.baseline,
     at,
   })
-}
-
-fn clear(strengths: &[Strength]) -> bool {
-  !strengths
-    .iter()
-    .any(|strength| matches!(*strength, Strength::Weak | Strength::Unshown))
 }
 
 fn attack_probe_of(
@@ -766,18 +761,28 @@ pub(crate) fn strength_text(check: &AcceptanceCheck, now: u64) -> SessionResult<
   Ok(strength_text_of(check, now, strength_of(check, now)?))
 }
 
-fn strength_line(doc: &AcceptanceDoc, now: u64, outcome: &str, strengths: &[Strength]) -> String {
+fn end_line(
+  doc: &AcceptanceDoc,
+  now: u64,
+  label: AcceptanceLabel,
+  gauges: &[strength::Gauge],
+) -> SessionResult<String> {
+  let outcome = outcome_line(doc, now);
+  if matches!(label, AcceptanceLabel::Failed | AcceptanceLabel::Unverified) {
+    return Ok(outcome);
+  }
   let (mut caught, mut ran, mut shown) = (0_u64, 0_u64, false);
   let mut blocks = Vec::new();
-  for (index, (check, strength)) in doc.checks.iter().zip(strengths).enumerate() {
-    if let Strength::Strong = *strength {
+  for (index, (check, &gauge)) in doc.checks.iter().zip(gauges).enumerate() {
+    let strength = strength::strength(now, gauge).map_err(SessionError::other)?;
+    if let Strength::Strong = strength {
       shown = true;
       if let Some(mark) = &check.strength {
         caught += mark.caught;
         ran += mark.ran;
       }
-    } else if matches!(*strength, Strength::Weak | Strength::Unshown) {
-      if let Some(text) = strength_text_of(check, now, *strength) {
+    } else if matches!(strength, Strength::Weak | Strength::Unshown) {
+      if let Some(text) = strength_text_of(check, now, strength) {
         blocks.push(format!("check {}: {text}", index + 1));
       }
     }
@@ -800,28 +805,20 @@ fn strength_line(doc: &AcceptanceDoc, now: u64, outcome: &str, strengths: &[Stre
     }
   }
   if !blocks.is_empty() {
-    return format!("{outcome}; {}", blocks.join("; "));
+    return Ok(format!("{outcome}; {}", blocks.join("; ")));
   }
+  let cleaned = match clean {
+    0 => String::new(),
+    1 => ", 1 blind attack ran clean".to_owned(),
+    n => format!(", {n} blind attacks ran clean"),
+  };
   if shown {
-    let cleaned = match clean {
-      0 => String::new(),
-      1 => ", 1 blind attack ran clean".to_owned(),
-      n => format!(", {n} blind attacks ran clean"),
-    };
-    return format!("{outcome}, caught {caught} of {ran} breaks{cleaned}");
-  }
-  if clean >= MAX_ATTACKS {
-    return format!("{outcome}, {clean} blind attacks ran clean");
+    return Ok(format!(
+      "{outcome}, caught {caught} of {ran} breaks{cleaned}"
+    ));
   }
   let reason = judges_only(&doc.checks).unwrap_or("no check was shown to catch broken code");
-  let progress = if clean > 0 {
-    format!("; {clean} did")
-  } else {
-    String::default()
-  };
-  format!(
-        "{outcome}; {reason} (a judge or a waived check certifies nothing without {MAX_ATTACKS} blind attacks that ran clean{progress})"
-    )
+  Ok(format!("{outcome}{cleaned}; {reason}"))
 }
 
 pub(crate) fn judges_only(checks: &[AcceptanceCheck]) -> Option<&'static str> {
@@ -838,24 +835,6 @@ pub(crate) fn judges_only(checks: &[AcceptanceCheck]) -> Option<&'static str> {
     Some("only the intent check ran")
   } else {
     Some("only judges ran")
-  }
-}
-
-fn all_checks_passed(label: AcceptanceLabel) -> bool {
-  !matches!(label, AcceptanceLabel::Failed | AcceptanceLabel::Unverified)
-}
-
-fn end_line(
-  doc: &AcceptanceDoc,
-  now: u64,
-  label: AcceptanceLabel,
-  strengths: &[Strength],
-) -> String {
-  let outcome = outcome_line(doc, now);
-  if all_checks_passed(label) {
-    strength_line(doc, now, &outcome, strengths)
-  } else {
-    outcome
   }
 }
 

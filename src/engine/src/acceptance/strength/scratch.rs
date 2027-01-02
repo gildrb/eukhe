@@ -1,33 +1,41 @@
 use std::io;
-use std::path::{Path, PathBuf};
+use std::path::Path;
+
+use tempfile::TempDir;
 
 use super::super::workspace::{git, git_toplevel};
+use crate::orchestration::child_workspace::clone_file;
 
 const DEPENDENCY_DIRS: &[&str] = &["node_modules", ".venv", "venv"];
 const SKIPPED_DIRS: &[&str] = &[".git", "target", "__pycache__"];
 
 #[derive(Debug)]
 pub(crate) struct Scratch {
-  root: PathBuf,
+  root: TempDir,
 }
 
 impl Scratch {
-  pub(crate) fn root(&self) -> &Path {
-    &self.root
+  fn new() -> io::Result<Self> {
+    let root = tempfile::Builder::new()
+      .prefix("eukhe-strength-")
+      .tempdir()?;
+    Ok(Self { root })
   }
-}
 
-impl Drop for Scratch {
-  fn drop(&mut self) {
-    drop(std::fs::remove_dir_all(&self.root));
+  pub(crate) fn root(&self) -> &Path {
+    self.root.path()
+  }
+
+  pub(super) fn fresh(&self) -> io::Result<Self> {
+    let scratch = Self::new()?;
+    copy_tree(self.root(), scratch.root(), &["__pycache__"])?;
+    Ok(scratch)
   }
 }
 
 /// # Errors
 pub(crate) fn copy(workspace: &Path) -> io::Result<Scratch> {
-  let root = std::env::temp_dir().join(format!("eukhe-strength-{}", uuid::Uuid::new_v4().simple()));
-  std::fs::create_dir_all(&root)?;
-  let scratch = Scratch { root };
+  let scratch = Scratch::new()?;
   if git_toplevel(workspace)?.is_some() {
     let listed = git(workspace, &["ls-files", "-co", "--exclude-standard", "-z"])?;
     for path in listed
@@ -35,22 +43,31 @@ pub(crate) fn copy(workspace: &Path) -> io::Result<Scratch> {
       .filter(|path| !path.is_empty())
     {
       let relative = Path::new(std::str::from_utf8(path).map_err(io::Error::other)?);
-      copy_entry(&workspace.join(relative), &scratch.root.join(relative))?;
+      if relative
+        .parent()
+        .is_some_and(|parent| DEPENDENCY_DIRS.iter().any(|dir| parent.starts_with(dir)))
+      {
+        continue;
+      }
+      copy_entry(&workspace.join(relative), &scratch.root().join(relative))?;
     }
     for dir in DEPENDENCY_DIRS {
       let source = workspace.join(dir);
-      if source.is_dir() {
-        copy_tree(&source, &scratch.root.join(dir), &[])?;
+      let target = scratch.root().join(dir);
+      if eukhe_platform::fs::missing(source.metadata())?.is_some_and(|meta| meta.is_dir())
+        && eukhe_platform::fs::missing(target.symlink_metadata())?.is_none()
+      {
+        copy_tree(&source, &target, &[])?;
       }
     }
   } else {
-    copy_tree(workspace, &scratch.root, SKIPPED_DIRS)?;
+    copy_tree(workspace, scratch.root(), SKIPPED_DIRS)?;
   }
   Ok(scratch)
 }
 
 fn copy_entry(source: &Path, target: &Path) -> io::Result<()> {
-  let Ok(meta) = std::fs::symlink_metadata(source) else {
+  let Some(meta) = eukhe_platform::fs::missing(std::fs::symlink_metadata(source))? else {
     return Ok(());
   };
   if let Some(parent) = target.parent() {
@@ -69,7 +86,11 @@ fn copy_entry(source: &Path, target: &Path) -> io::Result<()> {
       source.display()
     )));
   }
-  std::fs::copy(source, target).map(drop)
+  copy_file(source, target, &meta)
+}
+
+fn copy_file(source: &Path, target: &Path, meta: &std::fs::Metadata) -> io::Result<()> {
+  clone_file(source, target, meta).or_else(|_| std::fs::copy(source, target).map(drop))
 }
 
 fn copy_tree(source: &Path, target: &Path, skipped: &[&str]) -> io::Result<()> {
@@ -88,7 +109,7 @@ fn copy_tree(source: &Path, target: &Path, skipped: &[&str]) -> io::Result<()> {
     } else if kind.is_dir() {
       copy_tree(&from, &to, skipped)?;
     } else if kind.is_file() {
-      std::fs::copy(&from, &to)?;
+      copy_file(&from, &to, &entry.metadata()?)?;
     } else {
       return Err(io::Error::other(format!(
         "{} is not a regular file",

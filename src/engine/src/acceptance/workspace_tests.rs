@@ -246,6 +246,15 @@ fn sparse_files_show_their_size_without_loading_the_body() -> io::Result<()> {
 }
 
 #[test]
+fn oversized_sources_cannot_produce_a_partial_workspace_mark() -> io::Result<()> {
+  let dir = tempfile::tempdir()?;
+  std::fs::File::create(dir.path().join("large.rs"))?.set_len(MAX_HASH_BYTES + 1)?;
+  assert!(fingerprint_blocking(dir.path()).is_err());
+  assert!(sources(dir.path(), None).is_err());
+  Ok(())
+}
+
+#[test]
 fn an_oversize_git_diff_never_yields_a_partial_fingerprint() -> io::Result<()> {
   use std::io::Write;
   let dir = tempfile::tempdir()?;

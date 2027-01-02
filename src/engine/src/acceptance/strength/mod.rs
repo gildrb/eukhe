@@ -130,16 +130,24 @@ fn source_text(path: &Path) -> Result<String, String> {
   Ok(text)
 }
 
+fn changed_files(
+  workspace: &Path,
+  baseline: Option<&str>,
+  protected: &[String],
+) -> Result<Vec<changes::Changed>, String> {
+  let mut files = changes::changed_lines(workspace, baseline).map_err(changes::Unknown::text)?;
+  files.retain(|file| !check_file(&file.path, protected));
+  Ok(files)
+}
+
 fn changed_code<'a>(
   workspace: &'a Path,
   baseline: Option<&str>,
-  protected: &'a [String],
+  protected: &[String],
 ) -> Result<impl Iterator<Item = Result<(changes::Changed, String), String>> + 'a, String> {
-  let changed = changes::changed_lines(workspace, baseline).map_err(changes::Unknown::text)?;
   Ok(
-    changed
+    changed_files(workspace, baseline, protected)?
       .into_iter()
-      .filter(move |file| !check_file(&file.path, protected))
       .map(move |file| source_text(&workspace.join(&file.path)).map(|text| (file, text))),
   )
 }
@@ -149,14 +157,22 @@ fn plan(
   baseline: Option<&str>,
   protected: &[String],
   seed: u64,
-) -> Result<Vec<Mutant>, String> {
+) -> Result<(Scratch, Vec<Mutant>), String> {
+  let no_breaks = || "the task changed no line of code that eukhe can break".to_owned();
+  let files = changed_files(workspace, baseline, protected)?;
+  if files.is_empty() {
+    return Err(no_breaks());
+  }
+  let snapshot = scratch::copy(workspace).map_err(copy_error)?;
   let mut sample = mutants::Sample::default();
-  for item in changed_code(workspace, baseline, protected)? {
-    let (file, text) = item?;
-    let rust = mutants::Lang::of(&file.path) == mutants::Lang::Rust;
+  'files: for file in files {
+    let text = source_text(&snapshot.root().join(&file.path))?;
+    let Some(lang) = mutants::Lang::of(&file.path, &text) else {
+      continue;
+    };
     let mut ranges = file.lines.as_deref().unwrap_or_default();
     for (number, line) in (1_u32..).zip(text.lines()) {
-      if rust && line.trim() == "#[cfg(test)]" {
+      if lang == mutants::Lang::Rust && line.trim() == "#[cfg(test)]" {
         break;
       }
       if file.lines.is_some() {
@@ -176,12 +192,16 @@ fn plan(
           file.path
         ));
       }
-      if sample.add(mutants::of_line(&file.path, number, line), seed) {
-        return Ok(sample.finish());
+      if sample.add(mutants::of_line(lang, &file.path, number, line), seed) {
+        break 'files;
       }
     }
   }
-  Ok(sample.finish())
+  let breaks = sample.finish();
+  if breaks.is_empty() {
+    return Err(no_breaks());
+  }
+  Ok((snapshot, breaks))
 }
 
 enum Outcome {
@@ -238,13 +258,20 @@ struct Share {
 async fn run_share(
   budget: &Arc<BudgetGate>,
   probe: &Probe,
-  copy: &Scratch,
+  snapshot: &Arc<Scratch>,
   breaks: Vec<Mutant>,
   timeout_ms: u64,
   cx: &Context,
 ) -> SessionResult<Share> {
   let mut share = Share::default();
   for mutant in breaks {
+    let copy = match fresh_copy(snapshot, cx).await? {
+      Ok(copy) => copy,
+      Err(note) => {
+        share.note = Some(note);
+        break;
+      }
+    };
     let path = copy.root().join(&mutant.path);
     let original = source_text(&path).map_err(SessionError::error)?;
     let broken = broken_text(&original, &mutant);
@@ -252,16 +279,7 @@ async fn run_share(
       share.note = Some(format!("{} could not be broken: {error}", mutant.path));
       break;
     }
-    drop_bytecode(&path);
-    let ran = run_check(budget, &probe.command, copy.root(), timeout_ms, cx).await;
-    let restored = std::fs::write(&path, &original);
-    drop_bytecode(&path);
-    let ran = ran?;
-    if let Err(error) = restored {
-      share.note = Some(format!("{} could not be put back: {error}", mutant.path));
-      break;
-    }
-    let ended = match ran {
+    let ended = match run_check(budget, &probe.command, copy.root(), timeout_ms, cx).await? {
       Ok(ran) => outcome(probe.pass, &ran)?,
       Err(reason) => Outcome::NotRun(reason),
     };
@@ -319,13 +337,34 @@ fn copies(planned: usize) -> usize {
   (cores / 2).clamp(1, MAX_COPIES).min(planned)
 }
 
+fn copy_error(error: impl std::fmt::Display) -> String {
+  format!("a scratch copy of the workspace could not be made: {error}")
+}
+
+async fn blocking<T: Send + 'static>(
+  cx: &Context,
+  work: impl FnOnce() -> T + Send + 'static,
+) -> SessionResult<T> {
+  await_with_context(async move { tokio::task::spawn_blocking(work).await }, cx)
+    .await
+    .map_err(SessionError::Aborted)?
+    .map_err(SessionError::other)
+}
+
+async fn fresh_copy(
+  snapshot: &Arc<Scratch>,
+  cx: &Context,
+) -> SessionResult<Result<Scratch, String>> {
+  let snapshot = Arc::clone(snapshot);
+  blocking(cx, move || snapshot.fresh().map_err(copy_error)).await
+}
+
 async fn copy_of(workspace: &Path) -> Result<Scratch, String> {
   let workspace = workspace.to_path_buf();
   tokio::task::spawn_blocking(move || scratch::copy(&workspace))
     .await
-    .map_err(|error| error.to_string())
-    .and_then(|copied| copied.map_err(|error| error.to_string()))
-    .map_err(|error| format!("a scratch copy of the workspace could not be made: {error}"))
+    .map_err(copy_error)
+    .and_then(|copied| copied.map_err(copy_error))
 }
 
 async fn measure(
@@ -333,28 +372,23 @@ async fn measure(
   probe: Probe,
   cx: &Context,
 ) -> SessionResult<Measurement> {
-  let (workspace, baseline, protected) = (
-    probe.workspace.clone(),
-    probe.baseline.clone(),
-    probe.protected.clone(),
-  );
-  let seed = probe.at;
-  let planned =
-    tokio::task::spawn_blocking(move || plan(&workspace, baseline.as_deref(), &protected, seed))
-      .await
-      .map_err(SessionError::other)?;
-  let breaks = match planned {
+  let (probe, planned) = blocking(cx, move || {
+    let planned = plan(
+      &probe.workspace,
+      probe.baseline.as_deref(),
+      &probe.protected,
+      probe.at,
+    );
+    (probe, planned)
+  })
+  .await?;
+  let (snapshot, breaks) = match planned {
     Err(note) => return Ok(Measurement::none(0, note)),
-    Ok(breaks) => breaks,
+    Ok(plan) => plan,
   };
   let planned = breaks.len();
-  if planned == 0 {
-    return Ok(Measurement::none(
-      0,
-      "the task changed no line of code that eukhe can break".to_owned(),
-    ));
-  }
-  let first = match copy_of(&probe.workspace).await {
+  let snapshot = Arc::new(snapshot);
+  let first = match fresh_copy(&snapshot, cx).await? {
     Ok(copy) => copy,
     Err(note) => return Ok(Measurement::none(planned, note)),
   };
@@ -375,21 +409,15 @@ async fn measure(
   }
   let unbroken_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
   let timeout_ms = break_timeout(unbroken_ms, probe.timeout_ms);
-  let mut copies_made = vec![first];
-  for _ in 1..copies(planned) {
-    let Ok(copy) = copy_of(&probe.workspace).await else {
-      break;
-    };
-    copies_made.push(copy);
-  }
-  let mut shares: Vec<Vec<Mutant>> = vec![Vec::new(); copies_made.len()];
+  drop(first);
+  let workers = copies(planned);
+  let mut shares: Vec<Vec<Mutant>> = vec![Vec::new(); workers];
   for (index, mutant) in breaks.into_iter().enumerate() {
-    shares[index % copies_made.len()].push(mutant);
+    shares[index % workers].push(mutant);
   }
-  let runs = copies_made
-    .iter()
-    .zip(shares)
-    .map(|(copy, share)| run_share(budget, &probe, copy, share, timeout_ms, cx));
+  let runs = shares
+    .into_iter()
+    .map(|share| run_share(budget, &probe, &snapshot, share, timeout_ms, cx));
   let mut found = Measurement {
     caught: 0,
     ran: 0,

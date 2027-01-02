@@ -338,12 +338,16 @@ impl Store {
 
   pub(super) fn prepare_append(&self, event: &Event) -> anyhow::Result<(u64, [u8; 32])> {
     Self::event_line(event)?;
+    self.verified_prefix()
+  }
+
+  pub(super) fn verified_prefix(&self) -> anyhow::Result<(u64, [u8; 32])> {
     anyhow::ensure!(self.current(), "journal changed before publication");
     let prefix = self.prefix.clone().finalize().into();
     if self.seen != 0 {
       anyhow::ensure!(
         Self::prefix_digest(&self.dir, self.seen)? == prefix,
-        "protected Keep journal prefix changed"
+        "autoresearch journal prefix changed"
       );
     }
     Ok((self.seen, prefix))

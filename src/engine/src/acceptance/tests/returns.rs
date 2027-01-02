@@ -104,6 +104,65 @@ async fn a_counterexample_stops_probing_until_the_worker_changes_the_state() {
 }
 
 #[tokio::test]
+async fn reopening_a_judge_only_pass_keeps_the_attacks_but_not_the_certificate() {
+  let dir = tempfile::tempdir().expect("tempdir");
+  let setup = setup();
+  let (harness, root) = setup.open(open_jsonl(dir.path()).await).await;
+  setup
+    .accept(&harness, &root, vec![CheckSpec::intent()], None)
+    .await;
+  setup
+    .judge
+    .replies
+    .lock()
+    .expect("replies")
+    .push_back(JudgeReply::Text("PASS\nhello.txt exists".to_owned()));
+  setup.attacker.script(&[AttackOutcome::Clean; 2]);
+  setup
+    .faux
+    .set_responses(vec![call("work", "w1"), answer("hello.txt written")]);
+  run(&harness, &root, "write hello.txt").await;
+  let id = root.id();
+  let task_id = root
+    .commit(
+      move |tx| async move {
+        let (draft, mut doc) = open_doc(&tx, &ACCEPTANCE_DOC, id).await?;
+        doc.last_end.as_mut().expect("end").label = AcceptanceLabel::ChecksPassedUnconfined;
+        write_doc(&draft, &doc)?;
+        Ok(doc.yield_record.expect("yield").task_id)
+      },
+      cx(),
+    )
+    .await
+    .expect("store the old verdict");
+  harness.close(cx()).await.expect("close");
+  setup.cell.clear();
+
+  let (harness, root) = setup.open(open_jsonl(dir.path()).await).await;
+  let report = acceptance_report(&harness, root.id(), 0, cx())
+    .await
+    .expect("report");
+  let got = report.acceptance;
+  let label = AcceptanceLabel::ChecksPassedNotCertified;
+  assert_eq!((got.label, report.exit_code), (label, 3));
+  assert_eq!(got.last_end.map(|end| end.label), Some(label));
+  assert_eq!(
+    got.attacks,
+    [
+      attacked(AttackOutcome::Clean, got.state, 1),
+      attacked(AttackOutcome::Clean, got.state, 2)
+    ]
+  );
+  assert_eq!(
+    checks_at(&harness, root.id(), task_id, cx())
+      .await
+      .expect("checks"),
+    AnswerChecks::Ended(label)
+  );
+  harness.close(cx()).await.expect("close");
+}
+
+#[tokio::test]
 async fn a_legacy_uncertified_end_cannot_replay_as_a_pass_after_restart() {
   let dir = tempfile::tempdir().expect("tempdir");
   let setup = setup();

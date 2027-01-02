@@ -9,6 +9,25 @@ use tokio::process::Command;
 use super::git::{capture, git_command, unfiltered_command, Workspace};
 use super::runner::{self, Harness, HARNESSES};
 
+pub(super) const FROZEN: &str = "tools/research/frozen";
+
+pub(super) fn frozen_paths(manifest: &str) -> anyhow::Result<Vec<&str>> {
+  let mut paths = Vec::from(HARNESSES.map(|harness| harness.path));
+  paths.push("tools/research");
+  for path in manifest.lines().filter(|line| !line.is_empty()) {
+    ensure!(
+      !path.trim().is_empty()
+        && !path.contains(['\\', '\0', ':', '*', '?', '[', ']', '{', '}'])
+        && path.split('/').all(|part| !matches!(part, "" | "." | "..")
+          && !part.eq_ignore_ascii_case(".git")
+          && !part.eq_ignore_ascii_case(".jj")),
+      "invalid frozen benchmark path: {path}"
+    );
+    paths.push(path);
+  }
+  Ok(paths)
+}
+
 #[derive(Deserialize, Serialize, PartialEq, Eq)]
 pub(super) struct Measured {
   branch: String,
@@ -38,6 +57,67 @@ async fn checked(command: &mut Command) -> anyhow::Result<String> {
       .trim_end_matches('\n')
       .to_owned(),
   )
+}
+
+async fn require_evaluator(
+  root: &Path,
+  base: &str,
+  tree: &str,
+  index: Option<&Path>,
+) -> anyhow::Result<()> {
+  ensure!(
+    !base.is_empty() && base.bytes().all(|byte| byte.is_ascii_hexdigit()),
+    "invalid protected benchmark tree"
+  );
+  let entry = checked(git_command(root).args(["ls-tree", base, "--", FROZEN])).await?;
+  let manifest = if entry.is_empty() {
+    String::new()
+  } else {
+    ensure!(
+      entry.starts_with("100644 blob ") || entry.starts_with("100755 blob "),
+      "expected a regular frozen benchmark manifest"
+    );
+    checked(git_command(root).args(["cat-file", "blob", &format!("{base}:{FROZEN}")])).await?
+  };
+  let paths = frozen_paths(&manifest)?;
+  let changed = checked(
+    git_command(root)
+      .args([
+        "diff-tree",
+        "-r",
+        "--no-ext-diff",
+        "--no-textconv",
+        "--name-only",
+        base,
+        tree,
+        "--",
+      ])
+      .args(&paths),
+  )
+  .await?;
+  ensure!(
+    changed.is_empty(),
+    "protected runs require the committed benchmark harness: {changed}"
+  );
+  if let Some(index) = index {
+    let extra = checked(
+      git_command(root)
+        .env("GIT_INDEX_FILE", index)
+        .args([
+          "ls-files",
+          "--others",
+          "--exclude=**/__pycache__/*.pyc",
+          "--",
+        ])
+        .args(paths),
+    )
+    .await?;
+    ensure!(
+      extra.is_empty(),
+      "untracked input shadows the committed benchmark harness: {extra}"
+    );
+  }
+  Ok(())
 }
 
 impl Measured {
@@ -76,31 +156,28 @@ impl Measured {
     )
     .await?;
     let tree = checked(indexed().arg("write-tree")).await?;
-    ensure!(
-      checked(
-        git_command(root)
-          .args([
-            "diff-tree",
-            "-r",
-            "--no-ext-diff",
-            "--no-textconv",
-            "--name-only",
-            &base,
-            &tree,
-            "--",
-          ])
-          .args(HARNESSES.map(|harness| harness.path)),
-      )
-      .await?
-      .is_empty(),
-      "protected runs require the committed benchmark harness"
-    );
+    require_evaluator(root, &base, &tree, Some(&index)).await?;
     Ok(Self {
       branch,
       parent,
       base,
       tree,
     })
+  }
+
+  pub(super) fn workload_seed(&self, segment: u32) -> String {
+    format!("{}:{segment}", self.branch)
+  }
+
+  pub(super) async fn compare(&self, ws: &Workspace, baseline: &Self) -> anyhow::Result<()> {
+    ensure!(
+      self.branch == baseline.branch,
+      "protected baseline branch changed"
+    );
+    if self.base != baseline.tree {
+      require_evaluator(&ws.root, &baseline.tree, &self.base, None).await?;
+    }
+    Ok(())
   }
 
   pub(super) async fn require_baseline(&self, ws: &Workspace) -> anyhow::Result<()> {

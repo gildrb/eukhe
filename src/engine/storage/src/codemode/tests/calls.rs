@@ -118,6 +118,7 @@ async fn scripts_find_tools_with_the_discovery_globals() {
   (await describeTool("gh_search_issues")).includes("declare const tools"),
   await describeNamespace("github"),
   (await searchTools("issues")).map((tool) => tool.name),
+  (await searchTools("issue")).map((tool) => tool.name),
   (await searchTools("echo", { namespace: "github" })).length,
   await describeTool("nope"),
   ALL_TOOLS.map((tool) => tool.name),
@@ -127,7 +128,7 @@ async fn scripts_find_tools_with_the_discovery_globals() {
   assert_eq!(
         returned(&message),
         JsonValue::parse(
-            r#"[true,{"name":"github","description":"GitHub issues","instructions":"Prefer search","tools":["gh_search_issues"]},["gh_search_issues"],0,null,["echo","status","fail","gh_search_issues"]]"#
+            r#"[true,{"name":"github","description":"GitHub issues","instructions":"Prefer search","tools":["gh_search_issues"]},["gh_search_issues"],["gh_search_issues"],0,null,["echo","status","fail","gh_search_issues"]]"#
         )
         .unwrap()
     );

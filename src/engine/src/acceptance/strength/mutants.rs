@@ -4,7 +4,7 @@ pub(crate) enum Lang {
   Script,
   Python,
   Bend,
-  Other,
+  Shell,
 }
 
 type Swap = (&'static str, &'static str);
@@ -64,8 +64,8 @@ const LANG_FACTS: &[LangFacts] = &[
     swaps: &[CONSTRUCTOR_SWAPS, LOGIC_SWAPS],
   },
   LangFacts {
-    lang: Lang::Other,
-    extensions: &[],
+    lang: Lang::Shell,
+    extensions: &["sh", "bash", "zsh", "ksh"],
     comment: "#",
     swaps: &[EQUALITY_SWAPS, LOGIC_SWAPS],
   },
@@ -79,14 +79,30 @@ fn lang_facts(lang: Lang) -> &'static LangFacts {
 }
 
 impl Lang {
-  pub(crate) fn of(path: &str) -> Self {
-    let Some((_, extension)) = path.rsplit_once('.') else {
-      return Self::Other;
+  pub(crate) fn of(path: &str, text: &str) -> Option<Self> {
+    if let Some(extension) = std::path::Path::new(path).extension() {
+      return LANG_FACTS
+        .iter()
+        .find(|facts| facts.extensions.iter().any(|ext| extension == *ext))
+        .map(|facts| facts.lang);
+    }
+    let mut words = text
+      .strip_prefix("#!")?
+      .lines()
+      .next()?
+      .split_ascii_whitespace();
+    let program = words.next()?.rsplit('/').next()?;
+    let interpreter = if program == "env" {
+      words.find(|word| !word.starts_with('-') && !word.contains('='))?
+    } else {
+      program
     };
-    LANG_FACTS
-      .iter()
-      .find(|facts| facts.extensions.contains(&extension))
-      .map_or(Self::Other, |facts| facts.lang)
+    match interpreter {
+      "sh" | "bash" | "dash" | "zsh" | "ksh" => Some(Self::Shell),
+      "python" | "python3" => Some(Self::Python),
+      "node" | "bun" | "deno" => Some(Self::Script),
+      _ => None,
+    }
   }
 
   fn comment(self) -> &'static str {
@@ -262,16 +278,16 @@ fn dropped_line(lang: Lang, line: &str, trimmed: &str) -> Option<String> {
     let indent = &line[..line.len() - trimmed.len()];
     return Some(format!("{indent}pass"));
   }
-  if lang == Lang::Other {
+  if lang == Lang::Shell {
     return Some(String::new());
   }
   None
 }
 
-pub(crate) fn of_line(path: &str, number: u32, line: &str) -> Vec<Mutant> {
-  let lang = Lang::of(path);
+pub(crate) fn of_line(lang: Lang, path: &str, number: u32, line: &str) -> Vec<Mutant> {
   let trimmed = line.trim_start();
   if trimmed.is_empty()
+    || (number == 1 && trimmed.starts_with("#!"))
     || trimmed.starts_with(lang.comment())
     || trimmed.starts_with("/*")
     || trimmed.starts_with('*')

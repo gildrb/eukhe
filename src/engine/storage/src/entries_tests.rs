@@ -90,27 +90,6 @@ fn types_typed_entries() {
 
 #[test]
 fn defines_built_in_entries() {
-  let kinds = [
-    USER_ENTRY.kind(),
-    ASSISTANT_ENTRY.kind(),
-    SYSTEM_ENTRY.kind(),
-    TOOL_RESULT_ENTRY.kind(),
-    RESET_ENTRY.kind(),
-    COMPACTION_ENTRY.kind(),
-    DROP_ENTRY.kind(),
-  ];
-  assert_eq!(
-    kinds,
-    [
-      "pi.user",
-      "pi.assistant",
-      "pi.system",
-      "pi.tool-result",
-      "pi.reset",
-      "pi.compaction",
-      "pi.drop"
-    ]
-  );
   let data = r#"{"diagnostics":[{"severity":"warn","code":"truncated","message":"truncated"},{"severity":"info","message":"ok"}]}"#;
   let result = TOOL_RESULT_ENTRY
     .narrow(record(

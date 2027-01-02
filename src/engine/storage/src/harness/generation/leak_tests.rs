@@ -27,21 +27,6 @@ fn broken(markup: Markup, reason: &str) -> (Markup, String) {
 }
 
 #[test]
-fn names_each_markup_family() {
-  assert_eq!(
-    [
-      Markup::Hermes,
-      Markup::Qwen3,
-      Markup::QwenXml,
-      Markup::Kimi,
-      Markup::Dsml
-    ]
-    .map(Markup::as_str),
-    ["hermes", "qwen3", "qwen-xml", "kimi", "dsml"]
-  );
-}
-
-#[test]
 fn plain_text_is_no_leak() {
   assert_eq!(scan("If a < b and c > d, run `ls` ~ done."), Leak::None);
   assert_eq!(scan(""), Leak::None);

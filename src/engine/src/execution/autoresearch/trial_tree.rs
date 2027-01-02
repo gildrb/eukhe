@@ -13,6 +13,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest as _, Sha256};
 use tempfile::TempDir;
 
+use super::erasure::{frozen_paths, FROZEN};
 use super::runner::HARNESSES;
 use crate::storage::workspace_snapshot::SnapshotLimits;
 
@@ -32,7 +33,7 @@ pub(super) struct Edit {
 fn relative(path: &str) -> Result<&Path> {
   ensure!(
     path.len() <= 4096
-      && !path.trim().is_empty()
+      && path.trim() == path
       && !path.contains(['\\', '\0', '*', '?', '[', ']', '{', '}'])
       && path.split('/').all(|part| !matches!(part, "" | "." | "..")
         && !part.eq_ignore_ascii_case(".git")
@@ -53,6 +54,13 @@ impl Edit {
     text.replace_range(start..start + self.before.len(), &self.after);
     Ok(text.into_bytes())
   }
+}
+
+#[derive(Default, PartialEq, Eq)]
+pub(super) enum Contents {
+  #[default]
+  Pristine,
+  WithOutputs,
 }
 
 pub(super) struct TrialTree {
@@ -97,8 +105,10 @@ impl TrialTree {
         .permissions(Permissions::from_mode(0o700))
         .tempdir_in(temp)?;
       let destination = open_dir(directory.path())?;
-      let frozen = scan.frozen.clone();
-      scan.walk(&open_dir(&parent)?, Some(&destination), Path::new(""))?;
+      let input = open_dir(&parent)?;
+      let frozen = scan.freeze_evaluator(&input)?;
+      scan.walk(&input, Some(&destination), Path::new(""))?;
+      ensure!(scan.manifest.is_none(), "missing or ignored trial manifest");
       if let Some(path) = scan.edits.keys().next().or_else(|| scan.frozen.first()) {
         anyhow::bail!("missing or ignored trial path: {}", path.display());
       }
@@ -120,7 +130,7 @@ impl TrialTree {
     &self.identity
   }
 
-  pub(super) async fn verify(&self) -> Result<()> {
+  pub(super) async fn verify(&self) -> Result<Contents> {
     let root = self.root().to_path_buf();
     let expected = self.stamp;
     let mut scan = Scan {
@@ -131,7 +141,7 @@ impl TrialTree {
       scan.walk(&open_dir(&root)?, None, Path::new(""))?;
       let stamp: [u8; 32] = scan.stamp.finalize().into();
       ensure!(stamp == expected, "benchmark modified trial inputs");
-      Ok(())
+      Ok(scan.contents)
     })
     .await?
   }
@@ -155,6 +165,8 @@ fn open_dir(path: &Path) -> Result<File> {
 struct Scan {
   edits: BTreeMap<PathBuf, Edit>,
   frozen: BTreeSet<PathBuf>,
+  manifest: Option<Vec<u8>>,
+  contents: Contents,
   excluded: BTreeSet<PathBuf>,
   ignores: Vec<Gitignore>,
   limits: SnapshotLimits,
@@ -212,18 +224,65 @@ impl Scan {
     Ok(scan)
   }
 
+  fn freeze_evaluator(&mut self, root: &File) -> Result<BTreeSet<PathBuf>> {
+    self.manifest = self.read_manifest(root)?;
+    let text = std::str::from_utf8(self.manifest.as_deref().unwrap_or_default())?;
+    let mut frozen = self.frozen.clone();
+    for entry in frozen_paths(text)? {
+      let path = Path::new(entry);
+      for edit in self.edits.keys() {
+        ensure!(
+          !edit.starts_with(path) && !path.starts_with(edit),
+          "frozen trial path: {}",
+          edit.display()
+        );
+      }
+      frozen.insert(path.to_owned());
+    }
+    Ok(frozen)
+  }
+
+  fn read_manifest(&self, root: &File) -> Result<Option<Vec<u8>>> {
+    ensure!(
+      !Path::new(FROZEN)
+        .ancestors()
+        .any(|path| self.excluded.contains(path)),
+      "trial manifest excluded by path policy"
+    );
+    let mut parent = None;
+    let flags = OFlags::RDONLY | OFlags::CLOEXEC | OFlags::NOFOLLOW | OFlags::NONBLOCK;
+    let mut parts = Path::new(FROZEN).iter().peekable();
+    while let Some(name) = parts.next() {
+      let dir = parent.as_ref().unwrap_or(root);
+      let file = match openat(dir, name, flags, Mode::empty()) {
+        Ok(file) => File::from(file),
+        Err(rustix::io::Errno::NOENT) => return Ok(None),
+        Err(error) => return Err(error.into()),
+      };
+      if parts.peek().is_none() {
+        return self.read_file(&file, &file.metadata()?).map(Some);
+      }
+      if file.metadata()?.is_file() {
+        return Ok(None);
+      }
+      parent = Some(file);
+    }
+    anyhow::bail!("invalid trial manifest path")
+  }
+
   fn is_frozen(&self, path: &Path) -> bool {
     path.ancestors().any(|prefix| self.frozen.contains(prefix))
   }
 
   fn walk(&mut self, input: &File, output: Option<&File>, dir: &Path) -> Result<()> {
     ensure!(dir.components().count() <= 64, "trial tree too deep");
-    if let Some(copy) = output {
+    if output.is_some() {
       fingerprint(&mut self.source, dir, &input.metadata()?, &[]);
-      fingerprint(&mut self.stamp, dir, &copy.metadata()?, &[]);
-    } else {
-      fingerprint(&mut self.stamp, dir, &input.metadata()?, &[]);
     }
+    let meta = output.unwrap_or(input).metadata()?;
+    fingerprint(&mut self.stamp, dir, &meta, &[]);
+    self.stamp.update(meta.dev().to_le_bytes());
+    self.stamp.update(meta.ino().to_le_bytes());
     let mut names = BTreeSet::new();
     for entry in Dir::read_from(input)? {
       let entry = entry?;
@@ -265,6 +324,7 @@ impl Scan {
           "benchmark added ignored input under frozen path: {}",
           path.display()
         );
+        self.contents = Contents::WithOutputs;
         continue;
       }
       if output.is_some() {
@@ -300,8 +360,7 @@ impl Scan {
     Ok(())
   }
 
-  fn file(&mut self, file: &File, output: Option<&File>, path: &Path) -> Result<()> {
-    let meta = file.metadata()?;
+  fn read_file(&self, file: &File, meta: &Metadata) -> Result<Vec<u8>> {
     ensure!(meta.nlink() == 1, "linked trial file");
     let limit = self
       .limits
@@ -317,6 +376,18 @@ impl Scan {
       bytes.len() as u64 == meta.len(),
       "trial file changed while reading"
     );
+    Ok(bytes)
+  }
+
+  fn file(&mut self, file: &File, output: Option<&File>, path: &Path) -> Result<()> {
+    let meta = file.metadata()?;
+    let mut bytes = self.read_file(file, &meta)?;
+    if output.is_some() && path == Path::new(FROZEN) {
+      ensure!(
+        self.manifest.take().as_ref() == Some(&bytes),
+        "trial manifest changed while copying"
+      );
+    }
     self.bytes += meta.len();
     let name = path.file_name().context("missing trial filename")?;
     if name == IGNORE {
@@ -509,6 +580,40 @@ mod tests {
   }
 
   #[tokio::test]
+  async fn implicit_evaluator_inputs_cannot_be_edited_or_redirected() -> Result<()> {
+    let parent = tempfile::tempdir()?;
+    let root = parent.path();
+    let manifest = root.join(FROZEN);
+    fs::create_dir_all(root.join("tools/research"))?;
+    fs::create_dir(root.join("corpus"))?;
+    fs::write(root.join("corpus/input"), "original")?;
+    fs::write(root.join("tools/research/score"), "original")?;
+    fs::write(&manifest, "corpus\n")?;
+    for (path, before) in [
+      ("corpus/input", "original"),
+      ("tools/research/score", "original"),
+      (FROZEN, "corpus"),
+    ] {
+      assert!(
+        TrialTree::create(root, &[], &[edit(path, before, "other")], &[])
+          .await
+          .is_err()
+      );
+    }
+    fs::write(root.join(IGNORE), "*.tmp\n")?;
+    let tree = TrialTree::create(root, &[], &[], &[]).await?;
+    fs::write(tree.root().join("corpus/extra.tmp"), "unexpected")?;
+    assert!(tree.verify().await.is_err());
+    fs::write(&manifest, "../corpus\n")?;
+    assert!(TrialTree::create(root, &[], &[], &[]).await.is_err());
+    fs::write(root.join(IGNORE), format!("{FROZEN}\n"))?;
+    fs::remove_file(&manifest)?;
+    symlink(root.join("corpus/input"), manifest)?;
+    assert!(TrialTree::create(root, &[], &[], &[]).await.is_err());
+    Ok(())
+  }
+
+  #[tokio::test]
   async fn rejects_ambiguous_literals_and_unsafe_paths() -> Result<()> {
     let parent = tempfile::tempdir()?;
     let root = parent.path();
@@ -522,6 +627,8 @@ mod tests {
     }
     for path in [
       "../source",
+      " source",
+      "source ",
       "src/./file",
       "/source",
       "src//file",

@@ -7,22 +7,13 @@ use std::process::{Output, Stdio};
 use anyhow::{bail, Context as _};
 use eukhe_platform::fs::{missing, sync_directory};
 use sha2::{Digest as _, Sha256};
-use unicode_normalization::char::is_combining_mark;
-use unicode_normalization::UnicodeNormalization;
+use unicode_normalization::{char::is_combining_mark, UnicodeNormalization};
 
 use super::erasure::Prepared;
 use crate::storage::workspace_snapshot::{git::read_pipe_capped, SnapshotLimits};
 
 pub(crate) const BRANCH_PREFIX: &str = "autoresearch/";
-
-const SLUG_MAX: usize = 32;
-
-const SLUG_WORDS: usize = 4;
-
-const FILLER_WORDS: &[&str] = &[
-  "a", "an", "and", "are", "as", "at", "be", "by", "for", "from", "in", "into", "is", "it", "its",
-  "my", "of", "on", "or", "our", "please", "so", "that", "the", "this", "to", "with", "your",
-];
+const PROTECTED_NAMESPACE: &str = "erasure";
 
 const DIRTY_PREVIEW: usize = 5;
 
@@ -119,7 +110,7 @@ commits of kept runs, or resets of the others."
 /// # Errors
 pub(crate) async fn ensure_branch(
   workspace: &Workspace,
-  goal: Option<&str>,
+  goal: &str,
   date: &str,
 ) -> anyhow::Result<Branch> {
   let Some(repo) = &workspace.repo else {
@@ -150,9 +141,28 @@ starts: a new autoresearch/* branch needs a clean baseline. To keep a harness yo
 already, create the branch yourself (`git switch -c autoresearch/<name>`): autoresearch keeps it."
     );
   }
-  let slug = slug(goal.unwrap_or_default());
-  let slug = if slug.is_empty() { "session" } else { &slug };
-  let base = format!("{BRANCH_PREFIX}{slug}-{date}");
+  let head = git_in(
+    &repo.root,
+    &["rev-parse", "--verify", "--quiet", "--short", "HEAD"],
+  )
+  .await?;
+  let normalized: String = goal.nfkd().filter(|c| !is_combining_mark(*c)).collect();
+  let prefix = if normalized
+    .split(|c: char| !c.is_ascii_alphanumeric())
+    .any(|token| token.eq_ignore_ascii_case(PROTECTED_NAMESPACE))
+  {
+    format!("{BRANCH_PREFIX}{PROTECTED_NAMESPACE}-")
+  } else {
+    BRANCH_PREFIX.to_owned()
+  };
+  let base = match head.status.code() {
+    Some(0) => {
+      let baseline = std::str::from_utf8(&head.stdout)?.trim_end();
+      format!("{prefix}{baseline}-{date}")
+    }
+    Some(1) => format!("{prefix}{date}"),
+    _ => bail!("could not identify the autoresearch baseline"),
+  };
   let mut name = base.clone();
   let mut suffix = 2;
   while repo.branch_exists(&name).await? {
@@ -161,40 +171,6 @@ already, create the branch yourself (`git switch -c autoresearch/<name>`): autor
   }
   repo.run(&["checkout", "-q", "-b", &name]).await?;
   Ok(Branch::Created(name))
-}
-
-pub(crate) fn slug(goal: &str) -> String {
-  let folded: String = goal
-    .nfkd()
-    .filter(|character| !is_combining_mark(*character))
-    .collect();
-  let words: Vec<String> = folded
-    .split(|character: char| !character.is_ascii_alphanumeric())
-    .filter(|word| !word.is_empty())
-    .map(str::to_ascii_lowercase)
-    .collect();
-  let content: Vec<&str> = words
-    .iter()
-    .map(String::as_str)
-    .filter(|word| !FILLER_WORDS.contains(word))
-    .collect();
-  let chosen: Vec<&str> = if content.is_empty() {
-    words.iter().map(String::as_str).collect()
-  } else {
-    content
-  };
-  let mut out = String::new();
-  for word in chosen.into_iter().take(SLUG_WORDS) {
-    if out.is_empty() {
-      out.push_str(&word[..word.len().min(SLUG_MAX)]);
-    } else if out.len() + 1 + word.len() <= SLUG_MAX {
-      out.push('-');
-      out.push_str(word);
-    } else {
-      break;
-    }
-  }
-  out
 }
 
 impl Repo {
@@ -224,7 +200,11 @@ impl Repo {
         "--list",
       ])
       .await?;
-    if name.starts_with("autoresearch/erasure-") {
+    if name
+      .strip_prefix(BRANCH_PREFIX)
+      .and_then(|s| s.split_once('-'))
+      .is_some_and(|(namespace, _)| namespace == PROTECTED_NAMESPACE)
+    {
       return Ok(true);
     }
     if !keys

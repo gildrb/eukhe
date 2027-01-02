@@ -125,13 +125,12 @@ fn describe_value(value: Option<&PiJsonValue>) -> String {
   format!("{{ {}{more} }}", keys.join(", "))
 }
 
-fn with_article(word: &str) -> String {
-  let article = if word.starts_with(['a', 'e', 'i', 'o', 'u']) {
-    "an"
-  } else {
-    "a"
-  };
-  format!("{article} {word}")
+fn with_article(kind: ModelType) -> &'static str {
+  match kind {
+    ModelType::Chat => "a chat",
+    ModelType::Image => "an image",
+    ModelType::Classifier => "a classifier",
+  }
 }
 
 fn list_hint(model_type: ModelType) -> String {
@@ -165,7 +164,7 @@ pub(crate) enum ModelsCallError {
   },
   #[error(
         "{name}() resolved {}, not the requested model type",
-        with_article(.resolved.as_str())
+        with_article(*.resolved)
     )]
   ResolvedWrongType { name: String, resolved: ModelType },
   #[error("{source}")]
@@ -181,7 +180,7 @@ pub(crate) enum ModelsCallError {
   ImagesContext { problem: ContextProblem },
   #[error(
         "{name}() expects {} model as its first argument, got {got}. models.getModelOfType() returns undefined for an unknown provider or id. {}",
-        with_article(.wanted.as_str()),
+        with_article(*.wanted),
         list_hint(*.wanted)
     )]
   NotAModelAbsent {
@@ -191,7 +190,7 @@ pub(crate) enum ModelsCallError {
   },
   #[error(
         "{name}() expects {} model as its first argument, got {got}. {}",
-        with_article(.wanted.as_str()),
+        with_article(*.wanted),
         list_hint(*.wanted)
     )]
   NotAModelPresent {
@@ -201,8 +200,8 @@ pub(crate) enum ModelsCallError {
   },
   #[error(
         "\"{provider}/{id}\" is {} model, not {} model. {}",
-        with_article(.actual.as_str()),
-        with_article(.wanted.as_str()),
+        with_article(*.actual),
+        with_article(*.wanted),
         list_hint(*.wanted)
     )]
   WrongModelType {

@@ -40,6 +40,7 @@ fn the_worst_case_bounds_every_usage_within_the_request_at_every_tier() {
     billed_input_tokens: 250_000,
     output_cap: 8_000,
     price_multiplier: 1.0,
+    cache_write_1h_multiplier: Some(3.0),
   };
   let worst = worst_case_cost_micros(&cost, bound);
   // every split of the input between plain, cached and written
@@ -61,7 +62,7 @@ fn the_worst_case_bounds_every_usage_within_the_request_at_every_tier() {
         ..Usage::default()
       };
       for rates in [cost.rates(), cost.tiers.as_ref().unwrap()[0].rates()] {
-        let actual = micros_ceil(billed(rates, &usage, 2.0));
+        let actual = micros_ceil(billed(rates, &usage, 3.0));
         assert!(
           actual <= worst,
           "usage {usage:?} costs {actual} past the worst case {worst}"
@@ -94,6 +95,7 @@ fn the_worst_case_bounds_the_price_table_at_every_input_up_to_the_bound() {
       billed_input_tokens: most,
       output_cap: 8_000,
       price_multiplier: 1.0,
+      cache_write_1h_multiplier: Some(2.0),
     };
     let worst = worst_case_cost_micros(&cost, bound);
     for total in [1, most / 2, most] {
@@ -153,6 +155,7 @@ fn a_tier_the_input_cannot_reach_is_not_priced() {
     billed_input_tokens: input,
     output_cap: 8_000,
     price_multiplier: 1.0,
+    cache_write_1h_multiplier: Some(2.0),
   };
   // 10727 input tokens at the 1h write bound ($0.2/M), 8000 output
   // tokens at $0.5/M, and the micro-dollar of rounding slack
@@ -173,7 +176,7 @@ fn a_tier_the_input_cannot_reach_is_not_priced() {
 }
 
 #[test]
-fn the_worst_case_is_exact_for_plain_input_and_a_full_output() {
+fn the_bound_uses_the_more_expensive_of_short_and_long_writes() {
   let flat = ModelCost {
     input: 1.0,
     output: 5.0,
@@ -181,18 +184,21 @@ fn the_worst_case_is_exact_for_plain_input_and_a_full_output() {
     cache_write: 1.25,
     tiers: None,
   };
-  let worst = worst_case_cost_micros(
-    &flat,
-    RequestBound {
-      input_tokens: 1_000,
-      billed_input_tokens: 1_000,
-      output_cap: 100,
-      price_multiplier: 1.0,
-    },
-  );
-  // 1000 input tokens at the 1h write bound ($2/M), 100 output
-  // tokens at $5/M, and the micro-dollar of rounding slack
-  assert_eq!(worst, 2_000 + 500 + 1);
+  for (cache_write_1h_multiplier, input_charge) in
+    [(None, 1_250), (Some(0.75), 1_250), (Some(2.0), 2_000)]
+  {
+    let worst = worst_case_cost_micros(
+      &flat,
+      RequestBound {
+        input_tokens: 1_000,
+        billed_input_tokens: 1_000,
+        output_cap: 100,
+        price_multiplier: 1.0,
+        cache_write_1h_multiplier,
+      },
+    );
+    assert_eq!(worst, input_charge + 500 + 1);
+  }
 }
 
 #[test]
@@ -209,6 +215,7 @@ fn a_service_tier_scales_the_worst_case_and_never_lowers_it() {
     billed_input_tokens: 1_000_000,
     output_cap: 0,
     price_multiplier,
+    cache_write_1h_multiplier: Some(2.0),
   };
   assert_eq!(worst_case_cost_micros(&flat, bound(1.0)), 2_000_001);
   assert_eq!(worst_case_cost_micros(&flat, bound(2.0)), 4_000_001);

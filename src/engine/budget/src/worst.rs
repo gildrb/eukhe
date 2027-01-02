@@ -1,14 +1,13 @@
 use eukhe_types::budget::{BudgetAmounts, BUDGET_AMOUNT_MAX};
 use eukhe_types::pi_ai::{ModelCost, ModelCostRates, Usage};
 
-const LONG_CACHE_WRITE_MULTIPLIER: f64 = 2.0;
-
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct RequestBound {
   pub input_tokens: u64,
   pub billed_input_tokens: u64,
   pub output_cap: u64,
   pub price_multiplier: f64,
+  pub cache_write_1h_multiplier: Option<f64>,
 }
 
 #[must_use]
@@ -21,17 +20,19 @@ pub fn micros_ceil(dollars: f64) -> u64 {
   ((dollars * 1_000_000.0).ceil() as u64).min(BUDGET_AMOUNT_MAX)
 }
 
-fn input_rate(rates: ModelCostRates) -> f64 {
-  rates
-    .input
-    .max(rates.cache_read)
-    .max(rates.cache_write)
-    .max(rates.input * LONG_CACHE_WRITE_MULTIPLIER)
-}
-
 #[must_use]
 #[allow(clippy::cast_precision_loss)] // Token counts are far below 2^53.
 pub fn worst_case_cost_micros(cost: &ModelCost, bound: RequestBound) -> u64 {
+  let input_rate = |rates: ModelCostRates| {
+    let long_write = bound
+      .cache_write_1h_multiplier
+      .map_or(rates.cache_write, |multiplier| rates.input * multiplier);
+    rates
+      .input
+      .max(rates.cache_read)
+      .max(rates.cache_write)
+      .max(long_write)
+  };
   let (input, output) = cost
     .tiers
     .iter()

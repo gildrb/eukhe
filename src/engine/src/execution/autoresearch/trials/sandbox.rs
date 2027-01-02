@@ -6,6 +6,7 @@ use eukhe_shell::{End, Shell, Sink, StepRun, Steps, Stream};
 use eukhe_types::path_policy::PathPolicy;
 use eukhe_types::shell::ShellEffects;
 
+use super::super::trial_tree::Contents;
 use super::{Harness, Spec, TrialTree};
 
 const MAX_BYTES: usize = 1 << 20;
@@ -67,19 +68,16 @@ impl Output {
   }
 }
 
-pub(super) struct SampleSteps<'a, S> {
-  pub(super) steps: &'a S,
-  pub(super) id: u64,
+struct SampleSteps<'a, S> {
+  tree: &'a TrialTree,
+  steps: &'a S,
+  id: u64,
 }
 
 impl<S: Steps> Steps for SampleSteps<'_, S> {
-  fn allows(
-    &self,
-    _: u64,
-    command: &str,
-    effects: ShellEffects,
-  ) -> impl Future<Output = bool> + Send {
-    self.steps.allows(self.id, command, effects)
+  async fn allows(&self, _: u64, command: &str, effects: ShellEffects) -> bool {
+    self.steps.allows(self.id, command, effects).await
+      && matches!(self.tree.verify().await, Ok(Contents::Pristine))
   }
 
   fn claim(
@@ -100,24 +98,45 @@ impl<S: Steps> Steps for SampleSteps<'_, S> {
   }
 }
 
+fn launcher_path(search: &std::ffi::OsStr, policy: &PathPolicy) -> Result<String> {
+  let dirs = std::env::split_paths(search).filter_map(|dir| {
+    if !dir.is_absolute() {
+      return None;
+    }
+    let dir = dir.canonicalize().ok()?;
+    let launcher = dir.join("bwrap").canonicalize().ok()?;
+    policy
+      .roots()
+      .iter()
+      .all(|root| !dir.starts_with(root) && !launcher.starts_with(root))
+      .then_some(dir)
+  });
+  let path = std::env::join_paths(dirs)?
+    .into_string()
+    .map_err(|_| anyhow::anyhow!("invalid system PATH"))?;
+  ensure!(!path.is_empty(), "missing trusted bwrap outside workspace");
+  Ok(path)
+}
+
 pub(super) async fn sample(
   tree: &TrialTree,
   harness: Harness,
   policy: &PathPolicy,
   steps: &impl Steps,
+  id: u64,
   spec: &Spec,
 ) -> Result<f64> {
-  tree.verify().await?;
-  let path = std::env::var_os("PATH").context("missing system PATH for bwrap")?;
-  let dirs = std::env::split_paths(&path).filter(|dir| dir.is_absolute());
-  let path = std::env::join_paths(dirs)?
-    .into_string()
-    .map_err(|_| anyhow::anyhow!("invalid system PATH"))?;
+  let run = SampleSteps { tree, steps, id };
+  let search = std::env::var_os("PATH").context("missing system PATH for bwrap")?;
+  let path = launcher_path(&search, policy)?;
   let mut shell = Shell::new(tree.root(), [("PATH".to_owned(), path)], "bash");
   let output = Output::default();
   let command = format!("{SANDBOX} {}", harness.script);
-  let ran = shell.run(&command, policy, steps, &output).await;
-  tree.verify().await?;
+  let ran = shell.run(&command, policy, &run, &output).await;
+  ensure!(
+    tree.verify().await? == Contents::Pristine,
+    "trial outputs cannot become sample inputs"
+  );
   match ran.end {
     End::Finished { status: 0 } => output
       .score(spec)
@@ -128,5 +147,38 @@ pub(super) async fn sample(
     End::Unclaimed { reason, .. } => bail!("trial refused: {reason}"),
     End::Refused { own, .. } => bail!("trial refused: {own}"),
     End::Rejected { .. } => bail!("trial execution refused"),
+  }
+}
+
+#[cfg(test)]
+mod tests {
+  use std::fs;
+  use std::os::unix::fs::symlink;
+
+  use eukhe_platform::path_policy::resolve_policy;
+
+  use super::*;
+
+  #[test]
+  fn launcher_search_rejects_workspace_aliases_and_empty_path_fallback() -> Result<()> {
+    let workspace = tempfile::tempdir()?;
+    let outside = tempfile::tempdir()?;
+    let root = workspace.path();
+    let policy = resolve_policy(vec![root.to_owned()], Vec::new(), Vec::new(), Vec::new());
+    fs::write(root.join("bwrap"), "")?;
+    let alias = outside.path().join("bin");
+    symlink(root, &alias)?;
+    symlink(root.join("bwrap"), outside.path().join("bwrap"))?;
+    let search = std::env::join_paths([root, &alias, outside.path()])?;
+    assert!(launcher_path(&search, &policy).is_err());
+    assert!(launcher_path(std::ffi::OsStr::new(".:"), &policy).is_err());
+    let trusted = tempfile::tempdir()?;
+    fs::write(trusted.path().join("bwrap"), "")?;
+    let search = std::env::join_paths([outside.path(), trusted.path()])?;
+    assert_eq!(
+      std::path::Path::new(&launcher_path(&search, &policy)?),
+      trusted.path().canonicalize()?
+    );
+    Ok(())
   }
 }

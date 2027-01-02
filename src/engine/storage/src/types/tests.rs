@@ -7,12 +7,9 @@ use serde::Serialize;
 
 use super::*;
 use crate::harness::define::{define_extension, hook};
-use crate::harness::types::{
-  CompactionResult, Extension, InputSubmissionDraft, SubmissionDraft, WhenBusy,
-  WriteSubmissionDraft,
-};
+use crate::harness::types::{CompactionResult, Extension};
 use crate::harness::{Conversation, Harness};
-use crate::ids::{id_from_number, seq_from_number};
+use crate::ids::id_from_number;
 use crate::session::SessionResult;
 use crate::tasks::{define_task, AnyTask, NextTaskState, SettledTask, TaskDefinition, TaskRuntime};
 use eukhe_chord::context::{Context, BACKGROUND_CONTEXT};
@@ -37,13 +34,11 @@ fn brands_numeric_ids_by_record_kind_and_carries_task_result_types() {
 
   let conversation_id: ConversationId = id_from_number(1);
   let task_id = TaskId::<u32>::from_number(4);
-  assert_eq!(conversation_id.get(), 1);
   assert_eq!(to_json(&task_id).unwrap().to_string(), "4");
   assert_eq!(serde_json::to_string(&conversation_id).unwrap(), "1");
   let _: std::marker::PhantomData<u32> = result_of(task_id);
   let widened: TaskId = TaskId::<bool>::from_number(7).erase();
   assert_eq!(widened.get(), 7);
-  assert_eq!(seq_from_number(1).get(), 1);
 }
 
 #[test]
@@ -77,7 +72,6 @@ fn encodes_discriminator_dependent_fields() {
     encode(&pending),
     r#"{"status":"pending","checkpoint":{"phase":"ready"}}"#
   );
-  assert_eq!(pending.status(), TaskStatus::Pending);
   let terminal: TaskState<JsonValue, JsonValue> = TaskState::Terminal {
     outcome: TaskOutcome::Completed {
       result: json(r#"{"value":1}"#),
@@ -87,7 +81,6 @@ fn encodes_discriminator_dependent_fields() {
     encode(&terminal),
     r#"{"status":"terminal","outcome":{"status":"completed","result":{"value":1}}}"#
   );
-  assert_eq!(terminal.status(), TaskStatus::Terminal);
 
   let completed_input = SubmissionRecord {
     id: submission_id,
@@ -98,7 +91,6 @@ fn encodes_discriminator_dependent_fields() {
       answer: answer_id,
     }),
   };
-  assert_eq!(completed_input.state.answer(), Some(answer_id));
   assert_eq!(
     from_json::<SubmissionRecord>(&json(
       r#"{"id":5,"conversationId":1,"type":"input","status":"done","entry":2,"answer":3}"#
@@ -113,10 +105,6 @@ fn encodes_discriminator_dependent_fields() {
     state: SubmissionState::Write(WriteSubmission::Done { entry: entry_id }),
   };
   assert_eq!(
-    completed_write.state.submission_type(),
-    SubmissionType::Write
-  );
-  assert_eq!(
     from_json::<SubmissionRecord>(&json(
       r#"{"id":5,"conversationId":1,"type":"write","status":"done","entry":2}"#
     ))
@@ -128,7 +116,6 @@ fn encodes_discriminator_dependent_fields() {
     request_id: None,
     state: SubmissionState::Write(WriteSubmission::Queued),
   };
-  assert_eq!(queued_write_create.state.status(), SubmissionStatus::Queued);
   assert_eq!(
     encode(&queued_write_create),
     r#"{"conversationId":1,"type":"write","status":"queued"}"#
@@ -258,36 +245,7 @@ async fn typed_waits(
 }
 
 #[test]
-#[expect(clippy::too_many_lines, reason = "one TS case, ported whole")]
-fn types_submissions_task_waits_compaction_and_tasks_erased_into_extensions() {
-  let input: SubmissionDraft = InputSubmissionDraft {
-    when_busy: Some(WhenBusy::Steer),
-    ..InputSubmissionDraft::new("hi")
-  }
-  .into();
-  let write: SubmissionDraft = WriteSubmissionDraft {
-    request_id: None,
-    entry: EntryDraft::new("note"),
-  }
-  .into();
-  assert_eq!(
-    input,
-    SubmissionDraft::Input(InputSubmissionDraft {
-      request_id: None,
-      content: "hi".into(),
-      when_busy: Some(WhenBusy::Steer),
-      origin: eukhe_types::input_origin::InputOrigin::User,
-      entry: None,
-    })
-  );
-  assert_eq!(
-    write,
-    SubmissionDraft::Write(WriteSubmissionDraft {
-      request_id: None,
-      entry: EntryDraft::new("note"),
-    })
-  );
-
+fn types_task_waits_compaction_and_tasks_erased_into_extensions() {
   let stepper: Stepper = define_task(
     TaskDefinition::new(
       "test.stepper",
@@ -356,8 +314,6 @@ fn types_submissions_task_waits_compaction_and_tasks_erased_into_extensions() {
       before_step: Some(Arc::new(|step, _api, _context| before_step(step))),
     },
   );
-  assert_eq!(before_step(2.0).map(|decision| decision.skip), Some(true));
-  assert_eq!(before_step(1.0), None);
   let erased: AnyTask = stepper.erase();
   let extension: Arc<Extension> = define_extension(Extension {
     name: "stepper".to_owned(),

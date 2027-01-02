@@ -571,12 +571,12 @@ fn compacts_after_the_turn_that_crossed_and_never_lets_a_request_pass_the_window
 }
 
 #[test]
-fn serializes_checkpoints_like_the_ts_object_literals() {
+fn legacy_summary_and_retry_checkpoints_resume_without_a_retry_timestamp() {
   use eukhe_chord::json::{from_json, to_json};
   use eukhe_types::pi_ai::ModelThinkingLevel;
 
   use super::{CompactionCheckpoint, RetryRequest, SummaryRequest};
-  use crate::harness::types::{default_max_request_ms, ConversationStreamOptions, ModelRef};
+  use crate::harness::types::{ConversationStreamOptions, ModelRef};
 
   let request = SummaryRequest {
     attempt: 1,
@@ -589,7 +589,8 @@ fn serializes_checkpoints_like_the_ts_object_literals() {
     max_tokens: 800.0,
     tail: EntryId::from_number(7),
     first_kept: EntryId::from_number(5),
-    max_request_ms: default_max_request_ms(),
+    max_request_ms: 300_000.0,
+    retry_started_at: None,
   };
   let cases = [
     (CompactionCheckpoint::Select, r#"{"phase":"select"}"#),

@@ -8,7 +8,7 @@ use super::identifier::{is_codemode_identifier, to_codemode_identifier};
 
 const INDENT: &str = "  ";
 pub const DEFAULT_INPUT_SCHEMA_MAX_CHARS: usize = 16_000;
-const MAX_REF_EXPANSIONS: usize = 32;
+const MAX_REF_DEPTH: usize = 32;
 const TAG_KEYWORDS: [&str; 11] = [
   "minimum",
   "exclusiveMinimum",
@@ -24,7 +24,6 @@ const TAG_KEYWORDS: [&str; 11] = [
 ];
 const LOWER_BOUNDS: [&str; 4] = ["minimum", "exclusiveMinimum", "minLength", "minItems"];
 const UPPER_BOUNDS: [&str; 4] = ["maximum", "exclusiveMaximum", "maxLength", "maxItems"];
-const MAX_TAG_CHARS: usize = 80;
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct CodemodeToolDeclaration {
@@ -106,39 +105,34 @@ enum Tags {
 struct Context<'a> {
   root: &'a Value,
   resolving: HashSet<String>,
-  expansions: usize,
+  remaining_ref_chars: Option<usize>,
   tags: Tags,
 }
 
-fn render(schema: &Value, tags: Tags) -> String {
-  to_type(
-    schema,
-    &mut Context {
-      root: schema,
-      resolving: HashSet::new(),
-      expansions: 0,
-      tags,
-    },
-  )
+fn render(schema: &Value, tags: Tags) -> Option<String> {
+  let mut context = Context {
+    root: schema,
+    resolving: HashSet::new(),
+    remaining_ref_chars: Some(DEFAULT_INPUT_SCHEMA_MAX_CHARS),
+    tags,
+  };
+  let rendered = to_type(schema, &mut context);
+  context.remaining_ref_chars.map(|_| rendered)
 }
 
 #[must_use]
 pub fn schema_to_type(schema: &Value) -> String {
   render(schema, Tags::Shown)
+    .or_else(|| render(schema, Tags::Omitted))
+    .unwrap_or_else(|| "unknown".to_owned())
 }
 
 #[must_use]
 pub fn schema_to_type_within(schema: &Value, max_chars: usize) -> String {
-  let tagged = render(schema, Tags::Shown);
-  if utf16_len(&tagged) <= max_chars {
-    return tagged;
-  }
-  let untagged = render(schema, Tags::Omitted);
-  if utf16_len(&untagged) <= max_chars {
-    untagged
-  } else {
-    "unknown".to_owned()
-  }
+  [Tags::Shown, Tags::Omitted]
+    .into_iter()
+    .find_map(|tags| render(schema, tags).filter(|rendered| utf16_len(rendered) <= max_chars))
+    .unwrap_or_else(|| "unknown".to_owned())
 }
 
 fn decode_uri_component(segment: &str) -> Option<String> {
@@ -200,16 +194,22 @@ fn to_type(schema: &Value, context: &mut Context<'_>) -> String {
     .to_owned();
   };
   if let Some(Value::String(reference)) = object.get("$ref") {
-    if context.resolving.contains(reference) || context.expansions >= MAX_REF_EXPANSIONS {
+    let Some(remaining) = context.remaining_ref_chars else {
+      return "unknown".to_owned();
+    };
+    if context.resolving.contains(reference) || context.resolving.len() >= MAX_REF_DEPTH {
       return "unknown".to_owned();
     }
     let Some(target) = resolve_ref(reference, context.root) else {
       return "unknown".to_owned();
     };
-    context.expansions += 1;
     context.resolving.insert(reference.clone());
     let rendered = to_type(target, context);
     context.resolving.remove(reference);
+    context.remaining_ref_chars = remaining
+      .checked_sub(utf16_len(&rendered))
+      .zip(context.remaining_ref_chars)
+      .map(|(left, after)| left.min(after));
     return rendered;
   }
   if let Some(value) = object.get("const") {
@@ -421,7 +421,6 @@ fn constraint_tags(schema: &Value) -> String {
   }
   tags
     .into_iter()
-    .filter(|tag| utf16_len(tag) <= MAX_TAG_CHARS)
     .map(|tag| escape_line_terminators(&tag))
     .collect::<Vec<_>>()
     .join(" ")

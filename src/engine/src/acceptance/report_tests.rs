@@ -7,7 +7,7 @@ fn a_reply_reads_as_done_left_or_unjudged() {
   let text = |reply: &str| JudgeReply::Text(reply.to_owned());
   assert_eq!(
     [
-      reading(&text("PASS: the answer reports every item done")),
+      reading(&text("PASS\nthe answer reports every item done")),
       reading(&text(
         "FAIL\n- W5: cargo is not on PATH\n\n* W6: DNS failed"
       )),
@@ -24,10 +24,24 @@ fn a_reply_reads_as_done_left_or_unjudged() {
       ]),
       AnswerReading::Left(Vec::new()),
       AnswerReading::Unjudged(
-        "the judge's reply starts with neither PASS nor FAIL: maybe".to_owned()
+        "expected one verdict, PASS or FAIL alone on the first line: maybe".to_owned()
       ),
       AnswerReading::Unjudged("429 usage limit".to_owned()),
       AnswerReading::Unjudged("the judge's request was stopped".to_owned()),
     ]
   );
+}
+
+#[test]
+fn an_ambiguous_judgment_never_marks_work_done_or_lists_it_as_left() {
+  for reply in [
+    "PASS: the answer reports every item done",
+    "PASS\nFAIL",
+    "FAIL\nPASS",
+  ] {
+    assert!(matches!(
+      reading(&JudgeReply::Text(reply.to_owned())),
+      AnswerReading::Unjudged(_)
+    ));
+  }
 }

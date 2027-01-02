@@ -16,8 +16,10 @@ use crate::orchestration::agent_messaging::AGENT_MESSAGE_CUSTOM_TYPE;
 use crate::storage::entries::{CustomEntryData, BASH_ENTRY, CUSTOM_ENTRY};
 
 const PAGE: usize = 64;
-const MAX_HASHED_FILE: u64 = 4 << 20;
+const MAX_PREVIEW_FILE: u64 = 4 << 20;
 pub(super) const MAX_FILES: usize = 20_000;
+// Pool the previous per-file hashing allowance across the scan.
+const MAX_HASH_BYTES: u64 = MAX_FILES as u64 * (4 << 20);
 const MAX_GIT_BYTES: u64 = 8 << 20;
 const MAX_ENTRIES: usize = 2 * MAX_FILES;
 const MAX_COMMITTED_CHARS: usize = 24_000;
@@ -286,6 +288,7 @@ fn hash_git(top: &Path, hasher: &mut Sha256) -> io::Result<()> {
   }
   let untracked = git(top, &["ls-files", "--others", "--exclude-standard", "-z"])?;
   let mut count = 0_usize;
+  let mut remaining = MAX_HASH_BYTES;
   for path in untracked
     .split(|byte| *byte == 0)
     .filter(|path| !path.is_empty())
@@ -295,7 +298,7 @@ fn hash_git(top: &Path, hasher: &mut Sha256) -> io::Result<()> {
       return Err(too_many_files());
     }
     field(hasher, path);
-    hash_file(&join_git_path(top, path), hasher);
+    hash_file(&join_git_path(top, path), hasher, &mut remaining)?;
   }
   hasher.update(count.to_le_bytes());
   Ok(())
@@ -325,20 +328,35 @@ fn field_path(hasher: &mut Sha256, path: &Path) {
   }
 }
 
-fn hash_file(path: &Path, hasher: &mut Sha256) {
-  let Ok(meta) = std::fs::symlink_metadata(path) else {
-    field(hasher, b"gone");
-    return;
-  };
-  if meta.is_file() && meta.len() <= MAX_HASHED_FILE {
-    if let Ok(digest) = crate::storage::workspace_snapshot::file_digest(path, 64 * 1024) {
-      field(hasher, &digest);
-    } else {
-      field(hasher, b"unreadable");
+fn hash_file(path: &Path, hasher: &mut Sha256, remaining: &mut u64) -> io::Result<()> {
+  let meta = match path.symlink_metadata() {
+    Ok(meta) => meta,
+    Err(error) if error.kind() == io::ErrorKind::NotFound => {
+      field(hasher, b"gone");
+      return Ok(());
     }
+    Err(error) => return Err(error),
+  };
+  if meta.is_file() {
+    let size = meta.len();
+    *remaining = remaining.checked_sub(size).ok_or_else(|| {
+      io::Error::other(format!(
+        "verification exceeds {MAX_HASH_BYTES} bytes; exclude generated files or narrow the workspace"
+      ))
+    })?;
+    let mut file = open_regular(path, &meta)?.take(size + 1);
+    let mut digest = Sha256::new();
+    if io::copy(&mut file, &mut digest)? != size {
+      return Err(io::Error::other(format!(
+        "{} changed size during verification",
+        path.display()
+      )));
+    }
+    field(hasher, &digest.finalize());
   } else {
     hash_meta(&meta, hasher);
   }
+  Ok(())
 }
 
 fn hash_meta(meta: &std::fs::Metadata, hasher: &mut Sha256) {
@@ -365,13 +383,15 @@ fn source(path: &str) -> bool {
 
 pub(super) fn sources(cwd: &Path, baseline: Option<&str>) -> io::Result<Sources> {
   let mut files = Sources::new();
+  let mut remaining = MAX_HASH_BYTES;
   let mut observe = |path: &Path, relative: &Path| {
     let Some(name) = relative.to_str().filter(|name| source(name)) else {
-      return;
+      return Ok(());
     };
     let mut digest = Sha256::new();
-    hash_file(path, &mut digest);
+    hash_file(path, &mut digest, &mut remaining)?;
     files.insert(name.to_owned(), format!("{:x}", digest.finalize()));
+    Ok(())
   };
   if git_toplevel(cwd)?.is_some() {
     let paths = git(
@@ -398,7 +418,7 @@ pub(super) fn sources(cwd: &Path, baseline: Option<&str>) -> io::Result<Sources>
         return Err(too_many_files());
       }
       let relative = join_git_path(Path::new(""), path);
-      observe(&cwd.join(&relative), &relative);
+      observe(&cwd.join(&relative), &relative)?;
     }
   } else {
     visit_files(cwd, &mut observe)?;
@@ -430,7 +450,7 @@ pub(super) fn source_changes(
     match file.symlink_metadata() {
       Ok(meta)
         if meta.is_file()
-          && meta.len() <= MAX_HASHED_FILE
+          && meta.len() <= MAX_PREVIEW_FILE
           && file.canonicalize().is_ok_and(|real| real.starts_with(cwd)) =>
       {
         match preview(&file, left) {
@@ -452,15 +472,19 @@ fn too_many_files() -> io::Error {
 }
 
 fn hash_dir(root: &Path, hasher: &mut Sha256) -> io::Result<()> {
+  let mut remaining = MAX_HASH_BYTES;
   let count = visit_files(root, |path, relative| {
     field_path(hasher, relative);
-    hash_file(path, hasher);
+    hash_file(path, hasher, &mut remaining)
   })?;
   hasher.update(count.to_le_bytes());
   Ok(())
 }
 
-fn visit_files(root: &Path, mut visit: impl FnMut(&Path, &Path)) -> io::Result<usize> {
+fn visit_files(
+  root: &Path,
+  mut visit: impl FnMut(&Path, &Path) -> io::Result<()>,
+) -> io::Result<usize> {
   let mut stack = vec![root.to_path_buf()];
   let mut entries = 0;
   let mut files = 0;
@@ -491,7 +515,7 @@ fn visit_files(root: &Path, mut visit: impl FnMut(&Path, &Path)) -> io::Result<u
         if files > MAX_FILES {
           return Err(too_many_files());
         }
-        visit(&path, path.strip_prefix(root).unwrap_or(&path));
+        visit(&path, path.strip_prefix(root).unwrap_or(&path))?;
       }
     }
   }
@@ -499,8 +523,12 @@ fn visit_files(root: &Path, mut visit: impl FnMut(&Path, &Path)) -> io::Result<u
 }
 
 pub(super) fn regular_file(path: &Path) -> io::Result<std::fs::File> {
+  open_regular(path, &path.symlink_metadata()?)
+}
+
+fn open_regular(path: &Path, meta: &std::fs::Metadata) -> io::Result<std::fs::File> {
   let invalid = || io::Error::other(format!("{} is not a regular file", path.display()));
-  if !path.symlink_metadata()?.is_file() {
+  if !meta.is_file() {
     return Err(invalid());
   }
   let mut options = std::fs::File::options();
@@ -551,7 +579,10 @@ fn files_blocking(cwd: &Path, max_chars: usize) -> io::Result<String> {
     ("Files git does not track yet", top, paths)
   } else {
     let mut paths = Vec::new();
-    visit_files(cwd, |_, relative| paths.push(relative.to_path_buf()))?;
+    visit_files(cwd, |_, relative| {
+      paths.push(relative.to_path_buf());
+      Ok(())
+    })?;
     paths.sort_unstable_by(|a, b| a.as_os_str().cmp(b.as_os_str()));
     ("Files of the workspace", cwd.to_path_buf(), paths)
   };

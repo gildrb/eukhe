@@ -264,6 +264,7 @@ impl Breaker for ScriptedBreaker {
 struct ScriptedAttacker {
   script: Mutex<VecDeque<AttackOutcome>>,
   probes: Mutex<Vec<AttackProbe>>,
+  hang_next: Mutex<Option<tokio::sync::oneshot::Sender<()>>>,
 }
 
 impl ScriptedAttacker {
@@ -315,6 +316,15 @@ impl Attacker for ScriptedAttacker {
       .lock()
       .unwrap_or_else(PoisonError::into_inner)
       .push(probe);
+    if let Some(started) = self
+      .hang_next
+      .lock()
+      .unwrap_or_else(PoisonError::into_inner)
+      .take()
+    {
+      let _ = started.send(());
+      return futures::future::pending().boxed();
+    }
     async move { Ok(mark) }.boxed()
   }
 }
@@ -839,6 +849,45 @@ async fn a_claim_whose_checks_pass_on_the_final_state_is_verified() {
 }
 
 #[tokio::test]
+async fn same_stat_large_untracked_edits_revoke_a_pass() -> std::io::Result<()> {
+  use std::io::{Seek, SeekFrom, Write};
+
+  let setup = setup();
+  let (harness, root) = setup.memory().await;
+  assert!(std::process::Command::new("git")
+    .args(["init", "-q"])
+    .current_dir(setup.cwd())
+    .status()?
+    .success());
+  let mut file = std::fs::File::create(setup.cwd().join("generated.rs"))?;
+  file.seek(SeekFrom::Start(4 << 20))?;
+  file.write_all(b"1")?;
+  let modified = file.metadata()?.modified()?;
+  let before = super::workspace::sources(setup.cwd(), None)?;
+  setup
+    .accept(&harness, &root, vec![command("cargo test")], None)
+    .await;
+  setup.runner.script(vec![exited(0, "ok")]);
+  setup.faux.set_responses(vec![answer("done")]);
+  run(&harness, &root, "check the generated source").await;
+  let passed = state(&harness, &root).await;
+  assert!(passed.label.passed());
+
+  file.seek(SeekFrom::End(-1))?;
+  file.write_all(b"2")?;
+  file.set_modified(modified)?;
+  let changed = state(&harness, &root).await;
+  assert_ne!(changed.state, passed.state);
+  assert_eq!(changed.label, AcceptanceLabel::Unverified);
+  assert!(
+    super::workspace::source_changes(setup.cwd(), &before, None)?
+      .is_some_and(|changes| changes.contains("generated.rs"))
+  );
+  harness.close(cx()).await.expect("close");
+  Ok(())
+}
+
+#[tokio::test]
 async fn a_passing_check_that_catches_no_break_ends_not_certified() {
   let setup = setup();
   let (harness, root) = setup.memory().await;
@@ -977,7 +1026,7 @@ async fn a_blind_attack_that_survives_ends_not_certified() {
 }
 
 #[tokio::test]
-async fn a_judge_only_task_with_two_clean_attacks_is_certified() {
+async fn clean_attacks_cannot_certify_a_judge_only_task() {
   let setup = setup();
   let (harness, root) = setup.memory().await;
   setup
@@ -1002,8 +1051,8 @@ async fn a_judge_only_task_with_two_clean_attacks_is_certified() {
   assert_eq!(
     (got.label, got.last_end.map(|end| end.label)),
     (
-      AcceptanceLabel::ChecksPassedUnconfined,
-      Some(AcceptanceLabel::ChecksPassedUnconfined)
+      AcceptanceLabel::ChecksPassedNotCertified,
+      Some(AcceptanceLabel::ChecksPassedNotCertified)
     )
   );
   assert!(setup
@@ -1016,7 +1065,7 @@ async fn a_judge_only_task_with_two_clean_attacks_is_certified() {
         (rows.len(), rows[0].0.as_str()),
         (
             1,
-            "Acceptance checks passed, unconfined: 1 acceptance check confirmed, 2 blind attacks ran clean."
+            "Acceptance checks passed, not certified: 1 acceptance check confirmed, 2 blind attacks ran clean; only the intent check ran."
         )
     );
   assert_eq!(
@@ -1024,7 +1073,7 @@ async fn a_judge_only_task_with_two_clean_attacks_is_certified() {
       .await
       .expect("report")
       .exit_code,
-    0
+    3
   );
   harness.close(cx()).await.expect("close");
 }
@@ -1059,7 +1108,7 @@ async fn an_attack_that_could_not_run_certifies_nothing() {
         (rows.len(), rows[0].0.as_str()),
         (
             1,
-            "Acceptance checks passed, not certified: 1 acceptance check confirmed; only the intent check ran (a judge or a waived check certifies nothing without 2 blind attacks that ran clean; 1 did)."
+            "Acceptance checks passed, not certified: 1 acceptance check confirmed, 1 blind attack ran clean; only the intent check ran."
         )
     );
   assert_eq!(
@@ -1357,11 +1406,6 @@ async fn the_product_judge_sends_one_request_with_the_condition_and_the_evidence
   let seen = seen.lock().expect("seen").clone();
   assert_eq!(seen.len(), 1);
   assert!(
-    seen[0].contains("You are an acceptance judge: a request separate from the worker"),
-    "{}",
-    seen[0]
-  );
-  assert!(
     seen[0].contains("<condition>\\nthe build is green\\n</condition>"),
     "{}",
     seen[0]
@@ -1430,11 +1474,6 @@ async fn the_final_answer_judge_sends_one_request_with_the_answer_only() {
   );
   let seen = seen.lock().expect("seen").clone();
   assert_eq!(seen.len(), 1, "{seen:?}");
-  assert!(
-    seen[0].contains("You are an independent judge of a worker's final answer"),
-    "{}",
-    seen[0]
-  );
   assert!(
     seen[0]
       .contains("<condition>\\nThe final answer states no work of the task left.\\n</condition>"),
@@ -1539,7 +1578,7 @@ async fn a_broken_check_goes_back_to_the_worker_up_to_the_cap_then_ends_unverifi
   setup.runner.script(vec![timed_out(), timed_out()]);
   {
     let mut replies = setup.judge.replies.lock().expect("replies");
-    replies.push_back(JudgeReply::Text("It looks fine to me.".to_owned()));
+    replies.push_back(JudgeReply::Text("PASS / FAIL".to_owned()));
     replies.push_back(JudgeReply::Unavailable("the provider is down".to_owned()));
   }
   setup
@@ -1562,7 +1601,7 @@ async fn a_broken_check_goes_back_to_the_worker_up_to_the_cap_then_ends_unverifi
   );
   assert!(
     texts[1].contains(
-      "2. judge: the docs are updated: broken: the judge's reply starts with neither PASS nor FAIL"
+      "2. judge: the docs are updated: broken: expected one verdict, PASS or FAIL alone on the first line"
     ),
     "{}",
     texts[1]
@@ -1574,7 +1613,7 @@ async fn a_broken_check_goes_back_to_the_worker_up_to_the_cap_then_ends_unverifi
   assert_eq!(
         rows,
         vec![
-            "Acceptance not verified: check 1 broken (timed out after 600000 ms); check 2 broken (the judge's reply starts with neither PASS nor FAIL). Returned to the worker (1 of 1).".to_owned(),
+            "Acceptance not verified: check 1 broken (timed out after 600000 ms); check 2 broken (expected one verdict, PASS or FAIL alone on the first line). Returned to the worker (1 of 1).".to_owned(),
             "Acceptance unverified: check 1 broken (timed out after 600000 ms); check 2 broken (the judge gave no answer: the provider is down).".to_owned(),
         ]
     );

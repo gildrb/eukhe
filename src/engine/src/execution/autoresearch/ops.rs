@@ -58,17 +58,69 @@ pub(crate) struct LogArgs {
   pub(crate) flags: Vec<(u32, String)>,
 }
 
+fn measured_run(store: &Store, run: u32) -> anyhow::Result<Measured> {
+  let dir = store.run_dir(run)?;
+  let evidence = read_state(&dir.artifact("measured.json"))?
+    .with_context(|| format!("missing protected run evidence for run {run}"))?;
+  Ok(serde_json::from_str(&evidence)?)
+}
+
+fn baseline_evidence(store: &Store, snapshot: &Snapshot) -> anyhow::Result<Option<Measured>> {
+  let Some(metric) = snapshot.baseline else {
+    return Ok(None);
+  };
+  let row = snapshot
+    .runs
+    .iter()
+    .find(|row| {
+      row.segment == snapshot.segment
+        && row.metric == Some(metric)
+        && !row.flagged
+        && matches!(
+          row.state,
+          RunState::Logged {
+            status: Status::Keep
+          }
+        )
+    })
+    .context("missing protected baseline run")?;
+  measured_run(store, row.id)
+    .context("missing protected baseline evidence; start a new segment")
+    .map(Some)
+}
+
+impl Session {
+  pub(super) async fn protected_measurement(
+    &mut self,
+    before: &Snapshot,
+    harness: Option<runner::Harness>,
+  ) -> anyhow::Result<Option<Measured>> {
+    if !self.workspace.protected().await? {
+      return Ok(None);
+    }
+    let measured = Measured::capture(&self.workspace, harness).await?;
+    anyhow::ensure!(harness.is_some(), "missing protected benchmark harness");
+    if let Some(baseline) = baseline_evidence(&self.opened()?.store, before)? {
+      measured.compare(&self.workspace, &baseline).await?;
+    } else {
+      measured.require_baseline(&self.workspace).await?;
+    }
+    Ok(Some(measured))
+  }
+}
+
 impl Autoresearch {
   async fn branch_session(&self, goal: &str) -> anyhow::Result<(Branch, Session)> {
     let workspace = Workspace::of(&self.cwd).await?;
-    let branch = ensure_branch(&workspace, Some(goal), &today()?).await?;
+    let branch = ensure_branch(&workspace, goal, &today()?).await?;
     Ok((branch, self.session().await?))
   }
 
   /// # Errors
   pub(crate) async fn init(&self, args: InitArgs) -> anyhow::Result<Reply> {
-    let goal_hint = args.goal.as_deref().unwrap_or(&args.name);
-    let (branch, mut session) = self.branch_session(goal_hint).await?;
+    let (branch, mut session) = self
+      .branch_session(args.goal.as_deref().unwrap_or(&args.name))
+      .await?;
     let protected = session.workspace.protected().await?;
     let harness = runner::discover(&session.workspace.root);
     if protected {
@@ -148,16 +200,7 @@ impl Autoresearch {
     let before = session.snapshot()?;
     let started = before.runs.len();
     let harness = runner::discover(&session.workspace.root);
-    let measured = if session.workspace.protected().await? {
-      let measured = Measured::capture(&session.workspace, harness).await?;
-      anyhow::ensure!(harness.is_some(), "missing protected benchmark harness");
-      if before.baseline.is_none() {
-        measured.require_baseline(&session.workspace).await?;
-      }
-      Some(measured)
-    } else {
-      None
-    };
+    let measured = session.protected_measurement(&before, harness).await?;
     let run = u32::try_from(started)
       .ok()
       .and_then(|count| count.checked_add(1))
@@ -165,7 +208,13 @@ impl Autoresearch {
     session.accept(&Event::Start { run }, Durability::Synced)?;
     let dir = session.opened()?.store.run_dir(run)?;
     let log = dir.artifact("benchmark.log");
-    let gate = (self.gate)();
+    let mut gate = (self.gate)();
+    if let Some(measured) = &measured {
+      gate.env.insert(
+        "EUKHE_AUTORESEARCH_SEED".to_owned(),
+        measured.workload_seed(before.segment),
+      );
+    }
     let root = session.workspace.root.clone();
     // On ordinary branches, a removed harness still produces the root script's shell failure.
     let harness = harness.unwrap_or(runner::ROOT);
@@ -264,10 +313,10 @@ impl Autoresearch {
         .step(&event)?
         .map_err(|why| super::Refused(why.text))?;
       let run = before.pending.context("no measured run")?;
-      let dir = opened.store.run_dir(run)?;
-      let evidence = read_state(&dir.artifact("measured.json"))?
-        .context("missing protected run evidence; rerun the benchmark")?;
-      let measured: Measured = serde_json::from_str(&evidence)?;
+      let measured = measured_run(&opened.store, run)?;
+      if let Some(baseline) = baseline_evidence(&opened.store, &before)? {
+        measured.compare(&session.workspace, &baseline).await?;
+      }
       let prepared = measured
         .prepare(
           &session.workspace,
