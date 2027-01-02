@@ -3,7 +3,8 @@ mod tests;
 
 use std::sync::Arc;
 
-use eukhe_bend::rules::irreversible::{self, Entry, Recorded};
+use eukhe_bend::rules::effect_owner::{self, LedgerEntry, Outcome};
+use eukhe_bend::rules::irreversible::{self, Entry};
 use eukhe_chord::context::{await_with_context, Context};
 use eukhe_chord::delta::Draft;
 use eukhe_chord::json::{from_json, to_json, JsonValue};
@@ -35,6 +36,8 @@ pub struct EffectsState {
   pub run: u64,
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub run_key: Option<String>,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub root: Option<String>,
   #[serde(default, skip_serializing_if = "Vec::is_empty")]
   pub ran: Vec<RanEffect>,
 }
@@ -169,17 +172,47 @@ fn ran_number(id: &str) -> Option<u64> {
   id.strip_prefix('e')?.parse().ok()
 }
 
-fn ran_entries(ran: &[RanEffect]) -> Vec<Entry> {
+fn ran_entries(ran: &[RanEffect]) -> SessionResult<Vec<Entry>> {
   ran
     .iter()
-    .filter_map(|effect| {
-      Some(Entry {
-        n: ran_number(&effect.id)?,
+    .map(|effect| {
+      let n = ran_number(&effect.id).ok_or_else(|| {
+        SessionError::error(format!("the effect ledger has a bad id {}", effect.id))
+      })?;
+      Ok(Entry {
+        n,
         key: effect.key.clone(),
         run: effect.run,
       })
     })
     .collect()
+}
+
+fn ledger_entries(ran: &[RanEffect]) -> SessionResult<Vec<LedgerEntry<'_>>> {
+  ran
+    .iter()
+    .map(|effect| {
+      let id = ran_number(&effect.id).ok_or_else(|| {
+        SessionError::error(format!("the effect ledger has a bad id {}", effect.id))
+      })?;
+      Ok(LedgerEntry {
+        id,
+        origin: effect.session_id.as_ref(),
+        agent: effect.agent.as_deref(),
+        key: &effect.key,
+      })
+    })
+    .collect()
+}
+
+fn refusal_text(why: u64) -> &'static str {
+  match why {
+    0 => "the effect ledger belongs to another root",
+    1 => "an effect needs a positive root run",
+    2 => "a root effect names no agent and a subagent effect names one",
+    3 => "the effect key is already recorded for another origin or agent",
+    _ => "the effect owner core refused the record",
+  }
 }
 
 fn core_error(error: &eukhe_bend::Error) -> SessionError {
@@ -190,45 +223,59 @@ fn core_error(error: &eukhe_bend::Error) -> SessionError {
 pub async fn record_ran(
   tx: &Tx,
   conversation_id: ConversationId,
+  root_session_id: &str,
   draft: RanEffectDraft,
   run: u64,
 ) -> SessionResult<RanEffect> {
   let (ledger, state) = ledger_draft(tx, conversation_id).await?;
-  let recorded = irreversible::record(&ran_entries(&state.ran), &draft.key)
-    .map_err(|error| core_error(&error))?;
-  if let Recorded::Known(number) = recorded {
-    state
+  let existing = ledger_entries(&state.ran)?;
+  let ledger_root = state.root.as_deref().unwrap_or(root_session_id);
+  let outcome = effect_owner::admit(
+    ledger_root,
+    root_session_id,
+    run,
+    draft.session_id.as_ref(),
+    draft.agent.as_deref(),
+    &draft.key,
+    &existing,
+  )
+  .map_err(|error| core_error(&error))?;
+  match outcome {
+    Outcome::Known(number) => state
       .ran
       .into_iter()
       .find(|effect| ran_number(&effect.id) == Some(number))
-      .ok_or_else(|| SessionError::error("the core named a ran effect the ledger lacks"))
-  } else {
-    let Recorded::New(number) = recorded else {
-      unreachable!("Recorded has only Known and New");
-    };
-    let effect = draft.recorded(number, run);
-    if !ledger.has("ran")? {
-      ledger.set("ran", JsonValue::array())?;
+      .ok_or_else(|| SessionError::error("the core named a ran effect the ledger lacks")),
+    Outcome::New(number) => {
+      let effect = draft.recorded(number, run);
+      if !ledger.has("ran")? {
+        ledger.set("ran", JsonValue::array())?;
+      }
+      if state.root.is_none() {
+        ledger.set("root", to_json(root_session_id)?)?;
+      }
+      ledger.child("ran")?.push([to_json(&effect)?])?;
+      Ok(effect)
     }
-    ledger.child("ran")?.push([to_json(&effect)?])?;
-    Ok(effect)
+    Outcome::Refused(why) => Err(SessionError::error(refusal_text(why))),
   }
 }
 
 /// # Errors
 pub fn run_report(state: &EffectsState, run: u64) -> SessionResult<RunReport> {
-  let numbers =
-    irreversible::this_run(&ran_entries(&state.ran), run).map_err(|error| core_error(&error))?;
+  let entries = ran_entries(&state.ran)?;
+  let numbers = irreversible::this_run(&entries, run).map_err(|error| core_error(&error))?;
   let ran = numbers
     .iter()
-    .filter_map(|number| {
+    .map(|number| {
       state
         .ran
         .iter()
         .find(|effect| ran_number(&effect.id) == Some(*number))
         .cloned()
+        .ok_or_else(|| SessionError::error("the core named a ran effect the ledger lacks"))
     })
-    .collect();
+    .collect::<SessionResult<Vec<_>>>()?;
   Ok(RunReport {
     ran,
     unknown: eukhe_types::effects::treated_not_run(&state.unknown, run)

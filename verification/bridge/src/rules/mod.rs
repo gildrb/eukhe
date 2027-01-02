@@ -23,6 +23,7 @@ pub mod default_model;
 pub mod delivery;
 pub mod doc_plan;
 pub mod doc_publish;
+pub mod effect_owner;
 pub mod effort;
 pub mod err_text;
 pub mod error_body;

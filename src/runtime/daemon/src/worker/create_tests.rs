@@ -202,9 +202,10 @@ async fn a_stopped_worker_woken_again_keeps_its_worker_flag() {
     )
     .await;
   assert!(reopened.success, "wake create failed: {reopened:?}");
+  let woken_parent = lock_core(&woken.core).parent();
   assert_eq!(
-    (spawned_flag, is_main_worker(&woken).await),
-    ((true, true), (true, true))
+    (spawned_flag, is_main_worker(&woken).await, woken_parent),
+    ((true, true), (true, true), Some("main-live".to_owned()))
   );
 }
 

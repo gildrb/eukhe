@@ -257,6 +257,8 @@ impl CreateParams {
           .await?
           .map(|(parent_session_path, rlm_depth)| meta::Lineage {
             parent_session_path,
+            parent_session_id: None,
+            parent_active_session_id: None,
             rlm_depth,
             worker: false,
           })
@@ -265,6 +267,12 @@ impl CreateParams {
     };
     if let Some(lineage) = lineage {
       self.parent_session_path = Some(lineage.parent_session_path);
+      if self.parent_session_id.is_none() {
+        self.parent_session_id = lineage.parent_session_id;
+      }
+      if self.parent_active_session_id.is_none() {
+        self.parent_active_session_id = lineage.parent_active_session_id;
+      }
       if self.rlm_depth.is_none() {
         self.rlm_depth = Some(lineage.rlm_depth);
       }
@@ -529,27 +537,39 @@ impl Worker {
       drop(core);
       progress_pushes.push();
     }));
-    if params.parent_session_id.is_some() {
-      config.ran_effect_relay = Some(super::effects::relay(
-        Arc::clone(&self.core),
-        Arc::clone(&self.supervisor_link),
-        self.config.active_session_id.clone(),
-      ));
-    } else {
-      let report_owner = Arc::clone(&binding);
-      config.run_report = Some(Arc::new(move |report: eukhe_types::effects::RunReport| {
-        let owner = Arc::clone(&report_owner);
-        let send = emit.clone();
-        tokio::spawn(async move {
-          if let Some(hosted) = owner.current() {
-            hosted.events_delivered().await;
-            send(SessionEvent::RunReport {
-              ran: report.ran,
-              unknown: report.unknown,
-            });
-          }
-        });
-      }));
+    let is_child = params.rlm_child_id.is_some();
+    let has_parent = params.parent_session_id.is_some()
+      || params.parent_active_session_id.is_some()
+      || params.parent_session_path.is_some();
+    match eukhe_bend::rules::effect_owner::route(is_child, has_parent)? {
+      eukhe_bend::rules::effect_owner::Route::Relay => {
+        config.ran_effect_relay = Some(super::effects::relay(
+          Arc::clone(&self.core),
+          Arc::clone(&self.supervisor_link),
+          self.config.active_session_id.clone(),
+        ));
+      }
+      eukhe_bend::rules::effect_owner::Route::Local => {
+        let report_owner = Arc::clone(&binding);
+        config.run_report = Some(Arc::new(move |report: eukhe_types::effects::RunReport| {
+          let owner = Arc::clone(&report_owner);
+          let send = emit.clone();
+          tokio::spawn(async move {
+            if let Some(hosted) = owner.current() {
+              hosted.events_delivered().await;
+              send(SessionEvent::RunReport {
+                ran: report.ran,
+                unknown: report.unknown,
+              });
+            }
+          });
+        }));
+      }
+      eukhe_bend::rules::effect_owner::Route::Refuse => {
+        return Err(anyhow::anyhow!(
+          "a subagent session needs a parent to record effects in the root ledger"
+        ));
+      }
     }
     let mut request = HostRequest {
       binding,
@@ -672,10 +692,14 @@ impl Worker {
       if let Some(parent) = &params.parent_session_path {
         let lineage = meta::Lineage {
           parent_session_path: parent.clone(),
+          parent_session_id: params.parent_session_id.clone(),
+          parent_active_session_id: params.parent_active_session_id.clone(),
           rlm_depth: params.rlm_depth.unwrap_or(1),
           worker: params.worker,
         };
         if session_meta.parent_session_path.as_ref() != Some(parent)
+          || session_meta.parent_session_id != lineage.parent_session_id
+          || session_meta.parent_active_session_id != lineage.parent_active_session_id
           || session_meta.rlm_depth != Some(lineage.rlm_depth)
           || session_meta.worker != lineage.worker
         {

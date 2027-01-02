@@ -81,6 +81,7 @@ pub enum OpenError {
 
 pub struct EukheSession {
   owner: SessionOwner,
+  session_id: String,
   harness: Harness,
   opened_from: Option<RecoveredSession>,
   root: Conversation,
@@ -100,6 +101,11 @@ impl EukheSession {
   #[must_use]
   pub fn harness(&self) -> &Harness {
     &self.harness
+  }
+
+  #[must_use]
+  pub fn session_id(&self) -> &str {
+    &self.session_id
   }
 
   #[must_use]
@@ -435,6 +441,7 @@ async fn open(
   }
   let session = EukheSession {
     harness: harness.clone(),
+    session_id: config.session_id.clone(),
     opened_from,
     root: root.clone(),
     main: Mutex::new(main),

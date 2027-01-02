@@ -11,14 +11,14 @@ use crate::harness::tests::chat_support::{chat_setup, open_chat, OpenChat};
 use crate::harness::tests::support::context;
 use crate::storage::test_support::{jsonl, store_path};
 
-fn draft(key: &str, command: &str, agent: Option<&str>) -> RanEffectDraft {
+fn draft(session: &str, key: &str, command: &str, agent: Option<&str>) -> RanEffectDraft {
   RanEffectDraft {
     key: key.to_owned(),
     kind: RanKind::ShellStep,
     command: command.to_owned(),
     classes: vec![EffectClass::Exec, EffectClass::Net],
     agent: agent.map(str::to_owned),
-    session_id: "s1".into(),
+    session_id: session.into(),
     at_ms: 7,
   }
 }
@@ -41,7 +41,7 @@ async fn run_recording(
         let run = begin_run(&tx, id, key).await?;
         let mut recorded = Vec::new();
         for effect in drafts {
-          recorded.push(record_ran(&tx, id, effect, run).await?);
+          recorded.push(record_ran(&tx, id, "s1", effect, run).await?);
         }
         Ok((run, recorded))
       },
@@ -59,8 +59,8 @@ async fn each_effect_is_recorded_once_in_its_run_and_survives_a_reopen() {
     &chat,
     "in1",
     vec![
-      draft("s1:c1:0", "git push", None),
-      draft("s2:c1:0", "curl -X POST https://x", Some("fix-tests")),
+      draft("s1", "s1:c1:0", "git push", None),
+      draft("s2", "s2:c1:0", "curl -X POST https://x", Some("fix-tests")),
     ],
   )
   .await;
@@ -68,8 +68,8 @@ async fn each_effect_is_recorded_once_in_its_run_and_survives_a_reopen() {
     &chat,
     "in2",
     vec![
-      draft("s1:c1:0", "git push", None),
-      draft("s1:c2:3", "npm publish", None),
+      draft("s1", "s1:c1:0", "git push", None),
+      draft("s1", "s1:c2:3", "npm publish", None),
     ],
   )
   .await;
@@ -100,9 +100,9 @@ async fn each_effect_is_recorded_once_in_its_run_and_survives_a_reopen() {
   let state = read_effects_state(&reopened.harness, reopened.root.id(), context())
     .await
     .unwrap();
-  let push = draft("s1:c1:0", "git push", None).recorded(1, 1);
-  let curl = draft("s2:c1:0", "curl -X POST https://x", Some("fix-tests")).recorded(2, 1);
-  let publish = draft("s1:c2:3", "npm publish", None).recorded(3, 2);
+  let push = draft("s1", "s1:c1:0", "git push", None).recorded(1, 1);
+  let curl = draft("s2", "s2:c1:0", "curl -X POST https://x", Some("fix-tests")).recorded(2, 1);
+  let publish = draft("s1", "s1:c2:3", "npm publish", None).recorded(3, 2);
   let cut = UnknownEffect {
     settled_run: Some(2),
     ..cut
@@ -124,6 +124,7 @@ async fn each_effect_is_recorded_once_in_its_run_and_survives_a_reopen() {
       EffectsState {
         run: 2,
         run_key: Some("in2".to_owned()),
+        root: Some("s1".to_owned()),
         unknown: vec![cut.clone()],
         ran: vec![push.clone(), curl.clone(), publish.clone()],
       },
@@ -150,7 +151,7 @@ async fn a_ledger_written_before_runs_reads_none_and_records() {
   let before = read_ran_effects(&chat.harness, id, context())
     .await
     .unwrap();
-  let recorded = run_recording(&chat, "in1", vec![draft("s1:c1:0", "git push", None)]).await;
+  let recorded = run_recording(&chat, "in1", vec![draft("s1", "s1:c1:0", "git push", None)]).await;
   let in_flight = chat
     .harness
     .commit(
@@ -159,7 +160,7 @@ async fn a_ledger_written_before_runs_reads_none_and_records() {
     )
     .await
     .unwrap();
-  let push = draft("s1:c1:0", "git push", None).recorded(1, 1);
+  let push = draft("s1", "s1:c1:0", "git push", None).recorded(1, 1);
   assert_eq!(
     (old, before, recorded, in_flight),
     (
@@ -169,10 +170,46 @@ async fn a_ledger_written_before_runs_reads_none_and_records() {
       EffectsState {
         run: 1,
         run_key: Some("in1".to_owned()),
+        root: Some("s1".to_owned()),
         unknown: Vec::new(),
         ran: vec![push],
       }
     )
+  );
+  chat.harness.close(context()).await.unwrap();
+}
+
+#[tokio::test]
+async fn foreign_or_mislabelled_effects_are_refused() {
+  let (_dir, path) = store_path();
+  let chat = open(&path).await;
+  let id = chat.root.id();
+  run_recording(&chat, "in1", vec![draft("s1", "s1:c1:0", "git push", None)]).await;
+  let child_without_agent = draft("s2", "s2:c1:0", "curl -X POST https://x", None);
+  let root_with_agent = draft("s1", "s1:c2:0", "curl -X POST https://x", Some("scout"));
+  let wrong_root = draft("s2", "s2:c3:0", "curl -X POST https://x", Some("scout"));
+  let attempts = chat
+    .harness
+    .commit(
+      move |tx| async move {
+        Ok((
+          record_ran(&tx, id, "s1", child_without_agent, 1)
+            .await
+            .is_err(),
+          record_ran(&tx, id, "s1", root_with_agent, 1).await.is_err(),
+          record_ran(&tx, id, "s2", wrong_root, 1).await.is_err(),
+        ))
+      },
+      context(),
+    )
+    .await
+    .unwrap();
+  let state = read_effects_state(&chat.harness, id, context())
+    .await
+    .unwrap();
+  assert_eq!(
+    (attempts, state.root.as_deref(), state.ran.len()),
+    ((true, true, true), Some("s1"), 1)
   );
   chat.harness.close(context()).await.unwrap();
 }

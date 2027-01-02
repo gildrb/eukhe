@@ -31,6 +31,7 @@ pub fn run_key(live: &LiveState) -> Option<String> {
 pub async fn record_in(
   tx: &Tx,
   conversation_id: ConversationId,
+  root_session_id: &str,
   draft: RanEffectDraft,
 ) -> SessionResult<RanEffect> {
   let live = tx.doc(&LIVE_DOC, conversation_id).await?;
@@ -40,7 +41,7 @@ pub async fn record_in(
   } else {
     effects_state(tx, conversation_id).await?.run + 1
   };
-  record_ran(tx, conversation_id, draft, run).await
+  record_ran(tx, conversation_id, root_session_id, draft, run).await
 }
 
 impl EukheSession {
@@ -50,19 +51,28 @@ impl EukheSession {
     draft: RanEffectDraft,
     cx: &Context,
   ) -> SessionResult<RanEffect> {
-    record_on(self.harness(), self.main().id(), draft, cx).await
+    record_on(
+      self.harness(),
+      self.main().id(),
+      self.session_id(),
+      draft,
+      cx,
+    )
+    .await
   }
 }
 
 async fn record_on(
   harness: &Harness,
   conversation_id: ConversationId,
+  root_session_id: &str,
   draft: RanEffectDraft,
   cx: &Context,
 ) -> SessionResult<RanEffect> {
+  let root_session_id = root_session_id.to_owned();
   harness
     .commit(
-      move |tx| async move { record_in(&tx, conversation_id, draft).await },
+      move |tx| async move { record_in(&tx, conversation_id, &root_session_id, draft).await },
       cx,
     )
     .await
@@ -102,7 +112,14 @@ pub(crate) async fn record_effects(
     let effect = match (&deps.ran_effect_relay, deps.harness.get()) {
       (Some(relay), _) => relay(draft).await,
       (None, Some(harness)) => {
-        record_on(&harness, conversation_id, draft, &BACKGROUND_CONTEXT).await
+        record_on(
+          &harness,
+          conversation_id,
+          &deps.session_id,
+          draft,
+          &BACKGROUND_CONTEXT,
+        )
+        .await
       }
       (None, None) => Err(eukhe_durable::session::SessionError::error(
         "Harness is closed",

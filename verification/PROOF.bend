@@ -4938,3 +4938,17 @@ import ./proof/budget_owner/budget_owner_lost_value_finds_amount.bend as PBudget
 import ./proof/budget_owner/budget_owner_lost_amount_keyed.bend as PBudgetOwnerLostAmountKeyed
 import ./proof/budget_owner/budget_owner_lost_amount_unkeyed.bend as PBudgetOwnerLostAmountUnkeyed
 import ./proof/budget_owner/budget_owner_entry_smoke.bend as PBudgetOwnerEntrySmoke
+import ./proof/effect_owner/effect_owner_route_root_local.bend as PEffectOwnerRouteRootLocal
+import ./proof/effect_owner/effect_owner_route_child_parent_relay.bend as PEffectOwnerRouteChildParentRelay
+import ./proof/effect_owner/effect_owner_route_child_orphan_refused.bend as PEffectOwnerRouteChildOrphanRefused
+import ./proof/effect_owner/effect_owner_admit_wrong_root_refused.bend as PEffectOwnerAdmitWrongRootRefused
+import ./proof/effect_owner/effect_owner_admit_zero_run_refused.bend as PEffectOwnerAdmitZeroRunRefused
+import ./proof/effect_owner/effect_owner_root_forbids_agent.bend as PEffectOwnerRootForbidsAgent
+import ./proof/effect_owner/effect_owner_child_requires_agent.bend as PEffectOwnerChildRequiresAgent
+import ./proof/effect_owner/effect_owner_admit_new_identity.bend as PEffectOwnerAdmitNewIdentity
+import ./proof/effect_owner/effect_owner_admit_known_same_identity.bend as PEffectOwnerAdmitKnownSameIdentity
+import ./proof/effect_owner/effect_owner_admit_duplicate_identity_refused.bend as PEffectOwnerAdmitDuplicateIdentityRefused
+import ./proof/effect_owner/effect_owner_apply_new_appends.bend as PEffectOwnerApplyNewAppends
+import ./proof/effect_owner/effect_owner_apply_known_keeps.bend as PEffectOwnerApplyKnownKeeps
+import ./proof/effect_owner/effect_owner_apply_refused_keeps.bend as PEffectOwnerApplyRefusedKeeps
+import ./proof/effect_owner/effect_owner_entry_smoke.bend as PEffectOwnerEntrySmoke

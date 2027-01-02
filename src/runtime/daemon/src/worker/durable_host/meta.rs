@@ -23,6 +23,10 @@ pub(crate) struct SessionMeta {
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub(crate) parent_session_path: Option<String>,
   #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub(crate) parent_session_id: Option<String>,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub(crate) parent_active_session_id: Option<String>,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
   pub(crate) rlm_depth: Option<u32>,
   #[serde(default, skip_serializing_if = "std::ops::Not::not")]
   pub(crate) worker: bool,
@@ -31,6 +35,8 @@ pub(crate) struct SessionMeta {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Lineage {
   pub(crate) parent_session_path: String,
+  pub(crate) parent_session_id: Option<String>,
+  pub(crate) parent_active_session_id: Option<String>,
   pub(crate) rlm_depth: u32,
   pub(crate) worker: bool,
 }
@@ -122,6 +128,16 @@ pub(crate) async fn record_lineage(
           "parentSessionPath",
           &JsonValue::String(lineage.parent_session_path.into()),
         )?;
+        if let Some(parent) = lineage.parent_session_id {
+          assign_json(&draft, "parentSessionId", &JsonValue::String(parent.into()))?;
+        }
+        if let Some(parent) = lineage.parent_active_session_id {
+          assign_json(
+            &draft,
+            "parentActiveSessionId",
+            &JsonValue::String(parent.into()),
+          )?;
+        }
         assign_json(&draft, "rlmDepth", &JsonValue::from(lineage.rlm_depth))?;
         assign_json(&draft, "worker", &JsonValue::Bool(lineage.worker))?;
         Ok(())

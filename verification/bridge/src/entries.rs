@@ -326,6 +326,8 @@ pub enum Entry {
   Owner = 498,
   /// `bend/ffi_budget_owner.bend`: a call.
   BudgetOwner = 499,
+  /// `bend/ffi_effect_owner.bend`: a call.
+  EffectOwner = 500,
 }
 
 impl Entry {
@@ -491,6 +493,7 @@ impl Entry {
     Entry::RequestOwner,
     Entry::Owner,
     Entry::BudgetOwner,
+    Entry::EffectOwner,
   ];
 
   /// The id `bend/core.bend` dispatches on.

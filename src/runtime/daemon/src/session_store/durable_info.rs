@@ -82,6 +82,8 @@ pub(crate) async fn read_durable_lineage(dir: &Path, cx: &Context) -> Option<Lin
   let meta = storage_metadata(&location, cx).await?;
   Some(Lineage {
     parent_session_path: storage_session_path(meta.parent_session_path.as_deref()?),
+    parent_session_id: meta.parent_session_id,
+    parent_active_session_id: meta.parent_active_session_id,
     rlm_depth: meta.rlm_depth.unwrap_or(0),
     worker: meta.worker,
   })

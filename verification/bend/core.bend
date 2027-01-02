@@ -50,6 +50,7 @@ import ./ffi_doc_search.bend as ffi_doc_search
 import ./ffi_doc_seen.bend as ffi_doc_seen
 import ./ffi_doc_tags.bend as ffi_doc_tags
 import ./ffi_echo.bend as ffi_echo
+import ./ffi_effect_owner.bend as ffi_effect_owner
 import ./ffi_effort.bend as ffi_effort
 import ./ffi_err_text.bend as ffi_err_text
 import ./ffi_error_body.bend as ffi_error_body
@@ -465,6 +466,8 @@ def ffi.go(+entry: U32, input: String) -> String:
       ffi_owner.ffi(input)
     case 499:
       ffi_budget_owner.ffi(input)
+    case 500:
+      ffi_effect_owner.ffi(input)
     case _:
       W.err("unknown entry")
 
