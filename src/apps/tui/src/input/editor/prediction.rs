@@ -1,21 +1,43 @@
 use std::borrow::Cow;
+use std::cmp::Ordering;
 use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::ops::Bound::{Excluded, Unbounded};
+use std::ops::Range;
+
+use eukhe_bend::rules::prediction::{Evidence, FollowUp, Source, Word};
+use eukhe_bend::rules::prediction_order::{Comparisons, Decision};
+use eukhe_bend::Error;
 use unicode_properties::{GeneralCategoryGroup, UnicodeGeneralCategory};
 use unicode_segmentation::UnicodeSegmentation;
 
 use super::{Editor, MAX_HISTORY};
+use crate::interaction::interactive::ModelPrediction;
 
-mod vocabulary;
+enum Offer {
+  Model(ModelPrediction),
+  Adjacent(usize),
+}
+
+enum Origin {
+  History(usize),
+  Draft(usize),
+}
+
+struct WordSpan {
+  origin: Origin,
+  range: Range<usize>,
+  uppercase: bool,
+}
 
 enum Completion {
+  FollowUp { offset: usize },
   History { index: usize, offset: usize },
-  Word(Cow<'static, str>),
+  Word(WordSpan),
 }
 
 #[derive(Default)]
 pub(super) struct Predictions {
-  message: Option<String>,
+  offer: Option<Offer>,
   completion: Option<Completion>,
   prompt_lines: VecDeque<usize>,
   words: BTreeMap<String, Vec<Occurrence>>,
@@ -28,7 +50,7 @@ struct Occurrence {
   offset: usize,
 }
 
-#[derive(Default, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Default)]
 struct Rank {
   context: usize,
   in_draft: bool,
@@ -37,6 +59,10 @@ struct Rank {
 }
 
 impl Editor {
+  pub(crate) fn is_prompt_prose(text: &str) -> bool {
+    prose(text)
+  }
+
   pub(crate) fn prompt() -> Self {
     let mut editor = Self::new();
     editor.enable_predictions();
@@ -76,22 +102,40 @@ impl Editor {
     self.refresh_prediction();
   }
 
-  pub fn set_prediction(&mut self, prediction: Option<String>) {
+  pub(crate) fn offer_model(&mut self, reply: ModelPrediction) {
+    self.offer(valid_line(reply.as_str()).then_some(Offer::Model(reply)));
+  }
+
+  pub(crate) fn offer_adjacent(&mut self, index: usize) {
+    let adjacent = self.history.get(index).is_some_and(|text| {
+      index != 0 && self.history.get(index + 1) == self.history.first() && valid_line(text)
+    });
+    self.offer(adjacent.then_some(Offer::Adjacent(index)));
+  }
+
+  pub(crate) fn clear_prediction(&mut self) {
+    self.offer(None);
+  }
+
+  fn offer(&mut self, offer: Option<Offer>) {
     if let Some(predictions) = &mut self.predictions {
-      predictions.message = prediction.filter(|text| !text.contains('\n') && prose(text));
+      if predictions.offer.is_some() || offer.is_some() {
+        predictions.offer = offer;
+        self.refresh_prediction();
+      }
     }
   }
 
   pub fn dismiss_prediction(&mut self) -> bool {
     let visible = self.prediction_hint().is_some();
     if let Some(predictions) = self.predictions.as_mut().filter(|_| visible) {
-      predictions.message = None;
+      predictions.offer = None;
       predictions.completion = None;
     }
     visible
   }
 
-  pub(crate) fn prediction_hint(&self) -> Option<&str> {
+  pub(crate) fn prediction_hint(&self) -> Option<Cow<'_, str>> {
     let predictions = self.predictions.as_ref()?;
     if self.is_showing_autocomplete()
       || self.has_pending_autocomplete()
@@ -101,19 +145,26 @@ impl Editor {
     {
       return None;
     }
-    if let ([line], Some(message)) = (self.lines.as_slice(), &predictions.message) {
-      if message.starts_with(line) {
-        return suffix(message, line.len());
+    let tail = match predictions.completion.as_ref()? {
+      Completion::FollowUp { offset } => predictions.offered(&self.history)?.1.get(*offset..)?,
+      Completion::History { index, offset } => self.history.get(*index)?.get(*offset..)?,
+      Completion::Word(span) => {
+        let line = match span.origin {
+          Origin::History(index) => self.history.get(index)?,
+          Origin::Draft(index) => self.lines.get(index)?,
+        };
+        let word = line.get(span.range.clone())?;
+        if span.uppercase {
+          return Some(Cow::Owned(word.to_uppercase()));
+        }
+        word
       }
-    }
-    match predictions.completion.as_ref()? {
-      Completion::History { index, offset } => Some(&self.history[*index][*offset..]),
-      Completion::Word(word) => Some(word),
-    }
+    };
+    Some(Cow::Borrowed(tail))
   }
 
   pub(super) fn accept_prediction(&mut self) -> bool {
-    let Some(suffix) = self.prediction_hint().map(str::to_owned) else {
+    let Some(suffix) = self.prediction_hint().map(Cow::into_owned) else {
       return false;
     };
     self.insert_text_at_cursor(&suffix);
@@ -132,6 +183,8 @@ impl Editor {
 
 impl Predictions {
   pub(super) fn remember(&mut self, prompt: &str, expired: Option<&str>) {
+    self.offer = None;
+    self.completion = None;
     self.prompt += 1;
     if self
       .prompt_lines
@@ -166,104 +219,142 @@ impl Predictions {
   }
 
   pub(super) fn update(&mut self, draft: &str, history: &[String]) {
-    self.completion = self.predict(draft, history);
+    self.completion = match self.predict(draft, history) {
+      Ok(completion) => completion,
+      Err(error) => {
+        tracing::warn!(%error, "prediction unavailable");
+        None
+      }
+    };
   }
 
-  fn predict(&self, draft: &str, history: &[String]) -> Option<Completion> {
-    if draft.chars().nth(1).is_none() || !prose(draft) {
-      return None;
+  fn offered<'a>(&'a self, history: &'a [String]) -> Option<(FollowUp, &'a str)> {
+    match self.offer.as_ref()? {
+      Offer::Adjacent(index) => Some((FollowUp::Adjacent, history.get(*index)?.as_str())),
+      Offer::Model(reply) => Some((FollowUp::Model, reply.as_str())),
     }
-    let uppercase = draft.chars().all(char::is_uppercase);
-    if !draft.contains('\n') {
-      for &id in &self.prompt_lines {
-        let index = self.prompt - id;
-        let prompt = &history[index];
-        let Some(offset) = prefix_end(prompt, draft, uppercase) else {
-          continue;
-        };
-        if suffix(prompt, offset).is_some() {
-          return Some(Completion::History { index, offset });
+  }
+
+  fn predict(&self, draft: &str, history: &[String]) -> Result<Option<Completion>, Error> {
+    let follow_up = match self.offered(history) {
+      Some((source, message)) if message.starts_with(draft) => {
+        if suffix(message, draft.len()).is_some() {
+          source
+        } else {
+          FollowUp::Blocked
         }
       }
-      if let Some(completion) = self.phrase(draft, history) {
-        return Some(completion);
-      }
-    }
-    let typed = draft.rsplit([' ', '\n']).next()?;
-    if !typed.chars().all(letter) {
-      return None;
-    }
-    let folded = if draft.is_ascii() && !draft.bytes().any(|byte| byte.is_ascii_uppercase()) {
-      Cow::Borrowed(draft)
-    } else {
-      Cow::Owned(draft.to_lowercase())
+      _ => FollowUp::Absent,
     };
-    let prefix = folded.rsplit([' ', '\n']).next()?;
-    let before = &folded[..folded.len() - prefix.len()];
-    let short = typed.chars().nth(1).is_none();
-    let word = if let Some(word) = vocabulary::continuation(before, prefix) {
-      Cow::Borrowed(word)
-    } else if short {
-      return None;
-    } else if let Some(word) = self.word_suffix(before, prefix, history) {
-      Cow::Owned(word)
+    let eligible = prose(draft);
+    let phrase = if eligible {
+      self.phrase(draft, history)?
     } else {
-      Cow::Borrowed(vocabulary::suffix(before, prefix).filter(|word| !word.is_empty())?)
+      None
     };
-    Some(Completion::Word(
-      if !short && typed.chars().all(char::is_uppercase) {
-        Cow::Owned(word.to_uppercase())
-      } else {
-        word
+    let typed = draft.rsplit([' ', '\n']).next().unwrap_or_default();
+    let word = if eligible && !typed.is_empty() && typed.chars().all(letter) {
+      self.word(draft, typed, history)?
+    } else {
+      None
+    };
+    let source = Source::try_from(Evidence {
+      follow_up,
+      phrase: phrase.is_some(),
+      word: match word.as_ref().map(|span| &span.origin) {
+        Some(Origin::History(_)) => Word::History,
+        Some(Origin::Draft(_)) => Word::Draft,
+        None => Word::Absent,
       },
-    ))
+    })?;
+    match source {
+      Source::None => Ok(None),
+      Source::Model | Source::Adjacent => Ok(Some(Completion::FollowUp {
+        offset: draft.len(),
+      })),
+      Source::Phrase => Ok(phrase),
+      Source::HistoryWord | Source::DraftWord => Ok(word.map(Completion::Word)),
+    }
   }
 
-  fn phrase(&self, draft: &str, history: &[String]) -> Option<Completion> {
-    let (before, typed) = draft.rsplit_once(' ')?;
-    let mut previous = before.rsplit(' ');
-    let last = previous.next()?;
-    let last_start = before.len() - last.len();
-    let pair = previous
-      .next()
-      .map(|word| (word, last_start - 1 - word.len()));
-    let strong = last.chars().nth(3).is_some()
-      || typed.chars().nth(1).is_some()
-      || vocabulary::starts_phrase(last);
-    for (anchor, start) in pair.into_iter().chain(strong.then_some((last, last_start))) {
-      let Some(hits) = self.words.get(&anchor.to_lowercase()) else {
+  fn phrase(&self, draft: &str, history: &[String]) -> Result<Option<Completion>, Error> {
+    if draft.contains('\n') {
+      return Ok(None);
+    }
+    let uppercase = uppercase(draft);
+    for &id in &self.prompt_lines {
+      let index = self.prompt - id;
+      let prompt = &history[index];
+      let Some(offset) = prefix_end(prompt, draft, uppercase) else {
         continue;
       };
-      for hit in hits.iter().rev() {
-        let index = self.prompt - hit.prompt;
-        let prompt = &history[index];
-        let Some(end) = prefix_end(&prompt[hit.offset..], &draft[start..], false) else {
-          continue;
-        };
-        let offset = hit.offset + end;
-        if !prompt.contains('\n') && suffix(prompt, offset).is_some() {
-          return Some(Completion::History { index, offset });
-        }
+      if suffix(prompt, offset).is_some() {
+        return Ok(Some(Completion::History { index, offset }));
       }
     }
-    None
+    let Some((before, _)) = draft.rsplit_once(' ') else {
+      return Ok(None);
+    };
+    let anchor = before.rsplit(' ').next().unwrap_or_default();
+    let Some(hits) = self.words.get(&anchor.to_lowercase()) else {
+      return Ok(None);
+    };
+    let start = before.len() - anchor.len();
+    let mut best: Option<(Rank, &str, Completion)> = None;
+    let mut ambiguous = false;
+    for &hit in hits.iter().rev() {
+      let index = self.prompt - hit.prompt;
+      let prompt = &history[index];
+      if prompt.contains('\n') {
+        continue;
+      }
+      let Some(end) = prefix_end(&prompt[hit.offset..], &draft[start..], false) else {
+        continue;
+      };
+      let offset = hit.offset + end;
+      let Some(tail) = suffix(prompt, offset) else {
+        continue;
+      };
+      let rank = Rank {
+        context: context(&draft[..start], &prompt[..hit.offset]),
+        latest: hit,
+        ..Rank::default()
+      };
+      if let Some((prior, previous, _)) = &best {
+        match rank.compare(prior, tail != *previous)? {
+          Decision::Abstain => {
+            ambiguous = true;
+            continue;
+          }
+          Decision::Prefer(Ordering::Less | Ordering::Equal) => continue,
+          Decision::Prefer(Ordering::Greater) => {}
+        }
+      }
+      ambiguous = false;
+      best = Some((rank, tail, Completion::History { index, offset }));
+    }
+    Ok(best.filter(|_| !ambiguous).map(|(_, _, hint)| hint))
   }
 
-  fn word_suffix(&self, before: &str, prefix: &str, history: &[String]) -> Option<String> {
-    let mut scores = HashMap::<&str, Rank>::new();
+  fn word(&self, draft: &str, typed: &str, history: &[String]) -> Result<Option<WordSpan>, Error> {
+    let folded = folded_word(typed);
+    let prefix = folded.as_ref();
+    let before = &draft[..draft.len() - typed.len()];
+    let mut scores = HashMap::<Cow<'_, str>, Rank>::new();
     for (word, hits) in self.words.range::<str, _>((Excluded(prefix), Unbounded)) {
       if !word.starts_with(prefix) {
         break;
       }
-      let score = scores.entry(word).or_default();
+      let score = scores.entry(Cow::Borrowed(word)).or_default();
       for &hit in hits {
         let source = &history[self.prompt - hit.prompt];
         score.record(before, &source[..hit.offset], hit);
       }
     }
     for (offset, word) in words(before) {
-      if word.len() > prefix.len() && word.starts_with(prefix) {
-        let score = scores.entry(word).or_default();
+      let key = folded_word(word);
+      if key.len() > prefix.len() && key.starts_with(prefix) {
+        let score = scores.entry(key).or_default();
         score.in_draft = true;
         let hit = Occurrence {
           prompt: self.prompt + 1,
@@ -272,12 +363,50 @@ impl Predictions {
         score.record(before, &before[..offset], hit);
       }
     }
-    let (word, _) = scores.into_iter().max_by(|a, b| a.1.cmp(&b.1))?;
-    suffix(word, prefix.len()).map(str::to_owned)
+    let mut best: Option<Rank> = None;
+    for score in scores.into_values() {
+      if let Some(prior) = &best {
+        if score.compare(prior, false)? != Decision::Prefer(Ordering::Greater) {
+          continue;
+        }
+      }
+      best = Some(score);
+    }
+    Ok(best.and_then(|score| {
+      let hit = score.latest;
+      let (origin, source, start) = if score.in_draft {
+        let lead = &draft[..hit.offset];
+        let line = lead.bytes().filter(|&b| b == b'\n').count();
+        let start = lead.rsplit('\n').next()?.len();
+        (Origin::Draft(line), draft, start)
+      } else {
+        let index = self.prompt - hit.prompt;
+        (Origin::History(index), history[index].as_str(), hit.offset)
+      };
+      let (_, original) = words(&source[hit.offset..]).next()?;
+      let end = prefix_end(original, typed, false)?;
+      suffix(original, end)?;
+      Some(WordSpan {
+        origin,
+        range: start + end..start + original.len(),
+        uppercase: uppercase(typed),
+      })
+    }))
   }
 }
 
 impl Rank {
+  fn compare(&self, prior: &Self, conflict: bool) -> Result<Decision, Error> {
+    Decision::try_from(Comparisons {
+      context: self.context.cmp(&prior.context),
+      in_draft: self.in_draft.cmp(&prior.in_draft),
+      frequency: self.frequency.cmp(&prior.frequency),
+      recency: self.latest.cmp(&prior.latest),
+      has_context: self.context != 0 || prior.context != 0,
+      conflict,
+    })
+  }
+
   fn record(&mut self, before: &str, source: &str, hit: Occurrence) {
     self.context = self.context.max(context(before, source));
     self.frequency += 1;
@@ -290,8 +419,11 @@ fn context(before: &str, source: &str) -> usize {
     .split_whitespace()
     .rev()
     .zip(source.split_whitespace().rev())
-    .take(2)
-    .take_while(|(a, b)| a.chars().eq(b.chars().flat_map(char::to_lowercase)))
+    .take_while(|(a, b)| {
+      a.chars()
+        .flat_map(char::to_lowercase)
+        .eq(b.chars().flat_map(char::to_lowercase))
+    })
     .count()
 }
 
@@ -321,45 +453,49 @@ fn suffix(text: &str, offset: usize) -> Option<&str> {
   .then(|| &text[offset..])
 }
 
+fn uppercase(text: &str) -> bool {
+  let mut seen = false;
+  for character in text.chars().filter(|c| c.is_alphabetic()) {
+    seen = true;
+    if !character.is_uppercase() {
+      return false;
+    }
+  }
+  seen
+}
+
+fn folded_word(word: &str) -> Cow<'_, str> {
+  if word.is_ascii() && !word.bytes().any(|b| b.is_ascii_uppercase()) {
+    Cow::Borrowed(word)
+  } else {
+    Cow::Owned(word.to_lowercase())
+  }
+}
+
 fn letter(c: char) -> bool {
   c.is_alphabetic() || c.general_category_group() == GeneralCategoryGroup::Mark
 }
 
+fn valid_line(text: &str) -> bool {
+  !text.contains('\n') && prose(text)
+}
+
 fn prose(text: &str) -> bool {
-  const SENSITIVE: &[&str] = &[
-    "password",
-    "passwd",
-    "passphrase",
-    "secret",
-    "token",
-    "key",
-    "apikey",
-    "bearer",
-    "passcode",
-    "credential",
-    "credentials",
-    "authorization",
-    "cookie",
-    "mnemonic",
-    "pin",
-    "otp",
-    "accesstoken",
-    "clientsecret",
-    "privatekey",
-    "accesskey",
-    "bearertoken",
-    "authtoken",
-  ];
-  text.len() <= 2048
-    && text.trim_start().starts_with(char::is_alphabetic)
-    && words(text).all(|(_, word)| {
-      let word = word.trim_matches(['\'', '’']);
-      (!word.is_ascii() || word.len() <= 24)
-        && word.chars().all(|c| letter(c) || matches!(c, '\'' | '’'))
-        && !SENSITIVE
-          .iter()
-          .any(|label| word.eq_ignore_ascii_case(label))
+  let first = text.trim_start_matches(['¿', '¡']).chars().next();
+  first.is_some_and(char::is_alphabetic)
+    && !text.chars().any(|c| {
+      (c.is_control() && c != '\n') || matches!(c, '/' | '\\' | '`' | '@' | '=' | '<' | '>' | '_')
     })
+    && words(text).all(|(_, word)| !word.starts_with('!') && word_like(word))
+}
+
+fn word_like(word: &str) -> bool {
+  let core = word
+    .trim_matches(|c: char| !c.is_alphanumeric() && c != '\'' && c != '’' && c != '+' && c != '-');
+  !core.is_empty()
+    && core
+      .chars()
+      .all(|c| letter(c) || c.is_numeric() || matches!(c, '\'' | '’' | '+' | '-'))
 }
 
 fn words(text: &str) -> impl Iterator<Item = (usize, &str)> {
