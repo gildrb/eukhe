@@ -3,25 +3,55 @@
 Each subfolder holds the spec files of one pillar, and the tables below list
 the pillars and number their requirements. A spec file (`<pillar>/*.bend`)
 restates a requirement in Bend and calls none of the shipped code. A law
-(`laws/<area>.bend`) is a theorem that the compiled Bend core does what a spec
-file says. `PROOF.bend` holds a proof of every law, and `LAWS.lock` holds a
-hash of each law and spec file.
+(`laws/<area>.bend`) is a theorem over its Bend model or the compiled Bend
+core. `PROOF.bend` holds a proof of every law, and `LAWS.lock` holds a hash
+of each law and spec file.
 
 An autonomous run (`/auto`, `--auto`) goes on without a human. Its checks
 and its budget stop it; it has no limit of its own; a passing check does
 not end it while its final answer states work left; a run that makes no
-progress is steered once, then ends not done (AU1-AU8). Planned and
-not built: capability security, replayable record, orchestration at scale,
-stable SDK contract.
+progress is steered once, then ends not done (AU1-AU8). Planned and not
+built: capability security and confinement (C9), replayable record,
+orchestration at scale, stable SDK contract, acceptance extensions
+V13-V15 and check strengthening S8.3/S9.
 
 ```
 bend PROOF.bend             # every law checks
 bend PROOF.bend --verdict   # the same, Lean-proven BendTT kernel
-python3 .github/scripts/check_laws_wired.py .
+python3 tools/ci/check_laws_wired.py .
 ```
 
-Rust keeps IO only. Each rule runs as the proven model: a compiled-core entry
-(`bend/ffi_<area>.bend`, id in `bend/core_entries.txt`). Bend 2 only.
+Bend owns the decision models and compiled-core entries. Rust owns host
+effects, codecs, assembly and UI; where a rule has a compiled-core entry
+(`bend/ffi_<area>.bend`, id in `bend/core_entries.txt`), Rust calls that
+entry. Host paths are tested, not mechanically proven. Bend 2 only.
+
+## Coverage status
+
+This file is a current requirement map, not a claim that every requirement is
+law-proven. The table below distinguishes law-covered rows from rows that
+still rely on Rust implementation and tests:
+
+- **Law-covered requirements** have a requirement law named in their row.
+- **Test-only requirements** have no law named in their row: `H9`, `H11`,
+  `O9`, `O11`, `B14`, `V6`, `V8`, `V11`, `V12`, `V13`, `V14`, `S7`,
+  `T12`, `T16`, `U1`, `U2`, `U3`, `U4`, `I5`, `I7`, `I12`, `N3`.
+- **Mixed requirements** have laws but also Rust-only/tested surfaces:
+  the remainder of the table; examples are `D5`, `D7`, `O10`-`O13`,
+  `L5`, `L7`, `B1`-`B23`, `V3`, `V7`, `V9`, `S3`-`S8.2`, `AU1`-`AU8`,
+  `T15`, and `I2`-`I4`, `I6`, `I8`-`I11`.
+- **Planned, not built**: `C9` confinement (so `V4` cannot yet report
+  `verified`), `V13`-`V15`, `S8.3`, `S9`, replayable record, orchestration
+  at scale, stable SDK contract.
+- **Anchors only** (not requirement coverage): `arg_token_shapes`,
+  `autolink_shapes`, `image_marker_shapes`, `preview_shapes`.
+
+The trusted boundary is the Bend compiler, the C shim, Rust codecs and IO,
+and model judges. The runtime `Nat` bound (`2^48-1`) is outside the laws and
+is exercised by the max-magnitude tests. There is no machine-checked
+refinement from Rust owners to Bend models; host effects and assembly remain
+tested. The Vim buffer model is abstract over line lengths and cursor splits
+(no character content, word/visual motions, or linkage to the Rust editor).
 
 ## Pillars
 
@@ -102,6 +132,7 @@ Law areas outside the pillars above, with what their laws state. An anchor (`*_e
 - [`doc_commit`](../laws/doc_commit.bend) (52): an edit of many files writes nothing when one changed since it was staged, else publishes in order and reports exactly the files that landed; a move refuses a taken destination.
 - [`doc_glob`](../laws/doc_glob.bend) (9): glob ranks matched paths newest first, then by path, each once, page by page.
 - [`doc_lines`](../laws/doc_lines.bend) (34): a file loaded and persisted with no edit keeps its bytes; an edit keeps every byte outside its lines, endings and BOM included.
+- [`doc_page`](../laws/doc_page.bend) (1): the page entry matches the numbered row view for every fitting read selection and line set.
 - [`doc_plan`](../laws/doc_plan.bend) (12): a session commit writes the base or the delta of a staged document by its stored version and publishes its write.
 - [`doc_rows`](../laws/doc_rows.bend) (19): the lines a read numbers are the rows of the model's read, with a gap marker at every jump.
 - [`doc_search`](../laws/doc_search.bend) (46): grep accounts for every file it met, notes every gap and cut, and its pages continue without overlap or gap.
@@ -154,8 +185,23 @@ Law areas outside the pillars above, with what their laws state. An anchor (`*_e
 - [`theme_entry`](../laws/theme_entry.bend) (2): the theme entry refuses every input that is not a request Rust spells.
 - [`theme_pick`](../laws/theme_pick.bend) (17): a theme name picks the registered, built-in, custom or default theme in the stated order (the empty name the default quietly; eukhe, the default theme's old name, picks forge), naming a broken theme once.
 - [`tui_color`](../laws/tui_color.bend) (30): the effort ramp's colors are ordered and distinct for any ladder length; usage bands ascend.
+- [`prediction`](../laws/prediction.bend) (2): prompt continuation prediction chooses follow-up, phrase, history word, draft word or nothing as the model does; the entry rejects malformed requests.
+- [`prediction_order`](../laws/prediction_order.bend) (3): prompt candidate priority follows context, draft, frequency and recency; the entry refines it and rejects malformed wire input.
 - [`vim`](../laws/vim.bend) (14): Vim mode's four states and six commands agree with the transition table; the compiled entry returns the modeled state and rejects every malformed request.
 - [`vim_buffer`](../laws/vim_buffer.bend) (44): the abstract Vim text-buffer model preserves line lengths, cursor split, clipboard, and undo/redo across motions, x/X/D/dd/yy/p, and history steps.
+
+### Verification, delivery and workflow gates
+
+- [`compact_deadline`](../laws/compact_deadline.bend) (5): cancellation wins; an expired automatic compaction may proceed only with a strictly smaller retained checkpoint within allowance; otherwise failure; the wire entry matches.
+- [`delivery`](../laws/delivery.bend) (3): delivery authority is spent once for an exact bound, current, settled, certified, unused transaction; another request is denied without spending it.
+- [`probe_schedule`](../laws/probe_schedule.bend) (3): a blind-attack probe launches only for a passing, unrefuted claim inside its attempt allowance, and under automatic checks only with a command; strength does not decide eligibility.
+- [`read_tool`](../laws/read_tool.bend) (1): the read-tool entry answers whether a named tool is a read tool and rejects malformed requests.
+- [`review`](../laws/review.bend) (3): a repeated review input keeps its cached disposition; a changed input is retained only while unsettled, otherwise starts a new review; malformed requests refuse.
+- [`text_match`](../laws/text_match.bend) (2): a unique exact match wins; an alternate match is used only when the exact match is absent and the alternate is unique; otherwise no match; malformed requests refuse.
+- [`trial_gate`](../laws/trial_gate.bend) (2): the trial gate opens only for a stable source and rules, and otherwise reports the batch/pinned state as the model does; malformed requests refuse.
+- [`trial_winner`](../laws/trial_winner.bend) (3): only a unique greatest eligible gain advances to confirmation; ties, no measured gain and failed confirmation yield no winner.
+- [`workflow_admission`](../laws/workflow_admission.bend) (11): an ended workflow call replays, a live one reattaches, an answered cached call is reused, and an uncached call spawns, within the stated concurrency and total-call bounds; the wire entry agrees.
+- [`worker_queue`](../laws/worker_queue.bend) (12): a named worker assignment waits only when needed, waits keep their place under occupy and spawn, and an any-worker assignment uses the least-targeted available worker or spawns only when empty.
 
 ### Compiled-core boundary
 
@@ -297,8 +343,9 @@ Law areas outside the pillars above, with what their laws state. An anchor (`*_e
 |T14|Writers form the binary tree; a running node may ask a read-only helper (help): an extra leaf with no write scope (integrating its patch applies nothing, every unit it wrote is a conflict), admitted exactly when its node runs, the tree's nodes plus the help leaves plus one fit `max_nodes` and the amount fits the node's room on the view (each node's spend raised by its help leaves' charges: a running one's limit, an Unlimited one nothing, a settled one its spend), with the amount as its limit (Unlimited under an Unlimited room) and the node's deadline less the margin; the free reported at a node is that room. A help leaf spends within its limit and settles only while running. Every tree event is the tree's step on the view with `max_nodes` less the help leaves, the charges taken off again after it, and every running help leaf whose node no longer runs, or whose own deadline a tick finds up, cancelled; help leaves never block a finish. In every reachable crown no running help leaf sits at a node that does not run, the nodes plus the help leaves fit `max_nodes` (`max_nodes` >= 1), and under a Value root limit the tree's spend plus the help leaves' fits it. With no help leaf a tree event is exactly the tree's step (T1-T11 carry over). A run starts from one running root with the configured scope, limit and deadline and no help leaf.|`crown_help_is_spec`, `crown_free_is_spec`, `crown_help_spend_is_spec`, `crown_help_end_is_spec`, `crown_tree_is_spec`, `crown_tree_alone`, `crown_init_steps_as_tree`, `crown_init_root`, `crown_help_overlay_nothing`, `crown_never_blocks`, `crown_no_orphan`, `crown_nodes_bound`, `crown_budget_holds`; "reachable": `crown_run_none`, `crown_run_last`|
 |T15|A child given items (`items` of an `rlm.split` half, an `rlm.spawn` help leaf or a worker's task, `worker_assign`; a new task replaces the list) hands back finished only when every item is accounted done (`rlm.items`); otherwise it hands back stopped, naming each item left (left with a reason, or never accounted for) once, in the parent's order: its parent's report reads `[child-stopped: <left> of <items> items left child:<name>]`, also after a reply of the child's, and its status reads `stopped`.|`work_list_finished_exactly_all_done`, `work_list_left_exactly_open`, `work_list_left_in_order`, `work_list_example`, `work_list_entry_is_model`, `work_list_entry_reads`, `work_list_entry_exact`, `work_list_entry_refuses`, `work_list_entry_example`; tests `a_child_with_items_left_hands_back_stopped_with_them`, `a_child_that_did_every_item_settles_done`, `a_help_leaf_with_items_left_hands_back_stopped` (`crates/eukhe-core/src/durable/children/tests/work_list.rs`), `a_re_task_replaces_the_items_and_keeps_the_account` (`tests/worker.rs`)|
 |T16|The session's tree runs with `max_depth` 3 and `max_nodes` 15 (help leaves included) and keeps a margin of 2 minutes per level under a deadline (none under an Unlimited one); a split's default hold is two worst-case requests or a tenth of the room, whichever is more (nothing under an Unlimited room); a failed or cancelled child runs again at most once. Rust, so the gate is a test.|tests `local_bounds_allowances_and_hold`, `a_failed_child_runs_again_once` (`crates/eukhe-core/src/durable/children/tree/tests.rs`)|
-|V1|Vim mode is a four-state machine: Escape returns Normal/None from any state; insert commands enter Insert/None; d/y start Delete/Yank only from Normal/None and never from Insert; motion/other clears a pending operator in Normal and leaves Insert unchanged; the compiled entry returns exactly the model state for every valid state/command and rejects every malformed request, invalid tag, bad numeral, missing field and trailing input.|`vim_escape_returns_normal`, `vim_insert_command_enters_insert`, `vim_start_delete_only_normal`, `vim_start_yank_only_normal`, `vim_motion_clears_operator`, `vim_other_clears_operator`, `vim_wire_valid`, `vim_wire_malformed_exact`, `vim_wire_bad_state_numeral`, `vim_wire_invalid_state_tag`, `vim_wire_bad_command_numeral`, `vim_wire_invalid_command_tag`, `vim_wire_trailing_refused`, `vim_wire_missing_command_refused`|
-|V2|The abstract Vim text-buffer model: motions keep the text frame and clamp cursor boundaries; x deletes one char at cursor only; X deletes one before cursor and steps left; D truncates the tail without moving cursor or recording a no-op; dd removes the current line, yanks it, and keeps an empty buffer as one empty line; yy changes only the linewise clipboard; p inserts the clipboard line while keeping clip; undo/redo restore snapshots and empty stacks are no-ops.|`vim_buffer_motion_keeps_text`, `vim_buffer_motion_keeps_frame`, `vim_buffer_move_left_column`, `vim_buffer_move_right_column`, `vim_buffer_move_right_at_end_stays`, `vim_buffer_move_left_at_start_stays`, `vim_buffer_move_home_column`, `vim_buffer_move_end_column`, `vim_buffer_move_down_row`, `vim_buffer_move_up_row`, `vim_buffer_move_up_at_top_stays`, `vim_buffer_move_down_at_bottom_stays`, `vim_buffer_x_deletes_one`, `vim_buffer_x_at_end_stays`, `vim_buffer_x_keeps_flanks`, `vim_buffer_x_keeps_cursor`, `vim_buffer_x_undo_restores`, `vim_buffer_X_deletes_one`, `vim_buffer_X_steps_left`, `vim_buffer_X_at_start_stays`, `vim_buffer_X_keeps_flanks`, `vim_buffer_X_undo_restores`, `vim_buffer_delete_to_end_truncates`, `vim_buffer_delete_to_end_no_tail_stays`, `vim_buffer_delete_to_end_clears_tail`, `vim_buffer_delete_to_end_keeps_cursor`, `vim_buffer_delete_to_end_keeps_flanks`, `vim_buffer_delete_to_end_undo_restores`, `vim_buffer_delete_line_yanks`, `vim_buffer_delete_line_removes_current`, `vim_buffer_delete_line_undo_restores`, `vim_buffer_yank_line_keeps_text`, `vim_buffer_yank_line_sets_clip`, `vim_buffer_yank_line_keeps_history`, `vim_buffer_put_keeps_clip`, `vim_buffer_put_inserts_line`, `vim_buffer_put_undo_restores`, `vim_buffer_put_redo_restores`, `vim_buffer_undo_empty_stays`, `vim_buffer_redo_empty_stays`, `vim_buffer_undo_redo_round_trip`, `vim_buffer_redo_undo_round_trip`, `vim_buffer_two_puts_undo_restores`, `vim_buffer_two_puts_redo_restores`|
+|TP1|Prompt continuation prediction uses session evidence, never a fixed vocabulary: a blocked follow-up yields none; an adjacent or model follow-up wins otherwise; then a phrase, history word or draft word supplies the continuation; candidate priority is context, draft, frequency and recency, abstaining only with no context and a conflict. The compiled entries refine the model and refuse malformed wire input.|`prediction_entry_optimal`, `prediction_wire_domain`, `prediction_order_priority`, `prediction_order_entry_refines`, `prediction_order_wire_domain`|
+|VM1|Vim mode is a four-state machine: Escape returns Normal/None from any state; insert commands enter Insert/None; d/y start Delete/Yank only from Normal/None and never from Insert; motion/other clears a pending operator in Normal and leaves Insert unchanged; the compiled entry returns exactly the model state for every valid state/command and rejects every malformed request, invalid tag, bad numeral, missing field and trailing input.|`vim_escape_returns_normal`, `vim_insert_command_enters_insert`, `vim_start_delete_only_normal`, `vim_start_yank_only_normal`, `vim_motion_clears_operator`, `vim_other_clears_operator`, `vim_wire_valid`, `vim_wire_malformed_exact`, `vim_wire_bad_state_numeral`, `vim_wire_invalid_state_tag`, `vim_wire_bad_command_numeral`, `vim_wire_invalid_command_tag`, `vim_wire_trailing_refused`, `vim_wire_missing_command_refused`|
+|VM2|The abstract Vim text-buffer model: motions keep the text frame and clamp cursor boundaries; x deletes one char at cursor only; X deletes one before cursor and steps left; D truncates the tail without moving cursor or recording a no-op; dd removes the current line, yanks it, and keeps an empty buffer as one empty line; yy changes only the linewise clipboard; p inserts the clipboard line while keeping clip; undo/redo restore snapshots and empty stacks are no-ops.|`vim_buffer_motion_keeps_text`, `vim_buffer_motion_keeps_frame`, `vim_buffer_move_left_column`, `vim_buffer_move_right_column`, `vim_buffer_move_right_at_end_stays`, `vim_buffer_move_left_at_start_stays`, `vim_buffer_move_home_column`, `vim_buffer_move_end_column`, `vim_buffer_move_down_row`, `vim_buffer_move_up_row`, `vim_buffer_move_up_at_top_stays`, `vim_buffer_move_down_at_bottom_stays`, `vim_buffer_x_deletes_one`, `vim_buffer_x_at_end_stays`, `vim_buffer_x_keeps_flanks`, `vim_buffer_x_keeps_cursor`, `vim_buffer_x_undo_restores`, `vim_buffer_X_deletes_one`, `vim_buffer_X_steps_left`, `vim_buffer_X_at_start_stays`, `vim_buffer_X_keeps_flanks`, `vim_buffer_X_undo_restores`, `vim_buffer_delete_to_end_truncates`, `vim_buffer_delete_to_end_no_tail_stays`, `vim_buffer_delete_to_end_clears_tail`, `vim_buffer_delete_to_end_keeps_cursor`, `vim_buffer_delete_to_end_keeps_flanks`, `vim_buffer_delete_to_end_undo_restores`, `vim_buffer_delete_line_yanks`, `vim_buffer_delete_line_removes_current`, `vim_buffer_delete_line_undo_restores`, `vim_buffer_yank_line_keeps_text`, `vim_buffer_yank_line_sets_clip`, `vim_buffer_yank_line_keeps_history`, `vim_buffer_put_keeps_clip`, `vim_buffer_put_inserts_line`, `vim_buffer_put_undo_restores`, `vim_buffer_put_redo_restores`, `vim_buffer_undo_empty_stays`, `vim_buffer_redo_empty_stays`, `vim_buffer_undo_redo_round_trip`, `vim_buffer_redo_undo_round_trip`, `vim_buffer_two_puts_undo_restores`, `vim_buffer_two_puts_redo_restores`|
 |U1|An interactive launch (the terminal, `eukhe gateway`) of an install of the release installer that this user can write checks for a newer release on a thread of its own, so the first frame never waits; a newer release is downloaded, checked and unpacked beside the install as `eukhe update` does, the running version stays in use, and `/restart` switches the install to it and reopens the session on it. Rust, so the gate is a test.|tests `a_launch_stages_the_new_release_and_restart_lands_on_it_with_the_session` (`crates/eukhe-cli/tests/launch_update_e2e.rs`), `only_a_writable_installer_install_is_checked` (`crates/eukhe-cli/src/update_command/launch_check.rs`)|
 |U2|No launch checks with `update.autoDownload` off, in CI (`CI` set), in offline mode (`--offline`, `EUKHE_OFFLINE=1`), on a platform no release ships for, or for an install another tool manages (Nix, Home Manager, mise, an app bundle, a cargo build) or this user cannot write: `eukhe update` names that tool's command or refuses the install. `eukhe -p`, `--mode json`, `--mode rpc` and the daemon alone never check.|tests `the_setting_ci_offline_and_platform_each_skip_the_check` (`crates/eukhe-cli/src/update_command/launch_check.rs`), `offline_ci_and_turned_off_launches_ask_the_mirror_nothing` (`crates/eukhe-cli/tests/launch_update_e2e.rs`), `tool_owned_paths_are_named_by_their_tool`, `a_read_only_root_is_refused` (`crates/eukhe-cli/src/update_command/install.rs`)|
 |U3|`/restart to apply the downloaded update` shows once in a session, only after a download is staged; `/restart` with no download waiting starts the same version again.|test `the_notice_shows_once_and_only_after_an_update_is_staged` (`crates/eukhe-cli/src/update_command/restart.rs`)|
