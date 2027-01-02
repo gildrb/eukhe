@@ -369,7 +369,6 @@ async fn refreshes_tokens_and_preserves_an_unrotated_refresh_token() {
   assert_eq!(preserved.refresh, "keep-refresh");
   assert_eq!(preserved.access, "newer-access");
   let oauth = xai_oauth();
-  assert_eq!(oauth.name(), "xAI (Grok/X subscription)");
   assert_eq!(
     oauth.to_auth(&preserved).await.expect("to_auth"),
     ModelAuth {

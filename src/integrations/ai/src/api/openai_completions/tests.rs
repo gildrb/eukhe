@@ -24,7 +24,6 @@ mod sampling_options;
 mod service_tier;
 mod stream_failure;
 mod support;
-mod telemetry_options;
 mod thinking_as_text;
 mod thinking_token_budget;
 mod tool_choice;

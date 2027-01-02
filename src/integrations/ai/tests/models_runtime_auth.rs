@@ -1101,6 +1101,17 @@ async fn wraps_credential_store_failures_in_models_error() {
     .await
     .expect_err("auth");
   assert_eq!(code(&error), ModelsErrorCode::Auth);
+  let failure = oauth_models
+    .complete_simple(
+      &test_model("p1", "model-a"),
+      context(),
+      SimpleStreamOptions::default().into(),
+    )
+    .await;
+  assert_eq!(failure.stop_reason, StopReason::Error);
+  assert!(failure.diagnostics.iter().flatten().any(|diagnostic| {
+    diagnostic.kind == eukhe_types::pi_ai::DiagnosticKind::CredentialFailure
+  }));
 }
 
 #[tokio::test]

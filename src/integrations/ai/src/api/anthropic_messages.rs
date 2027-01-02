@@ -410,10 +410,11 @@ impl StreamFailure {
   }
 }
 
-fn error_stream(model: &Model, message: String) -> AssistantMessageEventStream {
+fn error_stream(model: &Model, error: &Thrown) -> AssistantMessageEventStream {
   let mut output = crate::api::pending_message(model, model.api.clone());
   output.stop_reason = StopReason::Error;
-  output.error_message = Some(message);
+  output.error_message = Some(error.to_string());
+  super::record_credential_failure(&mut output, error);
   let stream = AssistantMessageEventStream::new();
   stream.push(AssistantMessageEvent::Error {
     reason: ErrorReason::Error,
@@ -438,7 +439,7 @@ fn stream_sharing(
   client_version: &ClientVersion,
 ) -> AssistantMessageEventStream {
   AnthropicOptions::from_provider_options(options).map_or_else(
-    |error| error_stream(model, error.to_string()),
+    |error| error_stream(model, &crate::utils::diagnostics::thrown(error)),
     |options| {
       stream_anthropic(
         model,
@@ -475,7 +476,10 @@ pub fn stream_anthropic(
       super::RequestFailure::new(
         options.stream.request.aborted(),
         failure.thrown.to_string(),
-        |_| *failure.diagnostic,
+        |_| {
+          super::record_credential_failure(&mut output, &failure.thrown);
+          *failure.diagnostic
+        },
       )
     });
     target.settle(
@@ -573,9 +577,8 @@ fn request_client(
     request.env.as_ref(),
   );
   if federation.is_none() && !has_request_auth(api_key, request.headers.as_ref()) {
-    return Err(StreamFailure::message(format!(
-      "No API key for provider: {}",
-      model.provider
+    return Err(StreamFailure::plain(super::no_api_key_error(
+      &model.provider,
     )));
   }
   let copilot_headers = (model.provider.as_str() == "github-copilot").then(|| {
@@ -674,7 +677,7 @@ fn stream_simple_sharing(
   .is_none()
     && !has_request_auth(request.api_key.as_deref(), request.headers.as_ref())
   {
-    return error_stream(model, super::no_api_key_message(&model.provider));
+    return error_stream(model, &super::no_api_key_error(&model.provider));
   }
 
   let base = build_base_options(model, context, Some(options), request.api_key.as_deref());

@@ -498,25 +498,44 @@ pub(crate) use http_retry::parse_retry_after_ms;
 struct ExtractedParts {
   info: StreamFailureInfo,
   message: Option<String>,
+  code: Option<DiagnosticCode>,
+}
+
+fn http_body(error: &ProviderHttpError) -> Option<JsonValue> {
+  let mut parsed = error
+    .body
+    .as_deref()
+    .and_then(|body| serde_json::from_str::<JsonValue>(body).ok())?;
+  if let Some(node) = parsed.get_mut("error").filter(|node| node.is_object()) {
+    return Some(node.take());
+  }
+  Some(parsed)
+}
+
+fn http_body_type(node: &JsonValue) -> Option<&str> {
+  node
+    .get("type")
+    .or_else(|| node.get("code"))
+    .and_then(JsonValue::as_str)
+}
+
+impl ProviderHttpError {
+  #[must_use]
+  pub fn structured_kind(&self) -> StreamFailureKind {
+    let body = http_body(self);
+    let kind = body
+      .as_ref()
+      .and_then(http_body_type)
+      .or(self.provider_error_type.as_deref())
+      .or(self.sdk_name.as_deref());
+    rules::classify(kind, self.status)
+  }
 }
 
 fn extract_parts_from_http(error: &ProviderHttpError) -> ExtractedParts {
-  let parsed = error
-    .body
-    .as_deref()
-    .and_then(|body| serde_json::from_str::<serde_json::Value>(body).ok());
-  let node = parsed.as_ref().map(|parsed| {
-    parsed
-      .get("error")
-      .filter(|nested| nested.is_object())
-      .unwrap_or(parsed)
-  });
-  let body_type = node.and_then(|node| {
-    node
-      .get("type")
-      .or_else(|| node.get("code"))
-      .and_then(JsonValue::as_str)
-  });
+  let parsed = http_body(error);
+  let node = parsed.as_ref();
+  let body_type = node.and_then(http_body_type);
   let body_message = node
     .and_then(|node| node.get("message"))
     .and_then(JsonValue::as_str);
@@ -538,6 +557,13 @@ fn extract_parts_from_http(error: &ProviderHttpError) -> ExtractedParts {
     request_id,
   });
   ExtractedParts {
+    // Keep the specific wire code even when a broader type owns classification.
+    code: parsed.and_then(|mut node| match node.get_mut("code")?.take() {
+      JsonValue::String(code) if cause.provider_error_type.as_deref() != Some(code.as_str()) => {
+        Some(DiagnosticCode::String(code))
+      }
+      _ => None,
+    }),
     info: StreamFailureInfo {
       kind: cause.kind,
       provider_error_type: cause.provider_error_type,
@@ -618,7 +644,14 @@ pub fn record_stream_failure(
   if output.stop_reason != StopReason::Error {
     return;
   }
-  let info = extract_stream_failure_info(error);
+  let mut diagnostic = diagnostic_error_info(error);
+  let info = if let ProviderError::Http(http) = error {
+    let parts = extract_parts_from_http(http);
+    diagnostic.code = parts.code;
+    parts.info
+  } else {
+    extract_stream_failure_info(error)
+  };
   let details = serde_json::to_value(&info)
     .ok()
     .and_then(|value| value.as_object().cloned());
@@ -626,7 +659,7 @@ pub fn record_stream_failure(
     output,
     AssistantMessageDiagnostic {
       kind: DiagnosticKind::ProviderStreamFailure,
-      error: Some(diagnostic_error_info(error)),
+      error: Some(diagnostic),
       details,
     },
   );

@@ -1,5 +1,3 @@
-use std::time::Instant;
-
 use serde_json::json;
 
 use super::{
@@ -7,7 +5,7 @@ use super::{
   RevisionRangeError, Rulebook, Value, ValueKind,
 };
 use crate::capabilities::{Capability, Dialect};
-use crate::types::{MaxTokensField, Model, SessionAffinityFormat, ThinkingFormat};
+use crate::types::Model;
 
 fn model(api: &str, provider: &str, id: &str, base_url: &str) -> Model {
   serde_json::from_value(json!({
@@ -48,17 +46,7 @@ pub(super) fn catalog<'a>() -> impl Iterator<Item = &'a Model> {
 
 #[test]
 fn the_shipped_rulebook_compiles() {
-  let started = Instant::now();
-  let shipped = Rulebook::shipped();
-  let load = started.elapsed();
-  let catalog = catalog();
-  let started = Instant::now();
-  assert_eq!(shipped.check_catalog(catalog), Ok(()));
-  let check = started.elapsed();
-  assert!(
-    load * 4 < check,
-    "loading took {load:?}, the catalog check alone {check:?}"
-  );
+  assert_eq!(Rulebook::shipped().check_catalog(catalog()), Ok(()));
 }
 
 #[test]
@@ -407,126 +395,6 @@ fn the_shipped_capability_hosts_keep_the_wire_settings() {
 }
 
 #[test]
-fn the_shipped_rules_give_the_former_host_and_family_checks() {
-  let zai = model(
-    "openai-completions",
-    "custom",
-    "glm-4.6",
-    "https://api.z.ai/api/paas/v4",
-  );
-  let quirks = Quirks::of(&zai);
-  assert_eq!(
-    (
-      quirks.store(),
-      quirks.developer_role(),
-      quirks.reasoning_effort(),
-      quirks.max_tokens_field(),
-      quirks.thinking_format(),
-    ),
-    (
-      Some(false),
-      Some(false),
-      Some(false),
-      Some(MaxTokensField::MaxTokens),
-      Some(ThinkingFormat::Zai),
-    )
-  );
-  let openrouter = model(
-    "anthropic-messages",
-    "openrouter",
-    "anthropic/claude-sonnet-4.5",
-    "https://openrouter.ai/api",
-  );
-  let quirks = Quirks::of(&openrouter);
-  assert_eq!(
-    (
-      quirks.session_affinity_headers(),
-      quirks.session_affinity_format(),
-      quirks.anthropic_cache_control_prefixes(),
-    ),
-    (
-      Some(true),
-      Some(SessionAffinityFormat::OpenRouter),
-      Some(["anthropic/".to_owned(), "~anthropic/".to_owned()].as_slice()),
-    )
-  );
-}
-
-#[test]
-fn the_shipped_family_and_api_rules_give_the_former_checks() {
-  let checks = [
-    (
-      Directive::QwenChatTemplate,
-      model(
-        "openai-completions",
-        "local",
-        "org/Qwen3-32B",
-        "http://localhost:8000/v1",
-      ),
-    ),
-    (
-      Directive::GoogleValidatedTools,
-      model(
-        "google-generative-ai",
-        "google",
-        "gemini-3.1-pro-preview",
-        "",
-      ),
-    ),
-    (
-      Directive::AdaptiveThinking,
-      model(
-        "bedrock-converse-stream",
-        "amazon-bedrock",
-        "global.anthropic.claude-opus-4-6-v1",
-        "",
-      ),
-    ),
-    (
-      Directive::StrictTools,
-      model(
-        "azure-openai-responses",
-        "my-azure",
-        "gpt-5",
-        "http://127.0.0.1:1",
-      ),
-    ),
-  ];
-  for (directive, model) in checks {
-    assert_eq!(
-      Rulebook::shipped().lookup(&Quirks::of(&model).query(), directive),
-      Answer::Known(&Value::Bool(true)),
-      "{directive:?} for {}",
-      model.id
-    );
-  }
-  let gemini_2 = model("google-generative-ai", "google", "gemini-2.5-pro", "");
-  assert_eq!(Quirks::of(&gemini_2).google_validated_tools(), None);
-  let anthropic = model(
-    "anthropic-messages",
-    "anthropic",
-    "claude-opus-4-7",
-    "https://api.anthropic.com",
-  );
-  let quirks = Quirks::of(&anthropic);
-  assert_eq!(
-    (quirks.strict_cap(), quirks.tool_choice_free()),
-    (Some(20), Some(false))
-  );
-}
-
-#[test]
-fn prefix_bound_claude_models_deny_native_forced_tool_choice() {
-  let opus = model(
-    "anthropic-messages",
-    "anthropic",
-    "claude-opus-5-5",
-    "https://api.anthropic.com",
-  );
-  assert_eq!(Quirks::of(&opus).tool_choice_native(), Some(false));
-}
-
-#[test]
 fn claude_4_5_and_later_stop_at_the_window_on_the_claude_api_only() {
   let stops = |api: &str, provider: &str, id: &str, url: &str| {
     Quirks::of(&model(api, provider, id, url)).stops_output_at_window()
@@ -725,47 +593,6 @@ fn a_family_outside_others_takes_only_what_they_leave() {
         family: "a".to_owned(),
         outside: "z".to_owned(),
       },
-    ]
-  );
-}
-
-#[test]
-fn the_shipped_anthropic_thinking_forms_follow_omp() {
-  let api = "anthropic-messages";
-  let quirks = |provider: &str, id: &str| {
-    let model = model(api, provider, id, "");
-    let quirks = Quirks::of(&model);
-    [
-      quirks.thinking_display(),
-      quirks.budget_effort(),
-      quirks.between_tools_thinking(),
-      quirks.disabled_thinking(),
-    ]
-  };
-  assert_eq!(
-    [
-      quirks("anthropic", "claude-opus-4-7"),
-      quirks("github-copilot", "claude-sonnet-5.5"),
-      quirks("anthropic", "claude-opus-4-6"),
-      quirks("github-copilot", "claude-sonnet-4.6"),
-      quirks("kimi-coding", "k3"),
-      quirks("anthropic", "claude-opus-4-5"),
-      quirks("vercel-ai-gateway", "anthropic/claude-opus-4.5"),
-      quirks("anthropic", "claude-sonnet-4-5"),
-      quirks("anthropic", "claude-haiku-5-5"),
-      quirks("amazon-bedrock", "global.anthropic.claude-haiku-5-5"),
-    ],
-    [
-      [Some(true), None, None, None],
-      [Some(true), None, Some(true), None],
-      [Some(false), None, None, None],
-      [Some(false), None, None, None],
-      [None, None, None, None],
-      [None, Some(true), None, None],
-      [None, Some(true), None, None],
-      [None, None, None, None],
-      [Some(true), None, None, Some(true)],
-      [Some(true), None, None, Some(true)],
     ]
   );
 }

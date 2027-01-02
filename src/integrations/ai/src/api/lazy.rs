@@ -73,10 +73,9 @@ where
   match setup.await {
     Ok(inner) => forward_stream(target, inner, watch).await,
     Err(error) => {
-      end_with_error(
-        target,
-        create_error_message(model, error.to_string(), started_at),
-      );
+      let mut message = create_error_message(model, error.to_string(), started_at);
+      super::record_credential_failure(&mut message, &error);
+      end_with_error(target, message);
       None
     }
   }

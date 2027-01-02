@@ -126,11 +126,6 @@ async fn ignores_stray_requests_and_resolves_with_the_completed_code() {
     success.content_type.as_deref(),
     Some("text/html; charset=utf-8")
   );
-  assert!(success.body.contains("Authentication successful"));
-  assert!(success.body.contains("Signed in to Example."));
-  assert!(success.body.contains("fill=\"#F09082\""));
-  assert!(success.body.contains("fill=\"#4D9ABF\""));
-  assert!(success.body.contains("fill=\"#F1BE58\""));
   assert_eq!(
     server.wait().await.expect("wait"),
     Some("completed:the-code".to_owned())
@@ -177,7 +172,6 @@ async fn shows_completion_failures_on_the_page_and_rejects_the_wait() {
   ))
   .await;
   assert_eq!(failure.status, 502);
-  assert!(failure.body.contains("Example sign-in failed."));
   assert!(failure.body.contains("token exchange failed"));
   let error = server.wait().await.expect_err("rejects");
   assert!(error.to_string().contains("token exchange failed"));

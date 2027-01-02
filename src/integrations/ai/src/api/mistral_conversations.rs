@@ -16,7 +16,7 @@ use super::transform_messages::transform_messages;
 use super::ProviderStreams;
 use crate::models::{clamp_thinking_level, thinking_level_map};
 use crate::types::{ProviderStreamOptions, SimpleStreamOptions, StreamOptions};
-use crate::utils::diagnostics::{ErrorObject, Thrown, ThrownValue};
+use crate::utils::diagnostics::{Thrown, ThrownValue};
 use crate::utils::error_body::{safe_json_stringify, truncate_error_text};
 use crate::utils::event_stream::AssistantMessageEventStream;
 use crate::utils::hash::short_hash;
@@ -74,10 +74,6 @@ impl From<Thrown> for MistralFailure {
   fn from(error: Thrown) -> Self {
     Self::Thrown(error)
   }
-}
-
-fn error(message: impl Into<String>) -> MistralFailure {
-  MistralFailure::Thrown(ErrorObject::new(message).thrown())
 }
 
 fn format_mistral_error(failure: &MistralFailure) -> String {
@@ -207,7 +203,7 @@ async fn run_stream(
     .as_deref()
     .filter(|key| !key.is_empty())
   else {
-    return Err(error(super::no_api_key_message(&model.provider)));
+    return Err(super::no_api_key_error(&model.provider).into());
   };
   let transformed_messages = {
     let normalizer = RefCell::new(ToolCallIdNormalizer::default());
@@ -268,7 +264,12 @@ pub fn stream(
         super::RequestFailure::new(
           options.stream.request.aborted(),
           format_mistral_error(&failure),
-          |message| provider_error(failure, &output, message),
+          |message| {
+            if let MistralFailure::Thrown(error) = &failure {
+              super::record_credential_failure(&mut output, error);
+            }
+            provider_error(failure, &output, message)
+          },
         )
       });
     target.settle(

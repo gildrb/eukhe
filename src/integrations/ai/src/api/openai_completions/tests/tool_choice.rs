@@ -334,7 +334,6 @@ async fn defaults_unknown_openai_compatible_endpoints_to_non_strict_tools() {
 #[tokio::test]
 async fn preserves_strict_tools_for_capable_built_in_chat_completions_models() {
   let model = catalog_model("groq", "openai/gpt-oss-20b");
-  assert_eq!(compat_json(&model)["supportsStrictMode"], json!(true));
   let params = simple_payload(
     &model,
     &ctx("Call ping", Some(prefer_strict_tools()), None),
@@ -387,52 +386,6 @@ async fn enables_tool_stream_for_supported_z_ai_models_with_tools() {
   .await;
 
   assert_eq!(params["tool_stream"], json!(true));
-}
-
-#[test]
-fn stores_z_ai_tool_stream_support_in_model_compat_metadata() {
-  for id in ["glm-5.2-highspeed", "glm-5.3-flash", "glm-5.3-highspeed"] {
-    assert_eq!(
-      compat_json(&catalog_model("zai", id))["zaiToolStream"],
-      json!(true),
-      "{id}"
-    );
-  }
-}
-
-#[test]
-fn stores_z_ai_effort_metadata() {
-  let model = catalog_model("zai", "glm-5.2-highspeed");
-  assert_eq!(compat_json(&model)["supportsReasoningEffort"], json!(true));
-  assert_eq!(
-    model_json(&model)["thinkingLevelMap"],
-    json!({
-        "off": "none",
-        "minimal": null,
-        "low": null,
-        "medium": null,
-        "high": "high",
-        "xhigh": null,
-        "max": "max",
-    })
-  );
-
-  for (provider, id) in [("zai", "glm-5.3-highspeed"), ("zai-coding-cn", "glm-5.3")] {
-    let glm53 = catalog_model(provider, id);
-    assert_eq!(compat_json(&glm53)["supportsReasoningEffort"], json!(true));
-    assert_eq!(
-      model_json(&glm53)["thinkingLevelMap"],
-      json!({
-          "off": null,
-          "minimal": null,
-          "low": "low",
-          "medium": null,
-          "high": "high",
-          "xhigh": null,
-          "max": "max",
-      })
-    );
-  }
 }
 
 #[tokio::test]

@@ -183,7 +183,10 @@ pub(crate) fn run_google_stream(
           ProviderError::StreamFailure(stream_failure_from_stop_reason(raw.as_deref(), None)),
         ),
       };
-      crate::api::RequestFailure::new(aborted, provider_error_display(thrown, None), |_| failure)
+      crate::api::RequestFailure::new(aborted, provider_error_display(thrown, None), |_| {
+        crate::api::record_credential_failure(&mut output, thrown);
+        failure
+      })
     });
     events.settle(
       &model,

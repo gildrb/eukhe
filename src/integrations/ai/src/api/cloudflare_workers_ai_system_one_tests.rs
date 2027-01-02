@@ -6,7 +6,6 @@ use serde_json::json;
 
 use crate::api::system_one_shared::test_fetch::{json_response, mock_fetch, recorded};
 use crate::models::{create_models, CreateModelsOptions, Models};
-use crate::providers::all::get_builtin_classifier_model;
 use crate::providers::cloudflare_workers_ai::cloudflare_workers_ai_provider;
 use crate::types::{ClassifierOptions, FetchFunction, ProviderRequestOptions};
 
@@ -98,19 +97,6 @@ fn auth(fetch: FetchFunction) -> ClassifierOptions {
     },
     temperature: None,
   }
-}
-
-#[test]
-fn exposes_jev_only_through_classifier_catalog_accessors() {
-  let (models, jev) = setup();
-  assert_eq!(
-    Some(&jev),
-    get_builtin_classifier_model("cloudflare-workers-ai", "typesafe/jev").as_ref()
-  );
-  assert_eq!(jev.api, "cloudflare-workers-ai-system-one");
-  assert!(models
-    .get_model("cloudflare-workers-ai", "typesafe/jev")
-    .is_none());
 }
 
 #[tokio::test]

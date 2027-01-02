@@ -30,6 +30,26 @@ fn failure(error_message: &str, details: &serde_json::Value) -> AssistantMessage
 }
 
 #[test]
+fn model_refusal_does_not_survive_a_newer_failure_or_cancellation() {
+  let mut message = failure(
+    "rejected",
+    &serde_json::json!({"providerErrorType": "unsupported_model"}),
+  );
+  message.stop_reason = StopReason::Aborted;
+  assert_eq!(ModelRefusal::of(&message), None);
+  message.stop_reason = StopReason::Error;
+  message
+    .diagnostics
+    .get_or_insert_default()
+    .push(AssistantMessageDiagnostic {
+      kind: DiagnosticKind::ProviderStreamFailure,
+      error: None,
+      details: None,
+    });
+  assert_eq!(ModelRefusal::of(&message), None);
+}
+
+#[test]
 fn matches_explicit_provider_retry_guidance() {
   assert!(retryable(OPENAI_EXPLICIT_RETRY_MESSAGE));
   assert!(retryable(BEDROCK_EXPLICIT_RETRY_MESSAGE));

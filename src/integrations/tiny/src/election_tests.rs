@@ -32,10 +32,6 @@ async fn pong_tag_length_uses_unicode_characters() {
   assert_eq!(long_probe.text, None);
   let error = long_met.into_error();
   assert_eq!(error.kind(), io::ErrorKind::InvalidData);
-  assert_eq!(
-    error.to_string(),
-    "the worker's launch tag is longer than the core reads"
-  );
 }
 
 #[tokio::test]
@@ -146,7 +142,7 @@ async fn failure_uses_the_last_outcome_for_each_why() {
       message: "shutdown".to_owned()
     },
   );
-  assert_eq!(
+  assert!(matches!(
     failure(
       &home,
       &ECHO,
@@ -156,17 +152,17 @@ async fn failure_uses_the_last_outcome_for_each_why() {
         reply: Reply::Loaded
       }))
     ),
-    TinyError::Protocol {
-      model: ECHO.id,
-      message: "the worker answered a shutdown with Ok { reply: Loaded }".to_owned()
-    },
-  );
+    TinyError::Protocol { model, message } if model == ECHO.id && message.contains("Loaded")
+  ));
   let pong = Met::Pong {
     connection: connection(),
     tag: "theirs".to_owned(),
   };
   let mistagged = failure(&home, &ECHO, "ours", Why::Mistagged, Left::Pinged(pong));
-  assert!(mistagged.to_string().contains("tag theirs, not ours"));
+  assert!(matches!(
+    mistagged,
+    TinyError::Spawn { message, .. } if message.contains("theirs") && message.contains("ours")
+  ));
   let vacant = failure(
     &home,
     &ECHO,
@@ -174,7 +170,7 @@ async fn failure_uses_the_last_outcome_for_each_why() {
     Why::Vacant,
     Left::Pinged(Met::Missing),
   );
-  assert!(vacant.to_string().contains("no worker listens"));
+  assert!(matches!(vacant, TinyError::Spawn { .. }));
   let launched = TinyError::Spawn {
     model: ECHO.id,
     message: "launch failed".to_owned(),

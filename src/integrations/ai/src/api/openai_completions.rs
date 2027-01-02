@@ -146,7 +146,10 @@ async fn run(
   let (api_key, grammar_tool_input_properties) = match setup {
     Ok(setup) => setup,
     Err(error) => {
-      let output = crate::api::pending_message(model, model.api.clone());
+      let mut output = crate::api::pending_message(model, model.api.clone());
+      if !request.aborted() {
+        super::record_credential_failure(&mut output, &error);
+      }
       let failure = classify_failure(options, &output, &error.into());
       stream.settle(
         model,

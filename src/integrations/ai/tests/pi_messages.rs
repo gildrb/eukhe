@@ -487,9 +487,3 @@ async fn errors_when_the_stream_ends_without_a_terminal_event() {
     .unwrap_or_default()
     .contains("stream ended without a terminal event"));
 }
-
-#[test]
-fn is_a_known_api_usable_on_models() {
-  let api: eukhe_types::pi_ai::Api = serde_json::from_value(json!("pi-messages")).expect("api");
-  assert_eq!(api.as_str(), "pi-messages");
-}

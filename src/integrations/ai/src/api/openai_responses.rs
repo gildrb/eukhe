@@ -578,6 +578,7 @@ pub fn stream(
         error_message
       };
       super::RequestFailure::new(aborted, error_message, |_| {
+        super::record_credential_failure(&mut output, &error);
         stream_failure_of(
           &error,
           output.raw_stop_reason.as_deref(),

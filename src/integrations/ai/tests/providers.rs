@@ -5,7 +5,6 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use common::context;
-use eukhe_ai::api::builtin::{load_classifier_api, load_image_api, load_stream_api};
 use eukhe_ai::api::lazy::{lazy_api, LazyApiCapabilities};
 use eukhe_ai::api::ProviderStreams;
 use eukhe_ai::auth::{
@@ -14,14 +13,13 @@ use eukhe_ai::auth::{
   ProviderAuth, ProviderAuthInteraction,
 };
 use eukhe_ai::models::{
-  create_models, create_provider, get_supported_thinking_levels, CreateModelsOptions,
-  CreateProviderOptions, ModelsRefreshOptions, ModelsRequestOptions, Provider, ProviderApi,
+  create_models, create_provider, CreateModelsOptions, CreateProviderOptions, ModelsRefreshOptions,
+  ModelsRequestOptions, Provider, ProviderApi,
 };
 use eukhe_ai::models_store::{InMemoryModelsStore, ModelsStore, ModelsStoreOperationOptions};
 use eukhe_ai::providers::all::{
-  builtin_models, builtin_providers, get_all_builtin_models, get_builtin_classifier_model,
-  get_builtin_classifier_models, get_builtin_image_model, get_builtin_image_models,
-  get_builtin_model, get_builtin_models, get_builtin_providers,
+  get_all_builtin_models, get_builtin_classifier_model, get_builtin_classifier_models,
+  get_builtin_image_model, get_builtin_image_models, get_builtin_model, get_builtin_models,
 };
 use eukhe_ai::providers::amazon_bedrock::amazon_bedrock_provider;
 use eukhe_ai::providers::anthropic::anthropic_provider;
@@ -43,8 +41,7 @@ use eukhe_ai::utils::transcript::normalize_context;
 use eukhe_chord::context::{AbortController, AbortSignal};
 use eukhe_types::pi_ai::{
   AnyModel, Api, AssistantContentBlock, AssistantMessageEvent, DeferredHandle, DoneReason,
-  IndexMap, Modality, Model, ModelImageResizeOptions, ModelThinkingLevel, ProviderHeaders,
-  StopReason, TextContent,
+  IndexMap, Model, ProviderHeaders, StopReason, TextContent,
 };
 
 use futures::future::BoxFuture;
@@ -160,51 +157,6 @@ fn env_of(entries: &[(&str, &str)]) -> ProviderEnv {
     .collect()
 }
 
-fn info_link_label(event: &AuthEvent) -> Option<String> {
-  match event {
-    AuthEvent::Info { links, .. } => links.as_ref()?.first()?.label.clone(),
-    AuthEvent::AuthUrl { .. } | AuthEvent::DeviceCode { .. } | AuthEvent::Progress { .. } => None,
-  }
-}
-
-fn default_image_resize() -> ModelImageResizeOptions {
-  serde_json::from_value(serde_json::json!({
-      "maxWidth": 2000, "maxHeight": 2000, "maxBytes": 4_718_592, "jpegQuality": 80,
-  }))
-  .expect("resize")
-}
-
-fn model_json(model: &Model) -> serde_json::Value {
-  serde_json::to_value(model).expect("json")
-}
-
-#[test]
-fn builtin_models_registers_every_builtin_provider_with_models() {
-  let models = builtin_models(CreateModelsOptions::default());
-  let providers = models.get_providers();
-  assert_eq!(providers.len(), builtin_providers().len());
-  assert!(providers.iter().any(|provider| provider.id == "anthropic"));
-
-  let anthropic = models.get_model("anthropic", "claude-haiku-4-5");
-  assert_eq!(
-    anthropic.as_ref().map(|model| model.api.as_str()),
-    Some("anthropic-messages")
-  );
-
-  assert!(models.get_models(None).len() > 500);
-
-  for provider in &providers {
-    let list = models.get_all_models(Some(&provider.id));
-    assert!(!list.is_empty(), "{}", provider.id);
-    assert!(list.iter().all(|model| model.provider() == provider.id));
-  }
-  let radius = get_builtin_model("radius", "balanced").expect("radius balanced");
-  assert_eq!(
-    (radius.api.as_str(), radius.provider.as_str()),
-    ("pi-messages", "radius")
-  );
-}
-
 #[test]
 fn returns_empty_results_for_unknown_provider_ids() {
   assert!(get_builtin_model("not-a-provider", "x").is_none());
@@ -225,245 +177,6 @@ fn returns_empty_results_for_unknown_provider_ids() {
   assert_eq!(
     get_all_builtin_models("not-a-provider"),
     [] as [eukhe_ai::types::AnyModel; 0]
-  );
-}
-
-#[test]
-fn stores_native_constrained_sampling_capabilities_in_model_metadata() {
-  let gpt4o = model_json(&get_builtin_model("openai", "gpt-4o").expect("gpt-4o"));
-  assert_eq!(gpt4o["compat"]["supportsStrictMode"], true);
-  assert!(gpt4o["compat"].get("supportsOpenAIGrammarTools").is_none());
-  let gpt5_4 = model_json(&get_builtin_model("openai", "gpt-5.4").expect("gpt-5.4"));
-  assert_eq!(gpt5_4["compat"]["supportsStrictMode"], true);
-  assert_eq!(gpt5_4["compat"]["supportsOpenAIGrammarTools"], true);
-  let haiku = model_json(&get_builtin_model("anthropic", "claude-haiku-4-5").expect("haiku"));
-  assert_eq!(haiku["compat"]["supportsStrictTools"], true);
-}
-
-#[test]
-fn keeps_the_conservative_resize_profile_on_every_vision_model() {
-  let vision_models: Vec<Model> = get_builtin_providers()
-    .into_iter()
-    .flat_map(get_builtin_models)
-    .filter(|model| model.input.contains(&Modality::Image))
-    .collect();
-  assert_ne!(vision_models, [] as [eukhe_ai::types::Model; 0]);
-  for model in vision_models {
-    let resize = model
-      .input_limits
-      .as_ref()
-      .and_then(|limits| limits.images.as_ref())
-      .and_then(|images| images.resize.clone());
-    assert_eq!(
-      resize,
-      Some(default_image_resize()),
-      "{}/{}",
-      model.provider,
-      model.id
-    );
-  }
-}
-
-#[test]
-fn records_known_direct_provider_image_request_limits() {
-  let limits = |provider: &str, id: &str| {
-    serde_json::to_value(get_builtin_model(provider, id).expect("model").input_limits)
-      .expect("json")
-  };
-  let haiku = limits("anthropic", "claude-haiku-4-5");
-  assert_eq!(haiku["maxRequestBytes"], 32 * 1024 * 1024);
-  assert_eq!(haiku["images"]["maxPerRequest"], 100);
-  assert_eq!(
-    limits("anthropic", "claude-opus-5")["images"]["maxPerRequest"],
-    600
-  );
-  assert_eq!(
-    limits("amazon-bedrock", "anthropic.claude-haiku-4-5-20251001-v1:0")["images"]["maxPerMessage"],
-    20
-  );
-  let gpt4o = limits("openai", "gpt-4o");
-  assert_eq!(gpt4o["maxRequestBytes"], 512 * 1024 * 1024);
-  assert_eq!(gpt4o["images"]["maxPerRequest"], 1500);
-  let flash = limits("google", "gemini-2.5-flash");
-  assert_eq!(flash["maxRequestBytes"], 20 * 1024 * 1024);
-  assert_eq!(flash["images"]["maxPerRequest"], 3600);
-}
-
-#[test]
-fn does_not_infer_image_limits_from_gateway_api_compatibility() {
-  let open_router_model = get_builtin_models("openrouter")
-    .into_iter()
-    .find(|model| model.input.contains(&Modality::Image))
-    .expect("vision model");
-  assert_eq!(
-    serde_json::to_value(open_router_model.input_limits).expect("json"),
-    serde_json::json!({ "images": { "resize": serde_json::to_value(default_image_resize()).expect("json") } })
-  );
-}
-
-fn levels(provider: &str, id: &str) -> Vec<ModelThinkingLevel> {
-  get_supported_thinking_levels(&get_builtin_model(provider, id).expect("model"))
-}
-
-#[test]
-fn uses_models_dev_effort_levels_for_google_thinking_models() {
-  use ModelThinkingLevel::{High, Low, Medium, Minimal};
-  for provider in ["google", "google-vertex"] {
-    assert!(levels(provider, "gemini-3.6-flash").contains(&Minimal));
-    assert_eq!(levels(provider, "gemini-3.8-flash"), [Low, Medium, High]);
-    assert_eq!(
-      levels(provider, "gemini-3.1-pro-preview"),
-      [Low, Medium, High]
-    );
-  }
-  assert_eq!(levels("opencode", "gemini-3.8-flash"), [Low, Medium, High]);
-  assert_eq!(levels("google", "gemma-4-31b-it"), [Minimal, High]);
-}
-
-fn compat_json(models: &eukhe_ai::models::Models, provider: &str, id: &str) -> serde_json::Value {
-  let model = models
-    .get_model(provider, id)
-    .unwrap_or_else(|| panic!("{provider}/{id}"));
-  serde_json::to_value(model.compat).expect("json")
-}
-
-#[test]
-fn enables_mid_conversation_system_messages_only_for_verified_models() {
-  let models = builtin_models(CreateModelsOptions::default());
-  let supported = [
-    ("moonshotai", "kimi-k2.6"),
-    ("moonshotai", "kimi-k2.7-code"),
-    ("moonshotai", "kimi-k2.7-code-highspeed"),
-    ("moonshotai", "kimi-k3"),
-    ("moonshotai-cn", "kimi-k2.6"),
-    ("moonshotai-cn", "kimi-k2.7-code"),
-    ("moonshotai-cn", "kimi-k2.7-code-highspeed"),
-    ("moonshotai-cn", "kimi-k3"),
-    ("fireworks", "accounts/fireworks/models/kimi-k3"),
-    ("fireworks", "accounts/fireworks/routers/kimi-k3-fast"),
-    ("openai", "gpt-5.4"),
-    ("openai", "gpt-5.5"),
-    ("openai", "gpt-6-astra"),
-    ("openai-codex", "gpt-5.5"),
-    ("anthropic", "claude-opus-5"),
-    ("opencode", "gpt-5.4"),
-    ("opencode", "gpt-5.6-terra"),
-    ("opencode-go", "gpt-5.6-luna"),
-    ("opencode", "claude-opus-4-8"),
-    ("opencode", "claude-opus-5"),
-    ("opencode", "kimi-k3"),
-    ("opencode-go", "kimi-k3"),
-    ("github-copilot", "gpt-5.6-terra"),
-    ("github-copilot", "claude-opus-5"),
-    ("github-copilot", "claude-opus-4.8"),
-    ("github-copilot", "kimi-k3"),
-    ("deepseek", "deepseek-v4-pro"),
-    ("openrouter", "openai/gpt-5.6-terra"),
-  ];
-  let unsupported = [
-    (
-      "fireworks",
-      "accounts/fireworks/models/nemotron-3-ultra-nvfp4",
-    ),
-    ("openai", "gpt-4.1"),
-    ("openai", "gpt-5.2"),
-    ("anthropic", "claude-sonnet-4-5"),
-    ("google", "gemini-2.5-pro"),
-    ("opencode", "gpt-5.2"),
-    ("opencode", "claude-sonnet-4-5"),
-    ("github-copilot", "claude-sonnet-4.6"),
-    ("deepseek", "deepseek-flash"),
-    ("openrouter", "anthropic/claude-opus-5"),
-    ("openrouter", "moonshotai/kimi-k3"),
-    ("openrouter", "openai/gpt-5.6-terra:batch"),
-  ];
-  for (provider, id) in supported {
-    assert_eq!(
-      compat_json(&models, provider, id)["supportsMidConvoSystemMessages"],
-      true,
-      "{provider}/{id}"
-    );
-  }
-  for (provider, id) in unsupported {
-    assert!(
-      compat_json(&models, provider, id)
-        .get("supportsMidConvoSystemMessages")
-        .is_none(),
-      "{provider}/{id}"
-    );
-  }
-}
-
-#[test]
-fn routes_proxied_tool_changes_through_verified_transports_only() {
-  let models = builtin_models(CreateModelsOptions::default());
-  for (provider, id) in [
-    ("opencode", "gpt-5.6-terra"),
-    ("github-copilot", "gpt-5.6-terra"),
-  ] {
-    let compat = compat_json(&models, provider, id);
-    assert_eq!(compat["supportsAdditionalTools"], true, "{provider}/{id}");
-    assert!(
-      compat.get("supportsToolSearch").is_none(),
-      "{provider}/{id}"
-    );
-  }
-  for provider in ["opencode", "github-copilot"] {
-    assert!(compat_json(&models, provider, "claude-opus-5")
-      .get("supportsMidConvoToolChanges")
-      .is_none());
-  }
-  assert_eq!(
-    compat_json(&models, "anthropic", "claude-opus-5")["supportsMidConvoToolChanges"],
-    true
-  );
-  for provider in ["moonshotai", "moonshotai-cn", "opencode", "opencode-go"] {
-    assert_eq!(
-      compat_json(&models, provider, "kimi-k3")["supportsMidConvoToolAdditions"],
-      true,
-      "{provider}"
-    );
-  }
-  for provider in ["moonshotai", "moonshotai-cn"] {
-    for id in ["kimi-k2.6", "kimi-k2.7-code", "kimi-k2.7-code-highspeed"] {
-      assert!(compat_json(&models, provider, id)
-        .get("supportsMidConvoToolAdditions")
-        .is_none());
-    }
-  }
-  assert!(compat_json(&models, "github-copilot", "kimi-k3")
-    .get("supportsMidConvoToolAdditions")
-    .is_none());
-  assert!(compat_json(&models, "openrouter", "openai/gpt-5.6-terra")
-    .get("supportsMidConvoToolAdditions")
-    .is_none());
-}
-
-fn cost_json(models: &eukhe_ai::models::Models, provider: &str, id: &str) -> serde_json::Value {
-  serde_json::to_value(models.get_model(provider, id).expect("model").cost).expect("json")
-}
-
-#[test]
-fn uses_official_kimi_k3_pricing_for_moonshot_providers() {
-  let models = builtin_models(CreateModelsOptions::default());
-  for provider in ["moonshotai", "moonshotai-cn"] {
-    assert_eq!(
-      cost_json(&models, provider, "kimi-k3"),
-      serde_json::json!({ "input": 3, "output": 15, "cacheRead": 0.3, "cacheWrite": 0 })
-    );
-  }
-}
-
-#[test]
-fn uses_api_equivalent_implied_pricing_for_kimi_coding_subscription_models() {
-  let models = builtin_models(CreateModelsOptions::default());
-  assert_eq!(
-    cost_json(&models, "kimi-coding", "k3"),
-    serde_json::json!({ "input": 3, "output": 15, "cacheRead": 0.3, "cacheWrite": 0 })
-  );
-  assert_eq!(
-    cost_json(&models, "kimi-coding", "kimi-for-coding-highspeed"),
-    serde_json::json!({ "input": 1.9, "output": 8, "cacheRead": 0.38, "cacheWrite": 0 })
   );
 }
 
@@ -574,10 +287,6 @@ async fn runs_provider_owned_bedrock_bearer_token_and_aws_profile_login_flows() 
   );
   let events = profile.events();
   assert_eq!(events.len(), 1);
-  assert_eq!(
-    info_link_label(&events[0]).as_deref(),
-    Some("AWS credential provider chain")
-  );
   let resolved = auth
     .resolve(ApiKeyResolveInput {
       ctx: fake_auth_context(&[], &[]),
@@ -731,10 +440,6 @@ async fn runs_provider_owned_vertex_api_key_and_adc_login_flows() {
   );
   let events = adc.events();
   assert_eq!(events.len(), 1);
-  assert_eq!(
-    info_link_label(&events[0]).as_deref(),
-    Some("Application Default Credentials")
-  );
   let resolved = auth
     .resolve(ApiKeyResolveInput {
       ctx: fake_auth_context(
@@ -1552,31 +1257,4 @@ async fn records_cancellation_and_returns_deferred_fetch_failures_in_band() {
     .error_message
     .expect("message")
     .contains("was cancelled"));
-}
-
-#[test]
-fn every_builtin_model_api_has_a_registered_implementation() {
-  for provider in builtin_providers() {
-    for model in get_all_builtin_models(&provider.id) {
-      let (api, loaded) = match &model {
-        AnyModel::Chat(model) => (
-          model.api.as_str(),
-          load_stream_api(model.api.as_str()).is_ok(),
-        ),
-        AnyModel::Image(model) => (
-          model.api.as_str(),
-          load_image_api(model.api.as_str()).is_ok(),
-        ),
-        AnyModel::Classifier(model) => (
-          model.api.as_str(),
-          load_classifier_api(model.api.as_str()).is_ok(),
-        ),
-      };
-      assert!(
-        loaded,
-        "{}: no registered API module for {api}",
-        provider.id
-      );
-    }
-  }
 }

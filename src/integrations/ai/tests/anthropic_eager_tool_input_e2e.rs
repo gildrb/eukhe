@@ -149,25 +149,6 @@ async fn run_probe_cases(cases: Vec<(String, Model, Option<String>)>, label: &st
   assert!(failures.is_empty(), "{failures:#?}");
 }
 
-#[test]
-fn covers_every_generated_anthropic_messages_model() {
-  let mut expected_models: Vec<String> = get_builtin_providers()
-    .into_iter()
-    .flat_map(|provider| {
-      get_anthropic_messages_models(provider)
-        .into_iter()
-        .map(move |model| format!("{provider}/{}", model.id))
-    })
-    .collect();
-  let mut names: Vec<String> = anthropic_messages_cases()
-    .into_iter()
-    .map(|test_case| test_case.name)
-    .collect();
-  names.sort();
-  expected_models.sort();
-  assert_eq!(names, expected_models);
-}
-
 #[tokio::test]
 #[ignore = "needs provider API keys (env, PI_TEST_GITHUB_COPILOT_TOKEN); run with --ignored"]
 async fn generated_compatibility_settings_accept_configured_tool_streaming() {

@@ -40,7 +40,6 @@ fn token_url() -> String {
 }
 const CALLBACK_PORT: u16 = 53692;
 const CALLBACK_PATH: &str = "/callback";
-const REDIRECT_URI: &str = "http://localhost:53692/callback";
 const COPY_CODE_REDIRECT_URI: &str = "https://platform.claude.com/oauth/code/callback";
 const ANTHROPIC_BROWSER_LOGIN_METHOD: &str = "browser";
 const ANTHROPIC_COPY_CODE_LOGIN_METHOD: &str = "copy_code";
@@ -188,7 +187,10 @@ fn authorize_url(challenge: &str, state: &str, redirect_uri: &str) -> String {
   format!("{AUTHORIZE_URL}?{params}")
 }
 
-async fn login_anthropic(interaction: &ProviderAuthInteraction) -> Result<OAuthCredential, Thrown> {
+async fn login_anthropic(
+  interaction: &ProviderAuthInteraction,
+  preferred_port: u16,
+) -> Result<OAuthCredential, Thrown> {
   let pkce = generate_pkce()?;
   let login_state = generate_state()?;
   let start_callback_server = |port: u16| {
@@ -205,13 +207,13 @@ async fn login_anthropic(interaction: &ProviderAuthInteraction) -> Result<OAuthC
     })
   };
   // Without a callback server, login continues with the pasted redirect URL.
-  let callback = if let Ok(callback) = start_callback_server(CALLBACK_PORT).await {
+  let callback = if let Ok(callback) = start_callback_server(preferred_port).await {
     Some(callback)
   } else {
     start_callback_server(0).await.ok()
   };
   let redirect_uri = callback.as_ref().map_or_else(
-    || REDIRECT_URI.to_owned(),
+    || format!("http://localhost:{preferred_port}{CALLBACK_PATH}"),
     |callback| callback.redirect_uri.clone(),
   );
 
@@ -376,7 +378,7 @@ impl OAuthAuth for AnthropicOAuth {
           "Unknown Anthropic login method: {method}"
         )));
       }
-      login_anthropic(&interaction).await
+      login_anthropic(&interaction, CALLBACK_PORT).await
     })
   }
 

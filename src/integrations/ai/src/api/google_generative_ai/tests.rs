@@ -499,4 +499,9 @@ async fn reports_a_missing_api_key() {
     simple.error_message.as_deref(),
     Some("No API key for provider: google")
   );
+  for result in [message, simple] {
+    assert!(result.diagnostics.iter().flatten().any(|diagnostic| {
+      diagnostic.kind == eukhe_types::pi_ai::DiagnosticKind::CredentialFailure
+    }));
+  }
 }

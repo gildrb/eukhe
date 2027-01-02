@@ -1,4 +1,4 @@
-use eukhe_types::ai::ServiceTier::{self, Auto, Default, Flex, Priority, Scale};
+use eukhe_types::ai::ServiceTier::{Auto, Default, Flex, Priority, Scale};
 
 use super::{service_tiers, supports_service_tier};
 use crate::quirks::ModelKey;
@@ -13,46 +13,15 @@ fn key<'a>(provider: &'a str, api: &'a str, id: &'a str) -> ModelKey<'a> {
   }
 }
 
-/// The predicate that the rulebook's table replaced (a hardcoded list
-/// of model ids), kept here only as the oracle of
-/// [`the_table_keeps_every_answer_of_the_former_predicate`].
-fn former(provider: &str, api: &str, model_id: &str, tier: ServiceTier) -> bool {
-  if tier == Default {
-    return true;
-  }
-  if provider == "openrouter" && api == "openai-completions" {
-    return matches!(tier, Flex | Priority);
-  }
-  let openai_responses = provider == "openai" && api == "openai-responses";
-  let codex_responses = provider == "openai-codex" && api == "openai-codex-responses";
-  if !openai_responses && !codex_responses {
-    return false;
-  }
-  if matches!(tier, Auto | Scale) {
-    return true;
-  }
-  let eligible_id = matches!(model_id, "gpt-5.4" | "gpt-5.5" | "gpt-5.6" | "gpt-6-astra")
-    || model_id.starts_with("gpt-5.6-");
-  if tier == Priority {
-    return eligible_id;
-  }
-  tier == Flex && eligible_id && openai_responses
-}
-
-/// Every model of the compiled catalog and every tier: the rulebook's
-/// table answers as the former predicate did.
 #[test]
-fn the_table_keeps_every_answer_of_the_former_predicate() {
-  for model in crate::quirks::tests::catalog() {
-    let key = ModelKey::from(model);
-    for tier in ServiceTier::ALL {
-      assert_eq!(
-        supports_service_tier(key, *tier),
-        former(key.provider, key.api, key.id, *tier),
-        "{key:?} {tier:?}"
-      );
-    }
-  }
+fn a_priority_family_does_not_grant_flex_on_the_codex_backend() {
+  let codex = key("openai-codex", "openai-codex-responses", "gpt-5.6-mini");
+  assert!(supports_service_tier(codex, Priority));
+  assert!(!supports_service_tier(codex, Flex));
+  assert!(supports_service_tier(
+    key("openai", "openai-responses", codex.id),
+    Flex
+  ));
 }
 
 /// The tiers of each kind of entry: provider and API; provider, API

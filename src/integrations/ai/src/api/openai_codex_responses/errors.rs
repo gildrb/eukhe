@@ -26,6 +26,23 @@ pub(crate) fn aborted_error() -> Thrown {
   ErrorObject::new(REQUEST_ABORTED).thrown()
 }
 
+pub(super) fn model_error_code<'a>(
+  code: Option<&'a str>,
+  message: &str,
+  model: &str,
+) -> Option<&'a str> {
+  // Older Codex responses omit the code. Match the entire wire value for this request.
+  if matches!(code, None | Some("invalid_request_error"))
+    && message
+      .strip_prefix("The '")
+      .and_then(|text| text.strip_prefix(model))
+      == Some("' model is not supported when using Codex with a ChatGPT account.")
+  {
+    return Some("model_not_supported");
+  }
+  code
+}
+
 pub(crate) fn codex_api_error(message: String, code: Option<String>) -> Thrown {
   let error = ErrorObject::named(CODEX_API_ERROR, message);
   if let Some(code) = code {
@@ -213,7 +230,12 @@ fn js_round(value: f64) -> f64 {
   (value + 0.5).floor()
 }
 
-pub(crate) fn parse_error_response(raw: &str, status: u16, status_text: &str) -> ErrorResponseInfo {
+pub(crate) fn parse_error_response(
+  raw: &str,
+  status: u16,
+  status_text: &str,
+  model: &str,
+) -> ErrorResponseInfo {
   let mut message = [raw, status_text]
     .into_iter()
     .find(|value| !value.is_empty())
@@ -230,8 +252,10 @@ pub(crate) fn parse_error_response(raw: &str, status: u16, status_text: &str) ->
     .filter(|err| js_truthy(err));
   if let Some(err) = err {
     let field = |name: &str| err.as_object().and_then(|object| object.get(name));
-    let code = or_value(field("code"), field("type")).map_or_else(String::new, js_to_string);
-    if err_text::holds(Rule::CodexUsageCode, &[&code]) || status == 429 {
+    let code = or_value(field("code"), field("type"))
+      .and_then(JsonValue::as_str)
+      .unwrap_or_default();
+    if err_text::holds(Rule::CodexUsageCode, &[code]) || status == 429 {
       let plan = field("plan_type")
         .filter(|plan| js_truthy(plan))
         .map_or_else(String::new, |plan| {
@@ -256,13 +280,23 @@ pub(crate) fn parse_error_response(raw: &str, status: u16, status_text: &str) ->
     } else {
       friendly_message.clone().unwrap_or(message)
     };
-    code_text = Some(code).filter(|code| !code.is_empty());
+    code_text = (!code.is_empty()).then_some(code);
+  }
+  if status == 400 {
+    let detail = match &parsed {
+      None => Some(raw),
+      Some(value) if err.is_none() => value.get("detail").and_then(JsonValue::as_str),
+      Some(_) => err.and_then(|err| err.get("message")?.as_str()),
+    };
+    if let Some(detail) = detail {
+      code_text = model_error_code(code_text, detail, model);
+    }
   }
 
   ErrorResponseInfo {
     message,
     friendly_message,
-    code: code_text,
+    code: code_text.map(str::to_owned),
   }
 }
 

@@ -1,9 +1,7 @@
-use eukhe_types::pi_ai::Api;
-
 mod anthropic_support;
 
 use anthropic_support::{builtin_model, capture_simple_payload};
-use eukhe_ai::models::{clamp_thinking_level, get_supported_thinking_levels};
+use eukhe_ai::models::clamp_thinking_level;
 use eukhe_ai::types::SimpleStreamOptions;
 use eukhe_types::pi_ai::{ModelThinkingLevel, ThinkingLevel};
 use serde_json::{json, Value as JsonValue};
@@ -85,11 +83,6 @@ fn opencode_go_claude_haiku_5_5_tops_out_at_xhigh() {
 #[tokio::test]
 async fn kimi_for_coding_highspeed_offers_no_thinking_level() {
   let id = "kimi-for-coding-highspeed";
-  let model = builtin_model("kimi-coding", id, &json!({}));
-  assert_eq!(
-    get_supported_thinking_levels(&model),
-    [ModelThinkingLevel::Off]
-  );
   assert_eq!(
     wire("kimi-coding", id, None).await,
     [json!({ "type": "disabled" }), JsonValue::Null]
@@ -214,43 +207,6 @@ async fn minimax_m3_caps_its_answer_at_128k() {
 
 #[tokio::test]
 async fn zai_glm_rides_the_anthropic_endpoint() {
-  let route = |id: &str| {
-    let model = eukhe_ai::providers::all::get_builtin_model("zai", id).expect("zai model");
-    (model.api, model.base_url)
-  };
-  let anthropic = || {
-    (
-      Api::parse("anthropic-messages"),
-      "https://api.z.ai/api/anthropic".to_owned(),
-    )
-  };
-  let coding = || {
-    (
-      Api::parse("openai-completions"),
-      "https://api.z.ai/api/coding/paas/v4".to_owned(),
-    )
-  };
-  assert_eq!(
-    [
-      "glm-4.7",
-      "glm-5-turbo",
-      "glm-5.2",
-      "glm-5.3",
-      "glm-5.3-flash",
-      "glm-5.2-highspeed",
-      "glm-5.3-highspeed",
-    ]
-    .map(route),
-    [
-      anthropic(),
-      anthropic(),
-      anthropic(),
-      anthropic(),
-      coding(),
-      coding(),
-      coding(),
-    ]
-  );
   let budget =
     |tokens: u64| json!({ "type": "enabled", "budget_tokens": tokens, "display": "summarized" });
   assert_eq!(

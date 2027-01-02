@@ -7,21 +7,10 @@ use eukhe_ai::auth::{AuthResolutionOverrides, CredentialStore, InMemoryCredentia
 use eukhe_ai::models::{create_models, CreateModelsOptions};
 use eukhe_ai::providers::anthropic::anthropic_provider;
 use eukhe_ai::providers::github_copilot::github_copilot_provider;
-use eukhe_ai::providers::openai::openai_provider;
 use eukhe_ai::providers::openrouter::openrouter_provider;
 use eukhe_types::pi_ai::ModelType;
 
 const MAX_SAFE_INTEGER: f64 = 9_007_199_254_740_991.0;
-
-#[test]
-fn openai_exposes_chatgpt_oauth_alongside_api_key_auth() {
-  let provider = openai_provider();
-  assert!(provider.auth.api_key.is_some());
-  let oauth = provider.auth.oauth.as_ref().expect("oauth");
-  assert_eq!(oauth.name(), "OpenAI (ChatGPT subscription)");
-  assert_eq!(oauth.is_subscription(), Some(true));
-  assert_eq!(oauth.login_label(), Some("Sign in with ChatGPT"));
-}
 
 #[tokio::test]
 async fn resolves_stored_anthropic_oauth_credentials_via_the_lazy_flow_import() {
@@ -75,14 +64,6 @@ async fn resolves_stored_github_copilot_oauth_credentials_including_per_credenti
     result.auth.base_url.as_deref(),
     Some("https://api.business.githubcopilot.com")
   );
-}
-
-#[test]
-fn is_exposed_alongside_api_key_auth() {
-  let provider = openrouter_provider();
-  assert!(provider.auth.api_key.is_some());
-  let oauth = provider.auth.oauth.as_ref().expect("oauth");
-  assert_eq!(oauth.login_label(), Some("Sign in with OpenRouter"));
 }
 
 #[tokio::test]

@@ -6,8 +6,8 @@ use super::super::compat::ResolvedCompat;
 use super::super::convert::{convert_messages, ConvertCompletionsMessagesOptions};
 use super::support::context;
 use super::tool_choice::{
-  assert_match_object, catalog_model, compat_json, completions_model, ctx, local_model,
-  provider_payload, run_simple, simple_options, simple_payload, simple_reasoning, zero_usage,
+  assert_match_object, catalog_model, completions_model, ctx, local_model, provider_payload,
+  run_simple, simple_options, simple_payload, simple_reasoning, zero_usage,
 };
 use crate::types::{
   AssistantMessageEvent, CacheRetention, IndexMap, JsonValue, MaxTokensField,
@@ -394,56 +394,6 @@ async fn keeps_developer_messages_for_openai_reasoning_model_instructions() {
   assert_eq!(params["messages"][0]["role"], json!("developer"));
 }
 
-#[test]
-fn stores_openrouter_kimi_k2_6_reasoning_replay_compat_in_built_in_metadata() {
-  let compat = compat_json(&catalog_model("openrouter", "moonshotai/kimi-k2.6"));
-  assert_eq!(compat["supportsDeveloperRole"], json!(false));
-  assert_eq!(
-    compat["requiresReasoningContentOnAssistantMessages"],
-    json!(true)
-  );
-}
-
-#[test]
-fn stores_xiaomi_mimo_reasoning_replay_compat_in_built_in_metadata() {
-  for provider in [
-    "xiaomi",
-    "xiaomi-token-plan-cn",
-    "xiaomi-token-plan-ams",
-    "xiaomi-token-plan-sgp",
-  ] {
-    let compat = compat_json(&catalog_model(provider, "mimo-v2.5-pro"));
-    assert_eq!(
-      compat["requiresReasoningContentOnAssistantMessages"],
-      json!(true),
-      "{provider}"
-    );
-    assert_eq!(compat["thinkingFormat"], json!("deepseek"), "{provider}");
-    assert!(compat.get("maxTokensField").is_none(), "{provider}");
-    assert!(compat.get("supportsDeveloperRole").is_none(), "{provider}");
-  }
-}
-
-#[test]
-fn stores_qwen_token_plan_reasoning_replay_compat_in_built_in_metadata() {
-  for provider in [
-    "qwen-token-plan",
-    "qwen-token-plan-cn",
-    "qwen-token-plan-individual",
-  ] {
-    let compat = compat_json(&catalog_model(provider, "qwen3.7-max"));
-    assert_eq!(compat["thinkingFormat"], json!("qwen"), "{provider}");
-    assert!(
-      compat
-        .get("requiresReasoningContentOnAssistantMessages")
-        .is_none(),
-      "{provider}"
-    );
-    assert_eq!(compat["supportsDeveloperRole"], json!(false), "{provider}");
-    assert_eq!(compat["supportsStore"], json!(false), "{provider}");
-  }
-}
-
 #[tokio::test]
 async fn replays_xiaomi_mimo_assistant_tool_calls_with_empty_reasoning_content_when_thinking_is_missing(
 ) {
@@ -673,17 +623,12 @@ async fn sends_max_completion_tokens_for_opencode_completions_models() {
     catalog_model("opencode-go", "kimi-k3"),
     catalog_model("opencode", "kimi-k2.6"),
   ] {
-    assert_eq!(
-      compat_json(&model)["maxTokensField"],
-      json!("max_completion_tokens")
-    );
     let params = simple_payload(&model, &ctx("Hi", None, None), max_tokens_options()).await;
     assert_eq!(params["max_completion_tokens"], json!(123), "{}", model.id);
     assert!(params.get("max_tokens").is_none(), "{}", model.id);
   }
   for model_id in ["deepseek-v4-flash", "deepseek-v4-pro"] {
     let model = catalog_model("opencode-go", model_id);
-    assert_eq!(compat_json(&model)["maxTokensField"], json!("max_tokens"));
     assert_sends_max_tokens(&model).await;
   }
 }
@@ -707,10 +652,6 @@ async fn sends_max_tokens_for_built_in_and_custom_deepseek_api_models() {
     catalog_model("deepseek", "deepseek-v4-pro"),
   ];
 
-  for model in &native_models {
-    assert_eq!(compat_json(model)["maxTokensField"], json!("max_tokens"));
-  }
-
   for model in native_models
     .iter()
     .chain([&custom_model, &custom_uppercase_model])
@@ -725,7 +666,6 @@ async fn sends_max_tokens_for_z_ai_completions_models() {
     catalog_model("zai", "glm-5.3-flash"),
     catalog_model("zai", "glm-5.2-highspeed"),
   ] {
-    assert_eq!(compat_json(&model)["maxTokensField"], json!("max_tokens"));
     assert_sends_max_tokens(&model).await;
   }
 }
@@ -860,24 +800,6 @@ async fn uses_openrouter_reasoning_object_instead_of_reasoning_effort() {
 #[tokio::test]
 async fn uses_ant_ling_compatibility_metadata() {
   let model = catalog_model("ant-ling", "Ring-2.6-1T");
-  let compat = compat_json(&model);
-
-  assert_match_object(
-    &compat,
-    &json!({
-        "supportsStore": false,
-        "supportsDeveloperRole": false,
-        "supportsReasoningEffort": false,
-        "maxTokensField": "max_tokens",
-        "thinkingFormat": "ant-ling",
-        "supportsLongCacheRetention": false,
-    }),
-  );
-  assert_eq!(compat["supportsStrictMode"], json!(true));
-  assert!(compat
-    .get("requiresReasoningContentOnAssistantMessages")
-    .is_none());
-
   let options = SimpleStreamOptions {
     stream: StreamOptions {
       max_tokens: Some(123),

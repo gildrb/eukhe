@@ -16,7 +16,8 @@ use crate::utils::utf8_stream::FrameReader;
 use crate::utils::wire_type::parse_tag;
 
 use super::errors::{
-  aborted_error, codex_api_error, codex_protocol_error, provider_stream_event_callback_error,
+  aborted_error, codex_api_error, codex_protocol_error, model_error_code,
+  provider_stream_event_callback_error,
 };
 use super::{responses_stream_options, CodexOptions};
 
@@ -31,7 +32,7 @@ const CODEX_RESPONSE_STATUSES: [&str; 6] = [
   "in_progress",
 ];
 
-fn extract_codex_event_error(event: &JsonValue) -> Thrown {
+fn extract_codex_event_error(event: &JsonValue, model: &str) -> Thrown {
   let nested = event.get("error");
   let string_field = |name: &str| {
     event.get(name).and_then(JsonValue::as_str).or_else(|| {
@@ -45,6 +46,7 @@ fn extract_codex_event_error(event: &JsonValue) -> Thrown {
     .filter(|message| !message.is_empty())
     .or_else(|| code.filter(|code| !code.is_empty()))
     .map_or_else(|| json_stringify(event), str::to_owned);
+  let code = model_error_code(code, &detail, model);
   codex_api_error(format!("Codex error: {detail}"), code.map(str::to_owned))
 }
 
@@ -130,7 +132,7 @@ impl CodexStream<'_> {
         };
         let event_type = parse_tag(tag);
         if event_type == Some(EventType::Error) {
-          return Err(extract_codex_event_error(&event));
+          return Err(extract_codex_event_error(&event, &self.model.id));
         }
         if event_type == Some(EventType::Failed) {
           let error = event
@@ -138,14 +140,14 @@ impl CodexStream<'_> {
             .and_then(|response| response.get("error"));
           let code = error
             .and_then(|error| error.get("code"))
-            .and_then(JsonValue::as_str)
-            .map(str::to_owned);
+            .and_then(JsonValue::as_str);
           let message = error
             .and_then(|error| error.get("message"))
             .and_then(JsonValue::as_str)
             .filter(|message| !message.is_empty())
             .unwrap_or("Codex response failed");
-          return Err(codex_api_error(message.to_owned(), code));
+          let code = model_error_code(code, message, &self.model.id);
+          return Err(codex_api_error(message.to_owned(), code.map(str::to_owned)));
         }
         if event_type == Some(EventType::CodexRateLimits) {
           if let Some(credential) = &credential {
