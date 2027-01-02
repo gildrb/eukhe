@@ -132,6 +132,14 @@ pub enum LedgerError {
   TooLarge,
   #[error("a reservation needs at least one offer")]
   NoOffer,
+  #[error("the budget core returned hold {0} without its record")]
+  MissingHold(u64),
+  #[error("the budget ledger has duplicate hold {0}")]
+  DuplicateHold(u64),
+  #[error("hold {0} changed amount without settling")]
+  HoldMismatch(u64),
+  #[error("the budget has open holds and cannot be discarded")]
+  OpenHolds,
   #[error("the compiled Bend core failed on the budget ledger: {0}")]
   Core(#[from] eukhe_bend::Error),
 }
@@ -667,6 +675,53 @@ impl Ledger {
   }
 
   /// # Errors
+  pub fn lose(&self, id: u64) -> Result<BudgetReport, LedgerError> {
+    self.update(&self.session_id, |state, _| {
+      state
+        .account
+        .holds
+        .iter()
+        .any(|hold| hold.id == id)
+        .then_some(Op::Lose { id })
+    })
+  }
+
+  /// # Errors
+  pub fn lost(&self) -> Result<BTreeMap<String, u64>, LedgerError> {
+    Ok(
+      self
+        .existing()?
+        .map_or_else(BTreeMap::new, |(_, locked)| locked.current.lost),
+    )
+  }
+
+  /// # Errors
+  pub fn lost_cost(&self, key: &str) -> Result<Option<u64>, LedgerError> {
+    let Some((_, locked)) = self.existing()? else {
+      return Ok(None);
+    };
+    if let Some(cost) = locked
+      .current
+      .lost
+      .get(key)
+      .copied()
+      .filter(|cost| *cost > 0)
+    {
+      return Ok(Some(cost));
+    }
+    let cost = locked
+      .current
+      .account
+      .holds
+      .iter()
+      .filter(|hold| hold.key.as_deref() == Some(key))
+      .fold(0u64, |sum, hold| {
+        sum.saturating_add(hold.amount.cost_micros)
+      });
+    Ok((cost > 0).then_some(cost))
+  }
+
+  /// # Errors
   pub fn recover(&self, agent: &str) -> Result<BudgetReport, LedgerError> {
     self.update(agent, |state, _| recover_op(state, agent))
   }
@@ -928,6 +983,14 @@ fn settled_after(settled: BudgetAmounts, state: &State, record: &Record) -> Budg
     Op::Settle { id, actual } if state.account.holds.iter().any(|hold| hold.id == *id) => {
       add(settled, counted(*actual, &state.limits))
     }
+    Op::Lose { id } => state
+      .account
+      .holds
+      .iter()
+      .filter(|hold| hold.id == *id)
+      .fold(settled, |sum, hold| {
+        add(sum, counted(hold.amount, &state.limits))
+      }),
     Op::Recover { agent } | Op::Release { agent } => state
       .account
       .holds

@@ -47,6 +47,7 @@ impl SupervisorChildSessionsInner {
     model: &str,
     cwd: &str,
     session_dir: &Path,
+    session_path: Option<&Path>,
   ) -> Result<CreatedChild> {
     let mut metadata = json!({
         "kind": "subagent",
@@ -110,7 +111,7 @@ impl SupervisorChildSessionsInner {
     }
     let create = DaemonCommand::Create {
       id: None,
-      session_path: None,
+      session_path: session_path.map(|path| path.to_string_lossy().into_owned()),
       continue_recent: None,
       no_session: None,
       name: Some(request.name.clone()),

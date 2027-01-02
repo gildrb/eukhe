@@ -60,7 +60,7 @@ pub(super) fn renewed(
     &state.account.to_acct(),
   )?;
   let members = resume(state.members);
-  let account = Account::from_acct(&acct, state.account.holds, None);
+  let account = Account::from_acct(&acct, state.account.holds, None)?;
   Ok(State {
     account,
     limits: *limits,

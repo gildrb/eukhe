@@ -6,6 +6,7 @@ use super::{
 use crate::record::{
   Account, ChildCarve, HoldRecord, Member, Op, Outcome, RunRecord, State, PROGRAM_LABEL,
 };
+use eukhe_bend::rules::budget_owner;
 use eukhe_types::budget::{BudgetAmounts, BudgetDimension, BudgetLimits, BudgetPhase};
 use std::collections::BTreeMap;
 
@@ -120,7 +121,24 @@ pub(super) fn sharing(state: &State, agent: &str) -> u64 {
   u64::try_from(waiting).map_or(u64::MAX, |others| others.saturating_add(1))
 }
 
-fn settle_held(account: Account, agent: &str) -> Result<Account, LedgerError> {
+fn add_lost(lost: &mut BTreeMap<String, u64>, key: &str, amount: u64) {
+  lost
+    .entry(key.to_owned())
+    .and_modify(|held| *held = held.saturating_add(amount))
+    .or_insert(amount);
+}
+
+fn settle_held(
+  account: Account,
+  agent: &str,
+) -> Result<(Account, BTreeMap<String, u64>), LedgerError> {
+  let mut lost = BTreeMap::new();
+  for hold in account.holds.iter().filter(|hold| hold.agent == agent) {
+    if let Some(key) = &hold.key {
+      let amount = budget_owner::lost_amount(true, hold.amount.cost_micros)?;
+      add_lost(&mut lost, key, amount);
+    }
+  }
   let acct = account
     .holds
     .iter()
@@ -128,7 +146,17 @@ fn settle_held(account: Account, agent: &str) -> Result<Account, LedgerError> {
     .try_fold(account.to_acct(), |acct, hold| {
       core::settle(hold.id, to_amt(hold.amount), &acct)
     })?;
-  Ok(Account::from_acct(&acct, account.holds, None))
+  Ok((Account::from_acct(&acct, account.holds, None)?, lost))
+}
+
+fn recover_state(mut state: State, agent: &str) -> Result<State, LedgerError> {
+  let account = std::mem::take(&mut state.account);
+  let (account, lost) = settle_held(account, agent)?;
+  state.account = account;
+  for (key, amount) in lost {
+    add_lost(&mut state.lost, &key, amount);
+  }
+  Ok(state)
 }
 
 fn reset(members: BTreeMap<String, Member>, phase: BudgetPhase) -> BTreeMap<String, Member> {
@@ -198,13 +226,8 @@ pub(super) fn step(state: State, op: &Op) -> Result<(State, Outcome), LedgerErro
       },
     ),
     Op::Settle { id, actual } => step_settle(state, *id, *actual),
-    Op::Recover { agent } => Ok((
-      State {
-        account: settle_held(state.account, agent)?,
-        ..state
-      },
-      Outcome::Done,
-    )),
+    Op::Lose { id } => step_lose(state, *id),
+    Op::Recover { agent } => Ok((recover_state(state, agent)?, Outcome::Done)),
     Op::Release { agent } => step_release(state, agent),
     Op::Carve {
       agent,
@@ -243,13 +266,17 @@ pub(super) fn checked_amounts(
 }
 
 fn step_open(
-  state: State,
+  mut state: State,
   agent: &str,
   limits: &BudgetLimits,
   deadline_ms: Option<u64>,
   parent: Option<&crate::record::ParentRef>,
   run: Option<&RunRecord>,
 ) -> Result<(State, Outcome), LedgerError> {
+  if !state.account.holds.is_empty() {
+    return Err(LedgerError::OpenHolds);
+  }
+  let lost = std::mem::take(&mut state.lost);
   let until = deadline_ms.unwrap_or(BUDGET_AMOUNT_MAX);
   let amounts = checked_amounts(limits, until)?;
   let mut members = resume(state.members);
@@ -262,13 +289,14 @@ fn step_open(
     &core::Acct::default(),
   )?;
   let next = State {
-    account: Account::from_acct(&opened, state.account.holds, None),
+    account: Account::from_acct(&opened, state.account.holds, None)?,
     limits: *limits,
     next_id: state.next_id,
     next_carve: state.next_carve,
     members,
     parent: parent.cloned(),
     run: run.cloned(),
+    lost,
     ..State::default()
   };
   Ok((next, Outcome::Done))
@@ -328,7 +356,7 @@ fn step_settle(
   };
   Ok((
     State {
-      account: Account::from_acct(&settled, state.account.holds, None),
+      account: Account::from_acct(&settled, state.account.holds, None)?,
       tally,
       ..state
     },
@@ -336,9 +364,41 @@ fn step_settle(
   ))
 }
 
+fn step_lose(state: State, id: u64) -> Result<(State, Outcome), LedgerError> {
+  let Some(hold) = state
+    .account
+    .holds
+    .iter()
+    .find(|hold| hold.id == id)
+    .cloned()
+  else {
+    return Ok((state, Outcome::Done));
+  };
+  let acct = state.account.to_acct();
+  let settled = core::settle(id, to_amt(hold.amount), &acct)?;
+  let account = Account::from_acct(&settled, state.account.holds, None)?;
+  let tally = if state.run.is_some() {
+    add(state.tally, unlimited(hold.amount, &state.limits))
+  } else {
+    state.tally
+  };
+  let mut next = State {
+    account,
+    tally,
+    ..state
+  };
+  let lost = budget_owner::lost_amount(hold.key.is_some(), hold.amount.cost_micros)?;
+  if let Some(key) = hold.key {
+    if lost > 0 {
+      add_lost(&mut next.lost, &key, lost);
+    }
+  }
+  Ok((next, Outcome::Done))
+}
+
 fn step_release(state: State, agent: &str) -> Result<(State, Outcome), LedgerError> {
-  let account = settle_held(state.account, agent)?;
-  let mut members = state.members;
+  let recover = recover_state(state, agent)?;
+  let mut members = recover.members;
   if let Some(up) = members.get(agent).and_then(|member| member.parent.clone()) {
     members.remove(agent);
     members
@@ -346,14 +406,7 @@ fn step_release(state: State, agent: &str) -> Result<(State, Outcome), LedgerErr
       .filter(|member| member.parent.as_deref() == Some(agent))
       .for_each(|member| member.parent = Some(up.clone()));
   }
-  Ok((
-    State {
-      account,
-      members,
-      ..state
-    },
-    Outcome::Done,
-  ))
+  Ok((State { members, ..recover }, Outcome::Done))
 }
 
 #[derive(Clone, Copy)]
@@ -400,7 +453,7 @@ fn step_reserve(
           amount,
           key: request.key.map(str::to_owned),
         }),
-      );
+      )?;
       state.next_id = request.id.saturating_add(1);
       if request.label.starts_with(PROGRAM_LABEL) && state.run.is_some() {
         state.program_runs = state.program_runs.saturating_add(1);
@@ -495,7 +548,7 @@ fn step_carve(
       parent,
       child: carved,
     } => {
-      let account = Account::from_acct(&parent, state.account.holds, None);
+      let account = Account::from_acct(&parent, state.account.holds, None)?;
       let lent = if let Some(before) = state.children.get(child) {
         let until = before.until.max(carved.until);
         ChildCarve {
@@ -535,10 +588,10 @@ fn close_into(
   state: State,
   child: &core::Acct,
   parent: &core::Acct,
-  on_closed: impl FnOnce(State, core::Acct, core::Acct) -> State,
+  on_closed: impl FnOnce(State, core::Acct, core::Acct) -> Result<State, LedgerError>,
 ) -> Result<(State, Outcome), LedgerError> {
   match core::close(child, parent)? {
-    core::Close::Closed { parent, child } => Ok((on_closed(state, child, parent), Outcome::Done)),
+    core::Close::Closed { parent, child } => Ok((on_closed(state, child, parent)?, Outcome::Done)),
     core::Close::Busy => Ok((
       state,
       Outcome::Refused {
@@ -549,13 +602,16 @@ fn close_into(
 }
 
 fn step_return(state: State, account: &Account) -> Result<(State, Outcome), LedgerError> {
+  if !state.account.holds.is_empty() {
+    return Err(LedgerError::OpenHolds);
+  }
   let returned_acct = account.to_acct();
   close_into(
     state,
     &returned_acct,
     &core::Acct::default(),
     |state, child, _| {
-      let account = Account::from_acct(&child, state.account.holds, None);
+      let account = Account::from_acct(&child, state.account.holds, None)?;
       let limits = BudgetDimension::ALL
         .into_iter()
         .fold(state.limits, |limits, dimension| {
@@ -563,14 +619,14 @@ fn step_return(state: State, account: &Account) -> Result<(State, Outcome), Ledg
         });
       let returned = account.clone();
       let members = reset(state.members, BudgetPhase::Exhausted);
-      State {
+      Ok(State {
         account,
         limits,
         members,
         parent: None,
         returned: Some(returned),
         ..state
-      }
+      })
     },
   )
 }
@@ -580,6 +636,9 @@ fn step_reclaim(
   child: &str,
   account: &Account,
 ) -> Result<(State, Outcome), LedgerError> {
+  if !state.account.holds.is_empty() {
+    return Err(LedgerError::OpenHolds);
+  }
   let acct = state.account.to_acct();
   let handed = Account {
     free: mask(account.free, &state.limits),
@@ -591,14 +650,14 @@ fn step_reclaim(
   };
   let handed_acct = handed.to_acct();
   close_into(state, &handed_acct, &acct, |state, _, parent| {
-    let account = Account::from_acct(&parent, state.account.holds, None);
+    let account = Account::from_acct(&parent, state.account.holds, None)?;
     let mut children = state.children;
     children.remove(child);
-    State {
+    Ok(State {
       account,
       children,
       ..state
-    }
+    })
   })
 }
 
@@ -629,7 +688,7 @@ fn funded(
     },
     &state.account.to_acct(),
   )?;
-  let mut account = Account::from_acct(&funded, state.account.holds, None);
+  let mut account = Account::from_acct(&funded, state.account.holds, None)?;
   if let Some(until) = new_deadline_ms {
     if until > BUDGET_AMOUNT_MAX {
       return Err(LedgerError::TooLarge);

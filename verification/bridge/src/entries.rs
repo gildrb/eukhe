@@ -322,6 +322,10 @@ pub enum Entry {
   Vim = 496,
   /// `bend/ffi_request_owner.bend`: a call.
   RequestOwner = 497,
+  /// `bend/ffi_owner.bend`: a call.
+  Owner = 498,
+  /// `bend/ffi_budget_owner.bend`: a call.
+  BudgetOwner = 499,
 }
 
 impl Entry {
@@ -485,6 +489,8 @@ impl Entry {
     Entry::CompactDeadline,
     Entry::Vim,
     Entry::RequestOwner,
+    Entry::Owner,
+    Entry::BudgetOwner,
   ];
 
   /// The id `bend/core.bend` dispatches on.

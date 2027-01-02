@@ -8,7 +8,8 @@ pub(crate) mod tests;
 use std::sync::{Arc, LazyLock, Mutex, PoisonError};
 
 use eukhe_ai::utils::validation::{validate_tool_arguments, ValidationError};
-use eukhe_bend::rules::once::{self, Mode, Policy, Record, Seen, Verdict};
+use eukhe_bend::rules::once::{Mode, Seen, Verdict};
+use eukhe_bend::rules::owner::{self, Kind};
 use eukhe_bend::rules::tool_call::{
   self as effect, AbortCause, Attempt, Begin, CallJournal, Enter, Intent, Recover, Replay, Stop,
 };
@@ -285,26 +286,44 @@ async fn execute(task: Running, runtime: Runtime, cx: Context) -> SessionResult<
   let input = task.input;
   let (call, tool) = resolve_call(&runtime, &input, &cx).await?;
   let tool = offered(tool);
-  let probe = tool.as_ref().and_then(|(tool, _)| tool.probe.clone());
+  let probe = tool
+    .as_ref()
+    .and_then(|(tool, _)| tool.probe.clone())
+    .or_else(|| {
+      call
+        .as_ref()
+        .and_then(|call| installed_probe(&runtime, &call.call.name))
+    });
   let stored = policy(replay);
   let recovery = match (call, tool, probe) {
-    (Some(call), Some((tool, now)), Some(probe)) => {
-      let policy = repeat_policy(stored, now);
-      let verdict = probed(&probe, record, Mode::Resume, policy).await;
+    (Some(call), offered, Some(probe)) => {
+      let current = offered.as_ref().map(|(_, now)| *now);
+      let verdict = probed(
+        &probe,
+        record,
+        Mode::Resume,
+        stored == Replay::Safe,
+        current == Some(Replay::Safe),
+        probe_kind(&call.call.name),
+      )
+      .await;
       if verdict == Verdict::Launch {
-        Recover::Rerun { call, tool }
+        match offered {
+          Some((tool, _)) => Recover::Rerun { call, tool },
+          None => Recover::Interrupted { call, tool: None },
+        }
       } else if verdict == Verdict::Adopt {
         return adopted(&runtime, &input, &call, &cx).await;
       } else if verdict == Verdict::Interrupt {
         Recover::Interrupted {
           call,
-          tool: Some(tool),
+          tool: offered.map(|(tool, _)| tool),
         }
       } else {
         return Err(inconsistent_verdict());
       }
     }
-    (call, tool, _unprobed) => effect::recover(call, stored, tool),
+    (call, offered, _unprobed) => effect::recover(call, stored, offered),
   };
   let (call, tool) = match recovery {
     Recover::Rerun { call, tool } => (call, tool),
@@ -317,12 +336,7 @@ async fn execute(task: Running, runtime: Runtime, cx: Context) -> SessionResult<
     &runtime,
     Attempt::Rerun,
     /*changed*/ None,
-    |mut checkpoint| {
-      let ToolTaskCheckpoint::Execute { probe, .. } = &mut checkpoint else {
-        return None;
-      };
-      probe.take().map(|_| checkpoint)
-    },
+    |checkpoint| Some(checkpoint),
     &cx,
   )
   .await?;
@@ -352,8 +366,20 @@ async fn abort(task: Running, runtime: Runtime, cx: Context) -> SessionResult<()
     }
     Stop::Interrupted(call) => {
       // A stopped run launches nothing, whatever the policy.
-      let verdict = if let Some(probe) = tool.as_ref().and_then(|tool| tool.probe.as_ref()) {
-        probed(probe, record, Mode::Stop, Policy::Never).await
+      let probe = tool
+        .as_ref()
+        .and_then(|tool| tool.probe.clone())
+        .or_else(|| installed_probe(&runtime, &call.call.name));
+      let verdict = if let Some(probe) = probe.as_ref() {
+        probed(
+          probe,
+          record,
+          Mode::Stop,
+          false,
+          false,
+          probe_kind(&call.call.name),
+        )
+        .await
       } else {
         Verdict::Interrupt
       };
@@ -402,22 +428,31 @@ async fn probed(
   probe: &ToolProbe,
   record: Option<JsonValue>,
   mode: Mode,
-  policy: Policy,
+  stored_safe: bool,
+  current_safe: bool,
+  kind: Kind,
 ) -> Verdict {
   let seen = if let Some(record) = record {
     (probe.look)(record).await
   } else {
     Seen::Dark
   };
-  let (_, verdict) = once::restart([Record::Intended, Record::Started], mode, policy, seen);
-  verdict
+  owner::restart(
+    kind,
+    mode,
+    stored_safe,
+    current_safe,
+    seen == Seen::Landed,
+    seen == Seen::Clean,
+  )
+  .unwrap_or(Verdict::Interrupt)
 }
 
-fn repeat_policy(stored: Replay, now: Replay) -> Policy {
-  if matches!((stored, now), (Replay::Safe, Replay::Safe)) {
-    Policy::Safe
-  } else {
-    Policy::Never
+fn probe_kind(name: &str) -> Kind {
+  match name {
+    "edit" => Kind::Edit,
+    "bash" => Kind::Git,
+    _ => Kind::Write,
   }
 }
 
@@ -526,6 +561,15 @@ fn offered(tool: Option<Arc<ToolRegistration>>) -> Option<(Arc<ToolRegistration>
     let replay = policy(tool.replay_of());
     (tool, replay)
   })
+}
+
+fn installed_probe(runtime: &Runtime, name: &str) -> Option<ToolProbe> {
+  runtime
+    .registry()
+    .tools()
+    .into_iter()
+    .find(|installed| installed.tool.name == name)
+    .and_then(|installed| installed.tool.probe.clone())
 }
 
 fn missing(input: &ToolTaskInput) -> SessionError {

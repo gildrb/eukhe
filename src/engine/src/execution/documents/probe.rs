@@ -2,6 +2,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use eukhe_bend::rules::once::Seen;
+use eukhe_bend::rules::owner::{self, Kind};
 use eukhe_chord::context::Context;
 use eukhe_chord::json::{from_json, to_json, JsonValue};
 use eukhe_docs::{Change, Witness};
@@ -101,11 +102,7 @@ fn seen(record: &JsonValue) -> Seen {
     landed &= now == file.next;
     clean &= now == file.base;
   }
-  match (landed, clean) {
-    (true, _) => Seen::Landed,
-    (false, true) => Seen::Clean,
-    (false, false) => Seen::Dark,
-  }
+  owner::probe(Kind::Write, landed, clean).unwrap_or(Seen::Dark)
 }
 
 #[cfg(test)]

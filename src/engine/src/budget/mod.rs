@@ -57,7 +57,7 @@ pub struct BudgetGate {
   told: Mutex<notices::Told>,
   notices: OnceLock<notices::NoticeSink>,
   deferred: Mutex<HashMap<String, Held>>,
-  lost: Mutex<HashMap<String, u64>>,
+  lost: Mutex<BTreeMap<String, u64>>,
   steps: Mutex<Steps>,
   turn: Mutex<BudgetAmounts>,
   final_answered: AtomicBool,
@@ -176,6 +176,14 @@ impl BudgetGate {
       }
     }
     if gate.ledger.exists() {
+      match gate.ledger.lost() {
+        Ok(lost) => {
+          *gate.lost.lock().unwrap_or_else(PoisonError::into_inner) = lost;
+        }
+        Err(error) => {
+          tracing::warn!(session_id, %error, "the budget's lost holds were not read");
+        }
+      }
       match gate.ledger.holds(session_id) {
         Ok(holds) => {
           let mut lost = gate.lost.lock().unwrap_or_else(PoisonError::into_inner);
@@ -244,7 +252,7 @@ impl BudgetGate {
       told: Mutex::new(notices::Told::default()),
       notices: OnceLock::new(),
       deferred: Mutex::new(HashMap::new()),
-      lost: Mutex::new(HashMap::new()),
+      lost: Mutex::new(BTreeMap::new()),
       steps: Mutex::default(),
       turn: Mutex::new(FIRST_TURN),
       final_answered: AtomicBool::new(false),
@@ -271,6 +279,7 @@ impl BudgetGate {
       .get(key)
       .copied()
       .filter(|cost| *cost > 0)
+      .or_else(|| self.ledger.lost_cost(key).ok().flatten())
   }
 
   #[must_use]
@@ -602,6 +611,12 @@ impl BudgetGate {
       }, |report| self.publish(&report));
   }
 
+  fn lose(&self, id: u64) {
+    (self.ledger.lose(id)).map_or_else(|error| {
+        tracing::warn!(session_id = self.agent(), id, %error, "a lost budget reservation did not settle");
+      }, |report| self.publish(&report));
+  }
+
   fn park_deferred(&self, key: String, mut held: Held) {
     let mut deferred = self.deferred.lock().unwrap_or_else(PoisonError::into_inner);
     if let Authority::Session(lease) = &self.authority {
@@ -648,12 +663,20 @@ impl Held {
     }
   }
 
-  fn payment(&mut self, spend: BudgetAmounts) -> Option<impl FnOnce() + Send + 'static> {
+  fn payment(
+    &mut self,
+    spend: BudgetAmounts,
+    lost: bool,
+  ) -> Option<impl FnOnce() + Send + 'static> {
     let gate = self.gate.take()?;
     let id = self.reservation.id;
     let activity = self.activity.take();
     Some(move || {
-      gate.settle(id, spend);
+      if lost {
+        gate.lose(id);
+      } else {
+        gate.settle(id, spend);
+      }
       drop(activity);
     })
   }
@@ -668,7 +691,7 @@ impl Held {
       Use::Side => spend.requests = 0,
       Use::Final => {}
     }
-    if let Some(payment) = self.payment(spend) {
+    if let Some(payment) = self.payment(spend, false) {
       if let Err(error) = tokio::task::spawn_blocking(payment).await {
         tracing::warn!(id = self.reservation.id, %error, "a budget reservation did not settle");
       }
@@ -678,7 +701,7 @@ impl Held {
 
 impl Drop for Held {
   fn drop(&mut self) {
-    let Some(payment) = self.payment(self.full()) else {
+    let Some(payment) = self.payment(self.full(), true) else {
       return;
     };
     match tokio::runtime::Handle::try_current() {

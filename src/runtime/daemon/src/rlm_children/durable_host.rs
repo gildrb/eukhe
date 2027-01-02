@@ -3,6 +3,7 @@ use std::future::Future;
 use std::sync::PoisonError;
 
 use eukhe_bend::rules::agent_tree::Patch;
+use eukhe_bend::rules::owner::{self, SpawnAction};
 use eukhe_core::orchestration::agent_messaging::{
   create_agent_session_message_row, AgentFamilyRelationship, AgentSessionMessageRowPayload,
 };
@@ -347,6 +348,7 @@ impl durable::RlmSubagentHost for SupervisorChildSessions {
       if let Some(child) = this.durable_calls().spawned.get(&session_id) {
         return Ok(child.clone());
       }
+      let done = this.durable_calls().done.contains(&request.idempotency_key);
       this.refresh_parent_model().await;
       let unpinned = if request.worker {
         UnpinnedChildModel::Parent
@@ -359,47 +361,81 @@ impl durable::RlmSubagentHost for SupervisorChildSessions {
       assert_thinking_supported(&this.agent_dir, request.thinking.as_deref(), &model)?;
       let identity = this.identity.lock().expect("identity lock").clone();
       let child_dir = this.child_session_dir(&request.child.rlm_child_id, &identity)?;
-      let endpoint = if let Some(summary) = this.resident_child(&session_id).await? {
-        super::lifecycle::CreatedChild {
-          active_session_id: summary_str(&summary, "activeSessionId")
-            .unwrap_or_else(|| session_id.clone()),
-          session_name: summary_str(&summary, "sessionName"),
+      let saved_dir = child_dir.join(&session_id);
+      let existing_path = crate::worker::durable_host::session_exists(&saved_dir)?;
+      let resident = this.resident_child(&session_id).await?;
+      let spawn_action = owner::spawn(false, done, resident.is_some(), existing_path)?;
+      let open_saved = matches!(spawn_action, SpawnAction::OpenSaved);
+      let endpoint = match spawn_action {
+        SpawnAction::Reject => {
+          anyhow::bail!("RLM child spawn was already completed without its session");
         }
-      } else {
-        let parent_cwd = identity.working_dir()?.to_owned();
-        let cwd = match request.workspace {
-          WorkspaceMode::Shared => parent_cwd,
-          WorkspaceMode::Isolated => {
-            let scope = request
-              .tree
-              .as_ref()
-              .map_or(&[][..], |place| place.scope.as_slice());
-            let workspace =
-              ChildWorkspace::at(this.workspace_root(&request.child.rlm_child_id, &identity)?)
-                .with_copy_scope(scope);
-            let work_root = eukhe_platform::dirs::work_root_of(&this.agent_dir);
-            let state: Vec<&Path> = [Some(this.agent_dir.as_path()), work_root.as_deref()]
-              .into_iter()
-              .flatten()
-              .collect();
-            workspace
-              .create(Path::new(&parent_cwd), &state)
-              .await
-              .context("cannot create the child's isolated workspace")?;
-            workspace.tree().to_string_lossy().into_owned()
+        SpawnAction::Reuse => {
+          let summary = resident.ok_or_else(|| {
+            anyhow::anyhow!("the compiled spawn core reused a child that is not resident")
+          })?;
+          super::lifecycle::CreatedChild {
+            active_session_id: summary_str(&summary, "activeSessionId")
+              .unwrap_or_else(|| session_id.clone()),
+            session_name: summary_str(&summary, "sessionName"),
           }
-        };
-        let created = this
-          .create_child(&request, &identity, &model, &cwd, &child_dir)
-          .await?;
-        this.durable_calls().cohorts.insert(
-          session_id.clone(),
-          Cohort {
-            model: model.clone(),
-            cwd,
-          },
-        );
-        created
+        }
+        SpawnAction::OpenSaved | SpawnAction::Create => {
+          let parent_cwd = identity.working_dir()?.to_owned();
+          let cwd = match request.workspace {
+            WorkspaceMode::Shared => parent_cwd,
+            WorkspaceMode::Isolated => {
+              let scope = request
+                .tree
+                .as_ref()
+                .map_or(&[][..], |place| place.scope.as_slice());
+              let workspace =
+                ChildWorkspace::at(this.workspace_root(&request.child.rlm_child_id, &identity)?)
+                  .with_copy_scope(scope);
+              let work_root = eukhe_platform::dirs::work_root_of(&this.agent_dir);
+              let state: Vec<&Path> = [Some(this.agent_dir.as_path()), work_root.as_deref()]
+                .into_iter()
+                .flatten()
+                .collect();
+              workspace
+                .create(Path::new(&parent_cwd), &state)
+                .await
+                .context("cannot create the child's isolated workspace")?;
+              workspace.tree().to_string_lossy().into_owned()
+            }
+          };
+          let created = match this
+            .create_child(
+              &request,
+              &identity,
+              &model,
+              &cwd,
+              &child_dir,
+              open_saved.then_some(saved_dir.as_path()),
+            )
+            .await
+          {
+            Ok(created) => created,
+            Err(error) => {
+              if crate::worker::durable_host::session_exists(&saved_dir)? {
+                super::lifecycle::CreatedChild {
+                  active_session_id: session_id.clone(),
+                  session_name: Some(request.name.clone()),
+                }
+              } else {
+                return Err(error);
+              }
+            }
+          };
+          this.durable_calls().cohorts.insert(
+            session_id.clone(),
+            Cohort {
+              model: model.clone(),
+              cwd,
+            },
+          );
+          created
+        }
       };
       let child = durable::RlmChildSession {
         active_session_id: endpoint.active_session_id,
@@ -412,6 +448,7 @@ impl durable::RlmSubagentHost for SupervisorChildSessions {
         .durable_calls()
         .spawned
         .insert(session_id, child.clone());
+      this.durable_calls().done.insert(request.idempotency_key);
       Ok(child)
     })
   }

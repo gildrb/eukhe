@@ -16,6 +16,7 @@ import ./ffi_aux_fallback.bend as ffi_aux_fallback
 import ./ffi_aws_text.bend as ffi_aws_text
 import ./ffi_bound.bend as ffi_bound
 import ./ffi_budget.bend as ffi_budget
+import ./ffi_budget_owner.bend as ffi_budget_owner
 import ./ffi_budget_share.bend as ffi_budget_share
 import ./ffi_cache_marks.bend as ffi_cache_marks
 import ./ffi_call_lift.bend as ffi_call_lift
@@ -89,6 +90,7 @@ import ./ffi_once.bend as ffi_once
 import ./ffi_optchat.bend as ffi_optchat
 import ./ffi_orphan.bend as ffi_orphan
 import ./ffi_overflow.bend as ffi_overflow
+import ./ffi_owner.bend as ffi_owner
 import ./ffi_package_source.bend as ffi_package_source
 import ./ffi_path_own.bend as ffi_path_own
 import ./ffi_path_policy.bend as ffi_path_policy
@@ -459,6 +461,10 @@ def ffi.go(+entry: U32, input: String) -> String:
       ffi_vim.ffi(input)
     case 497:
       ffi_request_owner.ffi(input)
+    case 498:
+      ffi_owner.ffi(input)
+    case 499:
+      ffi_budget_owner.ffi(input)
     case _:
       W.err("unknown entry")
 

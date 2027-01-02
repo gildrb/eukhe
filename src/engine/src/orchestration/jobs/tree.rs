@@ -1,6 +1,7 @@
 use std::sync::{Arc, Weak};
 
-use eukhe_bend::rules::once::{self, Mode, Policy, Record, Seen, Verdict};
+use eukhe_bend::rules::once::Mode;
+use eukhe_bend::rules::owner::{self, JobAction, JobCause};
 use eukhe_chord::context::BACKGROUND_CONTEXT;
 use eukhe_chord::json::{from_json, to_json, JsonValue};
 use eukhe_durable::documents::{DocFamilyDefinition, SessionDocFamily};
@@ -194,7 +195,8 @@ pub(super) async fn write_records(harness: Harness, mut queue: mpsc::UnboundedRe
   while queue.recv_many(&mut batch, BATCH).await > 0 {
     let ends = std::mem::take(&mut batch);
     if let Err(error) = commit_exits(&harness, &ends).await {
-      tracing::warn!(%error, "recording the exits of a batch of jobs failed");
+      tracing::warn!(%error, "recording the exits of a batch of jobs failed; keeping their records for restart");
+      continue;
     }
     let Err(error) = commit_ends(&harness, ends.clone()).await else {
       kill_point("job", "finished");
@@ -273,39 +275,21 @@ pub(super) async fn settle_stale(
     return Ok(());
   };
   let job: JobDocState = from_json(&JsonValue::Object(value)).map_err(SessionError::other)?;
-  let seen = if job.exit.is_some() {
-    Seen::Landed
-  } else {
-    Seen::Dark
-  };
-  let (_, verdict) = once::restart(
-    [Record::Intended, Record::Started],
-    mode,
-    Policy::Never,
-    seen,
-  );
   let JobDocState { kind, label, exit } = job;
-  let settled = match (verdict, exit) {
-    (Verdict::Adopt, Some(code)) => Some(Stale::Ran { code }),
-    (Verdict::Interrupt | Verdict::Launch, _) => Some(Stale::Interrupted),
-    (Verdict::Adopt, None) => {
-      return Err(SessionError::error(
-        "The compiled core adopted a job whose exit is not on record",
-      ))
-    }
-    (Verdict::Skip | Verdict::Abandon | Verdict::Settled, _) => None,
+  let settled = match owner::job(mode, exit.is_some())
+    .map_err(|error| SessionError::error(format!("the compiled owner core failed: {error}")))?
+  {
+    JobAction::Ran => exit.map(|code| Stale::Ran { code }).ok_or_else(|| {
+      SessionError::error("The compiled core adopted a job whose exit is not on record")
+    })?,
+    JobAction::NotRun(cause) => Stale::Interrupted { cause },
   };
-  let effect = match settled {
-    Some(stale) => {
-      let draft = stale.notice(id, &kind, &label)?;
-      let Some(admitted) = closing.admit(|| main.submit(draft, cx)).await else {
-        return Ok(());
-      };
-      admitted.map(drop)?;
-      stale.unknown(id, label, mode)
-    }
-    None => None,
+  let draft = settled.notice(id, &kind, &label)?;
+  let Some(admitted) = closing.admit(|| main.submit(draft, cx)).await else {
+    return Ok(());
   };
+  admitted.map(drop)?;
+  let effect = settled.unknown(id, label);
   let (conversation, id) = (main.id(), id.clone());
   harness
     .commit(
@@ -324,7 +308,7 @@ pub(super) async fn settle_stale(
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Stale {
   Ran { code: i64 },
-  Interrupted,
+  Interrupted { cause: JobCause },
 }
 
 impl Stale {
@@ -341,7 +325,7 @@ impl Stale {
                 ),
                 format!("job-exited:{id}"),
             ),
-            Self::Interrupted => (
+            Self::Interrupted { .. } => (
                 CellStatus::Interrupted,
                 format!(
                     "The background {kind} job {id} ({label:?}) was cut by a crash or restart before its end was recorded: treated as not run. It may have partially run, and its output is lost. It was not run again; check the state it changes before you run it again."
@@ -376,10 +360,10 @@ impl Stale {
     })
   }
 
-  fn unknown(self, id: &JobId, label: String, mode: Mode) -> Option<UnknownEffect> {
+  fn unknown(self, id: &JobId, label: String) -> Option<UnknownEffect> {
     match self {
       Self::Ran { .. } => None,
-      Self::Interrupted => {
+      Self::Interrupted { cause } => {
         #[expect(
           clippy::cast_precision_loss,
           reason = "epoch milliseconds stay below 2^53"
@@ -390,9 +374,9 @@ impl Stale {
           kind: EffectKind::Job,
           what: label,
           at,
-          cause: Some(match mode {
-            Mode::Resume => UnknownCause::NotRepeatSafe,
-            Mode::Stop => UnknownCause::RunStopped,
+          cause: Some(match cause {
+            JobCause::NotRepeatSafe | JobCause::None => UnknownCause::NotRepeatSafe,
+            JobCause::RunStopped => UnknownCause::RunStopped,
           }),
           settled_run: None,
           resolution: None,

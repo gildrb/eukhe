@@ -1,7 +1,8 @@
+use eukhe_bend::rules::owner::{self, QueueAction, QueueResult};
 use eukhe_chord::context::BACKGROUND_CONTEXT;
 use eukhe_core::session::submission::withdrawn::{InputStore, InputTurn, Replay};
 use eukhe_durable::harness::AbortSubmissionResult;
-use eukhe_durable::session::SessionResult;
+use eukhe_durable::session::{SessionError, SessionResult};
 use eukhe_platform::kill_point::kill_point;
 use eukhe_types::input_origin::InputOrigin;
 use eukhe_types::pi_ai::{TextContent, UserContent, UserContentBlock};
@@ -229,20 +230,32 @@ impl Worker {
       let (Origin::Inbox, Some(id)) = (origin, input.id) else {
         continue;
       };
-      match inputs
+      let result = match inputs
         .harness()
         .abort_submission(id, Some(main.id()), &BACKGROUND_CONTEXT)
         .await?
       {
-        AbortSubmissionResult::Aborted => {
+        AbortSubmissionResult::Aborted => QueueResult::Aborted,
+        AbortSubmissionResult::AlreadyPlaced => QueueResult::AlreadyPlaced,
+        AbortSubmissionResult::Settled => QueueResult::Settled,
+        AbortSubmissionResult::NotFound => QueueResult::NotFound,
+      };
+      match owner::queue(result)
+        .map_err(|error| SessionError::error(format!("the compiled owner core failed: {error}")))?
+      {
+        QueueAction::Continue => {
           taken.insert(id);
         }
-        AbortSubmissionResult::AlreadyPlaced
-        | AbortSubmissionResult::Settled
-        | AbortSubmissionResult::NotFound => {
-          let mut stash = pending.suspended.split_off(start);
-          stash.retain(|kept| kept.id.is_some_and(|id| taken.contains(&id)));
-          pending.suspended.append(&mut stash);
+        QueueAction::Reject => {
+          let _ = pending.suspended.split_off(start);
+          let mut restored: Vec<WithdrawnInput> = original[unchanged..]
+            .iter()
+            .filter_map(|(origin, input)| match (origin, input.id) {
+              (Origin::Inbox, Some(id)) if taken.contains(&id) => Some(WithdrawnInput::from(input)),
+              _ => None,
+            })
+            .collect();
+          pending.suspended.append(&mut restored);
           inputs.save(&pending).await?;
           return Ok(MutationStatus::Rejected);
         }

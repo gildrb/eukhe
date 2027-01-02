@@ -243,3 +243,5 @@ import ./laws/trial_gate.bend as TrialGate
 import ./laws/vim.bend as Vim
 import ./laws/vim_buffer.bend as VimBuffer
 import ./laws/request_owner.bend as RequestOwner
+import ./laws/owner.bend as Owner
+import ./laws/budget_owner.bend as BudgetOwner

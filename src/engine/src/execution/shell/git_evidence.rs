@@ -3,6 +3,7 @@ use std::process::Stdio;
 use std::sync::Arc;
 
 use eukhe_bend::rules::once::Seen;
+use eukhe_bend::rules::owner::{self, Kind};
 use eukhe_chord::json::{from_json, to_json, JsonValue};
 use eukhe_durable::harness::effects::EffectKind;
 use eukhe_durable::harness::types::ToolProbe;
@@ -12,7 +13,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::storage::workspace_snapshot::git::git_command;
 
-const PUSH_FLAGS: [&str; 7] = [
+const PUSH_FLAGS: [&str; 10] = [
   "-u",
   "--set-upstream",
   "-q",
@@ -20,6 +21,9 @@ const PUSH_FLAGS: [&str; 7] = [
   "-v",
   "--verbose",
   "--no-verify",
+  "-f",
+  "--force",
+  "--force-with-lease",
 ];
 
 const MESSAGE_ELSEWHERE: [&str; 8] = [
@@ -86,7 +90,10 @@ fn push(rest: &[String]) -> Option<GitCommand> {
     .iter()
     .map(String::as_str)
     .partition(|word| word.starts_with('-'));
-  if !flags.iter().all(|flag| PUSH_FLAGS.contains(flag)) {
+  if !flags
+    .iter()
+    .all(|flag| PUSH_FLAGS.contains(flag) || flag.starts_with("--force-with-lease="))
+  {
     return None;
   }
   let refspec = match operands.as_slice() {
@@ -101,10 +108,11 @@ fn push(rest: &[String]) -> Option<GitCommand> {
 }
 
 fn refspec(spec: &str) -> Option<Refspec> {
+  let spec = spec.strip_prefix('+').unwrap_or(spec);
   let (src, dst) = spec
     .split_once(':')
     .map_or((spec, None), |(src, dst)| (src, Some(dst)));
-  if spec.starts_with('+') || src.is_empty() || dst.is_some_and(str::is_empty) {
+  if src.is_empty() || dst.is_some_and(str::is_empty) {
     return None;
   }
   Some(Refspec {
@@ -283,21 +291,15 @@ async fn seen(record: JsonValue) -> Seen {
       head,
       message,
     } => {
-      let made = git_output(&repo, &["log", "-1", "--format=%P%x00%B", "HEAD"]).await;
-      made
-        .as_deref()
-        .and_then(|made| made.split_once('\0'))
-        .is_some_and(|(parents, made)| {
-          parents.split_whitespace().next() == head.as_deref()
-            && message.is_none_or(|message| cleaned(&message) == cleaned(made))
-        })
+      let current = git(&repo, &["rev-parse", "--verify", "-q", "HEAD^{commit}"]).await;
+      let changed = current.is_some() && current != head;
+      let made = git_output(&repo, &["log", "-1", "--format=%B", "HEAD"]).await;
+      changed
+        && made
+          .is_some_and(|made| message.is_none_or(|message| cleaned(&message) == cleaned(&made)))
     }
   };
-  if landed {
-    Seen::Landed
-  } else {
-    Seen::Dark
-  }
+  owner::probe(Kind::Git, landed, false).unwrap_or(Seen::Dark)
 }
 
 fn cleaned(message: &str) -> String {

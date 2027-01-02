@@ -378,6 +378,7 @@ fn only_a_new_owner_recovers_abandoned_holds() -> anyhow::Result<()> {
   let paid = owner.ledger().settle(reservation.id, cost(40))?;
   assert_eq!((paid.held, paid.spent), (cost(200), cost(40)));
   assert_eq!(child.report().map(|report| report.spent), Some(cost(40)));
+  assert_eq!(owner.lost_request_cost("lost"), Some(200));
   drop(owner);
   let reopened = open()?;
   assert_eq!(reopened.lost_request_cost("lost"), Some(200));
@@ -388,7 +389,7 @@ fn only_a_new_owner_recovers_abandoned_holds() -> anyhow::Result<()> {
   );
   drop(reopened);
   let again = open()?;
-  assert_eq!(again.lost_request_cost("lost"), None);
+  assert_eq!(again.lost_request_cost("lost"), Some(200));
   assert_eq!(again.report().map(|report| report.spent), Some(cost(240)));
   assert!(again.audit()?.exact());
   Ok(())

@@ -8,7 +8,7 @@ use eukhe_types::budget::{
 pub use eukhe_types::budget::{BudgetRefusal as RefusalRecord, BudgetUse as UseRecord};
 use serde::{Deserialize, Serialize};
 
-use crate::amounts::{add, balance, from_amt};
+use crate::amounts::{add, balance, from_amt, to_amt};
 
 pub const PROGRAM_LABEL: &str = "program:";
 
@@ -54,42 +54,40 @@ impl Account {
 
   pub(crate) fn from_acct(
     acct: &Acct,
-    mut before: Vec<HoldRecord>,
-    mut granted: Option<HoldRecord>,
-  ) -> Account {
-    let holds = acct
-      .holds
-      .iter()
-      .enumerate()
-      .map(|(at, hold)| {
-        let later = acct.holds[at + 1..].iter().any(|next| next.id == hold.id);
-        let known = granted
-          .iter_mut()
-          .chain(before.iter_mut())
-          .find(|known| known.id == hold.id);
-        let (agent, key) = known.map_or((String::new(), None), |known| {
-          if later {
-            (known.agent.clone(), known.key.clone())
-          } else {
-            (std::mem::take(&mut known.agent), known.key.take())
-          }
-        });
-        HoldRecord {
-          id: hold.id,
-          agent,
-          amount: from_amt(hold.amt),
-          key,
-        }
-      })
-      .collect();
-    Account {
+    before: Vec<HoldRecord>,
+    granted: Option<HoldRecord>,
+  ) -> Result<Account, super::LedgerError> {
+    let mut known = BTreeMap::new();
+    for hold in before.into_iter().chain(granted) {
+      let id = hold.id;
+      if known.insert(id, hold).is_some() {
+        return Err(super::LedgerError::DuplicateHold(id));
+      }
+    }
+    let mut holds = Vec::with_capacity(acct.holds.len());
+    for hold in &acct.holds {
+      let record = known
+        .remove(&hold.id)
+        .ok_or(super::LedgerError::MissingHold(hold.id))?;
+      let amount = from_amt(hold.amt);
+      if hold.amt != to_amt(record.amount) {
+        return Err(super::LedgerError::HoldMismatch(hold.id));
+      }
+      holds.push(HoldRecord {
+        id: hold.id,
+        agent: record.agent,
+        amount,
+        key: record.key,
+      });
+    }
+    Ok(Account {
       free: from_amt(acct.free),
       spent: from_amt(acct.spent),
       lent: from_amt(acct.lent),
       over: from_amt(acct.over),
       holds,
       until: acct.until,
-    }
+    })
   }
 
   pub(crate) fn held(&self) -> BudgetAmounts {
@@ -199,6 +197,9 @@ pub enum Op {
     id: u64,
     actual: BudgetAmounts,
   },
+  Lose {
+    id: u64,
+  },
   Recover {
     agent: String,
   },
@@ -272,6 +273,8 @@ pub struct State {
   pub tally: BudgetAmounts,
   #[serde(skip_serializing_if = "BudgetAmounts::is_zero")]
   pub mark: BudgetAmounts,
+  #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+  pub lost: BTreeMap<String, u64>,
   #[serde(skip_serializing_if = "is_zero")]
   pub program_runs: u64,
   #[serde(skip_serializing_if = "Option::is_none")]
