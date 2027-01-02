@@ -3,10 +3,14 @@
 
 from __future__ import annotations
 
+import hashlib
 import importlib.util
 import json
+import os
+import socket
 import tempfile
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
@@ -18,31 +22,119 @@ spec.loader.exec_module(ci)
 
 
 class DispatchTests(unittest.TestCase):
-  def test_origin_mirrors_and_separate_github(self):
-    github = "https://github.com/example/project.git"
-    with tempfile.TemporaryDirectory() as root:
-      archive = Path(root) / "archive"
-      archive.write_bytes(b"build")
-      for urls in (["primary", github], [github], ["primary"]):
-        with (
-          self.subTest(urls=urls),
-          mock.patch.object(
-            ci, "git", side_effect=[github, "\n".join(urls), ""]
-          ) as git,
-          mock.patch.object(ci.subprocess, "run") as run,
-        ):
-          ci.dispatch(root, "candidate", True, archive)
-          git.assert_any_call(
-            "-C", root, "remote", "get-url", "--push", "--all", "origin"
-          )
-          self.assertEqual(git.call_count, 2 if github in urls else 3)
-          if github not in urls:
-            git.assert_called_with(
-              "-C", root, "push", "github", "candidate:refs/heads/main"
-            )
-          first = run.call_args_list[0]
-          self.assertEqual(first.args[0][-2:], ["origin", "candidate:refs/heads/main"])
-          self.assertFalse(Path(first.kwargs["env"]["EUKHE_PUSH_SCOPE"]).exists())
+  def setUp(self):
+    scratch = tempfile.TemporaryDirectory()
+    self.addCleanup(scratch.cleanup)
+    self.root = scratch.name
+    self.address = str(Path(self.root) / "authority")
+    self.archive = Path(self.root) / "archive"
+    self.archive.write_bytes(b"build")
+    self.sha = "a" * 40
+    self.github = "https://github.com/example/project.git"
+    self.origins = ["primary", "mirror"]
+    env = mock.patch.dict(os.environ, EUKHE_DELIVERY_SOCKET=self.address)
+    env.start()
+    self.addCleanup(env.stop)
+
+    def git(*args):
+      self.assertEqual(args[:2], ("-C", self.root))
+      if args[2:] == ("rev-parse", "--verify", "refs/heads/main^{commit}"):
+        return self.sha
+      if args[2:] == ("remote", "get-url", "--push", "github"):
+        return self.github
+      if args[2:] == ("remote", "get-url", "--push", "--all", "origin"):
+        return "\n".join(self.origins)
+      self.fail("unexpected git operation")
+
+    remote = mock.patch.object(ci, "git", side_effect=git)
+    remote.start()
+    self.addCleanup(remote.stop)
+
+  def exchange(self, send, reply=b"accepted\n"):
+    def serve():
+      client, _ = listener.accept()
+      with client:
+        client.settimeout(3)
+        with client.makefile("rb") as stream:
+          request = json.load(stream)
+        client.sendall(reply)
+        return request
+
+    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as listener:
+      listener.settimeout(3)
+      listener.bind(self.address)
+      self.addCleanup(os.unlink, self.address)
+      listener.listen()
+      with ThreadPoolExecutor(max_workers=1) as pool:
+        received = pool.submit(serve)
+        with mock.patch.object(os, "geteuid", return_value=os.geteuid() + 1):
+          send()
+        return received.result()
+
+  def test_push_resolves_main_and_preserves_mirror_order(self):
+    self.assertEqual(
+      self.exchange(lambda: ci.push_main(self.root)),
+      {"action": "push", "commit": self.sha, "destinations": self.origins},
+    )
+
+  def test_release_includes_separate_github_and_archive_identity(self):
+    self.assertEqual(
+      self.exchange(lambda: ci.dispatch(self.root, self.sha, True, self.archive)),
+      {
+        "action": "release",
+        "commit": self.sha,
+        "destinations": [*self.origins, self.github],
+        "repository": "example/project",
+        "sha256": hashlib.sha256(b"build").hexdigest(),
+      },
+    )
+
+  def test_release_does_not_duplicate_github_mirror(self):
+    self.origins.insert(0, self.github)
+    request = self.exchange(
+      lambda: ci.dispatch(self.root, self.sha, True, self.archive)
+    )
+    self.assertEqual(request["destinations"], self.origins)
+
+  def test_unmodified_release_never_pushes(self):
+    request = self.exchange(
+      lambda: ci.dispatch(self.root, self.sha, False, self.archive)
+    )
+    self.assertEqual(request["destinations"], [])
+
+  def test_extra_reply_bytes_are_not_acceptance(self):
+    with self.assertRaises(ci.DeliveryError):
+      self.exchange(lambda: ci.push_main(self.root), b"accepted\nx")
+
+  def test_release_rejection_does_not_echo_remote(self):
+    self.origins = ["https://token@mirror.example/repo"]
+    with self.assertRaises(ci.DeliveryError) as failure:
+      self.exchange(
+        lambda: ci.dispatch(self.root, self.sha, True, self.archive),
+        self.origins[0].encode(),
+      )
+    self.assertNotIn("token", str(failure.exception))
+
+  def test_worker_cannot_supply_its_own_acknowledgement(self):
+    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as listener:
+      listener.bind(self.address)
+      listener.listen()
+      listener.settimeout(3)
+      with ThreadPoolExecutor(max_workers=1) as pool:
+        submitted = pool.submit(ci.push_main, self.root)
+        client, _ = listener.accept()
+        with client:
+          client.settimeout(3)
+          self.assertEqual(client.recv(1), b"")
+        with self.assertRaises(ci.DeliveryError):
+          submitted.result()
+
+  def test_no_authority_no_delivery(self):
+    with self.assertRaises(ci.DeliveryError):
+      ci.push_main(self.root)
+    del os.environ["EUKHE_DELIVERY_SOCKET"]
+    with self.assertRaisesRegex(ci.DeliveryError, "EUKHE_DELIVERY_SOCKET"):
+      ci.dispatch(self.root, self.sha, False, self.archive)
 
 
 class FullGateReceiptTests(unittest.TestCase):
@@ -118,7 +210,6 @@ class FullGateReceiptTests(unittest.TestCase):
       calls = []
       head = "base"
       dirty = set()
-      elapsed = 0
 
       def inputs(path, sha, env):
         self.assertEqual(sha, head)
@@ -159,7 +250,6 @@ class FullGateReceiptTests(unittest.TestCase):
         return ""
 
       def run(args, **kwargs):
-        nonlocal elapsed
         if args == [ci.sys.executable, "tools/release/rust_toolchain.py"]:
           self.assertEqual(kwargs["cwd"], str(worktree))
           self.assertFalse(dirty)
@@ -176,11 +266,9 @@ class FullGateReceiptTests(unittest.TestCase):
             dirty.add("src/integrations/models/tests/fixtures/catalog.v1.json")
         if "macos_preflight.py" in " ".join(args):
           calls.append("preflight")
-          elapsed += 12
           return SimpleNamespace(returncode=preflight_code)
         if "ci-local" in args:
           calls.append("gate")
-          elapsed += 1020
           return SimpleNamespace(returncode=gate_code)
         if args[:2] == ["git", "describe"]:
           return SimpleNamespace(stdout="")
@@ -192,18 +280,14 @@ class FullGateReceiptTests(unittest.TestCase):
           Path(args[-1]).write_bytes(b"archive")
 
         def wait(self):
-          nonlocal elapsed
-          elapsed += 630
           return 0
 
         def poll(self):
           return 0
 
       def dispatch(path, sha, refreshed, archive):
-        nonlocal elapsed
         self.assertEqual((sha, refreshed), (head, head != "base"))
         calls.append("dispatch")
-        elapsed += 40
 
       with (
         mock.patch.multiple(
@@ -216,11 +300,9 @@ class FullGateReceiptTests(unittest.TestCase):
           RELEASE=True,
           CHECK=False,
         ),
-        mock.patch.object(ci, "time", SimpleNamespace(monotonic=lambda: elapsed)),
         mock.patch.object(ci, "git", side_effect=git),
         mock.patch.object(ci, "gate_inputs", side_effect=inputs),
         mock.patch.object(ci, "dispatch", side_effect=dispatch),
-        mock.patch.object(ci.shutil, "which", return_value="/bin/gh"),
         mock.patch.object(ci.subprocess, "run", side_effect=run),
         mock.patch.object(ci.subprocess, "Popen", side_effect=Builder),
       ):
@@ -230,16 +312,6 @@ class FullGateReceiptTests(unittest.TestCase):
         saved = json.loads(record.read_text()) if record.exists() else None
       return result, calls, summary, saved
 
-  def test_release_elapsed_includes_packaging_wait_and_handoff(self):
-    result, _, summary, _ = self.release()
-    self.assertEqual(result, 0)
-    self.assertIn(
-      " candidate passed in 28 min 22 s: release started"
-      " (preflight and setup 12.0 s, full gate 1020.0 s,"
-      " packaging wait after gate 630.0 s, handoff 40.0 s)",
-      summary,
-    )
-
   def test_matching_success_reuses_gate_but_packages_and_dispatches(self):
     receipt = {
       "sha": "candidate",
@@ -247,12 +319,10 @@ class FullGateReceiptTests(unittest.TestCase):
       "sources": {"mise.toml": "pin-one"},
       "result": "passed",
     }
-    result, calls, summary, saved = self.release(receipt=receipt)
+    result, calls, _, saved = self.release(receipt=receipt)
     self.assertEqual(
       (result, calls, saved), (0, ["preflight", "package", "dispatch"], receipt)
     )
-    self.assertIn(" candidate passed in 11 min 22 s: release started", summary)
-    self.assertIn("full gate reused 0.0 s", summary)
 
   def test_refresh_candidate_sha_must_match_receipt(self):
     stale = {
@@ -261,12 +331,11 @@ class FullGateReceiptTests(unittest.TestCase):
       "sources": {"mise.toml": "pin-one"},
       "result": "passed",
     }
-    result, calls, summary, saved = self.release(receipt=stale)
+    result, calls, _, saved = self.release(receipt=stale)
     self.assertEqual(
       (result, calls, saved["sha"]),
       (0, ["preflight", "package", "gate", "dispatch"], "candidate"),
     )
-    self.assertNotIn("full gate reused", summary)
 
   def test_rust_refresh_requires_gate_even_when_catalog_keeps_pin(self):
     stale = {
@@ -310,7 +379,7 @@ class FullGateReceiptTests(unittest.TestCase):
       "sources": {"mise.toml": "pin-one"},
       "result": "FAILED",
     }
-    result, calls, summary, saved = self.release(receipt=failed)
+    result, calls, _, saved = self.release(receipt=failed)
     self.assertEqual(
       (result, calls, saved),
       (
@@ -319,7 +388,6 @@ class FullGateReceiptTests(unittest.TestCase):
         {**failed, "result": "passed"},
       ),
     )
-    self.assertNotIn("full gate reused", summary)
 
   def test_failed_gate_invalidates_receipt_and_does_not_dispatch(self):
     stale = {

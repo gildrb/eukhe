@@ -90,6 +90,7 @@ def gaps_of(root: Path) -> list[str]:
     )
   proof_files = {p for p in imports(proof, proof_path) if proof_dir in p.parents}
 
+  dependencies = {}
   filled = set()
   for f in bend_files(root):
     rf = f.resolve()
@@ -105,13 +106,17 @@ def gaps_of(root: Path) -> list[str]:
       for n in LAW.findall(text):
         gaps.append(f"{rel}: declares law {n}; every law lives in LAWS.bend or laws/")
     mine = set()
-    for p, alias in imports(text, f).items():
+    edges = imports(text, f)
+    if proof_dir in rf.parents:
+      dependencies[rf] = {p for p in edges if proof_dir in p.parents}
+    for p, alias in edges.items():
       if p in law_files:
         mine |= {n for n in fills_of(text, alias) if home.get(n) == p}
     for n in sorted(mine):
       if rf in proof_files:
         filled.add(n)
       else:
+        dependencies.pop(rf, None)
         gaps.append(
           f"{rel}: proves law {n}; every proof lives in a proof/ file PROOF.bend imports"
         )
@@ -128,6 +133,15 @@ def gaps_of(root: Path) -> list[str]:
         gaps.append(
           f"{rel}: law {law} lives in {home[law].relative_to(root).as_posix()}; its proof in proof/{a}/"
         )
+  reachable = proof_files.copy()
+  pending = list(proof_files)
+  while pending:
+    for dependency in dependencies.get(pending.pop(), ()):
+      if dependency not in reachable:
+        reachable.add(dependency)
+        pending.append(dependency)
+  for path in sorted(dependencies.keys() - reachable):
+    gaps.append(f"{path.relative_to(root).as_posix()}: unreachable proof lemma")
   for n in sorted(set(home) - filled):
     gaps.append(
       f"{home[n].relative_to(root).as_posix()}: law {n} has no fill in a proof/ file PROOF.bend imports"

@@ -1,9 +1,8 @@
 import time
 
 from tools.ci import ram_map
-from tools.research.turns import text, tool_result, transcript
+from tools.research.turns import text, tool_result, transcript, workload
 
-CHILD_PAYLOAD = "release artifact verified"
 PARENT_CODE = (
   "a = await rlm.spawn('child task', name='kid-a')\n"
   "b = await rlm.spawn('child task', name='kid-b')\n"
@@ -28,8 +27,9 @@ def check(messages, tool, payload, final):
 
 
 def measure(home: ram_map.Home) -> dict[str, float]:
+  payload = f"release artifact {workload(home).randbytes(8).hex()}"
   with open(f"{home.cwd}/release.txt", "w") as stream:
-    stream.write(CHILD_PAYLOAD)
+    stream.write(payload)
   home.start()
   session = home.create(
     "s",
@@ -68,5 +68,5 @@ def measure(home: ram_map.Home) -> dict[str, float]:
   if len(children) != 2:
     raise RuntimeError(f"expected two child workers, got {children}")
   for child in children:
-    check(transcript(home, child), "read", f"1:{CHILD_PAYLOAD}", "child complete")
+    check(transcript(home, child), "read", f"1:{payload}", "child complete")
   return {"children_ms": elapsed}

@@ -5,15 +5,11 @@ import time
 from pathlib import Path
 
 from tools.ci import ram_map
+from tools.research.acp import conversation
 
 ACCOUNT = "+15550000001"
 LEFT = "+15550000002"
 RIGHT = "+15550000003"
-RULES = (
-  "[Signal reply rules: ASD-STE100 Simplified Technical English. Lead with the answer. "
-  "Max 8 short lines. Max 20 words per sentence. No filler, no prose, no tables. "
-  "Markdown bold/code only.]\n\n"
-)
 
 
 def measure(home: ram_map.Home) -> dict[str, float]:
@@ -45,11 +41,7 @@ def measure(home: ram_map.Home) -> dict[str, float]:
     start_new_session=True,
   )
   home.clients.append(proc)
-  turns = (
-    (LEFT, "amber", RULES + "amber"),
-    (RIGHT, "indigo", RULES + "indigo"),
-    (LEFT, "crimson", RULES + "amber\n\n" + RULES + "crimson"),
-  )
+  turns = list(conversation(home, LEFT, RIGHT))
   with outgoing.open() as requests, incoming.open("w", buffering=1) as replies:
     start = time.perf_counter()
     for stamp, (sender, prompt, expected) in enumerate(turns, 1700000000001):

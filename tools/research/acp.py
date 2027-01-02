@@ -6,6 +6,7 @@ from collections.abc import Mapping
 from typing import IO, cast
 
 from tools.ci import ram_map
+from tools.research.turns import workload
 
 
 def connect(home: ram_map.Home, cwd: str, script: str):
@@ -58,10 +59,20 @@ def connect(home: ram_map.Home, cwd: str, script: str):
   return request, session["sessionId"]
 
 
+def conversation(home: ram_map.Home, left, right):
+  rng = workload(home)
+  history = {}
+  for peer in (left, right, left):
+    prompt = rng.randbytes(8).hex()
+    history.setdefault(peer, []).append(prompt)
+    yield peer, prompt, "\n\n".join(history[peer])
+
+
 def measure(home: ram_map.Home) -> dict[str, float]:
   other = os.path.join(home.path, "second-project")
   os.mkdir(other)
   script = home.script("acp", [{"userText": True}] * 2)
+  prompts = list(conversation(home, left=True, right=False))
   start = time.perf_counter()
   left, first = connect(home, home.cwd, script)
   right, second = connect(home, other, script)
@@ -69,12 +80,8 @@ def measure(home: ram_map.Home) -> dict[str, float]:
     raise RuntimeError(
       f"ACP expected distinct sessions, received {first!r} and {second!r}"
     )
-  turns = (
-    (left, first, "amber", "amber"),
-    (right, second, "indigo", "indigo"),
-    (left, first, "crimson", "amber\n\ncrimson"),
-  )
-  for number, (request, session, text, expected) in enumerate(turns, 3):
+  for number, (is_left, text, expected) in enumerate(prompts, 3):
+    request, session = (left, first) if is_left else (right, second)
     params = {"sessionId": session, "prompt": [{"type": "text", "text": text}]}
     result = request(number, "session/prompt", params, expected)
     if result.get("stopReason") != "end_turn":

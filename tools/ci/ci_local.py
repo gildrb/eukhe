@@ -70,7 +70,7 @@ import pinned_skill
 from toolchain import pins
 
 ROOT = Path(__file__).resolve().parents[2]
-USAGE = "usage: tools/ci/ci_local.py fast|pre-push|full|lock|sdk-boundary"
+USAGE = "usage: tools/ci/ci_local.py fast|pre-push|full|lock|sdk-boundary|budget-paths"
 MODE = ""
 
 Rows = list[tuple[str, str]]
@@ -404,6 +404,21 @@ def unit_targets(selected: list[str]) -> list[str]:
   return targets
 
 
+def budget_paths() -> int:
+  with tempfile.TemporaryDirectory() as scratch:
+    checker = str(Path(scratch) / "check_budget_paths")
+    run(
+      "rustc",
+      "--edition=2021",
+      "-Dwarnings",
+      "tools/ci/check_budget_paths.rs",
+      "-o",
+      checker,
+    )
+    run(checker)
+  return 0
+
+
 def tests_touched(rows: Rows) -> None:
   selected = select_crates(rows)
   if not selected:
@@ -421,25 +436,6 @@ def tests_touched(rows: Rows) -> None:
     "--no-tests=pass",
     env=clean_env(),
   )
-  if (
-    "--workspace" not in selected
-    and "eukhe-core" not in selected
-    and touched(rows, ("*/*/src/*.rs",))
-  ):
-    run(
-      "cargo",
-      "nextest",
-      "run",
-      "-p",
-      "eukhe-core",
-      "--lib",
-      "--locked",
-      "--profile",
-      "pre-push",
-      "--no-tests=fail",
-      "every_provider_request_path_passes_a_budget_gate",
-      env=clean_env(),
-    )
 
 
 OWN_TYPESCRIPT = ("src/protocol/sdk/ts/*",)
@@ -823,6 +819,7 @@ def full() -> int:
   gate("bend version", check_bend)
   gate("lean version", check_lean)
   gate("fmt", make, "fmt")
+  gate("provider budget paths", budget_paths)
   gate("crate layers", run, "python3", "tools/ci/check_crate_layers.py", ".")
   log = tempfile.TemporaryFile(mode="w+", errors="replace")
   sys.stdout.flush()
@@ -939,6 +936,7 @@ def pre_push() -> int:
       f"pre-push: {branch} is not main: clippy, proofs, lock and tests run when it merges into main"
     )
     return 0
+  gate("provider budget paths", budget_paths)
   gate("crate layers", run, "python3", "tools/ci/check_crate_layers.py", ".")
   gate("clippy (touched crates)", clippy_touched, rows)
   gate("proofs", proofs, rows, base)
@@ -990,6 +988,7 @@ def main() -> int:
     "full": full,
     "lock": lock,
     "sdk-boundary": sdk_boundary,
+    "budget-paths": budget_paths,
   }
   if MODE not in modes:
     print(USAGE, file=sys.stderr)

@@ -2,22 +2,35 @@
 set -euo pipefail
 cd -- "$(dirname -- "$0")"
 
-build() {
-  cargo build --release --locked --offline --quiet --target-dir target "$@"
-}
-build -p eukhe-cli --bin eukhe -p eukhe-tui --bin eukhe-tui-replay
-build -p eukhe-core --example session_open_bench
+work=$(mktemp -d)
+trap 'rm -rf -- "$work"' EXIT
+mkdir "$work/build" "$work/stage"
+export UV_OFFLINE=1 UV_PROJECT_ENVIRONMENT=/tmp/build/venv
+export CARGO_TARGET_DIR=/tmp/build/target
+sandbox=(
+  bwrap --die-with-parent --new-session --unshare-net --unshare-pid --ro-bind / /
+  --proc /proc --dev /dev --tmpfs /tmp --ro-bind "$PWD" "$PWD" --chdir "$PWD"
+  --setenv TMPDIR /tmp --setenv PYTHONHASHSEED 0 --setenv TZ UTC
+)
+cargo_home=$(realpath "${CARGO_HOME:-$HOME/.cargo}")
+uv_cache=$(realpath "$(uv cache dir --no-config)")
+"${sandbox[@]}" --bind "$work/build" /tmp/build \
+  --overlay-src "$cargo_home" --tmp-overlay "$cargo_home" \
+  --overlay-src "$uv_cache" --tmp-overlay "$uv_cache" \
+  -- bash tools/research/build.sh >&2
 
-export UV_OFFLINE=1 UV_PROJECT_ENVIRONMENT="$PWD/target/research-venv"
-uv sync --no-config --locked --quiet --inexact --group kernel --group dev \
-  --python 3.14 --project src/runtime/kernel
-skills=()
-for manifest in skills/*/pyproject.toml; do
-  skills+=(--editable "${manifest%/*}")
-done
-uv pip install --no-config --quiet --python "$UV_PROJECT_ENVIRONMENT/bin/python" \
-  --no-deps --no-index --no-build-isolation "${skills[@]}"
-
-exec bwrap --die-with-parent --unshare-net --unshare-pid --ro-bind / / \
-  --proc /proc --dev /dev --tmpfs /tmp --setenv TMPDIR /tmp \
-  --setenv PYTHONHASHSEED 0 --setenv TZ UTC -- python3 -B -m tools.research.benchmark
+evaluator=(python3 -ISB -X pycache_prefix=/tmp/bytecode -c '
+import sys, types
+from pathlib import Path
+tools = sys.modules["tools"] = types.ModuleType("tools")
+tools.__path__ = [str(Path.cwd() / "tools")]
+from tools.research import benchmark
+root = Path("/tmp/stage")
+if sys.argv[1] == "stage":
+    benchmark.stage(root)
+else:
+    benchmark.main(root / "dist/eukhe")
+')
+sandbox+=(--ro-bind "$work/build" /tmp/build)
+"${sandbox[@]}" --bind "$work/stage" /tmp/stage -- "${evaluator[@]}" stage >&2
+"${sandbox[@]}" --ro-bind "$work/stage" /tmp/stage -- "${evaluator[@]}" measure

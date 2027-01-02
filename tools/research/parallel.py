@@ -1,17 +1,17 @@
-import hashlib
 import json
 import time
 
 from tools.ci import ram_map
-from tools.research.turns import text as message_text, tool_result, transcript
+from tools.research.turns import text as message_text, tool_result, transcript, workload
 
 
 def measure(home: ram_map.Home) -> dict[str, float]:
   home.start()
   lanes = []
+  rng = workload(home)
   for i in range(3):
     name = f"lane-{i}"
-    text = f"{name} {hashlib.sha256(name.encode()).hexdigest()}"
+    text = f"{name} {rng.randbytes(32).hex()}"
     with open(f"{home.cwd}/{name}.txt", "w", encoding="utf-8") as stream:
       stream.write(text)
     answer = f"{name} read and verified"
@@ -38,7 +38,7 @@ def measure(home: ram_map.Home) -> dict[str, float]:
   parallel_ms = (time.perf_counter() - start) * 1000
   for i, (name, text, answer, prompt, session) in enumerate(lanes):
     messages = transcript(home, session)
-    if message_text(messages[-1]) != answer:
+    if messages[-1]["role"] != "assistant" or message_text(messages[-1]) != answer:
       raise RuntimeError(f"{name} answer mismatch")
     users = [message_text(m) for m in messages if m["role"] == "user"]
     if users != [prompt]:
@@ -53,7 +53,8 @@ def measure(home: ram_map.Home) -> dict[str, float]:
       else ""
     )
     if not (
-      sep
+      result["toolCallId"] == f"call-{i}"
+      and sep
       and body == f"1:{text}"
       and len(tag) == 4
       and all(c in "0123456789ABCDEF" for c in tag)

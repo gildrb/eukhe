@@ -7,7 +7,7 @@ env -i HOME="$HOME" PATH="$PATH" USER="$USER" LANG=C.UTF-8 CARGO_NET_OFFLINE=tru
   NEXTEST_TEST_THREADS=2 cargo nextest run --locked --no-tests fail \
   -p eukhe-core --lib -E 'test(orchestration::optchat::tests::)' >&2
 
-python3 - <<'PY'
+python3 -ISB - <<'PY'
 import re
 import subprocess
 from collections import Counter
@@ -23,7 +23,7 @@ files = subprocess.check_output(['git', 'ls-files', '-z', '--cached', '--others'
 lines = Counter()
 branches = Counter()
 production = re.compile(r'(?:src/engine|src/(?:apps|engine|integrations|protocol|runtime)/[^/]+|verification/bridge)/src/.+\.rs$')
-fixtures = re.compile(r'/(tests|benches|examples)/|/(tests|[^/]+_tests?|[^/]+_generated)\.rs$')
+fixtures = re.compile(r'/(tests|benches|examples)/|/(tests|[^/]+_tests?)\.rs$')
 for name in files.decode().split('\0'):
     path = Path(name)
     if path.suffix != '.rs' or name in excluded or path.is_symlink() or not path.is_file():
@@ -31,8 +31,7 @@ for name in files.decode().split('\0'):
     areas = ['test' if '/tests/' in name or name.endswith('_tests.rs') else 'src']
     with path.open('rb') as source:
         if production.fullmatch(name) and not fixtures.search(name):
-            if b'@generated' not in source.peek(500)[:500]:
-                areas.append('production')
+            areas.append('production')
         sloc = hits = 0
         for line in source:
             code = line.strip()

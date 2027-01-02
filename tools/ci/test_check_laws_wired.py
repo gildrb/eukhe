@@ -58,6 +58,19 @@ class LayoutTestCase(unittest.TestCase):
   def test_the_layout_passes(self) -> None:
     self.assertEqual(gaps_of(self.tree({})), [])
 
+  def test_nested_lemmas_must_be_reachable_from_a_proof(self) -> None:
+    path = "proof/m/base/inner.bend"
+    root = self.tree(
+      {
+        path: "import Base\ndef inner() -> Nat:\n  0n\n",
+        "proof/m/base.bend": "import Base\nimport ./base/inner.bend as Inner\n",
+        "proof/m/m_one.bend": "import ./base.bend as B\n" + FILL,
+      }
+    )
+    self.assertEqual(gaps_of(root), [])
+    (root / "verification/proof/m/base.bend").write_text("import Base\n")
+    self.assertEqual(gaps_of(root), [f"verification/{path}: unreachable proof lemma"])
+
   def test_laws_in_laws_bend_pass(self) -> None:
     laws = (
       "import Base\nimport ./bend/m.bend as Mm\n\nlaw m_one:\n  {Mm.one == 1n : Nat}\n"

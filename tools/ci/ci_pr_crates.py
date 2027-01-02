@@ -57,8 +57,6 @@ def read_rows(path: Path) -> list[tuple[str, str]]:
   mapping. The fields are tab-separated, so no strip is needed or safe."""
   rows: list[tuple[str, str]] = []
   for line in path.read_text(encoding="utf-8").splitlines():
-    if not line.strip():
-      continue
     name, _, previous = line.partition("\t")
     rows.append((name, previous))
   return rows
