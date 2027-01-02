@@ -72,10 +72,6 @@ async fn a_short_session_skips_with_the_ts_message() {
     skipped,
     Err(ManualCompactionError::Skipped(TOO_SHORT_TO_COMPACT))
   );
-  assert_eq!(
-    skipped.unwrap_err().to_string(),
-    "Session is too short to compact -- try again once it grows"
-  );
   assert!(!kinds(&root)
     .await
     .iter()

@@ -123,12 +123,22 @@ def _spawn_handle_from_payload(payload: Any) -> RLMSpawnHandle:
   )
 
 
+class HostRequestError(RuntimeError):
+  def __init__(self, message: str, kind: str) -> None:
+    super().__init__(message)
+    self.kind: str = kind
+
+
 def _parse_host_reply(request_type: str, reply: dict[str, Any]) -> dict[str, Any]:
   status = reply.get("status")
   if status == "ok":
     return reply["result"]
   if status == "error":
-    raise RuntimeError(str(reply.get("error") or f"host request {request_type} failed"))
+    message = str(reply.get("error") or f"host request {request_type} failed")
+    kind = reply.get("errorKind")
+    if isinstance(kind, str):
+      raise HostRequestError(message, kind)
+    raise RuntimeError(message)
   raise RuntimeError(
     f"host request {request_type} returned unexpected status: {status!r}"
   )

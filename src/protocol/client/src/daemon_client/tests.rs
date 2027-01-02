@@ -198,7 +198,7 @@ async fn request_ok_with_timeout_holds_the_callers_budget_and_types_refusals() {
           "id": envelope["id"],
           "command": "list",
           "success": false,
-          "error": "boom",
+          "error": "the session connection closed",
       })
       .to_string();
       refusal.push('\n');
@@ -230,9 +230,15 @@ async fn request_ok_with_timeout_holds_the_callers_budget_and_types_refusals() {
     .unwrap_err();
   assert!(is_daemon_rejection(&refusal), "unexpected error: {refusal}");
   assert!(
-    refusal.to_string().contains("boom"),
+    refusal
+      .to_string()
+      .contains("the session connection closed"),
     "unexpected error: {refusal}"
   );
+  let refusal = refusal.context("Timed out after waiting for a daemon connection");
+  assert!(!is_daemon_timeout(&refusal));
+  assert!(!is_daemon_unreachable(&refusal));
+  assert!(!is_session_connection_closed(&refusal));
   client.close();
 }
 
@@ -332,12 +338,6 @@ fn session_event_parses_the_meta_sequence_for_the_handoff_tracker() {
 }
 
 #[test]
-fn plain_errors_are_not_rejections() {
-  let error = anyhow!("the daemon connection is closed");
-  assert!(!is_daemon_rejection(&error));
-}
-
-#[test]
 fn kernel_not_running_refusal_round_trips_the_wire() {
   let line = serde_json::from_str::<DaemonResponse>(
         r#"{"type":"response","command":"factory_activity","success":false,"error":"Kernel is not running"}"#,
@@ -370,10 +370,10 @@ fn kernel_not_running_refusal_round_trips_the_wire() {
 fn fail_pending_resolves_a_transport_failure_not_a_refusal() {
   let shared = Shared::default();
   let rx = shared.register("daemon_1".to_string());
-  shared.fail_pending("daemon_", "the daemon connection closed");
+  shared.fail_pending("daemon_", Peer::Daemon);
   let error = rx.blocking_recv().unwrap().unwrap_err();
   assert!(!is_daemon_rejection(&error));
-  assert_eq!(error.to_string(), "the daemon connection closed");
+  assert!(is_daemon_unreachable(&error));
 }
 
 #[tokio::test]
@@ -393,7 +393,7 @@ async fn dropping_a_superseded_request_preserves_the_new_request_with_its_id() {
   drop(old);
   shared.resolve(id, br#"{"type":"response","id":"daemon_reused","command":"list","success":true,"data":{"ok":true}}"#);
   let response = current
-    .wait(1_000, "mock.sock", "daemon", "closed")
+    .wait(1_000, "mock.sock", Peer::Daemon)
     .await
     .unwrap();
   assert_eq!(response.data, Some(json!({ "ok": true })));
@@ -426,6 +426,7 @@ async fn close_cancels_pending_and_sends_eof_with_client_clones_alive() {
   tokio::time::timeout(Duration::from_secs(1), async {
     let error = request.await.unwrap().unwrap_err();
     assert!(is_daemon_unreachable(&error), "{error}");
+    assert!(!is_session_connection_closed(&error));
     peer.await.unwrap();
     assert!(events.recv().await.is_none());
     assert!(clone.request(list_command()).await.is_err());
@@ -801,6 +802,7 @@ async fn direct_close_cancels_pending_and_sends_eof_with_link_and_client_clones_
   tokio::time::timeout(Duration::from_secs(1), async {
     let error = request.await.unwrap().unwrap_err();
     assert!(is_daemon_unreachable(&error), "{error}");
+    assert!(is_session_connection_closed(&error));
     worker.await.unwrap();
   })
   .await

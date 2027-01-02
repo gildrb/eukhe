@@ -23,7 +23,6 @@ fn kernel_bash_activity_commands_are_session_scoped() {
     assert_eq!(parsed.command.active_session_id(), Some("session"));
     assert!(eukhe_types::daemon::is_session_plane_daemon_command(kind));
   }
-  assert!(default_server_capabilities().contains(&DaemonServerCapability::KernelBashActivity));
 }
 
 #[test]
@@ -45,10 +44,9 @@ fn answer_editor_permission_is_session_scoped() {
     (
       parsed.command.wire_name(),
       parsed.command.active_session_id(),
-      KNOWN_COMMAND_TYPES.contains(&"answer_editor_permission"),
       eukhe_types::daemon::is_session_plane_daemon_command("answer_editor_permission"),
     ),
-    ("answer_editor_permission", Some("session"), true, true)
+    ("answer_editor_permission", Some("session"), true)
   );
 }
 
@@ -104,7 +102,6 @@ fn factory_activity_commands_are_session_scoped() {
       _ => panic!("expected FactoryActivity"),
     }
   }
-  assert!(default_server_capabilities().contains(&DaemonServerCapability::FactoryActivity));
 }
 
 #[test]

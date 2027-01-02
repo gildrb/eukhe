@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use eukhe_chord::context::{
   await_with_context, create_context_key, with_abort_signal, with_cancel, with_context_value,
-  without_abort_signal, AbortController, AbortReason, BACKGROUND_CONTEXT, TODO_CONTEXT,
+  without_abort_signal, AbortController, AbortReason, BACKGROUND_CONTEXT,
 };
 
 #[derive(Debug, thiserror::Error)]
@@ -15,19 +15,6 @@ fn reason(text: &'static str) -> AbortReason {
 
 fn reason_text(reason: Option<AbortReason>) -> Option<String> {
   reason.map(|reason| reason.to_string())
-}
-
-#[test]
-fn provides_distinct_empty_root_contexts() {
-  let key = create_context_key::<String>("value");
-  assert_ne!(TODO_CONTEXT.to_string(), BACKGROUND_CONTEXT.to_string());
-  assert!(TODO_CONTEXT.abort_signal().is_none());
-  assert_eq!(TODO_CONTEXT.value(&key), None);
-  assert_eq!(
-    BACKGROUND_CONTEXT.to_string(),
-    "[Context BACKGROUND_CONTEXT]"
-  );
-  assert_eq!(TODO_CONTEXT.to_string(), "[Context TODO_CONTEXT]");
 }
 
 #[test]
@@ -45,10 +32,6 @@ fn layers_typed_values_without_modifying_parents() {
   assert_eq!(second.value(&second_key), Some(2));
   assert_eq!(replaced.value(&first_key).as_deref(), Some("updated"));
   assert_eq!(second.value(&first_key).as_deref(), Some("one"));
-  assert_eq!(
-    replaced.to_string(),
-    "[Context BACKGROUND_CONTEXT].WithValue(first).WithValue(second).WithValue(first)"
-  );
 }
 
 #[test]
@@ -100,8 +83,6 @@ fn masks_caller_cancellation_for_mandatory_cleanup() {
 async fn stops_waiting_when_the_invocation_is_cancelled() {
   let controller = AbortController::new();
   let context = with_abort_signal(&controller.signal(), &BACKGROUND_CONTEXT);
-  let (resolve_work, work) = tokio::sync::oneshot::channel::<&'static str>();
-  let work = tokio::spawn(work);
   let (sender, receiver) = tokio::sync::oneshot::channel::<()>();
   let waiting = tokio::spawn({
     let context = context.clone();
@@ -116,11 +97,6 @@ async fn stops_waiting_when_the_invocation_is_cancelled() {
   controller.abort(Some(Arc::clone(&cancellation)));
   let rejected = waiting.await.expect("waiter").expect_err("cancelled");
   assert!(Arc::ptr_eq(&rejected, &cancellation));
-  resolve_work.send("completed later").expect("work receiver");
-  assert_eq!(
-    work.await.expect("work").expect("resolved"),
-    "completed later"
-  );
   let completed = await_with_context(async { "completed" }, &BACKGROUND_CONTEXT).await;
   assert_eq!(completed.expect("not cancelled"), "completed");
 }

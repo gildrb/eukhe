@@ -26,12 +26,14 @@ mod errors;
 mod tests;
 mod undo;
 
+pub(crate) use errors::Peer;
 pub use errors::{
   is_connect_failure, is_daemon_rejection, is_daemon_timeout, is_daemon_unreachable,
-  is_foreign_daemon, is_kernel_not_running, rejected_provider_unauthenticated, CommandFailed,
-  ForeignDaemon, ForeignGreeting, RequestRejected,
+  is_foreign_daemon, is_kernel_not_running, is_session_connection_closed,
+  rejected_provider_unauthenticated, CommandFailed, DaemonTimeout, ForeignDaemon, ForeignGreeting,
+  RequestRejected,
 };
-use errors::{response_data_or_error, DaemonConnectFailed};
+use errors::{response_data_or_error, ConnectionClosed, DaemonConnectFailed};
 
 pub const DEFAULT_REQUEST_TIMEOUT_MS: u64 = 30_000;
 pub const LONG_RUNNING_REQUEST_TIMEOUT_MS: u64 = 600_000;
@@ -309,17 +311,17 @@ pub(crate) struct ConnectionLifetime {
   closed_tx: tokio::sync::watch::Sender<bool>,
   shared: Arc<Shared>,
   pub(crate) request_prefix: String,
-  error: &'static str,
+  peer: Peer,
 }
 
 impl ConnectionLifetime {
-  pub(crate) fn new(shared: Arc<Shared>, request_prefix: String, error: &'static str) -> Self {
+  pub(crate) fn new(shared: Arc<Shared>, request_prefix: String, peer: Peer) -> Self {
     let (closed_tx, _) = tokio::sync::watch::channel(false);
     Self {
       closed_tx,
       shared,
       request_prefix,
-      error,
+      peer,
     }
   }
 
@@ -333,7 +335,7 @@ impl ConnectionLifetime {
         return false;
       }
       *closed = true;
-      self.shared.fail_pending(&self.request_prefix, self.error);
+      self.shared.fail_pending(&self.request_prefix, self.peer);
       true
     });
   }
@@ -369,15 +371,29 @@ impl PendingRequest<'_> {
     mut self,
     timeout_ms: u64,
     socket: impl std::fmt::Display,
-    peer: &str,
-    closed: &str,
+    peer: Peer,
   ) -> Result<DaemonResponse> {
     match tokio::time::timeout(Duration::from_millis(timeout_ms), &mut self.reply).await {
       Ok(Ok(result)) => result,
-      Ok(Err(_)) => Err(anyhow!("{closed}. Socket: {socket}.")),
-      Err(_) => Err(anyhow!(
-        "Timed out after {timeout_ms}ms waiting for the {peer} response. Socket: {socket}."
-      )),
+      Ok(Err(_)) => {
+        let closed = match peer {
+          Peer::Daemon => "Connection to the Eukhe daemon closed",
+          Peer::Session => "the direct session connection closed",
+        };
+        Err(anyhow!(ConnectionClosed {
+          peer,
+          message: format!("{closed}. Socket: {socket}.").into(),
+        }))
+      }
+      Err(_) => {
+        let name = match peer {
+          Peer::Daemon => "Eukhe daemon",
+          Peer::Session => "session",
+        };
+        Err(anyhow!(DaemonTimeout(format!(
+          "Timed out after {timeout_ms}ms waiting for the {name} response. Socket: {socket}."
+        ))))
+      }
     }
   }
 }
@@ -398,10 +414,17 @@ impl Shared {
     }
   }
 
-  pub(crate) fn fail_pending(&self, prefix: &str, error: &str) {
+  fn fail_pending(&self, prefix: &str, peer: Peer) {
+    let message = match peer {
+      Peer::Daemon => "the daemon connection closed",
+      Peer::Session => "the session connection closed",
+    };
     let mut pending = self.pending.lock().unwrap();
     for (_, tx) in pending.extract_if(|id, _| id.starts_with(prefix)) {
-      let _ = tx.send(Err(anyhow!(error.to_string())));
+      let _ = tx.send(Err(anyhow!(ConnectionClosed {
+        peer,
+        message: message.into(),
+      })));
     }
   }
 }
@@ -440,12 +463,15 @@ async fn greet(
   let greeting = tokio::time::timeout(Duration::from_millis(hello_timeout_ms), hello_rx)
     .await
     .map_err(|_| {
-      anyhow!(
+      DaemonTimeout(format!(
         "Timed out after {hello_timeout_ms}ms waiting for the Eukhe daemon handshake. Socket: {}.",
         socket_path.display()
-      )
+      ))
     })?
-    .map_err(|_| anyhow!("the daemon connection closed before the handshake"))?
+    .map_err(|_| ConnectionClosed {
+      peer: Peer::Daemon,
+      message: "the daemon connection closed before the handshake".into(),
+    })?
     .map_err(|greeting| {
       anyhow::Error::new(ForeignDaemon {
         socket_path: socket_path.to_path_buf(),
@@ -532,7 +558,7 @@ impl DaemonClient {
     let connection = Arc::new(ConnectionLifetime::new(
       Arc::clone(&shared),
       SUPERVISOR_REQUEST_PREFIX.to_string(),
-      "the daemon connection closed",
+      Peer::Daemon,
     ));
     let writer_connection = Arc::clone(&connection);
     let reader_connection = Arc::clone(&connection);
@@ -718,12 +744,7 @@ impl DaemonClient {
       return self.request_supervisor(command, timeout_ms).await;
     };
     reply
-      .wait(
-        timeout_ms,
-        &link.socket_path,
-        "session",
-        "the direct session connection closed",
-      )
+      .wait(timeout_ms, &link.socket_path, link.connection.peer)
       .await
   }
 
@@ -753,10 +774,14 @@ impl DaemonClient {
   }
 
   fn dead_reader_error(&self) -> anyhow::Error {
-    anyhow!(
-      "the daemon connection is closed. Socket: {}.",
-      self.socket_path.display()
-    )
+    anyhow!(ConnectionClosed {
+      peer: self.connection.peer,
+      message: format!(
+        "the daemon connection is closed. Socket: {}.",
+        self.socket_path.display()
+      )
+      .into(),
+    })
   }
 
   /// # Errors
@@ -786,17 +811,12 @@ impl DaemonClient {
     if self.connection.is_closed() {
       return Err(self.dead_reader_error());
     }
-    self
-      .writer
-      .send(line)
-      .map_err(|_| anyhow!("the daemon connection is closed"))?;
+    self.writer.send(line).map_err(|_| ConnectionClosed {
+      peer: self.connection.peer,
+      message: "the daemon connection is closed".into(),
+    })?;
     reply
-      .wait(
-        timeout_ms,
-        self.socket_path.display(),
-        "Eukhe daemon",
-        "Connection to the Eukhe daemon closed",
-      )
+      .wait(timeout_ms, self.socket_path.display(), self.connection.peer)
       .await
   }
 

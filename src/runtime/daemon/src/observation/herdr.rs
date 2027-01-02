@@ -502,15 +502,15 @@ fn report_request(
     params.insert("message".to_string(), json!(message));
   }
   params.insert("seq".to_string(), json!(seq));
-  let mut resume_target = None;
-  if let Some(path) = &session_ref.path {
+  let target = if let Some(path) = session_ref.path.as_deref() {
     params.insert("agent_session_path".to_string(), json!(path));
-    resume_target = Some(path.clone());
-  } else if let Some(id) = &session_ref.id {
-    params.insert("agent_session_id".to_string(), json!(id));
-    resume_target = Some(id.clone());
-  }
-  if let Some(resume) = valid_resume_argv(resume_target.as_deref()) {
+    Some(path)
+  } else {
+    session_ref.id.as_deref().inspect(|id| {
+      params.insert("agent_session_id".to_string(), json!(id));
+    })
+  };
+  if let Some(resume) = valid_resume_argv(target) {
     params.insert("resume_argv".to_string(), json!(resume));
   }
   json!({
@@ -637,20 +637,16 @@ async fn send_request(socket_target: &str, request: Value) -> bool {
   true
 }
 
-pub(crate) fn valid_resume_argv(target: Option<&str>) -> Option<Vec<String>> {
-  let target = target?.trim();
-  if target.is_empty() || target.contains('\'') || target.chars().any(char::is_control) {
+fn valid_resume_argv(target: Option<&str>) -> Option<[&str; 3]> {
+  const HERDR_RESUME_ARGV_BYTES: usize = 8 * 1024;
+  let target = target?;
+  if target.contains('\'') || target.chars().any(char::is_control) {
     return None;
   }
-  let argv = ["eukhe", "--resume", target]
-    .into_iter()
-    .map(str::to_string)
-    .collect::<Vec<String>>();
-  let total: usize = argv.iter().map(String::len).sum::<usize>() + argv.len();
-  if argv.len() > 64 || total > 8192 {
-    return None;
-  }
-  Some(argv)
+  let target = target.trim();
+  let argv = [HERDR_AGENT, "--resume", target];
+  let bytes = argv.iter().map(|arg| arg.len() + 1).sum::<usize>();
+  (!target.is_empty() && bytes <= HERDR_RESUME_ARGV_BYTES).then_some(argv)
 }
 
 pub(crate) fn error_hold_message(messages: &[AgentMessage]) -> Option<String> {

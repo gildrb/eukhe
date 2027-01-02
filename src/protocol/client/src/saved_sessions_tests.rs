@@ -11,15 +11,17 @@ fn only_root_rows_list_with_a_name_and_a_title() {
         "modified": "2026-10-15T08:00:00Z", "name": name, "firstMessage": first,
     })
   };
-  let rules = |text: &str| format!("{SIGNAL_REPLY_RULES}\n\n{text}");
+  let legacy = format!("{LEGACY_SIGNAL_HEADER}\n\n  ask");
+  let quoted = format!("{LEGACY_SIGNAL_HEADER} is obsolete");
   let data = json!({ "sessions": [
             row("a", 0, None, Some("named"), "hello"),
             row("b", 1, Some("/s/a.jsonl"), None, "child"),
             row("c", 0, None, Some("  "), "first words"),
             row("d", 0, None, None, " "),
-            row("e", 0, None, None, &rules("ask")),
-            row("f", 0, None, None, SIGNAL_REPLY_RULES),
-            row("g", 0, None, None, "[rules] kept"),
+            row("e", 0, None, None, &legacy),
+            row("f", 0, None, None, LEGACY_SIGNAL_HEADER),
+            row("g", 0, None, None, "[Signal reply rules: mine] kept"),
+            row("h", 0, None, None, &quoted),
         ] });
   let session = |id: &str, name: Option<&str>, title: Option<&str>| SavedSession {
     id: id.to_string(),
@@ -35,9 +37,10 @@ fn only_root_rows_list_with_a_name_and_a_title() {
       session("a", Some("named"), Some("named")),
       session("c", None, Some("first words")),
       session("d", None, None),
-      session("e", None, Some("ask")),
+      session("e", None, Some("  ask")),
       session("f", None, None),
-      session("g", None, Some("[rules] kept")),
+      session("g", None, Some("[Signal reply rules: mine] kept")),
+      session("h", None, Some(&quoted)),
     ]
   );
 }

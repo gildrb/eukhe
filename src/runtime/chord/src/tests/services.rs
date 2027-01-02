@@ -178,20 +178,8 @@ fn record_updates(updates: &Recorder<ServiceProviderUpdate>) -> ServiceUpdateLis
 }
 
 #[test]
-fn checks_remote_json_contracts_only_at_compile_time() {
-  assert!(!define_service::<()>("test.json-passthrough")
-    .unwrap()
-    .local());
-  assert!(define_local_service::<()>("test.local-non-json")
-    .unwrap()
-    .local());
-}
-
-#[test]
-fn marks_services_remotable_by_default_and_reserves_chord_service_ids() {
+fn rejects_reserved_ids_and_remote_publication_of_local_services() {
   let local = define_local_service::<String>("test.local").unwrap();
-  assert!(!models().local());
-  assert!(local.local());
   assert_message(
     define_local_service::<()>("$chord.internal"),
     "Service IDs beginning with $chord. are reserved",

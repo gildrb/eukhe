@@ -114,32 +114,49 @@ pub fn is_connect_failure(error: &anyhow::Error) -> bool {
   error.downcast_ref::<DaemonConnectFailed>().is_some()
 }
 
+#[derive(Debug, thiserror::Error)]
+#[error("{0}")]
+pub struct DaemonTimeout(pub String);
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Peer {
+  Daemon,
+  Session,
+}
+
+#[derive(Debug, thiserror::Error)]
+#[error("{message}")]
+pub(super) struct ConnectionClosed {
+  pub(super) peer: Peer,
+  pub(super) message: std::borrow::Cow<'static, str>,
+}
+
 #[must_use]
-pub fn is_daemon_timeout(error: &anyhow::Error) -> bool {
+pub fn is_session_connection_closed(error: &anyhow::Error) -> bool {
   error.chain().any(|cause| {
     cause
-      .to_string()
-      .to_lowercase()
-      .starts_with("timed out after")
+      .downcast_ref::<ConnectionClosed>()
+      .is_some_and(|closed| closed.peer == Peer::Session)
   })
 }
 
-const UNREACHABLE_MESSAGE_PHRASES: [&str; 4] = [
-  "daemon connection",
-  "eukhe daemon closed",
-  "direct session connection closed",
-  "the session connection closed",
-];
+#[must_use]
+pub fn is_daemon_timeout(error: &anyhow::Error) -> bool {
+  error.chain().any(|cause| {
+    cause.is::<DaemonTimeout>()
+      || matches!(
+        cause.downcast_ref::<DaemonConnectFailed>(),
+        Some(DaemonConnectFailed::TimedOut { .. })
+      )
+  })
+}
 
 #[must_use]
 pub fn is_daemon_unreachable(error: &anyhow::Error) -> bool {
   is_daemon_timeout(error)
-    || error.chain().any(|cause| {
-      let cause = cause.to_string().to_lowercase();
-      UNREACHABLE_MESSAGE_PHRASES
-        .iter()
-        .any(|phrase| cause.contains(phrase))
-    })
+    || error
+      .chain()
+      .any(<dyn std::error::Error>::is::<ConnectionClosed>)
 }
 
 #[must_use]

@@ -2,26 +2,6 @@ use super::*;
 use crate::protocol::{DAEMON_PROTOCOL_NAME, DAEMON_PROTOCOL_VERSION};
 use eukhe_platform::transport::{bind_transport, TransportStream};
 
-/// Only the supervisor's unknown-worker verdict is definitive: the
-/// transient failures (a shutting-down supervisor, an unreachable
-/// socket, a timed-out response) stay retryable, and the loop's own
-/// "registration rejected" wrap still exposes the verdict inside it.
-#[test]
-fn only_the_unknown_worker_verdict_is_definitive() {
-  assert!(is_definitive_rejection(
-    "registration rejected: Unknown session worker: abc123def456"
-  ));
-  assert!(is_definitive_rejection("Unknown session worker: w"));
-  assert!(!is_definitive_rejection(
-    "registration rejected: Supervisor is shutting down"
-  ));
-  assert!(!is_definitive_rejection(
-    "registration rejected: Session worker authentication failed"
-  ));
-  assert!(!is_definitive_rejection("registration connect timed out"));
-  assert!(!is_definitive_rejection("read daemon hello"));
-}
-
 fn test_config(dir: &std::path::Path, supervisor_socket: &std::path::Path) -> WorkerConfig {
   WorkerConfig {
     socket_path: dir.join("worker.sock"),

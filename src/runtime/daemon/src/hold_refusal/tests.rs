@@ -103,10 +103,6 @@ fn the_footer_reads_the_session_name_and_the_path_fallback() {
   );
 }
 
-/// The classification matrix: this build's own exe, an installed
-/// `eukhe` binary (including an unlinked procfs image), a cargo dev
-/// build under `/target/` or in this build's own profile dir, and the
-/// shapes that stay anonymous.
 #[test]
 fn the_holder_classification_matrix() {
   let own = Path::new("/Users/k/.local/bin/eukhe");
@@ -126,13 +122,26 @@ fn the_holder_classification_matrix() {
     ),
     HolderFlavor::ThisBuild
   );
-  // A cargo dev build: the /target/ shape names this product.
   assert_eq!(
     classify_from(
       Some(Path::new("/w/repo/target/release/eukhe-daemon")),
       Some(own)
     ),
     HolderFlavor::ThisBuild
+  );
+  for image in [
+    "/w/repo/target/dev-opt/eukhe-daemon",
+    "/tmp/build-out/debugging/eukhe-daemon (deleted)",
+    "/usr/local/bin/eukhe-daemon",
+  ] {
+    assert_eq!(
+      classify_from(Some(Path::new(image)), Some(own)),
+      HolderFlavor::ThisBuild
+    );
+  }
+  assert_eq!(
+    classify_from(Some(Path::new("/w/repo/target/debug/less")), Some(own)),
+    HolderFlavor::AnotherProcess
   );
   // A directory merely named `target` is no evidence.
   assert_eq!(
@@ -149,18 +158,18 @@ fn the_holder_classification_matrix() {
     classify_from(Some(Path::new("/usr/local/bin/node")), Some(own)),
     HolderFlavor::AnotherProcess
   );
-  // A custom CARGO_TARGET_DIR (no `target` component): a test binary
-  // in this daemon's own profile dir is this build...
   let dev_own = Path::new("/tmp/build-out/debug/eukhe-daemon");
   assert_eq!(
     classify_from(
-      Some(Path::new("/tmp/build-out/debug/deps/hold_refusal_e2e-1a2b")),
+      Some(Path::new("/tmp/build-out/debug/deps/unrelated-1a2b")),
       Some(dev_own)
     ),
-    HolderFlavor::ThisBuild
+    HolderFlavor::AnotherProcess
   );
-  // ...but a non-profile own dir (an installed binary) claims nothing
-  // for its siblings.
+  assert_eq!(
+    classify_from(Some(Path::new("/tmp/build-out/debug/less")), Some(dev_own)),
+    HolderFlavor::AnotherProcess
+  );
   assert_eq!(
     classify_from(
       Some(Path::new("/usr/local/bin/node")),

@@ -127,14 +127,16 @@ pub fn older_client_notice(client: Build<'_>, daemon: Build<'_>) -> String {
   )
 }
 
+#[derive(Debug, thiserror::Error)]
+#[error("{0}")]
+pub struct PermanentDaemonError(pub String);
+
 #[must_use]
 pub fn permanent_daemon_error(error: &anyhow::Error) -> Option<String> {
-  error.chain().find_map(|cause| {
-    let text = cause.to_string();
-    (text.contains("is older than the running daemon")
-      || text.contains("An incompatible Eukhe daemon is running on"))
-    .then_some(text)
-  })
+  error
+    .chain()
+    .find_map(|cause| cause.downcast_ref::<PermanentDaemonError>())
+    .map(|error| error.0.clone())
 }
 
 #[must_use]

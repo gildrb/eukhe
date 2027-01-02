@@ -1,3 +1,5 @@
+use eukhe_bend::wire::NAT_MAX;
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct LineRange {
   pub start_line: u64,
@@ -59,6 +61,11 @@ fn parse_line_range_chunk(input: &str) -> Result<Option<LineRange>, SelectorErro
       "Line selector 0 is invalid; lines are 1-indexed. Use :1.".to_owned(),
     ));
   }
+  if start > NAT_MAX {
+    return Err(SelectorError(format!(
+      "Line selector '{start}' is too large."
+    )));
+  }
   let count = rest.starts_with('+');
   let Some(rhs) = range_rhs(rest) else {
     return Ok(None);
@@ -92,6 +99,11 @@ fn parse_line_range_chunk(input: &str) -> Result<Option<LineRange>, SelectorErro
   } else {
     value
   };
+  if end > NAT_MAX {
+    return Err(SelectorError(format!(
+      "Line selector '{end}' is too large."
+    )));
+  }
   Ok(Some(LineRange {
     start_line: start,
     end_line: Some(end),

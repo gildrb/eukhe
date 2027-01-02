@@ -10,7 +10,6 @@ use crate::delta::Op;
 use crate::error::ChordError;
 use crate::json::JsonValue;
 
-mod boundary;
 mod facet_loader;
 mod facets;
 mod service_delivery;

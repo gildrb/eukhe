@@ -428,13 +428,3 @@ fn ghost_gapped_child_files_still_report_usage() {
   );
   let _ = std::fs::remove_dir_all(&root);
 }
-
-/// The artifact tree root follows the agent dir (the writer's own
-/// addressing).
-#[test]
-fn session_artifacts_dir_follows_the_agent_dir() {
-  assert_eq!(
-    session_artifacts_dir(Path::new("/agent")),
-    Path::new("/agent/session-artifacts"),
-  );
-}

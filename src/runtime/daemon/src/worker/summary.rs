@@ -1306,3 +1306,7 @@ pub(super) mod tests {
 #[cfg(test)]
 #[path = "summary/history_tests.rs"]
 mod history_tests;
+
+#[cfg(test)]
+#[path = "summary_tests.rs"]
+mod summary_tests;

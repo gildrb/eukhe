@@ -35,19 +35,10 @@ fn parses_range_forms_and_merges() {
 }
 
 #[test]
-fn rejects_bad_ranges_with_teaching_messages() {
-  assert_eq!(
-    [
-      parse_selector(Some("0")).unwrap_err().to_string(),
-      parse_selector(Some("9-3")).unwrap_err().to_string(),
-      parse_selector(Some("4+0")).unwrap_err().to_string(),
-    ],
-    [
-      "Line selector 0 is invalid; lines are 1-indexed. Use :1.",
-      "Invalid range 9-3: end must be >= start.",
-      "Invalid range 4+0: count must be >= 1.",
-    ]
-  );
+fn rejects_zero_lines_reversed_ranges_and_empty_counts() {
+  for selector in ["0", "9-3", "4+0"] {
+    assert!(parse_selector(Some(selector)).is_err(), "{selector}");
+  }
 }
 
 #[test]

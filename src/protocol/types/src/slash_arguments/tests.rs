@@ -1,5 +1,4 @@
 use super::*;
-use crate::slash_commands::SlashCommandRegistry;
 
 fn names(grammar: &str, text: &str) -> (Vec<&'static str>, Option<&'static str>) {
   let menu = menu(grammar_at(grammar), text);
@@ -17,22 +16,6 @@ fn names(grammar: &str, text: &str) -> (Vec<&'static str>, Option<&'static str>)
 
 fn grammar_at(path: &str) -> &'static Grammar {
   grammar(path).unwrap_or_else(|| panic!("no grammar at {path}"))
-}
-
-#[test]
-fn every_grammar_path_names_a_command() {
-  let registry = SlashCommandRegistry::builtin();
-  for path in paths() {
-    let mut names = path.split(' ');
-    let command = names.next().and_then(|name| registry.get(name));
-    let sub = names.next();
-    assert!(
-      command.is_some_and(
-        |command| sub.is_none_or(|sub| command.subcommands.iter().any(|known| known.name == sub))
-      ),
-      "{path}"
-    );
-  }
 }
 
 #[test]

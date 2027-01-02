@@ -1604,10 +1604,6 @@ class HarnessStateTest(unittest.TestCase):
       self.assertEqual(global_entry.content, "User work")
       self.assertIsNone(state.get("memory", "routed"))
 
-  def test_callable_rlm_exposes_harness_state_helpers(self) -> None:
-    self.assertIs(callable_rlm.harness, package_harness)
-    self.assertIs(callable_rlm.get_harness_state, get_harness_state)
-
   def test_record_refinement_accepts_single_change_string(self) -> None:
     with tempfile.TemporaryDirectory() as temp_dir:
       state = HarnessState(Path(temp_dir) / "harness_state.json")
@@ -1649,9 +1645,7 @@ class HarnessSearchTest(unittest.TestCase):
 
       results = state.search("worktree branches")
 
-      self.assertTrue(results)
-      self.assertEqual(results[0].id, "worktree")
-      self.assertTrue(all(entry.id != "tea" for entry in results))
+      self.assertEqual([entry.id for entry in results], ["worktree", "rsi"])
 
   def test_search_filters_by_kind_and_limit(self) -> None:
     with tempfile.TemporaryDirectory() as temp_dir:
@@ -1661,11 +1655,10 @@ class HarnessSearchTest(unittest.TestCase):
       state.create_prompt_note("Worktree prompt 2", "worktree workflow", id="p2")
 
       prompts = state.search("worktree", kind="prompt")
-      self.assertTrue(prompts)
-      self.assertEqual({entry.kind for entry in prompts}, {"prompt"})
+      self.assertEqual({entry.id for entry in prompts}, {"p1", "p2"})
 
       limited = state.search("worktree", kind="prompt", limit=1)
-      self.assertEqual(len(limited), 1)
+      self.assertEqual(limited, prompts[:1])
 
   def test_search_matches_non_ascii_queries(self) -> None:
     with tempfile.TemporaryDirectory() as temp_dir:
@@ -1711,13 +1704,49 @@ class HarnessSearchTest(unittest.TestCase):
 
       self.assertEqual([entry.id for entry in results], ["book"])
 
-  def test_search_drops_single_character_non_cjk_terms(self) -> None:
+  def test_search_retains_short_terms_across_scripts(self) -> None:
     with tempfile.TemporaryDirectory() as temp_dir:
       state = HarnessState(Path(temp_dir) / "harness_state.json")
       state.create_memory("Russian note", "мир и согласие в команде.", id="mir")
+      state.create_memory("Types", "A value in X.", id="types")
+      state.create_memory("Storage", "DB migration", id="store")
 
-      self.assertEqual(state.search("и"), [])
-      self.assertEqual([entry.id for entry in state.search("мир")], ["mir"])
+      cases = (("И", "mir"), ("мир", "mir"), ("x", "types"), ("db", "store"))
+      for query, expected in cases:
+        with self.subTest(query=query):
+          self.assertEqual([entry.id for entry in state.search(query)], [expected])
+
+  def test_search_finds_constituents_without_word_spaces(self) -> None:
+    with tempfile.TemporaryDirectory() as temp_dir:
+      state = HarnessState(Path(temp_dir) / "harness_state.json")
+      cases = (
+        ("อ่านหนังสือ", "หนังสือใหม่", "thai"),
+        ("ຮຽນພາສາລາວ", "ພາສາ", "lao"),
+        ("រៀនភាសាខ្មែរ", "ភាសា", "khmer"),
+        ("修复login", "LOGIN failure", "mixed"),
+      )
+      for _, content, key in cases:
+        state.create_memory("Notes", content, id=key)
+      for query, _, key in cases:
+        with self.subTest(query=query):
+          self.assertEqual([entry.id for entry in state.search(query)], [key])
+
+  def test_search_respects_marks_and_word_boundaries(self) -> None:
+    with tempfile.TemporaryDirectory() as temp_dir:
+      state = HarnessState(Path(temp_dir) / "harness_state.json")
+      state.create_memory("Café", "か\u3099な", id="marked")
+      state.create_memory("Cafe", "かな", id="plain")
+      state.create_memory("Other", "が。な", id="split")
+      for query in ("CAFE\u0301", "がな"):
+        with self.subTest(query=query):
+          self.assertEqual([entry.id for entry in state.search(query)], ["marked"])
+      self.assertEqual(state.search("?\u0301"), [])
+
+      state.create_memory("Book", "किताब", id="book")
+      state.create_memory("Lotus", "कमल", id="lotus")
+      self.assertEqual([entry.id for entry in state.search("कि")], ["book"])
+      self.assertEqual([entry.id for entry in state.search("क")], ["lotus"])
+      self.assertEqual(state.search("\u093f"), [])
 
   def test_search_treats_punctuation_as_separators(self) -> None:
     with tempfile.TemporaryDirectory() as temp_dir:

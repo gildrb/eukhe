@@ -75,7 +75,7 @@ pub fn compute_incident_anomalies(events: &[IncidentEvent]) -> Vec<IncidentEvent
       if count >= 2 {
         let cluster = &timeouts[start..start + count];
         let span = cluster[cluster.len() - 1].time_ms - cluster[0].time_ms;
-        anomalies.push(anomaly(
+        let mut timeout = anomaly(
           cluster[0].time_ms,
           IncidentSeverity::Error,
           subject,
@@ -84,7 +84,9 @@ pub fn compute_incident_anomalies(events: &[IncidentEvent]) -> Vec<IncidentEvent
             cluster.len(),
             format_incident_duration(span)
           ),
-        ));
+        );
+        timeout.event_class = EventClass::Timeout;
+        anomalies.push(timeout);
       }
     }
     let burst: Vec<&IncidentEvent> = group

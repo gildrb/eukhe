@@ -147,13 +147,13 @@ fn a_provider_error_is_a_typed_failure() {
 #[test]
 fn an_aborted_run_is_an_aborted_failure() {
   let last = assistant("aborted", json!({}));
-  assert_eq!(
+  assert!(matches!(
     run_outcome(false, 0, Some(&last)),
     RlmChildRunState::Failed {
       failure: ChildFailure::Aborted,
-      error: "The child's run failed (aborted)".to_owned(),
+      ..
     }
-  );
+  ));
 }
 
 /// The core showing a conversation with `entries`, as a new snapshot

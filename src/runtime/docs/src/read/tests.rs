@@ -317,21 +317,21 @@ fn raw_has_no_numbers_or_header() {
 }
 
 #[test]
-fn errors_teach_the_fix() {
+fn distinguishes_missing_files_binary_data_and_invalid_selectors() {
   let (dir, store) = setup("one\n");
   std::fs::write(dir.path().join("b.bin"), b"\0\x01").unwrap();
-  assert_eq!(
-        [
-            read(&store, dir.path(), None, "missing.rs").unwrap_err().to_string(),
-            read(&store, dir.path(), None, "b.bin").unwrap_err().to_string(),
-            read(&store, dir.path(), None, "a.rs:0").unwrap_err().to_string(),
-        ],
-        [
-            "Path 'missing.rs' not found",
-            "[Cannot read binary file 'b.bin' (2B): it has a NUL byte. Use ':raw' to read bytes verbatim.]",
-            "Line selector 0 is invalid; lines are 1-indexed. Use :1.",
-        ]
-    );
+  assert!(matches!(
+    read(&store, dir.path(), None, "missing.rs"),
+    Err(ReadError::NotFound(path)) if path == "missing.rs"
+  ));
+  assert!(matches!(
+    read(&store, dir.path(), None, "b.bin"),
+    Err(ReadError::Binary { display, size }) if display == "b.bin" && size == "2B"
+  ));
+  assert!(matches!(
+    read(&store, dir.path(), None, "a.rs:0"),
+    Err(ReadError::Selector(_))
+  ));
 }
 
 #[test]
@@ -364,12 +364,10 @@ fn directory_reads_as_a_depth_two_tree() {
       .collect::<Vec<_>>(),
     ["a.rs", "sub", "sub/b.rs", "sub/deeper"]
   );
-  assert_eq!(
-    read(&store, dir.path(), None, ".:1-2,4")
-      .unwrap_err()
-      .to_string(),
-    "Multi-range line selectors are not supported for directory listings."
-  );
+  assert!(matches!(
+    read(&store, dir.path(), None, ".:1-2,4"),
+    Err(ReadError::Selector(_))
+  ));
   let page = read(&store, dir.path(), None, ".:2-3").unwrap();
   assert!(page.rendered.starts_with("  - a.rs"), "{}", page.rendered);
   assert!(page.rendered.ends_with(

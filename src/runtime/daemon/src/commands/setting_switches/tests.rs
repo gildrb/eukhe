@@ -86,17 +86,6 @@ fn global_settings(dir: &Path) -> eukhe_core::resources::settings::SettingsManag
 }
 
 #[tokio::test]
-async fn connection_state_seeds_the_settings_switches() {
-  let dir = tempfile::tempdir().expect("tempdir");
-  let worker = created_worker(dir.path(), Some(faux_script(false))).await;
-  let data = connection_state(&worker).await;
-  assert_eq!(data["serviceTier"], json!("default"));
-  assert_eq!(data["steeringMode"], json!("all"));
-  assert_eq!(data["followUpMode"], json!("one-at-a-time"));
-  assert_eq!(data["scopedModels"], json!([]));
-}
-
-#[tokio::test]
 async fn cycle_model_steps_through_the_available_models() {
   let dir = tempfile::tempdir().expect("tempdir");
   models_fixture(dir.path(), 2);

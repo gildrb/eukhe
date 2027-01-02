@@ -1047,8 +1047,7 @@ impl Worker {
 }
 
 impl Worker {
-  async fn run_limit_error(&self) -> Option<String> {
-    let hosted = self.ready_session().ok()?;
+  async fn run_limit_error(hosted: &super::HostedSession) -> Option<String> {
     let main = hosted.main().ok()?.id();
     let storage = Arc::clone(hosted.harness().storage());
     let detail = hosted
@@ -1117,10 +1116,13 @@ impl Worker {
     } else {
       None
     };
-    let run_limit_error = self.run_limit_error().await;
-    if let Err(error) = self.ready_session() {
-      return WorkerAnswer::Typed(crate::protocol::result_response(None, "attach", Err(error)));
-    }
+    let hosted = match self.ready_session() {
+      Ok(hosted) => hosted,
+      Err(error) => {
+        return WorkerAnswer::Typed(crate::protocol::result_response(None, "attach", Err(error)));
+      }
+    };
+    let run_limit_error = Self::run_limit_error(&hosted).await;
     self.poke_context_tree_refresh();
     let client_id = payload_client_id(payload);
     let client_kind = payload
@@ -1140,9 +1142,10 @@ impl Worker {
       .filter(|value| !value.is_null())
       .and_then(|value| serde_json::from_value::<DaemonResumeCursor>(value).ok());
 
+    let waiting_on = super::summary::read_waiting_on(&hosted).await;
     let settings = self.connection_settings();
     let mut core = self.core.lock().unwrap();
-    if pinned && !core.matches_expected_session(payload) {
+    if hosted.binding.current().is_none() || (pinned && !core.matches_expected_session(payload)) {
       return WorkerAnswer::Typed(response_failure(
         None,
         "attach",
@@ -1150,6 +1153,7 @@ impl Worker {
         None,
       ));
     }
+    core.note_waiting_on(waiting_on);
     let token = payload
       .get("connectionToken")
       .or_else(|| payload.get("supervisorConnectionToken").filter(|_| pinned));
