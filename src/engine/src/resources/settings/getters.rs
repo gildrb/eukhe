@@ -100,6 +100,11 @@ impl SettingsManager {
   }
 
   #[must_use]
+  pub fn get_vim_mode_default(&self) -> bool {
+    self.cvars().bool(&table::TERMINAL_VIM_MODE_DEFAULT)
+  }
+
+  #[must_use]
   pub fn get_stream_pace_min_chars(&self) -> usize {
     saturating_usize(self.cvars().nat(&table::TERMINAL_STREAM_PACE_MIN_CHARS)).max(1)
   }

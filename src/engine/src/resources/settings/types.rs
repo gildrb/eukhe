@@ -215,6 +215,7 @@ pub struct TerminalSettings {
   pub pinned_agents: Option<String>,
   pub stuck_after_secs: Option<u64>,
   pub stream_pace: Option<StreamPaceSettings>,
+  pub vim_mode_default: Option<bool>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]

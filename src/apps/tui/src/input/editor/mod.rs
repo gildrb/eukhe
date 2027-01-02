@@ -24,6 +24,7 @@ mod selection;
 mod table_rebuild_tests;
 mod text_ops;
 mod text_utils;
+mod vim;
 mod wrap;
 
 pub use kill_ring::KillRing;
@@ -106,6 +107,7 @@ pub struct Editor {
   pub disable_submit: bool,
   keybindings: KeybindingsManager,
   terminal_rows: u16,
+  vim: vim::VimState,
 
   autocomplete_provider: Option<crate::input::autocomplete::CombinedAutocompleteProvider>,
   autocomplete: Option<crate::input::autocomplete::AutocompleteState>,
@@ -161,6 +163,7 @@ impl Editor {
       disable_submit: false,
       keybindings: KeybindingsManager::new(),
       terminal_rows: 24,
+      vim: vim::VimState::default(),
       autocomplete_provider: Some(
         crate::input::autocomplete::CombinedAutocompleteProvider::from_registry(
           std::env::current_dir().unwrap_or_default(),
@@ -387,7 +390,7 @@ impl Editor {
     self.history_index = -1;
     let normalized = normalize_text(text);
     if normalized.is_empty() {
-      self.set_prediction(None);
+      self.clear_prediction();
     }
     if self.get_text() != normalized {
       self.push_undo_snapshot();
@@ -454,7 +457,7 @@ impl Editor {
     self.events.clear();
     self.cancel_autocomplete();
     self.path_hint = None;
-    self.set_prediction(None);
+    self.clear_prediction();
     self.undo_stack.clear();
     self.redo_stack.clear();
     self.pastes.clear();
@@ -462,6 +465,7 @@ impl Editor {
     self.kill_ring = KillRing::default();
     self.last_action = None;
     self.jump_mode = None;
+    self.vim_after_submit();
     self.set_text_internal("");
   }
 
@@ -607,11 +611,11 @@ impl Editor {
 
   fn submit_value(&mut self) {
     self.cancel_autocomplete();
-    self.set_prediction(None);
-    let result = self
-      .expand_paste_markers(&self.lines.join("\n"))
-      .trim()
-      .to_string();
+    self.clear_prediction();
+    let expanded = self.expand_paste_markers(&self.lines.join("\n"));
+    let result = eukhe_types::slash_commands::SlashCommandRegistry::builtin_cached()
+      .submission_text(&expanded)
+      .to_owned();
     self.lines = vec![String::new()];
     self.cursor_line = 0;
     self.cursor_col = 0;
@@ -623,6 +627,7 @@ impl Editor {
     self.redo_stack.clear();
     self.selection_anchor = None;
     self.last_action = None;
+    self.vim_after_submit();
     self.emit(EditorEvent::Changed(String::new()));
     self.emit(EditorEvent::Submitted(result));
   }

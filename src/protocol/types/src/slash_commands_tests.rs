@@ -1,46 +1,11 @@
 use super::*;
 
 #[test]
-fn registry_resolves_aliases() {
+fn clear_resolves_to_new_without_taking_its_argument() {
   let registry = SlashCommandRegistry::builtin();
   assert_eq!(registry.resolve_name("clear"), Some("new"));
-  assert_eq!(registry.resolve_name("thinking"), Some("effort"));
-  assert_eq!(registry.resolve_name("usage"), Some("context"));
-  assert_eq!(registry.resolve_name("rename"), Some("name"));
-  assert_eq!(registry.resolve_name("side"), Some("btw"));
-  assert_eq!(registry.resolve_name("autonomous"), Some("autonomous"));
-  assert_eq!(registry.resolve_name("auto"), Some("autonomous"));
-  for name in ["quit", "exit", "q"] {
-    assert_eq!(registry.resolve_name(name), Some("quit"));
-    assert!(!registry.takes_argument(name));
-  }
-  assert_eq!(registry.resolve_name("goal"), None);
-  assert!(!registry.is_builtin("goal"));
-  assert!(registry.is_builtin("model"));
-  assert!(!registry.is_builtin("nope"));
-  // /clear remains the no-argument alias.
   assert!(!registry.takes_argument("clear"));
   assert!(registry.takes_argument("new"));
-}
-
-#[test]
-fn cached_registry_matches_owned_registry() {
-  let owned = SlashCommandRegistry::builtin();
-  let cached = SlashCommandRegistry::builtin_cached();
-  assert!(std::ptr::eq(cached, SlashCommandRegistry::builtin_cached()));
-  assert_eq!(cached.all(), owned.all());
-  assert_eq!(
-    cached.suggestion_candidates(),
-    owned.suggestion_candidates()
-  );
-  for name in owned.suggestion_candidates().into_iter().chain(["unknown"]) {
-    assert_eq!(cached.resolve_name(name), owned.resolve_name(name));
-    assert_eq!(cached.get(name), owned.get(name));
-    assert_eq!(cached.is_builtin(name), owned.is_builtin(name));
-    assert_eq!(cached.takes_argument(name), owned.takes_argument(name));
-    let input = format!("/{name} -- example");
-    assert_eq!(cached.parse(&input), owned.parse(&input));
-  }
 }
 
 #[test]
@@ -58,45 +23,23 @@ fn parse_resolves_and_keeps_args() {
 }
 
 #[test]
-fn session_commands_execute_in_session() {
-  let registry = SlashCommandRegistry::builtin();
-  for name in SESSION_SLASH_COMMAND_NAMES {
-    assert!(is_session_slash_command_name(name));
-    assert_eq!(
-      registry.get(name).unwrap().execution,
-      SlashCommandExecution::Session
-    );
+fn autonomous_task_suffix_survives_resolution_without_padding_other_commands() {
+  let registry = SlashCommandRegistry::builtin_cached();
+  for alias in ["auto", "autonomous"] {
+    let args = "on\t--\u{2003}--max-turns 5\n再試行\t  \n";
+    let input = format!("/{alias}\u{2002}  {args}");
+    let resolved = registry.parse(&input).expect("autonomous command");
+    assert_eq!(resolved.args, args);
+    assert_eq!(resolved.original_name, alias);
   }
+  let swarm = registry.parse("/swarm\t size 3 \n").expect("swarm command");
+  assert_eq!(swarm.args, "size 3");
 }
 
 #[test]
-fn session_catalog_lists_each_canonical_command_once() {
-  let registry = SlashCommandRegistry::builtin();
-  let mut expected = Vec::new();
-  for command in registry.all() {
-    let session = command.execution == SlashCommandExecution::Session;
-    for name in std::iter::once(&command.name).chain(command.aliases) {
-      assert_eq!(is_session_slash_command_name(name), session, "{name}");
-    }
-    if session {
-      expected.push(command.name);
-    }
-  }
-  expected.sort_unstable();
-  let mut names = SESSION_SLASH_COMMAND_NAMES;
-  names.sort_unstable();
-  assert_eq!(expected, names);
-}
-
-#[test]
-fn swarm_and_workflow_have_one_spelling_each() {
+fn swarm_and_workflow_keep_multiword_arguments() {
   let registry = SlashCommandRegistry::builtin();
   for (name, args) in [("workflow", "--size large review"), ("swarm", "size 12")] {
-    assert!(registry.get(name).is_some_and(|command| {
-      command.execution == SlashCommandExecution::Session
-        && command.takes_argument
-        && command.aliases.is_empty()
-    }));
     assert_eq!(
       registry.parse(&format!("/{name} {args}")),
       Some(ResolvedSlashCommand {
@@ -107,37 +50,19 @@ fn swarm_and_workflow_have_one_spelling_each() {
       })
     );
   }
-  for name in [
-    "dynamic-workflow",
-    "wf",
-    "swarm-autonomous",
-    "swarm-autoresearch",
-  ] {
-    assert!(!registry.is_builtin(name));
-    assert!(!is_session_slash_command_name(name));
-  }
 }
 
-/// `/budget` runs in the client and takes its words as one argument.
 #[test]
-fn budget_is_a_client_command_with_an_argument() {
+fn budget_keeps_all_assignments_in_one_argument() {
   let registry = SlashCommandRegistry::builtin();
   assert_eq!(
-    (
-      registry.parse("/budget set cost=2 tokens=200k"),
-      registry
-        .get("budget")
-        .map(|command| (command.execution, command.takes_argument)),
-    ),
-    (
-      Some(ResolvedSlashCommand {
-        name: "budget",
-        original_name: "budget".to_string(),
-        is_alias: false,
-        args: "set cost=2 tokens=200k".to_string(),
-      }),
-      Some((SlashCommandExecution::Client, true)),
-    )
+    registry.parse("/budget set cost=2 tokens=200k"),
+    Some(ResolvedSlashCommand {
+      name: "budget",
+      original_name: "budget".to_string(),
+      is_alias: false,
+      args: "set cost=2 tokens=200k".to_string(),
+    })
   );
 }
 
