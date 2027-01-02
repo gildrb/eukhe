@@ -20,14 +20,13 @@ pub(crate) struct IpythonError {
 pub(crate) struct BashCommands {
   pub(crate) first: String,
   pub(crate) count: usize,
-  pub(crate) lines: usize,
 }
 
 fn read_bash_commands(value: &Value) -> Option<BashCommands> {
+  usize::try_from(value["lines"].as_u64()?).ok()?;
   Some(BashCommands {
     first: value["first"].as_str()?.to_string(),
     count: usize::try_from(value["count"].as_u64()?).ok()?,
-    lines: usize::try_from(value["lines"].as_u64()?).ok()?,
   })
 }
 

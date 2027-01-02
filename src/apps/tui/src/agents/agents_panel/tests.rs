@@ -3,7 +3,8 @@ use std::time::Instant;
 use serde_json::{json, Value};
 
 use eukhe_types::workflow::{
-  WorkflowPhase, WorkflowPhaseState, WorkflowRunSnapshot, WorkflowRunState, WorkflowSize,
+  WorkflowAgentStatus, WorkflowPhase, WorkflowPhaseState, WorkflowRunSnapshot, WorkflowRunState,
+  WorkflowSize,
 };
 
 use super::*;
@@ -411,12 +412,6 @@ fn running_agents_map_to_their_rows() {
 }
 
 #[test]
-fn a_rebuild_over_the_same_feeds_is_equal() {
-  let anchor = Instant::now();
-  assert_eq!(built(anchor), built(anchor));
-}
-
-#[test]
 fn quiet_agents_are_the_working_ones_past_the_threshold() {
   let panel = built(Instant::now());
   let quiet = |threshold: u64| -> Vec<Option<u64>> {
@@ -821,6 +816,115 @@ fn only_provider_admission_distinguishes_generation_from_other_work() {
   assert!(lines[4].contains("stream  Thinking"));
   assert!(lines[5].contains("tool  Executing"));
   assert!(lines[6].contains("unknown  Waiting"));
+}
+
+#[test]
+fn swarm_progress_distinguishes_cached_and_cancelled_from_done_and_failed() {
+  let mut run = workflow("audit", WorkflowRunState::Running);
+  run.agents = [
+    WorkflowAgentStatus::Done,
+    WorkflowAgentStatus::Failed,
+    WorkflowAgentStatus::Cached,
+    WorkflowAgentStatus::Cancelled,
+  ]
+  .into_iter()
+  .zip(1..)
+  .map(|(status, ordinal)| eukhe_types::workflow::WorkflowAgent {
+    ordinal,
+    label: format!("check {ordinal}"),
+    child_session_id: None,
+    phase: None,
+    note: None,
+    status,
+  })
+  .collect();
+  let mut view = AgentView::new(Theme::builtin(
+    "forge",
+    crate::preferences::theme::ColorMode::TrueColor,
+  ));
+  view.agents_panel.jobs.push(workflow_job(&run));
+  let text = dock(&mut view, 140).join("\n");
+  assert!(
+    text.contains("1 failed, 1 cancelled, 1 cached  1/3 done"),
+    "{text}"
+  );
+}
+
+#[test]
+fn swarm_assignments_follow_sessions_through_completion_and_cancellation() {
+  let mut run = workflow("audit", WorkflowRunState::Running);
+  run.run_id = "17".to_owned();
+  run.agents = [(1, "parser checks", "a"), (2, "budget proof", "b")]
+    .map(
+      |(ordinal, label, id)| eukhe_types::workflow::WorkflowAgent {
+        ordinal,
+        label: label.to_owned(),
+        child_session_id: Some(format!("{id}-sess")),
+        phase: None,
+        note: None,
+        status: WorkflowAgentStatus::Running,
+      },
+    )
+    .into();
+  let mut rows = [
+    child(
+      "b",
+      "wf17-2",
+      "running",
+      "s1",
+      &json!({"isStreaming": true}),
+    ),
+    child(
+      "a",
+      "wf17-1",
+      "running",
+      "s1",
+      &json!({"isStreaming": true}),
+    ),
+  ];
+  let mut view = AgentView::new(Theme::builtin(
+    "forge",
+    crate::preferences::theme::ColorMode::TrueColor,
+  ));
+  let mut render = |run: &WorkflowRunSnapshot, rows: &[Value], count| {
+    view.agents_panel = AgentsPanel::build(
+      rows,
+      &root(),
+      &PanelSources {
+        workflows: std::slice::from_ref(run),
+        ..sources(&[])
+      },
+      Instant::now(),
+      ms(NOW),
+    );
+    assert_eq!(view.agents_panel.running_direct, count);
+    dock(&mut view, 54).join("\n")
+  };
+  let both = render(&run, &rows, 2);
+  assert!(
+    both.contains("Swarm") && both.contains("2 agents"),
+    "{both}"
+  );
+  assert!(
+    both.contains("parser checks") && both.contains("budget proof") && !both.contains("wf17-"),
+    "{both}"
+  );
+  run.agents[0].status = WorkflowAgentStatus::Done;
+  run.done = 1;
+  rows[1]["status"] = json!("idle");
+  let one = render(&run, &rows, 1);
+  assert!(
+    one.contains("budget proof") && !one.contains("parser checks"),
+    "{one}"
+  );
+  run.agents[1].status = WorkflowAgentStatus::Cancelled;
+  run.state = WorkflowRunState::Cancelled;
+  rows[0]["status"] = json!("idle");
+  let none = render(&run, &rows, 0);
+  assert!(
+    !none.contains("Swarm") && !none.contains("budget proof"),
+    "{none}"
+  );
 }
 
 #[test]

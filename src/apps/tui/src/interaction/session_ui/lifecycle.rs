@@ -473,11 +473,13 @@ impl SessionUi {
     if matches!(dock_fold, DockFold::FirstFrame | DockFold::Fresh) {
       self.reset_heartbeat_catalog(dock_fold).await;
       self.clear_dock_snapshot();
+    } else if mounted_session_changes {
+      self.workflow_lane.runs.clear();
     }
     self.refresh_attach_catalogs(state);
     self.spawn_bash_activity_refresh();
     self.spawn_factory_refresh();
-    self.spawn_workflow_refresh();
+    self.restart_workflow_refresh();
     self.memory = None;
     self.spawn_chat_view_fetch();
     self.pending_model = reconstructed.model_id;
@@ -569,7 +571,6 @@ impl SessionUi {
         .as_deref()
         .is_some_and(|session| session != self.session_id)
       {
-        view.workflow_view = None;
         view.factory_view = None;
         self.factory_selected_run = None;
         self.factory_view_session = None;
@@ -598,6 +599,7 @@ impl SessionUi {
     let mut entries = snapshot.unwrap_or_default();
     if !matches!(self.mount, Mount::SameSession) {
       if matches!(self.mount, Mount::Switch) {
+        view.workflow_view = None;
         view.editor.reset_prompt();
       }
       view

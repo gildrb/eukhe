@@ -1,221 +1,86 @@
-use super::bash::{
-  descriptor, js_trim, js_trim_end, path_tail, preview_bash_command, simplify_bash_command_line,
-  CodePreview,
-};
+use super::bash::{descriptor, js_trim, js_trim_end, path_tail, preview_bash_command, CodePreview};
 use super::cell::parse_ipython_bash_cell;
 use super::shapes::PreviewShape;
 use crate::render::text_shapes::{first_of, TextShape};
 
-fn python_indent(line: &str) -> usize {
-  PreviewShape::Indent
-    .find(line)
-    .map_or(0, |m| m.as_str().chars().count())
-}
-
-fn python_call_pattern(inner: &str) -> bool {
-  PreviewShape::Call.is_match(inner)
-}
-
-fn python_low_signal_call_pattern(inner: &str) -> bool {
-  PreviewShape::LowCall.is_match(inner)
-}
-
-fn python_print_inner_call(line: &str) -> Option<String> {
-  let trimmed = js_trim(line);
-  let inner = PreviewShape::PrintCall
-    .captures(trimmed)
-    .and_then(|c| c.get(1).map(|m| js_trim(m).to_string()));
-  inner.filter(|inner| python_call_pattern(inner))
-}
-
-fn python_path_vars(lines: &[String]) -> std::collections::HashMap<String, String> {
-  let mut vars = std::collections::HashMap::new();
-  for line in lines {
-    let m = first_of(
-      &[PreviewShape::PathAssign, PreviewShape::StringAssign],
-      line,
-    );
-    if let Some((_, c)) = m {
-      let name = c.get(1).map(str::to_string);
-      let value = c.get(3).map(str::to_string);
-      if let (Some(name), Some(value)) = (name, value) {
-        if value.contains('/') {
-          vars.insert(name, value);
-        }
-      }
-    }
+fn python_file_operation(line: &str, previous: &[String]) -> Option<String> {
+  let operation = PreviewShape::FileOp.captures(line)?;
+  let name = operation.get(1)?;
+  let method = operation.get(2)?;
+  let binding = previous.iter().rev().find(|raw| {
+    js_trim(raw)
+      .strip_prefix(name)
+      .is_some_and(|tail| tail.trim_start().starts_with(['=', ':']))
+  })?;
+  let path = PreviewShape::PathAssign.captures(binding)?;
+  if !binding[path.end()..].trim().is_empty() || super::bash::redact_noise(binding) != *binding {
+    return None;
   }
-  vars
-}
-
-fn python_file_operation(
-  line: &str,
-  paths: &std::collections::HashMap<String, String>,
-) -> Option<String> {
-  let m = PreviewShape::FileOp.captures(js_trim(line))?;
-  let name = m.get(1)?;
-  let method = m.get(2)?;
-  let path = paths.get(name)?;
   let action = match method {
     "write_text" | "write_bytes" => "write",
     other => other,
   };
-  Some(format!("{action} {}", path_tail(path)))
+  Some(format!("{action} {}", path_tail(path.get(3)?)))
 }
 
-fn python_subprocess_command(line: &str) -> Option<String> {
-  let trimmed = js_trim(line);
-  if let Some(c) = PreviewShape::SubprocessString.captures(trimmed) {
-    return c.get(2).map(simplify_bash_command_line);
-  }
-  if let Some(c) = PreviewShape::SubprocessList.captures(trimmed) {
-    let inner = c.get(1)?;
-    let words: Vec<String> = PreviewShape::Quoted
-      .captures_iter(inner)
-      .into_iter()
-      .filter_map(|c| c.get(1).map(str::to_string))
-      .collect();
-    return Some(simplify_bash_command_line(&words.join(" ")));
-  }
-  None
-}
-
-fn simplify_python_preview_line(
-  line: &str,
-  paths: &std::collections::HashMap<String, String>,
-) -> String {
-  python_file_operation(line, paths)
-    .or_else(|| python_subprocess_command(line))
-    .or_else(|| python_print_inner_call(line))
-    .unwrap_or_else(|| js_trim(line).to_string())
-}
-
-fn python_preview_line(
-  lines: &[String],
-  index: usize,
-  paths: &std::collections::HashMap<String, String>,
-) -> String {
-  let line = &lines[index];
-  if index > 0 && PreviewShape::DefLine.is_match(line) {
-    let previous = &lines[index - 1];
-    if PreviewShape::Decorator.is_match(js_trim(previous)) {
-      return format!("{} {}", js_trim(previous), js_trim(line));
-    }
-  }
-  simplify_python_preview_line(line, paths)
-}
-
-fn first_python_child_line(lines: &[String], parent_index: usize) -> Option<usize> {
-  let parent_indent = python_indent(&lines[parent_index]);
-  for (i, line) in lines.iter().enumerate().skip(parent_index + 1) {
-    let trimmed = js_trim(line);
-    if trimmed.is_empty()
-      || first_of(
-        &[
-          PreviewShape::Comment,
-          PreviewShape::ImportLine,
-          PreviewShape::Decorator,
-        ],
-        trimmed,
-      )
-      .is_some()
-    {
+fn python_preview_index(lines: &[String]) -> Option<usize> {
+  let mut first = None;
+  let mut call = None;
+  let mut process = None;
+  for (index, line) in lines.iter().enumerate() {
+    let line = js_trim(line);
+    if line.is_empty() {
       continue;
     }
-    return (python_indent(line) > parent_indent).then_some(i);
-  }
-  None
-}
-
-fn python_line_score(
-  lines: &[String],
-  index: usize,
-  paths: &std::collections::HashMap<String, String>,
-  later: &[i64],
-) -> i64 {
-  let line = lines[index].as_str();
-  let trimmed = js_trim(line);
-  if trimmed.is_empty()
-    || first_of(
+    let shape = first_of(
       &[
         PreviewShape::Comment,
         PreviewShape::ImportLine,
         PreviewShape::Decorator,
         PreviewShape::Closers,
+        PreviewShape::Compound,
+        PreviewShape::FileOp,
+        PreviewShape::BashCall,
+        PreviewShape::SubprocessString,
+        PreviewShape::SubprocessList,
+        PreviewShape::MethodCall,
+        PreviewShape::Call,
+        PreviewShape::CallAssign,
       ],
-      trimmed,
-    )
-    .is_some()
-  {
-    return -1;
+      line,
+    );
+    match shape {
+      Some((
+        PreviewShape::Comment
+        | PreviewShape::ImportLine
+        | PreviewShape::Decorator
+        | PreviewShape::Closers
+        | PreviewShape::Compound,
+        _,
+      )) => continue,
+      Some((PreviewShape::FileOp, _)) if PreviewShape::MethodCall.is_match(line) => {
+        return Some(index);
+      }
+      Some((
+        PreviewShape::BashCall
+        | PreviewShape::SubprocessString
+        | PreviewShape::SubprocessList
+        | PreviewShape::MethodCall,
+        capture,
+      )) if capture.get(0).is_some_and(|m| m.len() == capture.end()) => {
+        process.get_or_insert(index);
+      }
+      Some((PreviewShape::Call | PreviewShape::CallAssign | PreviewShape::FileOp, _)) => {
+        call.get_or_insert(index);
+      }
+      Some(_) if PreviewShape::Call.is_match(line) => {
+        call.get_or_insert(index);
+      }
+      _ => {}
+    }
+    first.get_or_insert(index);
   }
-  if python_file_operation(line, paths).is_some() {
-    return 95;
-  }
-  if first_of(
-    &[PreviewShape::SubprocessString, PreviewShape::SubprocessList],
-    trimmed,
-  )
-  .is_some()
-  {
-    return 90;
-  }
-  let lead = first_of(
-    &[
-      PreviewShape::MainGuard,
-      PreviewShape::MethodCall,
-      PreviewShape::Compound,
-      PreviewShape::DefLine,
-      PreviewShape::ValueAssign,
-    ],
-    line,
-  )
-  .map(|(shape, _)| shape);
-  if lead == Some(PreviewShape::MainGuard) {
-    return 70;
-  }
-  if lead == Some(PreviewShape::MethodCall) {
-    return 80;
-  }
-  if lead == Some(PreviewShape::Compound) {
-    return if let Some(child_index) = first_python_child_line(lines, index) {
-      (later[child_index] - 5).max(20)
-    } else {
-      20
-    };
-  }
-  if lead == Some(PreviewShape::DefLine) {
-    return 50;
-  }
-  if lead == Some(PreviewShape::ValueAssign) {
-    return 25;
-  }
-  if python_print_inner_call(line).is_some_and(|inner| !python_low_signal_call_pattern(&inner)) {
-    return 55;
-  }
-  let call =
-    first_of(&[PreviewShape::CallAssign, PreviewShape::Call], line).map(|(shape, _)| shape);
-  if call == Some(PreviewShape::CallAssign) {
-    return 60;
-  }
-  if call.is_none() {
-    return 30;
-  }
-  if python_low_signal_call_pattern(line) {
-    15
-  } else {
-    65
-  }
-}
-
-fn python_preview_index(lines: &[String], mut index: usize) -> usize {
-  while PreviewShape::Compound.is_match(&lines[index]) {
-    let Some(child) = first_python_child_line(lines, index) else {
-      break;
-    };
-    index = child;
-  }
-  index
+  process.or(call).or(first)
 }
 
 struct PythonStringScan {
@@ -332,6 +197,9 @@ pub fn python_statement_lines(code: &str) -> Vec<String> {
 
 fn extract_bash_skill_command(code: &str) -> Option<String> {
   let m = PreviewShape::BashCall.captures(code)?;
+  if m.get(0)?.len() != m.end() {
+    return None;
+  }
   let quote = m.get(1)?;
   let start = m.end();
   let raw = code[..start - quote.len()].ends_with(['r', 'R']);
@@ -347,37 +215,39 @@ fn extract_bash_skill_command(code: &str) -> Option<String> {
 }
 
 pub fn preview_python_code(code: &str) -> CodePreview {
-  let lines: Vec<String> = python_statement_lines(code)
-    .into_iter()
-    .map(|line| PreviewShape::Semicolon.replace(&line, "$1"))
-    .collect();
-  let paths = python_path_vars(&lines);
-  let mut best_index: Option<usize> = None;
-  let mut best_score: i64 = -1;
-  let mut scores = vec![0i64; lines.len()];
-  for i in (0..lines.len()).rev() {
-    let score = python_line_score(&lines, i, &paths, &scores);
-    scores[i] = score;
-    if score >= 0 && score >= best_score {
-      best_index = Some(i);
-      best_score = score;
+  let mut lines = python_statement_lines(code);
+  for line in &mut lines {
+    if let Some(prefix) = PreviewShape::Semicolon.find(line) {
+      line.replace_range(..prefix.end(), "");
     }
   }
-
-  if let Some(best_index) = best_index {
-    let preview_index = python_preview_index(&lines, best_index);
-    let mut joined = lines[preview_index].clone();
-    for raw in code.split('\n').skip(preview_index + 1) {
-      joined.push('\n');
-      joined.push_str(raw);
+  let Some(index) = python_preview_index(&lines) else {
+    return CodePreview::python(String::new());
+  };
+  let line = js_trim(&lines[index]);
+  if line.ends_with('(') || PreviewShape::BashCall.is_match(line) {
+    let raw = code
+      .split_inclusive('\n')
+      .take(index)
+      .map(str::len)
+      .sum::<usize>();
+    let tail = &code[raw..];
+    if let Some(start) = tail.find(line) {
+      if let Some(command) = extract_bash_skill_command(&tail[start..]) {
+        return preview_bash_command(&command);
+      }
     }
-    if let Some(bash_command) = extract_bash_skill_command(&joined) {
-      return preview_bash_command(&bash_command);
-    }
-    let text = python_preview_line(&lines, preview_index, &paths);
-    return CodePreview::python(descriptor(&text));
   }
-  CodePreview::python(String::new())
+  if let Some(operation) = python_file_operation(line, &lines[..index]) {
+    return CodePreview::python(descriptor(&operation));
+  }
+  if index > 0 && PreviewShape::DefLine.is_match(line) {
+    let previous = js_trim(&lines[index - 1]);
+    if PreviewShape::Decorator.is_match(previous) {
+      return CodePreview::python(descriptor(&format!("{previous} {line}")));
+    }
+  }
+  CodePreview::python(descriptor(line))
 }
 
 #[must_use]

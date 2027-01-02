@@ -44,12 +44,11 @@ fn streamed_catalog_upserts_by_identity_and_the_final_response_replaces() {
   assert_eq!(mode.saved.len(), 2, "the durable id upserts too");
   assert_eq!(mode.saved[0]["path"], "/x/a-moved.jsonl");
   mode.drop_saved_stream();
-  mode.saved = vec![saved_catalog_row(
+  mode.apply_saved_loaded(vec![saved_catalog_row(
     "/x/c.jsonl",
     "c",
     "the authoritative row",
-  )];
-  mode.rebuild_rows();
+  )]);
   assert_eq!(mode.saved.len(), 1);
   assert_eq!(mode.saved[0]["id"], "c");
   assert_eq!(mode.saved_stream.len(), 0);

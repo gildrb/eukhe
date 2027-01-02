@@ -397,7 +397,7 @@ impl AgentsViewMode {
       follow_up.or_else(|| crate::agents::agent_delivery::steer_when_streaming(&current));
     let summary = current.into_owned();
     if summary.get("activeSessionId").is_none() {
-      self.set_status("Resuming session...");
+      self.set_status_tone("Resuming session...", StatusTone::Muted);
     }
     let text = text.to_string();
     reply.in_flight = Some(value);
@@ -427,7 +427,7 @@ impl AgentsViewMode {
       return;
     };
     reply.in_flight = Some(value.to_string());
-    self.set_status("Renaming agent...");
+    self.set_status_tone("Renaming agent...", StatusTone::Muted);
     self.pending_rename = Some(Rename { target, name });
   }
 
@@ -466,7 +466,10 @@ impl AgentsViewMode {
       .err();
     if let Some(error) = error {
       reply.headline = Headline::Loaded(None);
-      self.set_status(&format!("Failed to load latest response: {error}"));
+      self.set_status_tone(
+        &format!("Failed to load latest response: {error}"),
+        StatusTone::Error,
+      );
     }
   }
 
@@ -474,9 +477,9 @@ impl AgentsViewMode {
     match outcome {
       Ok(sent) => {
         if let Some(notice) = sent.cwd_notice {
-          self.status = Some(Status::sticky(&notice));
+          self.status = Some(Status::sticky(&notice, StatusTone::Muted));
         } else {
-          self.set_status("Reply sent");
+          self.set_status_tone("Reply sent", StatusTone::Muted);
         }
         if let Some(reply) = self.reply_in_flight(key) {
           let empty = reply.editor.get_text().is_empty();
@@ -500,7 +503,7 @@ impl AgentsViewMode {
         if self.reply_in_flight(key).is_some() {
           self.disarm_reply();
         }
-        self.set_status("Agent stopped");
+        self.set_status_tone("Agent stopped", StatusTone::Muted);
       }
       Err(error) => {
         self.reply_failed(key, &format!("Failed to run /kill: {error}"));
@@ -509,7 +512,7 @@ impl AgentsViewMode {
   }
 
   fn reply_failed(&mut self, key: &str, message: &str) {
-    self.set_status(message);
+    self.set_status_tone(message, StatusTone::Error);
     if let Some(reply) = self.reply_in_flight(key) {
       reply.restore_in_flight();
     }
@@ -638,18 +641,7 @@ pub(super) fn spawn_kill_dispatch(
         rest: serde_json::Map::default(),
       })
       .await;
-    let outcome = match settled {
-      Ok(response)
-        if !response.success
-          && response
-            .error
-            .as_deref()
-            .is_some_and(|error| error.starts_with("Unknown active session:")) =>
-      {
-        Ok(())
-      }
-      settled => CommandFailed::check(settled).map(drop),
-    };
+    let outcome = CommandFailed::check(settled).map(drop);
     let _ = ui_tx.send(UiInput::Action(ActionUpdate::KillResult { key, outcome }));
   })
 }

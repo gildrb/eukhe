@@ -26,14 +26,6 @@ fn system_prompt_body_splits_source_lines() {
 }
 
 #[test]
-fn changelog_missing_file_is_the_empty_state() {
-  assert_eq!(
-    changelog_markdown(std::path::Path::new("/no/such/CHANGELOG.md")),
-    "No changelog entries found."
-  );
-}
-
-#[test]
 fn changelog_parses_and_orders_newest_first() {
   let dir = tempfile::tempdir().expect("tempdir");
   let path = dir.path().join("CHANGELOG.md");

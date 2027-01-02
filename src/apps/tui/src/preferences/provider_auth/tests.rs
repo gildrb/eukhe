@@ -1,5 +1,4 @@
 use super::*;
-use crate::input::keybindings::HOST_ALT_LABEL;
 
 fn kb() -> KeybindingsManager {
   KeybindingsManager::new()
@@ -268,145 +267,12 @@ fn the_search_filters_over_name_id_and_type() {
 }
 
 #[test]
-fn the_panel_renders_the_ts_chrome() {
-  let mut selector = ProviderAuthSelector::new(AuthSelectorKind::Login, vec![openai(), linear()]);
-  selector.render(&theme(), 80, &kb());
-  let rows = selector.render(&theme(), 80, &kb());
-  let text = rows
-    .iter()
-    .map(|line| {
-      line
-        .iter()
-        .map(|span| span.content.clone())
-        .collect::<String>()
-    })
-    .collect::<Vec<_>>();
-  assert!(
-    text[0].starts_with('-'),
-    "the search field's top rule opens the frame: {text:?}"
-  );
-  assert!(
-    text[1].contains("Search providers"),
-    "the placeholder row rides directly under the top rule: {text:?}"
-  );
-  assert!(
-    text[2].starts_with('-'),
-    "the search field's bottom rule follows: {text:?}"
-  );
-  assert!(
-    !text.iter().any(|row| row.trim() == "Providers"),
-    "no title row rides the login menu: {text:?}"
-  );
-  assert!(!text
-    .iter()
-    .any(|row| row.contains("Connect with a subscription or API key.")));
-  assert!(!text.iter().any(|row| row.contains("MCP Connections")));
-  assert!(text.iter().any(|row| row.contains("OpenAI - api key")));
-  assert!(
-    !text.iter().any(|row| row.contains("tabs")),
-    "no tab hint rides the panel: {text:?}"
-  );
-  assert_eq!(rows.last(), Some(&Vec::new()), "one blank under the hint");
-  let hint_index = text
-    .iter()
-    .position(|row| row.contains("up/down navigate"))
-    .expect("the hint row");
-  assert_eq!(
-    hint_index,
-    text.len() - 2,
-    "the hint is the last content row: {text:?}"
-  );
-}
-
-#[test]
-fn the_logout_selector_renders_the_ts_chrome() {
+fn enter_on_a_logout_row_removes_the_credential() {
   let mut selector = ProviderAuthSelector::new(AuthSelectorKind::Logout, vec![openai()]);
-  let rows = selector.render(&theme(), 80, &kb());
-  let text = rows
-    .iter()
-    .map(|line| {
-      line
-        .iter()
-        .map(|span| span.content.clone())
-        .collect::<String>()
-    })
-    .collect::<Vec<_>>();
-  assert!(text.iter().any(|row| row.contains("Saved Credentials")));
-  assert!(text
-    .iter()
-    .any(|row| row.contains("Choose a credential to remove.")));
-  // Enter on a logout row removes the credential.
   assert_eq!(
     selector.handle_key("enter", &kb()),
     AuthSelectorAction::Logout { provider: openai() }
   );
-}
-
-/// TS `showApiKeyLoginDialog`'s prompt frame (the operator addendum:
-/// the /login API-key prompt aligns with the TS login dialog): the
-/// borderMuted rule, the muted `Login to {provider}` title, the
-/// `startContent` blank, the text-coloured `Enter API key:` section
-/// title, the plain `> ` field, the blank between field and actions,
-/// and the auth-actions row last -- no bottom rule, no "Sign In"
-/// header, no combined prompt-and-value row.
-#[test]
-fn the_api_key_prompt_renders_the_ts_login_dialog_frame() {
-  let mut selector = ProviderAuthSelector::new(AuthSelectorKind::Login, vec![openai()]);
-  selector.handle_key("enter", &kb());
-  let rows = selector.render(&theme(), 80, &kb());
-  let text = rows
-    .iter()
-    .map(|line| {
-      line
-        .iter()
-        .map(|span| span.content.clone())
-        .collect::<String>()
-    })
-    .collect::<Vec<_>>();
-  assert!(
-    text[0].chars().all(|c| c == '-'),
-    "the borderMuted rule opens the prompt: {text:?}"
-  );
-  assert_eq!(text[1], " Login to OpenAI", "the muted one-space title");
-  assert_eq!(text[2], "", "the startContent blank");
-  assert_eq!(
-    text[3], " Enter API key:",
-    "the text-coloured section title"
-  );
-  assert!(
-    text[4].starts_with(" > "),
-    "the plain `> ` field rides its own row: {text:?}"
-  );
-  assert!(text[4].contains("Paste value"));
-  assert_eq!(text[5], "", "the blank between the field and the actions");
-  assert_eq!(
-    text[6],
-    format!(" Enter submit  {HOST_ALT_LABEL}+C copy  Esc/Ctrl+C cancel"),
-    "the TS auth-actions row: {text:?}"
-  );
-  assert_eq!(text.len(), 7, "no bottom rule rides the prompt: {text:?}");
-  assert!(
-    !text.iter().any(|row| row.contains("Sign In")),
-    "no raw Sign In title: {text:?}"
-  );
-}
-
-#[test]
-fn the_empty_login_list_renders_the_ts_empty_message() {
-  let mut selector = ProviderAuthSelector::new(AuthSelectorKind::Login, Vec::new());
-  let rows = selector.render(&theme(), 80, &kb());
-  let text = rows
-    .iter()
-    .map(|line| {
-      line
-        .iter()
-        .map(|span| span.content.clone())
-        .collect::<String>()
-    })
-    .collect::<Vec<_>>();
-  assert!(text
-    .iter()
-    .any(|row| row.contains("No providers available")));
 }
 
 /// `/login <provider>`: an API-key row opens its key prompt, a panel

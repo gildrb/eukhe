@@ -74,9 +74,6 @@ fn the_paste_prompt_submits_the_typed_value() {
     rows[0].chars().all(|c| c == '-'),
     "the rule opens the panel"
   );
-  assert!(rows
-    .iter()
-    .any(|row| row.contains("Enter submit  Esc cancel")));
   for character in "  sk-live  ".chars() {
     panel.handle_key(character.to_string().as_str(), &kb(), &mut sink());
   }

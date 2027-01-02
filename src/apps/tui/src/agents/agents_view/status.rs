@@ -17,10 +17,17 @@ impl StatusTone {
   }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum StatusKind {
+  Message(StatusTone),
+  AnchorLoading,
+  SavedFailure,
+}
+
 #[derive(Debug, Clone)]
 pub(super) struct Status {
   text: String,
-  tone: StatusTone,
+  kind: StatusKind,
   expires: Option<std::time::Instant>,
 }
 
@@ -31,42 +38,19 @@ impl Status {
     text.split_whitespace().collect::<Vec<_>>().join(" ")
   }
 
-  fn default_tone(text: &str) -> StatusTone {
-    if text.starts_with("Failed") {
-      StatusTone::Error
-    } else {
-      StatusTone::Muted
-    }
-  }
-
-  #[must_use]
-  pub(super) fn transient(text: &str) -> Self {
-    let text = Self::collapse(text);
-    let tone = Self::default_tone(&text);
-    Self::timed(text, tone)
-  }
-
-  #[must_use]
-  pub(super) fn with_tone(text: &str, tone: StatusTone) -> Self {
-    Self::timed(Self::collapse(text), tone)
-  }
-
-  #[must_use]
-  pub(super) fn sticky(text: &str) -> Self {
-    let text = Self::collapse(text);
-    let tone = Self::default_tone(&text);
+  pub(super) fn transient(text: &str, kind: StatusKind) -> Self {
     Self {
-      text,
-      tone,
-      expires: None,
-    }
-  }
-
-  fn timed(text: String, tone: StatusTone) -> Self {
-    Self {
+      text: Self::collapse(text),
+      kind,
       expires: Some(std::time::Instant::now() + Self::DURATION),
-      text,
-      tone,
+    }
+  }
+
+  pub(super) fn sticky(text: &str, tone: StatusTone) -> Self {
+    Self {
+      text: Self::collapse(text),
+      kind: StatusKind::Message(tone),
+      expires: None,
     }
   }
 
@@ -75,7 +59,11 @@ impl Status {
   }
 
   pub(super) fn tone(&self) -> StatusTone {
-    self.tone
+    match self.kind {
+      StatusKind::Message(tone) => tone,
+      StatusKind::AnchorLoading => StatusTone::Muted,
+      StatusKind::SavedFailure => StatusTone::Error,
+    }
   }
 
   pub(super) fn is_sticky(&self) -> bool {
@@ -88,14 +76,21 @@ impl Status {
 }
 
 impl super::AgentsViewMode {
-  pub(super) fn set_status(&mut self, text: &str) {
-    self.status = Some(Status::transient(text));
-  }
-
   pub(super) fn set_status_tone(&mut self, text: &str, tone: StatusTone) {
-    self.status = Some(Status::with_tone(text, tone));
+    self.status = Some(Status::transient(text, StatusKind::Message(tone)));
   }
 
+  pub(super) fn retire_status(&mut self, kind: StatusKind) {
+    if self
+      .status
+      .as_ref()
+      .is_some_and(|status| status.kind == kind)
+    {
+      self.status = None;
+    }
+  }
+
+  #[cfg(test)]
   pub(super) fn status_text(&self) -> Option<&str> {
     self.status.as_ref().map(Status::text)
   }

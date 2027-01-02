@@ -119,27 +119,24 @@ pub fn render(
 fn collapsed_line(cell: &Cell<'_>, input: usize, output: usize, is_bash_cell: bool) -> Element {
   let details = &cell.details;
   let card = cell.card;
-  let dominant = details
-    .bash_commands
-    .as_ref()
-    .filter(|bash| bash.lines * BASH_DOMINANCE_DIVISOR >= input);
-  let preview = dominant.map_or_else(
+  let observed = details.bash_commands.as_ref();
+  let preview = observed.map_or_else(
     || preview_ipython_code(cell.code),
     |bash| preview_bash_command(&bash.first),
   );
   let language_label = match preview.language {
     CodePreviewLanguage::Bash => "bash",
-    CodePreviewLanguage::Python if dominant.is_some() => "bash",
+    CodePreviewLanguage::Python if observed.is_some() => "bash",
     CodePreviewLanguage::Python if is_bash_cell => "bash - python",
     CodePreviewLanguage::Python => "python",
   };
   let mut parts = SummaryParts::new(cell.status(), language_label);
   if !preview.text.is_empty() {
     parts.push(preview.text, ThemeColor::Dim);
-  } else if dominant.is_none() && !card.started() {
+  } else if observed.is_none() && !card.started() {
     parts.push("waiting for code".to_string(), ThemeColor::Dim);
   }
-  if let Some(bash) = dominant.filter(|bash| bash.count > 1) {
+  if let Some(bash) = observed.filter(|bash| bash.count > 1) {
     parts.push(format!("+{} more", bash.count - 1), ThemeColor::Dim);
   }
   if let Some(counts) = line_counts(input, output) {
@@ -189,8 +186,6 @@ pub fn waited_job(card: &ToolCallCard) -> Option<eukhe_types::daemon::WaitingJob
   }
   read_job(&result.details["job"])
 }
-
-const BASH_DOMINANCE_DIVISOR: usize = 2;
 
 fn line_counts(input: usize, output: usize) -> Option<String> {
   let mut segments: Vec<String> = Vec::new();

@@ -104,24 +104,24 @@ fn armed_keys_route_to_the_editor_and_the_cancels_disarm() {
 #[test]
 fn reply_prediction_dismisses_before_disarming_and_right_still_moves() {
   let mut mode = armed_live();
-  for key in ["e", "x", "p", "l"] {
+  for key in ["s", "o", "l", "a", "r", "i", "s", "space", "s", "o", "l"] {
     mode.handle_key(key);
   }
-  assert!(frame_text(&mut mode).contains("> explain"));
+  assert!(frame_text(&mut mode).contains("> solaris solaris"));
   mode.handle_key("escape");
-  assert!(!frame_text(&mut mode).contains("> explain"));
+  assert!(!frame_text(&mut mode).contains("> solaris solaris"));
   for key in ["a", "left", "right"] {
     mode.handle_key(key);
   }
   assert!(matches!(
     &mode.composer,
-    Composer::Reply(reply) if reply.editor.get_text() == "expla"
+    Composer::Reply(reply) if reply.editor.get_text() == "solaris sola"
   ));
   mode.handle_key("right");
   mode.handle_key("enter");
   assert_eq!(
     mode.pending_reply.map(|request| request.text).as_deref(),
-    Some("explain")
+    Some("solaris solaris")
   );
 }
 
@@ -150,6 +150,11 @@ fn enter_submits_the_reply_and_the_outcomes_land() {
   assert_eq!(request.text, "foo\nbar");
   assert_eq!(request.behavior, None);
   assert_eq!(request.resume_config, serde_json::json!({}));
+  mode.apply_action(ActionUpdate::ReplyProgress("Failed jobs queued".into()));
+  assert_eq!(
+    mode.status.as_ref().map(Status::tone),
+    Some(StatusTone::Muted)
+  );
   mode.reply_result(
     "p-live",
     Err(crate::agents::agent_delivery::DeliveryError::Command(
@@ -159,9 +164,12 @@ fn enter_submits_the_reply_and_the_outcomes_land() {
     )),
   );
   assert_eq!(
-    mode.status_text(),
-    Some("Failed to send reply: daemon down")
+    mode.status.as_ref().map(Status::tone),
+    Some(StatusTone::Error)
   );
+  assert!(mode
+    .status_text()
+    .is_some_and(|text| text.contains("daemon down")));
   assert!(
     matches!(&mode.composer, Composer::Reply(reply) if reply.editor.get_text() == "foo\nbar"),
     "the failure restores the draft"
@@ -179,6 +187,10 @@ fn enter_submits_the_reply_and_the_outcomes_land() {
     }),
   );
   assert_eq!(mode.status_text(), Some("Reply sent"));
+  assert_eq!(
+    mode.status.as_ref().map(Status::tone),
+    Some(StatusTone::Muted)
+  );
   assert!(
     matches!(mode.composer, Composer::Search),
     "the success disarms"

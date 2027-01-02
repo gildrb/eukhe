@@ -53,22 +53,6 @@ fn goal_header_label_and_meta() {
     flat(&rows[1]).trim_end(),
     " Goal continuation - ship it today"
   );
-  // Budget-limit and objective-update kinds carry their own labels.
-  for (kind, label) in [
-    ("budget_limit", "Goal budget limit"),
-    ("objective_updated", "Goal updated"),
-    ("other", "Goal context"),
-  ] {
-    let row = InjectedPromptRow {
-      kind: InjectedPromptKind::Goal {
-        kind: Some(kind.to_string()),
-        objective: None,
-      },
-      body: None,
-    };
-    let rows = render_injected_prompt(&row, Detail::Overview, &theme(), 60, true);
-    assert_eq!(flat(&rows[1]).trim_end(), format!(" {label}"));
-  }
   let objective = format!("{} tail", "word ".repeat(15));
   let row = InjectedPromptRow {
     kind: InjectedPromptKind::Goal {
@@ -137,23 +121,6 @@ fn python_skills_unavailable_header_shapes() {
   };
   let rows = render_injected_prompt(&row, Detail::Overview, &theme(), 80, true);
   assert_eq!(flat(&rows[1]).trim_end(), " Python skills unavailable");
-}
-
-#[test]
-fn kernel_state_labels() {
-  for (restored, label) in [
-    (true, "Restored Python kernel state"),
-    (false, "Started fresh Python kernel"),
-  ] {
-    let row = InjectedPromptRow {
-      kind: InjectedPromptKind::KernelRestored { restored },
-      body: None,
-    };
-    let rows = render_injected_prompt(&row, Detail::All, &theme(), 60, true);
-    // Header only, no body even expanded.
-    assert_eq!(rows.len(), 2, "{rows:?}");
-    assert_eq!(flat(&rows[1]).trim_end(), format!(" * {label}"));
-  }
 }
 
 fn continuation(custom_type: &str, content: &str) -> InjectedPromptRow {

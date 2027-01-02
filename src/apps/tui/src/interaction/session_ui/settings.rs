@@ -75,9 +75,9 @@ impl MenuSession {
     tokio::time::timeout(timeout, self.client.request_ok(command))
       .await
       .map_err(|_| {
-        anyhow::anyhow!(
+        eukhe_client::daemon_client::DaemonTimeout(format!(
           "timed out after {UI_REQUEST_TIMEOUT_MS}ms waiting for the Eukhe daemon response"
-        )
+        ))
       })?
   }
 
@@ -668,14 +668,23 @@ impl SessionUi {
   }
 
   pub(super) async fn handle_fast_command(&mut self, view: &mut AgentView) {
-    const UNAVAILABLE: &str = "Fast mode requires GPT-5.4, GPT-5.5, or GPT-5.6 with ChatGPT or OpenAI API key authentication";
     let Some(state) = self.connection_state(view).await else {
       return;
     };
-    let eligible = super::served_service_tiers(&state)
-      .contains(&eukhe_types::ai::ServiceTier::Priority.as_str());
+    let tiers = super::served_service_tiers(&state);
+    let eligible = tiers.contains(&eukhe_types::ai::ServiceTier::Priority.as_str());
     if !eligible {
-      self.note(UNAVAILABLE, view);
+      let available = if tiers.is_empty() {
+        "none".to_owned()
+      } else {
+        tiers.join(", ")
+      };
+      self.note(
+        &format!(
+          "Fast mode unavailable: this connection serves no priority tier (available: {available})"
+        ),
+        view,
+      );
       return;
     }
     let enabled = self.service_tier.as_deref() == Some("priority");

@@ -119,9 +119,7 @@ pub(crate) fn custom_message_entry(
       let kind = if details.get("success").and_then(Value::as_bool) == Some(true) {
         StatusKind::Info
       } else {
-        if let Some(report) =
-          crate::transcript::error_summary::failure_report(&text, field("provider"))
-        {
+        if let Some(report) = crate::transcript::error_summary::failure_report(&text) {
           text.push_str(crate::render::glyphs::SEP);
           text.push_str(&report);
         }

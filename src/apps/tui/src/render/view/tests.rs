@@ -160,8 +160,9 @@ fn inline_prediction_tracks_each_edit_in_terminal_fullscreen_and_studio() {
   ] {
     let mut v = view();
     v.layout = layout;
+    v.editor.add_to_history("please");
     for (key, visible) in [
-      ("p", "> p"),
+      ("p", "> please"),
       ("l", "> please"),
       ("e", "> please"),
       ("escape", "> ple"),
@@ -184,6 +185,7 @@ fn inline_prediction_tracks_each_edit_in_terminal_fullscreen_and_studio() {
 #[test]
 fn inline_prediction_at_the_last_column_keeps_the_hint_and_cursor_in_bounds() {
   let mut v = view();
+  v.editor.add_to_history("explain");
   v.editor.set_text("expl");
   let frame = v.render_dock(6);
   let (row, column) = v.dock_cursor.expect("prompt cursor");
@@ -203,7 +205,10 @@ fn inline_prediction_replaces_the_studio_placeholder_until_dismissed() {
   let (row, _) = cursor.expect("empty composer cursor");
   assert!(text_of(&empty[row]).contains(crate::status::studio::PLACEHOLDER));
 
-  v.editor.set_prediction(Some("Run the tests".to_string()));
+  v.editor
+    .offer_model(crate::interaction::interactive::ModelPrediction::for_test(
+      "Run the tests",
+    ));
   let predicted = v.render_dock(80);
   assert_eq!(v.dock_cursor, cursor);
   assert_eq!(text_of(&predicted[row]).trim(), "> Run the tests");
@@ -214,8 +219,7 @@ fn inline_prediction_replaces_the_studio_placeholder_until_dismissed() {
 #[test]
 fn inline_prediction_starts_under_the_cursor_and_clips_whole_graphemes() {
   let mut v = view();
-  v.editor
-    .set_prediction(Some("在cafe\u{301}里继续".to_string()));
+  v.editor.add_to_history("在cafe\u{301}里继续");
   for key in ["在", "c", "a", "f"] {
     v.editor.handle_input(key);
   }
@@ -244,7 +248,10 @@ fn inline_prediction_starts_under_the_cursor_and_clips_whole_graphemes() {
 #[test]
 fn inline_prediction_keeps_the_cursor_when_a_wide_initial_will_not_fit() {
   let mut v = view();
-  v.editor.set_prediction(Some("继续".to_string()));
+  v.editor
+    .offer_model(crate::interaction::interactive::ModelPrediction::for_test(
+      "继续",
+    ));
   let frame = v.render_dock(3);
   let (row, column) = v.dock_cursor.expect("prompt cursor");
   assert_eq!((text_of(&frame[row]), column), (">  ".to_string(), 2));

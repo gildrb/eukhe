@@ -10,6 +10,34 @@ mod render;
 #[cfg(test)]
 mod tests;
 
+#[derive(Default)]
+pub(crate) struct AgentCounts {
+  pub(crate) queued: u32,
+  pub(crate) running: u32,
+  pub(crate) done: u32,
+  pub(crate) cached: u32,
+  pub(crate) failed: u32,
+  pub(crate) cancelled: u32,
+}
+
+impl AgentCounts {
+  pub(crate) fn of(agents: &[eukhe_types::workflow::WorkflowAgent]) -> Self {
+    let mut counts = Self::default();
+    for agent in agents {
+      let counter = match agent.status {
+        WorkflowAgentStatus::Queued => &mut counts.queued,
+        WorkflowAgentStatus::Running => &mut counts.running,
+        WorkflowAgentStatus::Done => &mut counts.done,
+        WorkflowAgentStatus::Cached => &mut counts.cached,
+        WorkflowAgentStatus::Failed => &mut counts.failed,
+        WorkflowAgentStatus::Cancelled => &mut counts.cancelled,
+      };
+      *counter += 1;
+    }
+    counts
+  }
+}
+
 #[must_use]
 pub fn parse_workflow_runs(data: &Value) -> Option<Vec<WorkflowRunSnapshot>> {
   let runs = data.get("runs")?.as_array()?;

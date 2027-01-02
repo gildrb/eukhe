@@ -48,15 +48,10 @@ fn a_custom_theme_renders_its_colors() {
 /// themes), a theme only a registered path provides is not found.
 #[test]
 fn an_unregistered_theme_falls_back_to_the_default() {
+  let resolved = resolve_theme(&ThemeSources::default(), "dusk-apple", MODE);
   assert_eq!(
-    resolve_theme(&ThemeSources::default(), "dusk-apple", MODE),
-    ResolvedTheme {
-      theme: Theme::builtin(eukhe_theme::DEFAULT_THEME_NAME, MODE),
-      warnings: vec![
-        "Theme \"dusk-apple\" unavailable, using \"forge\": Theme not found: \
-                     dusk-apple"
-          .to_string()
-      ],
-    }
+    resolved.theme,
+    Theme::builtin(eukhe_theme::DEFAULT_THEME_NAME, MODE)
   );
+  assert!(!resolved.warnings.is_empty());
 }

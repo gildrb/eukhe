@@ -8,9 +8,7 @@ use eukhe_types::daemon::{
   CurrentTool, RetryWait, SessionWorker, WaitingJob, WaitingJobKind, WorkerRunState,
 };
 use eukhe_types::job::JobId;
-use eukhe_types::workflow::{
-  WorkflowAgentStatus, WorkflowPhaseState, WorkflowRunSnapshot, WorkflowRunState,
-};
+use eukhe_types::workflow::{WorkflowPhaseState, WorkflowRunSnapshot, WorkflowRunState};
 
 use crate::agents::agents_view_state::iso_to_unix_ms;
 use crate::agents::subagents::{entry_status, SessionIdentity};
@@ -193,29 +191,42 @@ impl AgentsPanel {
         );
       }
     }
-    let tasks: std::collections::HashMap<_, _> = sources
-      .workflows
-      .iter()
-      .filter(|run| run.state == WorkflowRunState::Running)
-      .flat_map(|run| &run.agents)
-      .filter(|task| !task.status.is_terminal() && !task.label.trim().is_empty())
-      .filter_map(|task| Some((task.child_session_id.as_deref()?, task.label.as_str())))
-      .collect();
+    let mut tasks = std::collections::HashMap::new();
+    for run in sources.workflows {
+      if run.state != WorkflowRunState::Running {
+        continue;
+      }
+      for task in &run.agents {
+        if !task.status.is_terminal() && !task.label.trim().is_empty() {
+          if let Some(id) = task.child_session_id.as_deref() {
+            tasks.insert(id, (run.run_id.as_str(), task));
+          }
+        }
+      }
+    }
     let agents: Vec<_> = shown
       .iter()
       .zip(roster_lines(&shown))
       .enumerate()
       .map(|(index, (member, mut line))| {
-        if let Some(label) = member.entry["summary"]["sessionId"]
+        if let Some((run, task)) = member.entry["summary"]["sessionId"]
           .as_str()
           .and_then(|id| tasks.get(id))
         {
-          let task = one_line(label.trim());
-          line.note = Some(match line.note.take() {
-            Some(note) if note.starts_with(&task) => note,
-            Some(note) => format!("{task}: {note}"),
-            None => task,
-          });
+          let responsibility = one_line(task.label.trim());
+          let assigned = std::mem::replace(&mut line.name, responsibility);
+          if line.note.as_ref() == Some(&line.name) {
+            line.note = None;
+          }
+          if assigned != line.name
+            && assigned != format!("wf{run}-{}", task.ordinal)
+            && member.entry["summary"]["sessionName"].as_str() == Some(&assigned)
+          {
+            line.note = Some(match line.note.take() {
+              Some(note) => format!("{assigned}: {note}"),
+              None => assigned,
+            });
+          }
         }
         if queued_child(member.entry) || line.status == "queued" {
           line.admission = None;
@@ -320,16 +331,7 @@ pub(crate) struct PanelSources<'a> {
 }
 
 fn workflow_job(run: &WorkflowRunSnapshot) -> JobRow {
-  let (mut running, mut queued, mut cached, mut cancelled) = (0, 0, 0, 0);
-  for agent in &run.agents {
-    match agent.status {
-      WorkflowAgentStatus::Running => running += 1,
-      WorkflowAgentStatus::Queued => queued += 1,
-      WorkflowAgentStatus::Cached => cached += 1,
-      WorkflowAgentStatus::Cancelled => cancelled += 1,
-      WorkflowAgentStatus::Done | WorkflowAgentStatus::Failed => {}
-    }
-  }
+  let counts = crate::panels::workflow_view::AgentCounts::of(&run.agents);
   JobRow::Workflow {
     name: one_line(&run.name),
     phase: run
@@ -337,14 +339,22 @@ fn workflow_job(run: &WorkflowRunSnapshot) -> JobRow {
       .iter()
       .find(|phase| phase.state == WorkflowPhaseState::Active)
       .map(|phase| one_line(&phase.title)),
-    done: run.done,
-    failed: run.failed,
+    done: if run.agents.is_empty() {
+      run.done
+    } else {
+      counts.done
+    },
+    failed: if run.agents.is_empty() {
+      run.failed
+    } else {
+      counts.failed
+    },
     spawned: run.spawned,
     concurrency: run.concurrency,
-    running,
-    queued,
-    cached,
-    cancelled,
+    running: counts.running,
+    queued: counts.queued,
+    cached: counts.cached,
+    cancelled: counts.cancelled,
   }
 }
 
@@ -719,6 +729,13 @@ fn title_line(panel: &AgentsPanel, view: &PanelView<'_>, theme: &Theme) -> Line 
     .fg_style(ThemeColor::Accent)
     .add_modifier(Modifier::BOLD);
   let mut line = vec![Span::raw(" ")];
+  if panel
+    .jobs
+    .iter()
+    .any(|job| matches!(job, JobRow::Workflow { .. }))
+  {
+    line.push(Span::styled("Swarm  ", title));
+  }
   if let Some(head) = head {
     line.push(Span::styled(
       head,
@@ -738,7 +755,7 @@ fn title_line(panel: &AgentsPanel, view: &PanelView<'_>, theme: &Theme) -> Line 
       theme.fg_style(ThemeColor::Warning),
     ));
   }
-  if waiting + panel.queued + generating > 0 {
+  if working + waiting + panel.queued + generating > 0 {
     for (count, label, color) in [
       (working, "active", ThemeColor::Muted),
       (generating, "generating", ThemeColor::Muted),
@@ -1031,11 +1048,7 @@ fn job_line(job: &JobRow, view: &PanelView<'_>, theme: &Theme, width: usize) -> 
       ));
       for (count, label, tone) in [
         (*queued, "queued", ThemeColor::Warning),
-        (
-          failed.saturating_sub(*cancelled),
-          "failed",
-          ThemeColor::Error,
-        ),
+        (*failed, "failed", ThemeColor::Error),
         (*cancelled, "cancelled", ThemeColor::Warning),
         (*cached, "cached", ThemeColor::Muted),
       ] {
@@ -1047,10 +1060,7 @@ fn job_line(job: &JobRow, view: &PanelView<'_>, theme: &Theme, width: usize) -> 
         }
       }
       if *spawned > 0 {
-        line.push(Span::styled(
-          format!("  {}/{spawned} done", done.saturating_sub(*cached)),
-          muted,
-        ));
+        line.push(Span::styled(format!("  {done}/{spawned} done"), muted));
       }
       if let Some(phase) = phase {
         line.push(Span::styled(format!("  {phase}"), muted));

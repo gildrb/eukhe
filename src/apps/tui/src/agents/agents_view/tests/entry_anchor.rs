@@ -38,7 +38,7 @@ fn open_waits_out_the_entry_anchor() {
   assert!(mode.anchor_selection_pending);
   mode.handle_key("enter");
   assert!(mode.opened.is_none(), "the default row did not open");
-  assert!(mode.status_text().is_some(), "the wait explains itself");
+  assert_eq!(mode.status_text(), Some(ANCHOR_LOADING_HINT));
   mode
     .roster
     .push(roster_entry("s2", "idle", &parent_summary("s2")));
@@ -47,14 +47,6 @@ fn open_waits_out_the_entry_anchor() {
   assert!(
     mode.status_text().is_none(),
     "the anchor landing drops the loading hint"
-  );
-  mode.anchor_selection_pending = true;
-  mode.set_status(ANCHOR_LOADING_HINT);
-  mode.handle_key("down");
-  assert!(!mode.anchor_selection_pending);
-  assert!(
-    mode.status_text().is_none(),
-    "the canceling move drops the loading hint as well"
   );
   mode.handle_key("enter");
   let opened = mode.opened.expect("the anchored row opens");
@@ -70,8 +62,10 @@ fn anchor_wait_cancels_on_the_first_user_move() {
     Some("s2"),
     vec![roster_entry("s1", "idle", &parent_summary("s1"))],
   );
+  mode.handle_key("enter");
   mode.handle_key("down");
   assert!(!mode.anchor_selection_pending);
+  assert_eq!(mode.status_text(), None);
   mode
     .roster
     .push(roster_entry("s2", "idle", &parent_summary("s2")));
@@ -85,16 +79,17 @@ fn a_saved_catalog_failure_settles_the_anchor_wait() {
     Some("s2"),
     vec![roster_entry("s1", "idle", &parent_summary("s1"))],
   );
-  mode.set_status(ANCHOR_LOADING_HINT);
-  mode.settle_anchor_wait_on_saved_failure();
+  mode.handle_key("enter");
+  mode.apply_saved_failed(&SavedCatalogError::Refused {
+    message: Some("scan refused".into()),
+  });
   assert!(
     !mode.anchor_selection_pending,
     "the wait ends with the failed catalog"
   );
-  assert_ne!(
-    mode.status_text(),
-    Some(ANCHOR_LOADING_HINT),
-    "the loading hint drops with the wait"
+  assert_eq!(
+    mode.status.as_ref().map(Status::tone),
+    Some(StatusTone::Error)
   );
   mode.handle_key("enter");
   assert!(
@@ -111,13 +106,13 @@ fn a_saved_catalog_failure_settles_the_anchor_wait() {
 #[test]
 fn a_failed_fetch_rearms_once_per_query_change() {
   let mut mode = mode_with_anchor(None, Vec::new());
-  mode.query_changed(true);
+  mode.handle_key("q");
   assert!(
     !mode.take_saved_fetch_rearm(),
     "a healthy fetch never re-arms"
   );
-  mode.saved_fetch_failed = true;
-  mode.query_changed(true);
+  mode.apply_saved_failed(&SavedCatalogError::Refused { message: None });
+  mode.handle_key("a");
   assert!(
     mode.take_saved_fetch_rearm(),
     "the query change after a failure re-arms the fetch"
@@ -126,27 +121,26 @@ fn a_failed_fetch_rearms_once_per_query_change() {
     !mode.take_saved_fetch_rearm(),
     "the intent is consumed once per query change"
   );
-  mode.query_changed(true);
+  mode.handle_key("r");
   assert!(
     !mode.take_saved_fetch_rearm(),
     "the retry in flight is the only one"
   );
-  mode.saved_fetch_failed = true;
-  mode.query_changed(true);
+  mode.apply_saved_failed(&SavedCatalogError::Refused { message: None });
+  mode.handle_key("b");
   assert!(
     mode.take_saved_fetch_rearm(),
     "a new terminal failure re-arms again"
   );
-  mode.saved_fetch_failed = false;
-  mode.query_changed(true);
+  mode.apply_saved_loaded(Vec::new());
+  mode.handle_key("c");
   assert!(!mode.take_saved_fetch_rearm());
 }
 
 #[test]
 fn a_noop_edit_on_an_empty_query_never_rearms() {
   let mut mode = mode_with_anchor(None, Vec::new());
-  mode.query.clear();
-  mode.saved_fetch_failed = true;
+  mode.apply_saved_failed(&SavedCatalogError::Refused { message: None });
   mode.handle_key("backspace");
   assert!(
     !mode.take_saved_fetch_rearm(),
@@ -157,28 +151,18 @@ fn a_noop_edit_on_an_empty_query_never_rearms() {
 #[test]
 fn a_successful_load_retires_the_failure_status() {
   let mut mode = mode_with_anchor(None, Vec::new());
-  mode.set_status("Saved sessions unavailable: scan failed");
-  mode.saved_fetch_failed = true;
-  mode.saved = Vec::new();
-  mode.saved_fetch_failed = false;
-  if mode
-    .status_text()
-    .is_some_and(|status| status.starts_with("Saved sessions unavailable"))
-  {
-    mode.status = None;
-  }
-  assert_eq!(mode.status_text(), None, "the stale failure status retired");
-  mode.set_status("Session s1 is no longer running");
-  if mode
-    .status_text()
-    .is_some_and(|status| status.starts_with("Saved sessions unavailable"))
-  {
-    mode.status = None;
-  }
+  mode.apply_saved_failed(&SavedCatalogError::Refused { message: None });
+  let message = mode.status_text().expect("catalog failure").to_owned();
+  mode.apply_saved_loaded(Vec::new());
+  assert_eq!(mode.status_text(), None);
+
+  mode.apply_saved_failed(&SavedCatalogError::Refused { message: None });
+  mode.apply_action(ActionUpdate::ReplyProgress(message.clone()));
+  mode.apply_saved_loaded(Vec::new());
+  assert_eq!(mode.status_text(), Some(message.as_str()));
   assert_eq!(
-    mode.status_text(),
-    Some("Session s1 is no longer running"),
-    "an unrelated status is never clobbered by the load"
+    mode.status.as_ref().map(Status::tone),
+    Some(StatusTone::Muted)
   );
 }
 

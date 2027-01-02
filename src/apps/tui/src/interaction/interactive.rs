@@ -24,6 +24,7 @@ use headless::HeadlessSettle;
 mod render;
 
 pub use headless::{HeadlessPlan, HeadlessStep, UiMode};
+pub(crate) use prediction::ModelPrediction;
 use render::{apply_startup_chrome, check_tmux_keyboard_setup, Renderer, SurfaceExit};
 
 mod reconnect;

@@ -101,11 +101,50 @@ pub(crate) fn descriptor(text: &str) -> String {
   truncate_descriptor(js_trim(&collapse_whitespace(&redact_noise(text))))
 }
 
-pub(crate) fn strip_bash_prefix(line: &str) -> String {
-  let no_magic = PreviewShape::Magic.replace(line, "");
-  let trimmed = js_trim(&no_magic);
-  let no_cd = PreviewShape::CdPrefix.replace(trimmed, "");
-  js_trim(&no_cd).to_string()
+fn shell_line<'a>(source: &mut &'a str) -> (&'a str, std::borrow::Cow<'a, str>) {
+  let input = *source;
+  let mut quote = None;
+  let mut escaped = false;
+  let mut mask: std::borrow::Cow<'_, str> = std::borrow::Cow::Borrowed(input);
+  let mut end = input.len();
+  let mut next = end;
+  for (i, ch) in input.char_indices() {
+    if escaped {
+      escaped = false;
+    } else if ch == '\\' && quote != Some('\'') {
+      escaped = true;
+    } else if let Some(open) = quote {
+      if ch == open {
+        quote = None;
+      }
+    } else if matches!(ch, '\'' | '"' | '`') {
+      quote = Some(ch);
+    } else if ch == '\n' {
+      end = i;
+      next = i + 1;
+      break;
+    } else if ch == '#' && (i == 0 || input[..i].ends_with([' ', '\t', ';', '&', '|'])) {
+      end = i;
+      next = input[i..].find('\n').map_or(input.len(), |n| i + n + 1);
+      break;
+    } else {
+      continue;
+    }
+    if matches!(ch, '&' | ';' | '<' | '>' | '|') {
+      if matches!(mask, std::borrow::Cow::Borrowed(_)) {
+        mask = std::borrow::Cow::Owned(input[..i].to_owned());
+      }
+      let out = mask.to_mut();
+      out.push_str(&input[out.len()..i]);
+      out.push('_');
+    }
+  }
+  *source = &input[next..];
+  match &mut mask {
+    std::borrow::Cow::Owned(out) => out.push_str(&input[out.len()..end]),
+    std::borrow::Cow::Borrowed(slice) => *slice = &input[..end],
+  }
+  (&input[..end], mask)
 }
 
 pub(crate) fn is_skippable_bash_line(line: &str) -> bool {
@@ -122,266 +161,97 @@ pub(crate) fn is_skippable_bash_line(line: &str) -> bool {
     .is_some()
 }
 
-fn shell_words(line: &str) -> Vec<String> {
-  PreviewShape::ShellWord
-    .captures_iter(line)
-    .into_iter()
-    .filter_map(|c| {
-      c.get(1)
-        .or_else(|| c.get(2))
-        .or_else(|| c.get(3))
-        .map(str::to_string)
-    })
-    .collect()
+fn strip_prefixes(line: &str) -> &str {
+  let line = PreviewShape::Magic
+    .find(line)
+    .map_or(line, |m| &line[m.end()..]);
+  let line = js_trim(line);
+  PreviewShape::CdPrefix
+    .find(line)
+    .map_or(line, |m| &line[m.end()..])
 }
 
 pub(crate) fn path_tail(path: &str) -> String {
   PreviewShape::DotSlash.replace(path, "")
 }
 
-fn simplify_runner_command(words: &[String]) -> Option<String> {
-  let joined = words.join(" ");
-  if words.first().map(String::as_str) == Some("npx")
-    && words.get(1).map(String::as_str) == Some("tsx")
-  {
-    let vitest_index = words
-      .iter()
-      .position(|w| PreviewShape::VitestCli.is_match(w));
-    if let Some(vi) = vitest_index.filter(|&i| i >= 2) {
-      return Some(
-        format!("vitest {}", words[vi + 1..].join(" "))
-          .trim()
-          .to_string(),
-      );
+fn heredoc_body<'a>(source: &mut &'a str, delimiter: &str, tabs: bool) -> &'a str {
+  let input = *source;
+  while !source.is_empty() {
+    let start = input.len() - source.len();
+    let (line, rest) = (*source).split_once('\n').unwrap_or((*source, ""));
+    *source = rest;
+    let line = line.trim_end_matches('\r');
+    if (if tabs {
+      line.trim_start_matches('\t')
+    } else {
+      line
+    }) == delimiter
+    {
+      return &input[..start];
     }
   }
-  if words.first().map(String::as_str) == Some("npm") {
-    let prefix_index = words.iter().position(|w| w == "--prefix");
-    let cwd = prefix_index.and_then(|i| words.get(i + 1)).cloned();
-    if let Some(ri) = words.iter().position(|w| w == "run") {
-      if let Some(next) = words.get(ri + 1) {
-        let command = format!("npm {} {}", next, words[ri + 2..].join(" "))
-          .trim()
-          .to_string();
-        return cwd
-          .map(|cwd| format!("{command} ({})", path_tail(&cwd)))
-          .or(Some(command));
-      }
-    }
-  }
-  if words.first().map(String::as_str) == Some("pnpm") {
-    let cwd_index = words.iter().position(|w| w == "-C" || w == "--dir");
-    let cwd = cwd_index.and_then(|i| words.get(i + 1)).cloned();
-    if let Some(ci) = cwd_index {
-      let rest: Vec<&str> = words
-        .iter()
-        .enumerate()
-        .filter(|(i, _)| *i != ci && *i != ci + 1)
-        .map(|(_, w)| w.as_str())
-        .collect();
-      return cwd.map(|cwd| format!("{} ({})", rest.join(" "), path_tail(&cwd)));
-    }
+  input
+}
+
+fn preview_heredoc(line: &str, body: &str) -> Option<CodePreview> {
+  let (runner, capture) = first_of(
+    &[
+      PreviewShape::PythonRun,
+      PreviewShape::ShellRun,
+      PreviewShape::NodeRun,
+    ],
+    line,
+  )?;
+  if capture.get(0)?.len() != capture.end() {
     return None;
   }
-  if words.first().map(String::as_str) == Some("uv")
-    && words.get(1).map(String::as_str) == Some("run")
-  {
-    if let Some(pi) = words.iter().position(|w| w == "pytest") {
-      return Some(
-        format!("pytest {}", words[pi + 1..].join(" "))
-          .trim()
-          .to_string(),
-      );
-    }
-  }
-  if matches!(
-    words.first().map(String::as_str),
-    Some("python" | "python3")
-  ) && words.get(1).map(String::as_str) == Some("-m")
-    && words.get(2).map(String::as_str) == Some("pytest")
-  {
-    return Some(
-      format!("pytest {}", words[3..].join(" "))
-        .trim()
-        .to_string(),
-    );
-  }
-  if joined.contains("node_modules/.bin/") {
-    return Some(PreviewShape::BinPrefix.replace_all(&joined, ""));
-  }
-  None
-}
-
-fn simplify_mutation_command(line: &str, words: &[String]) -> Option<String> {
-  if words.is_empty() {
+  let (args, _) = line[capture.end()..].split_once("<<")?;
+  if !matches!(args.trim(), "" | "-") {
     return None;
   }
-  let first = words[0].as_str();
-  if first == "cat" && words.get(1).map(String::as_str) == Some(">") && words.len() > 2 {
-    return Some(format!("write {}", path_tail(&words[2])));
-  }
-  if first == "tee" {
-    if let Some(last) = words.last() {
-      let action = if words.iter().any(|w| w == "-a") {
-        "append"
-      } else {
-        "write"
-      };
-      return Some(format!("{action} {}", path_tail(last)));
-    }
-  }
-  if first == "apply_patch" {
-    return Some("apply patch".to_string());
-  }
-  if matches!(first, "rm" | "mv" | "cp" | "git" | "npm") {
-    return Some(line.to_string());
-  }
-  if (first == "sed" && words.iter().any(|w| w.starts_with("-i")))
-    || (first == "perl" && words.iter().any(|w| w == "-pi"))
-  {
-    return Some(line.to_string());
-  }
-  None
-}
-
-pub(crate) fn simplify_bash_command_line(line: &str) -> String {
-  simplify_words(line, &shell_words(line))
-}
-
-fn simplify_words(line: &str, words: &[String]) -> String {
-  simplify_runner_command(words)
-    .or_else(|| simplify_mutation_command(line, words))
-    .unwrap_or_else(|| line.to_string())
-}
-
-pub(crate) fn split_command_chain(line: &str) -> Vec<String> {
-  PreviewShape::ChainSeparator
-    .split(line)
-    .into_iter()
-    .map(|p| js_trim(p).to_string())
-    .filter(|p| !p.is_empty())
-    .collect()
-}
-
-fn heredoc_body(lines: &[String], start_index: usize, delimiter: &str) -> Option<String> {
-  let mut body: Vec<&str> = Vec::new();
-  for line in lines.iter().skip(start_index + 1) {
-    if js_trim(line) == delimiter {
-      return Some(body.join("\n"));
-    }
-    body.push(line);
-  }
-  if body.is_empty() {
-    None
-  } else {
-    Some(body.join("\n"))
+  match runner {
+    PreviewShape::PythonRun => Some(preview_python_code(body)),
+    PreviewShape::ShellRun => Some(preview_bash_command(body)),
+    PreviewShape::NodeRun => Some(CodePreview::bash(descriptor(&format!("node: {body}")))),
+    _ => None,
   }
 }
 
-pub(crate) fn preview_heredoc(lines: &[String]) -> Option<CodePreview> {
-  let mut fallback: Option<CodePreview> = None;
-  for (i, raw) in lines.iter().enumerate() {
-    let line = strip_bash_prefix(raw);
-    if is_skippable_bash_line(&line) {
-      continue;
-    }
-    let captures = PreviewShape::Heredoc.captures(&line);
-    let delimiter = captures.as_ref().and_then(|c| c.get(1)).map(str::to_string);
-    let Some(delimiter) = delimiter else { continue };
-    let Some(body) = heredoc_body(lines, i, &delimiter) else {
-      continue;
-    };
-    if PreviewShape::PythonRun.is_match(&line) {
-      let preview = preview_python_code(&body);
-      if !preview.text.is_empty() {
-        return Some(preview);
-      }
-      continue;
-    }
-    if PreviewShape::ShellRun.is_match(&line) {
-      let preview = preview_bash_command(&body);
-      if !preview.text.is_empty() {
-        return Some(preview);
-      }
-      return Some(CodePreview::bash(descriptor(&body)));
-    }
-    if PreviewShape::NodeRun.is_match(&line) {
-      return Some(CodePreview::bash(format!("node: {}", descriptor(&body))));
-    }
-    let cat_write = PreviewShape::CatWrite
-      .captures(&line)
-      .and_then(|c| c.get(1).map(str::to_string));
-    if let Some(target) = cat_write {
-      let action = if line.contains("tee -a") {
-        "append"
-      } else {
-        "write"
-      };
-      return Some(CodePreview::bash(format!(
-        "{action} {}",
-        path_tail(&target)
-      )));
-    }
-    if PreviewShape::ApplyPatch.is_match(&line) {
-      return Some(CodePreview::bash("apply patch".to_string()));
-    }
-    fallback = Some(CodePreview::bash(descriptor(&body)));
-  }
-  fallback
-}
-
-pub(crate) fn bash_line_score(
-  line: &str,
-  simplified: &str,
-  words: &[String],
-  index: usize,
-) -> usize {
-  let mut score = 30usize;
-  if simplified != line {
-    score += 40;
-  }
-  if words.first().is_some_and(|w| {
-    matches!(
-      w.as_str(),
-      "rm" | "mv" | "cp" | "git" | "npm" | "pnpm" | "pytest" | "vitest"
-    )
-  }) {
-    score += 20;
-  }
-  if PreviewShape::Mutation.is_match(line) {
-    score += 40;
-  }
-  score + index
-}
-
-pub fn preview_bash_command(command: &str) -> CodePreview {
-  let lines: Vec<String> = command.split('\n').map(String::from).collect();
-  let heredoc = preview_heredoc(&lines);
-  if let Some(h) = heredoc.filter(|h| !h.text.is_empty()) {
-    return CodePreview {
-      language: h.language,
-      text: descriptor(&h.text),
-    };
-  }
-
-  let mut best: Option<(String, usize)> = None;
-  let mut index = 0usize;
-  for raw_line in &lines {
-    for raw_part in split_command_chain(raw_line) {
-      let command_line = strip_bash_prefix(js_trim(&raw_part));
-      if command_line.is_empty() || is_skippable_bash_line(&command_line) {
+pub fn preview_bash_command(mut command: &str) -> CodePreview {
+  let mut first = None;
+  let mut nested = None;
+  while !command.is_empty() {
+    let (raw, syntax) = shell_line(&mut command);
+    let line = strip_prefixes(&syntax);
+    for part in PreviewShape::ChainSeparator.split(line) {
+      let part = js_trim(part);
+      if is_skippable_bash_line(part) {
         continue;
       }
-      let words = shell_words(&command_line);
-      let text = simplify_words(&command_line, &words);
-      let score = bash_line_score(&command_line, &text, &words, index);
-      if best.as_ref().is_none_or(|(_, s)| score > *s) {
-        best = Some((text, score));
+      let start = part.as_ptr().addr() - syntax.as_ptr().addr();
+      let original = &raw[start..start + part.len()];
+      if part.contains('>')
+        || PreviewShape::Mutation
+          .find(part)
+          .is_some_and(|m| m.start() == 0)
+      {
+        return CodePreview::bash(descriptor(original));
       }
-      index += 1;
+      if let Some(capture) = PreviewShape::Heredoc.captures(part) {
+        let start = capture.end() - capture.get(0).map_or(0, str::len);
+        if let Some(delimiter) = capture.get(1).filter(|_| !part[..start].ends_with('<')) {
+          let tabs = capture.get(0).is_some_and(|m| m.starts_with("<<-"));
+          let body = heredoc_body(&mut command, delimiter, tabs);
+          if nested.is_none() {
+            nested = preview_heredoc(part, body).filter(|p| !p.text.is_empty());
+          }
+        }
+      }
+      first.get_or_insert(original);
     }
   }
-  CodePreview::bash(best.map_or(String::new(), |(text, _)| descriptor(&text)))
+  nested.unwrap_or_else(|| CodePreview::bash(first.map_or_else(String::new, descriptor)))
 }
 
 #[cfg(test)]

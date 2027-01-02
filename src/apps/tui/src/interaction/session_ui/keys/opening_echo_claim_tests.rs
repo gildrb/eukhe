@@ -61,6 +61,7 @@ fn plain_editor_keys_stay_unclaimed_by_default() {
 #[test]
 fn opening_echo_handles_a_visible_prediction_before_the_session_is_ready() {
   let mut editor = Editor::prompt();
+  editor.add_to_history("please");
   editor.set_text("ple");
   assert!(!opening_echo_key_claimed(
     editor.keybindings(),

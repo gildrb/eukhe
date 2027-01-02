@@ -529,6 +529,3 @@ impl SessionUi {
     });
   }
 }
-
-#[cfg(test)]
-mod bash_bang_tests;

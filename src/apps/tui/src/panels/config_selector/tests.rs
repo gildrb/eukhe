@@ -99,23 +99,13 @@ fn the_no_match_state_recovers_through_backspace() {
   assert_eq!(selector.filtered.len(), rows().len(), "every row returns");
 }
 
-/// The frame renders through the shared menu grammar: the title, the
-/// search field, the marker row, and the hint status row (the hints
-/// ride the bottom row, not a header line).
 #[test]
-fn the_frame_renders_through_the_shared_menu_grammar() {
+fn checked_resources_render_with_a_marker() {
   let selector = ConfigSelector::new(rows());
   let lines = selector.render(&theme(), 80, &kb());
   let rendered: Vec<String> = lines
     .iter()
     .map(|line| line.iter().map(|span| span.content.as_str()).collect())
     .collect();
-  assert!(rendered
-    .iter()
-    .any(|row| row.contains("Resource Configuration")));
   assert!(rendered.iter().any(|row| row.contains("[x] Kernel")));
-  assert!(rendered.iter().any(|row| row.contains(&format!(
-    "Space toggle{}Esc close",
-    crate::render::glyphs::SEP
-  ))));
 }

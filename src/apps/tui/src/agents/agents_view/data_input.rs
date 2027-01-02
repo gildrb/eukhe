@@ -1,8 +1,8 @@
 use super::{
   build_rows, compute_rollups, filter_empty_sessions, filter_unified_sessions, parse_search_query,
   reconcile_unified_sessions, resolve_scope, resolve_selection, scope_ancestors, AgentsViewMode,
-  AgentsViewRow, AgentsViewScope, Composer, OpenedRow, PathBuf, RowKind, ScopeRoot, SelectionKey,
-  SessionSelection, Value, ANCHOR_LOADING_HINT,
+  AgentsViewRow, AgentsViewScope, Composer, OpenedRow, PathBuf, RowKind, SavedCatalogError,
+  ScopeRoot, SelectionKey, SessionSelection, Status, StatusKind, StatusTone, Value,
 };
 
 impl AgentsViewMode {
@@ -20,7 +20,10 @@ impl AgentsViewMode {
     self.scope_root = root;
     if scope.is_some() && self.scope_root.is_none() {
       self.scope_dropped = true;
-      self.set_status("Scope is no longer available; returned to the global view");
+      self.set_status_tone(
+        "Scope is no longer available; returned to the global view",
+        StatusTone::Warning,
+      );
     }
     let working = scoped.as_deref().unwrap_or(&records);
     let scope = self.options.scope.as_ref();
@@ -202,8 +205,13 @@ impl AgentsViewMode {
     self.saved_stream.clear();
   }
 
-  pub(super) fn settle_anchor_wait_on_saved_failure(&mut self) {
+  pub(super) fn apply_saved_failed(&mut self, error: &SavedCatalogError) {
     self.end_anchor_wait();
+    self.saved_fetch_failed = true;
+    self.status = Some(Status::transient(
+      &format!("Saved sessions unavailable: {error}"),
+      StatusKind::SavedFailure,
+    ));
   }
 
   pub(super) fn query_changed(&mut self, was_empty: bool) {
@@ -240,6 +248,9 @@ impl AgentsViewMode {
       .collect();
     self.saved_fetch_failed = false;
     self.saved_catalog_loaded = true;
+    self.retire_status(StatusKind::SavedFailure);
+    self.rebuild_rows();
+    self.end_anchor_wait();
   }
 
   pub(super) fn take_saved_fetch_rearm(&mut self) -> bool {
@@ -251,9 +262,7 @@ impl AgentsViewMode {
   }
 
   pub(super) fn clear_anchor_loading_hint(&mut self) {
-    if self.status_text() == Some(ANCHOR_LOADING_HINT) {
-      self.status = None;
-    }
+    self.retire_status(StatusKind::AnchorLoading);
   }
 
   pub(super) fn page_step(&self) -> usize {
@@ -302,7 +311,7 @@ impl AgentsViewMode {
         &mut self.incident_notice_state,
       )
     {
-      self.set_status("Incident notice dismissed");
+      self.set_status_tone("Incident notice dismissed", StatusTone::Muted);
       return;
     }
     if !has_query && matches("app.agents.rename") {
