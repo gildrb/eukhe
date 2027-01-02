@@ -533,6 +533,7 @@ fn quota_step(reset_ms: u64) -> eukhe_ai::providers::faux::FauxResponseStep {
 #[tokio::test]
 async fn a_parked_run_exits_one_and_says_until_when() {
   let dir = tempfile::TempDir::new().expect("tempdir");
+  std::fs::create_dir_all(dir.path().join("agent")).expect("agent dir");
   let storage = SessionStorage::Jsonl {
     dir: dir.path().join("sessions").join("parked"),
     fsync: false,

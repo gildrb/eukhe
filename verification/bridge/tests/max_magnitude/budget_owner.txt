@@ -1,0 +1,8 @@
+# budget_owner: op 0 reads a keyed flag and an amount at the wire maximum.
+call 0,0,0,
+call 0,1,{MAX},
+# An unknown op, a non-boolean flag, a number past the wire, and trailing input are refused.
+refuse 1,0,0,
+refuse 0,2,0,
+refuse 0,1,{LONG},
+refuse 0,1,0,0,

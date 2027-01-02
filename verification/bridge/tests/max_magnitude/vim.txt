@@ -1,0 +1,18 @@
+# vim: every state and command tag, including the largest valid pair.
+call 0,0,
+call 0,1,
+call 0,2,
+call 0,3,
+call 0,4,
+call 0,5,
+call 1,0,
+call 2,0,
+call 3,0,
+call 3,5,
+# A state or command tag past the wire, unknown tags, a number past the wire, and trailing input are refused.
+refuse {MAX},0,
+refuse 0,{MAX},
+refuse 4,0,
+refuse 0,6,
+refuse {LONG},0,
+refuse 0,0,1,

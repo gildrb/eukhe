@@ -226,7 +226,7 @@ async fn abort_and_deadline_drop_a_stalled_summary_without_placing_or_forwarding
       send.send((stream.clone(), signal)).expect("call receiver");
       stream
     });
-    fixture.models.set_provider(provider);
+    session.deps().models.set_provider(provider);
     tokio::time::timeout(Duration::from_secs(5), async {
       let task = root.compact(None, cx()).await.unwrap();
       let (stream, signal) = calls.recv().await.expect("summary request");

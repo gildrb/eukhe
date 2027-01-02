@@ -1,0 +1,16 @@
+# owner probes, restarts, jobs, spawns and queue results at their largest valid tags and flags.
+call 0,5,1,1,
+call 1,5,1,1,1,1,1,
+call 2,1,1,
+call 3,1,1,1,1,
+call 4,3,
+# Unknown tags, bad booleans, a number past the wire, and trailing input are refused.
+refuse 0,6,1,1,
+refuse 0,1,2,1,
+refuse 1,{MAX},0,1,0,0,0,
+refuse 2,2,1,
+refuse 3,2,0,0,0,
+refuse 4,4,
+refuse 5,
+refuse {LONG},
+refuse 2,1,1,0,

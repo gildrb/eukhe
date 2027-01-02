@@ -148,9 +148,9 @@ fn consume(state: &Path, request: &Action) -> Result<()> {
   match Decision::try_from((approval, review))? {
     Decision::Deny => bail!("no current, certified, unused approval for this delivery"),
     Decision::Spend => {
+      let plan = publish::prepare(state, &assessment.transaction)?;
       File::create_new(spent)?.sync_all()?;
       directory.sync_all()?;
-      let plan = publish::prepare(state, &assessment.transaction)?;
       plan.execute()
     }
   }

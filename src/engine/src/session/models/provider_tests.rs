@@ -558,7 +558,12 @@ async fn durable_limit_without_a_response_status_never_rotates_accounts() {
   two_faux_a_accounts(&fixture);
   fixture.faux_a.set_responses(vec![quota_step(3_600_000)]);
   let message = drive_launch(&fixture, "quota-launch").await;
-  assert_eq!(message.error_message.as_deref(), Some("429 rate limit"));
+  let error = message.error_message.as_deref().unwrap_or_default();
+  assert!(
+    error.starts_with("Provider requested a 1 h wait (3600s)") && error.ends_with("429 rate limit"),
+    "{error}"
+  );
+  assert!(fixture.runtime.quota_park().is_some());
   assert_eq!(fixture.faux_a.state().call_count, 1);
   assert_eq!(fixture.faux_b.state().call_count, 0);
   assert_eq!(fixture.runtime.account_switches(), []);

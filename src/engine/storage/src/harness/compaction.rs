@@ -407,6 +407,7 @@ async fn summarize(task: Current, runtime: Runtime, cx: Context) -> SessionResul
   }
   .simple_stream_options();
   options.stream.cache_retention = Some(CacheRetention::None);
+  options.stream.request.stream_idle_timeout_ms = Some(0.0);
   options.stream.max_tokens = Some(request_max_tokens(request.max_tokens)?);
   let attempt = deadline::Attempt {
     request: &request,

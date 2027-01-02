@@ -190,7 +190,11 @@ pub(super) fn manifest(root: &Path, entry: &str) -> io::Result<(String, Vec<Stri
     let implementation = code
       .iter()
       .any(|rules| path.starts_with(rules.path()) && rules.matched(path, false).is_ignore())
-      || (!protect.contains(path.as_path()) && path != &entry);
+      || (!protect.contains(path.as_path())
+        && path != &entry
+        && sources
+          .get(path)
+          .is_none_or(|module| module.imports.is_empty()));
     if path == &entry || !implementation {
       protect.insert(path.clone());
     }

@@ -308,10 +308,7 @@ pub(super) async fn run_request(
       ..launch
     };
     if !admits(&inner, serving, transmission) {
-      if let Some(clock) = timing_clock.as_mut() {
-        clock.failed(&message);
-      }
-      finish_error(&out, ErrorReason::Error, message);
+      finish_failure(inner, out, timing_clock, message, None, &settings).await;
       return;
     }
     let reference = model_reference(serving);

@@ -1,0 +1,10 @@
+# effect_owner: route flags and a full 13-field admit request at the wire maximum.
+call 0,1,1,
+call 1,13,1,1,1,1,{MAX},{MAX},{MAX},{MAX},{MAX},1,1,{MAX},{MAX},
+call 1,13,0,0,0,0,0,0,0,0,1,0,0,0,0,
+# Unknown tags, bad flags, a short list, a number past the wire, and trailing input are refused.
+refuse 2,1,1,
+refuse 1,13,2,1,1,1,0,0,0,0,0,1,1,0,0,
+refuse 1,12,1,1,1,1,0,0,0,0,0,1,1,0,
+refuse 1,{LONG},1,1,1,1,0,0,0,0,0,1,1,0,0,
+refuse 0,1,
