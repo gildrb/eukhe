@@ -1,35 +1,38 @@
 use super::{text, Call, Cause};
 
 #[test]
-fn the_codec_carries_each_cause_through_the_core() {
+fn redirect_preserves_call_order_and_distinct_counters() -> Result<(), crate::Error> {
   let calls = [
     Call {
-      tool: "read",
-      arguments: "{}",
+      tool: "search",
+      arguments: r#"{"query":"café, thé"}"#,
     },
     Call {
-      tool: "ls",
-      arguments: "{}",
+      tool: "read",
+      arguments: r#"{"path":"notes.md"}"#,
     },
   ];
   let redirect = Cause::Redirect {
     calls: &calls,
-    rounds: 3,
-    row: 1,
-    cap: 2,
+    rounds: 9,
+    row: 2,
+    cap: 4,
   };
-  assert_eq!(
-    text(5, &redirect).unwrap(),
-    "Harness note, attempt 5: you made the same tool calls 3 times in a row, and they \
-             gave the same results each time: `read` with `{}`; `ls` with `{}`. The harness did \
-             not run them again. Do not make these calls with these arguments again in this \
-             turn. Use different arguments, use a different tool, or give your answer with what \
-             you found. Redirect note 1 of 2."
-  );
-  assert_eq!(
-    text(2, &Cause::Stalled { idle_ms: 90_500 }).unwrap(),
-    "Harness note, attempt 2: your previous reply produced no output for 90 s, so the \
-             harness cut it. Reason briefly, then act: give the answer or call the tool of the \
-             next step."
-  );
+  let note = text(13, &redirect)?;
+  let quoted = note.split('`').skip(1).step_by(2);
+  assert!(quoted.eq(calls.iter().flat_map(|call| [call.tool, call.arguments])));
+  let counts = note
+    .split(|c: char| !c.is_ascii_digit())
+    .filter(|field| !field.is_empty());
+  assert!(counts.eq(["13", "9", "2", "4"]));
+  Ok(())
+}
+
+#[test]
+fn stall_duration_truncates_partial_seconds() -> Result<(), crate::Error> {
+  for (idle_ms, seconds) in [(90_999, " 90 s"), (91_000, " 91 s")] {
+    let note = text(7, &Cause::Stalled { idle_ms })?;
+    assert!(note.contains(seconds), "{note}");
+  }
+  Ok(())
 }

@@ -1,0 +1,6 @@
+call 0,FTT{MAX},
+call 0,FTT0,
+refuse {MAX},FTT0,
+refuse {LONG},FTT0,
+refuse 0,FTT{LONG},
+refuse 0,FTT0,1,

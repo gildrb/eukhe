@@ -1,0 +1,16 @@
+call NFN
+call NFH
+call NFD
+call NTH
+call BTD
+call ATH
+call MTD
+refuse {MAX}TD
+refuse M{MAX}D
+refuse MT{MAX}
+refuse MT
+refuse MTDD
+refuse TTTT
+refuse HTD
+refuse MND
+refuse MTA

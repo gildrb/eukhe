@@ -1,0 +1,5 @@
+call TFFFF1,{MAX},
+call TFFFF0,
+refuse TFFFF1,{LONG},
+refuse TFFFF0,{MAX},
+refuse TFFFF{MAX},

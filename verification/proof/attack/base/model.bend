@@ -30,36 +30,6 @@ def am.or_ff(a: Bool, -b: Bool, ea: {a == False{} : Bool}, eb: {b == False{} : B
     case False{}:
       eb
 
-def am.or_and_false(c: Bool, d: Bool) -> {Bool.or(c, Bool.and(d, False{})) == c : Bool}:
-  match c:
-    case True{}:
-      {==}
-    case False{}:
-      match d:
-        case True{}:
-          {==}
-        case False{}:
-          {==}
-
-def am.cert_bool(x: Bool, sh: Bool, cl: Bool, k: Bool) -> {Bool.and(x, Bool.or(Bool.and(sh, cl), Bool.and(cl, k))) == Bool.and(x, Bool.and(cl, Bool.or(sh, k))) : Bool}:
-  match x:
-    case True{}:
-      match sh:
-        case True{}:
-          match cl:
-            case True{}:
-              {==}
-            case False{}:
-              {==}
-        case False{}:
-          match cl:
-            case True{}:
-              {==}
-            case False{}:
-              {==}
-    case False{}:
-      {==}
-
 def am.survived_around(pre: List<&2, At.Outcome>, -post: List<&2, At.Outcome>) -> {True{} == At.survived(List.append(&2, At.Outcome, pre, At.Survived{} <> post)) : Bool}:
   match pre:
     case Nil{}:
@@ -81,20 +51,6 @@ def am.unsurvived(os: List<&2, At.Outcome>) -> {Bool.not(At.survived(os)) == Nat
         case At.Unrun{}:
           am.unsurvived(t)
 
-def am.cleans(os: List<&2, At.Outcome>) -> {At.cleans(os) == SA.cleans(os) : Nat}:
-  match os:
-    case Nil{}:
-      {==}
-    case Con{o, t}:
-      match o:
-        case At.Survived{}:
-          am.cleans(t)
-        case At.Clean{}:
-          %am.cleans(t) : {1n+At.cleans(t) == 1n+_ : Nat}
-          {==}
-        case At.Unrun{}:
-          am.cleans(t)
-
 def am.survived_unrun(pre: List<&2, At.Outcome>, -post: List<&2, At.Outcome>) -> {At.survived(List.append(&2, At.Outcome, pre, At.Unrun{} <> post)) == At.survived(List.append(&2, At.Outcome, pre, post)) : Bool}:
   match pre:
     case Nil{}:
@@ -103,62 +59,24 @@ def am.survived_unrun(pre: List<&2, At.Outcome>, -post: List<&2, At.Outcome>) ->
       %am.survived_unrun(t, post) : {Bool.or(At.is_survived(o), At.survived(List.append(&2, At.Outcome, t, At.Unrun{} <> post))) == Bool.or(At.is_survived(o), _) : Bool}
       {==}
 
-def am.cleans_unrun(pre: List<&2, At.Outcome>, -post: List<&2, At.Outcome>) -> {At.cleans(List.append(&2, At.Outcome, pre, At.Unrun{} <> post)) == At.cleans(List.append(&2, At.Outcome, pre, post)) : Nat}:
-  match pre:
-    case Nil{}:
-      {==}
-    case Con{+o, t}:
-      %am.cleans_unrun(t, post) : {At.cleans.add(At.is_clean(o), At.cleans(List.append(&2, At.Outcome, t, At.Unrun{} <> post))) == At.cleans.add(At.is_clean(o), _) : Nat}
-      {==}
-
-def am.cert_eq(-now: Nat, -gs: List<&2, St.Gauge>, -os1: List<&2, At.Outcome>, -os2: List<&2, At.Outcome>, es: {At.survived(os1) == At.survived(os2) : Bool}, ec: {At.cleans(os1) == At.cleans(os2) : Nat}) -> {At.certified(now, gs, os1) == At.certified(now, gs, os2) : Bool}:
-  %es : {At.certified(now, gs, os1) == Bool.and(Bool.not(_), Bool.or(St.certified(now, gs), Bool.and(St.clear(now, gs), Nat.is_le(At.needed(), At.cleans(os2))))) : Bool}
-  %ec : {At.certified(now, gs, os1) == Bool.and(Bool.not(At.survived(os1)), Bool.or(St.certified(now, gs), Bool.and(St.clear(now, gs), Nat.is_le(At.needed(), _)))) : Bool}
-  {==}
-
 def am.cert_survivor(-now: Nat, -gs: List<&2, St.Gauge>, pre: List<&2, At.Outcome>, -post: List<&2, At.Outcome>) -> {At.certified(now, gs, List.append(&2, At.Outcome, pre, At.Survived{} <> post)) == False{} : Bool}:
-  %am.survived_around(pre, post) : {Bool.and(Bool.not(_), Bool.or(St.certified(now, gs), Bool.and(St.clear(now, gs), Nat.is_le(At.needed(), At.cleans(List.append(&2, At.Outcome, pre, At.Survived{} <> post)))))) == False{} : Bool}
+  %am.survived_around(pre, post) : {Bool.and(Bool.not(_), St.certified(now, gs)) == False{} : Bool}
   {==}
 
-def am.blocked(cl: Bool, x: Bool, sh: Bool, -k: Bool, e: {cl == False{} : Bool}) -> {Bool.and(x, Bool.or(Bool.and(sh, cl), Bool.and(cl, k))) == False{} : Bool}:
-  match cl:
+def am.blocked(a: Bool, -b: Bool, blocked: {b == False{} : Bool}) -> {Bool.and(a, b) == False{} : Bool}:
+  match a:
     case True{}:
-      Logic.absurd_true({Bool.and(x, Bool.or(Bool.and(sh, True{}), Bool.and(True{}, k))) == False{} : Bool}, e)
+      blocked
     case False{}:
-      match x:
-        case True{}:
-          match sh:
-            case True{}:
-              {==}
-            case False{}:
-              {==}
-        case False{}:
-          {==}
+      {==}
 
 def am.cert_none(+now: Nat, +gs: List<&2, St.Gauge>) -> {At.certified(now, gs, Nil{}) == St.certified(now, gs) : Bool}:
-  am.or_and_false(St.certified(now, gs), St.clear(now, gs))
-
-def am.judge(sh: Bool, cl: Bool, -x: Bool, -k: Bool, esh: {sh == False{} : Bool}, ecl: {cl == True{} : Bool}) -> {Bool.and(x, Bool.or(Bool.and(sh, cl), Bool.and(cl, k))) == Bool.and(x, k) : Bool}:
-  match sh:
-    case True{}:
-      Logic.absurd_true({Bool.and(x, Bool.or(Bool.and(True{}, cl), Bool.and(cl, k))) == Bool.and(x, k) : Bool}, esh)
-    case False{}:
-      match cl:
-        case True{}:
-          {==}
-        case False{}:
-          Logic.absurd({Bool.and(x, Bool.or(Bool.and(False{}, False{}), Bool.and(False{}, k))) == Bool.and(x, k) : Bool}, ecl)
-
-def am.shown_false(+now: Nat, +gs: List<&2, St.Gauge>, none: {S.strongs(now, gs) == 0n : Nat}) -> {St.shown(now, gs) == False{} : Bool}:
-  %none : {St.shown(now, gs) == Bool.not(Nat.is_eq(_, 0n)) : Bool}
-  LS.sg.shown(now, gs)
+  {==}
 
 def am.certified(+now: Nat, +gs: List<&2, St.Gauge>, +os: List<&2, At.Outcome>) -> {At.certified(now, gs, os) == SA.certified(now, gs, os) : Bool}:
-  %am.unsurvived(os) : {At.certified(now, gs, os) == Bool.and(_, Bool.and(Nat.is_eq(S.blockers(now, gs), 0n), Bool.or(Bool.not(Nat.is_eq(S.strongs(now, gs), 0n)), Nat.is_le(2n, SA.cleans(os))))) : Bool}
-  %LS.sg.clear(now, gs) : {At.certified(now, gs, os) == Bool.and(Bool.not(At.survived(os)), Bool.and(_, Bool.or(Bool.not(Nat.is_eq(S.strongs(now, gs), 0n)), Nat.is_le(2n, SA.cleans(os))))) : Bool}
-  %LS.sg.shown(now, gs) : {At.certified(now, gs, os) == Bool.and(Bool.not(At.survived(os)), Bool.and(St.clear(now, gs), Bool.or(_, Nat.is_le(2n, SA.cleans(os))))) : Bool}
-  %am.cleans(os) : {At.certified(now, gs, os) == Bool.and(Bool.not(At.survived(os)), Bool.and(St.clear(now, gs), Bool.or(St.shown(now, gs), Nat.is_le(2n, _)))) : Bool}
-  am.cert_bool(Bool.not(At.survived(os)), St.shown(now, gs), St.clear(now, gs), Nat.is_le(2n, At.cleans(os)))
+  %am.unsurvived(os) : {At.certified(now, gs, os) == Bool.and(_, S.certified(now, gs)) : Bool}
+  %LS.sg.certified(now, gs) : {At.certified(now, gs, os) == Bool.and(Bool.not(At.survived(os)), _) : Bool}
+  {==}
 
 def am.label(+l: V.Label, +now: Nat, +gs: List<&2, St.Gauge>, +os: List<&2, At.Outcome>) -> {At.label(l, now, gs, os) == SA.label(l, now, gs, os) : St.Label}:
   match l:

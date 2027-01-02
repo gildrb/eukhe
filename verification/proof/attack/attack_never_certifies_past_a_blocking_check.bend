@@ -11,4 +11,4 @@ import ../strength/base/model.bend as LS
 import ./base/model.bend as LA
 
 def Attack.attack_never_certifies_past_a_blocking_check(now, gs, os, blocked):
-  LA.am.blocked(St.clear(now, gs), Bool.not(At.survived(os)), St.shown(now, gs), Nat.is_le(At.needed(), At.cleans(os)), blocked)
+  LA.am.blocked(Bool.not(At.survived(os)), St.certified(now, gs), LA.am.blocked(St.shown(now, gs), St.clear(now, gs), blocked))

@@ -1,7 +1,7 @@
 use eukhe_types::shell::ShellEffects;
 
 use super::shell::read_effects;
-use crate::wire::{Reader, WireError, Writer};
+use crate::wire::{read_bool, Reader, WireError, Writer};
 use crate::Entry;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -21,6 +21,11 @@ pub struct Tool {
 #[must_use]
 pub fn registry() -> Vec<Tool> {
   Entry::Runners.evaluate(Writer::new().tag(2), read_roster)
+}
+
+#[must_use]
+pub fn is_read_tool(name: &str) -> bool {
+  Entry::ReadTool.evaluate(Writer::new().prefix(name), read_bool)
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

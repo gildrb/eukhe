@@ -101,6 +101,16 @@ import ./laws/gateway_answer.bend as GatewayAnswer
 import ./laws/gateway_report.bend as GatewayReport
 import ./laws/gateway_backoff.bend as GatewayBackoff
 import ./laws/slash_suggest.bend as SlashSuggest
+import ./laws/prediction.bend as Prediction
+import ./laws/prediction_order.bend as PredictionOrder
+import ./laws/text_match.bend as TextMatch
+import ./laws/review.bend as Review
+import ./laws/delivery.bend as Delivery
+import ./laws/read_tool.bend as ReadTool
+import ./laws/transmission.bend as Transmission
+import ./laws/trial_winner.bend as TrialWinner
+import ./laws/probe_schedule.bend as ProbeSchedule
+import ./laws/compact_deadline.bend as CompactDeadline
 import ./laws/gateway_commands.bend as GatewayCommands
 import ./laws/doc_commit.bend as DocCommit
 import ./laws/doc_commit/exact.bend as DocCommitExact
@@ -230,3 +240,5 @@ import ./laws/work_left.bend as WorkLeft
 import ./laws/autonomous.bend as Autonomous
 import ./laws/worker_queue.bend as WorkerQueue
 import ./laws/trial_gate.bend as TrialGate
+import ./laws/vim.bend as Vim
+import ./laws/vim_buffer.bend as VimBuffer

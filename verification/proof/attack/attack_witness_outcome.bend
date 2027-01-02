@@ -8,19 +8,15 @@ def Attack.attack_witness_outcome(real, ran, passes, replacement, agrees):
         case False{}:
           {==}
         case True{}:
-          match passes:
-            case False{}:
+          match agrees:
+            case None{}:
               {==}
-            case True{}:
-              match agrees:
-                case None{}:
+            case Some{yes}:
+              match yes:
+                case True{}:
                   {==}
-                case Some{yes}:
-                  match yes:
-                    case True{}:
-                      {==}
-                    case False{}:
-                      {==}
+                case False{}:
+                  {==}
     case False{}:
       match ran:
         case False{}:

@@ -1,0 +1,15 @@
+call ZZ
+call ZO
+call ZM
+call OZ
+call OO
+call OM
+call MZ
+call MO
+call MM
+refuse {MAX}O
+refuse O{MAX}
+refuse XO
+refuse OX
+refuse O
+refuse OZO

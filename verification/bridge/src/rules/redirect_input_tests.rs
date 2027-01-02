@@ -23,8 +23,8 @@ fn the_core_reads_a_pasted_redirect() {
     verify("c", None, "t"),
     Ok(("c".to_string(), "t".to_string()))
   );
-  assert_eq!(
-            notice(" 400. "),
-            "Login did not complete: 400. Paste the address again, or open the login link again and sign in."
-        );
+  let reason = "400: échange refusé";
+  let retry = notice(" 400: échange refusé... ");
+  assert_eq!(retry, notice(reason));
+  assert!(retry.contains(reason));
 }

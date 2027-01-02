@@ -2,7 +2,6 @@ import Base
 import ../bend/verify.bend as V
 import ../bend/strength.bend as St
 import ../bend/attack.bend as At
-import ../spec/verified/strength.bend as S
 import ../bend/ffi_attack.bend as FA
 import ../bend/wire.bend as Wr
 import ../spec/verified/attack.bend as SA
@@ -49,42 +48,16 @@ def ap_is_clean(o: At.Outcome) -> Bool:
     case At.Unrun{}:
       False{}
 
-def ap_none_survived(os: List<&2, At.Outcome>) -> Bool:
-  match os:
-    case Nil{}:
-      True{}
-    case Con{o, t}:
-      match o:
-        case At.Survived{}:
-          False{}
-        case At.Clean{}:
-          ap_none_survived(t)
-        case At.Unrun{}:
-          ap_none_survived(t)
-
-def ap_clean_count(os: List<&2, At.Outcome>) -> Nat:
-  match os:
-    case Nil{}:
-      0n
-    case Con{o, t}:
-      match o:
-        case At.Survived{}:
-          ap_clean_count(t)
-        case At.Clean{}:
-          1n+ap_clean_count(t)
-        case At.Unrun{}:
-          ap_clean_count(t)
-
-def ap_witness(f: At.Finding, +ran: Bool, +passes: Bool, +real: Bool, +replacement: Bool, +agrees: Maybe<&2, Bool>) -> Bool:
+def ap_witness(f: At.Finding, ran: Bool, real: Bool, disputed: Bool, agrees: Maybe<&2, Bool>) -> Bool:
   match f:
     case At.Counterexample{}:
-      Bool.and(ran, Bool.and(passes, Bool.and(real, ap_agreed(agrees))))
+      Bool.and(ran, Bool.and(real, ap_agreed(agrees)))
     case At.Tested{At.Survived{}}:
-      Bool.and(ran, Bool.and(passes, Bool.and(Bool.not(real), Bool.and(replacement, ap_agreed(agrees)))))
+      Bool.and(ran, Bool.and(Bool.not(real), Bool.and(disputed, ap_agreed(agrees))))
     case At.Tested{At.Clean{}}:
-      Bool.and(ran, Bool.or(Bool.not(passes), Bool.or(Bool.not(Bool.or(real, replacement)), ap_rejected(agrees))))
+      Bool.and(ran, Bool.or(Bool.not(disputed), ap_rejected(agrees)))
     case At.Tested{At.Unrun{}}:
-      Bool.or(Bool.not(ran), Bool.and(passes, Bool.and(Bool.or(real, replacement), ap_silent(agrees))))
+      Bool.or(Bool.not(ran), Bool.and(disputed, ap_silent(agrees)))
 
 law attack_witness_outcome:
   for +real: Bool
@@ -92,7 +65,7 @@ law attack_witness_outcome:
   for +passes: Bool
   for +replacement: Bool
   for +agrees: Maybe<&2, Bool>
-  {ap_witness(At.finding(real, At.Run{ran, passes, replacement, agrees}), ran, passes, real, replacement, agrees) == True{} : Bool}
+  {ap_witness(At.finding(real, At.Run{ran, passes, replacement, agrees}), ran, real, Bool.or(real, Bool.and(passes, replacement)), agrees) == True{} : Bool}
 
 law attack_refutation_result:
   for +now: Nat
@@ -152,13 +125,12 @@ law attack_unrun_changes_nothing:
   for +post: List<&2, At.Outcome>
   {At.certified(now, gs, List.append(&2, At.Outcome, pre, At.Unrun{} <> post)) == At.certified(now, gs, List.append(&2, At.Outcome, pre, post)) : Bool}
 
-law attack_judge_only_counts_clean:
+law attack_never_promotes:
   for +now: Nat
   for +gs: List<&2, St.Gauge>
   for +os: List<&2, At.Outcome>
-  for none: {S.strongs(now, gs) == 0n : Nat}
-  for clear: {St.clear(now, gs) == True{} : Bool}
-  {At.certified(now, gs, os) == Bool.and(ap_none_survived(os), Nat.is_le(2n, ap_clean_count(os))) : Bool}
+  for uncertified: {St.certified(now, gs) == False{} : Bool}
+  {At.certified(now, gs, os) == False{} : Bool}
 
 law attack_label_none_is_strength:
   for +l: V.Label
@@ -215,8 +187,8 @@ law attack_exit_is_spec:
 
 law attack_example:
   {[At.outcome(At.Run{True{}, True{}, True{}, Some{True{}}}), At.outcome(At.Run{True{}, True{}, True{}, Some{False{}}}), At.outcome(At.Run{True{}, True{}, True{}, None{}}), At.outcome(At.Run{True{}, False{}, True{}, Some{True{}}}), At.outcome(At.Run{True{}, True{}, False{}, Some{True{}}}), At.outcome(At.Run{False{}, True{}, True{}, Some{True{}}})] == [At.Survived{}, At.Clean{}, At.Unrun{}, At.Clean{}, At.Clean{}, At.Unrun{}] : List<&2, At.Outcome>} &
-  {[At.label(V.Passed{}, 7n, [St.Gauge{St.Needs{80n}, St.Measured{23n, 24n, 24n, 7n}}], []), At.label(V.Passed{}, 7n, [St.Gauge{St.Needs{80n}, St.Measured{23n, 24n, 24n, 7n}}], [At.Clean{}, At.Survived{}]), At.label(V.Passed{}, 7n, [St.Gauge{St.Exempt{}, St.Unmeasured{}}], [At.Clean{}]), At.label(V.Passed{}, 7n, [St.Gauge{St.Exempt{}, St.Unmeasured{}}], [At.Clean{}, At.Unrun{}, At.Clean{}]), At.label(V.Passed{}, 7n, [St.Gauge{St.Needs{80n}, St.Measured{0n, 12n, 12n, 7n}}], [At.Clean{}, At.Clean{}]), At.label(V.Verified{}, 7n, [St.Gauge{St.Waived{}, St.Unmeasured{}}], [At.Clean{}, At.Clean{}, At.Survived{}]), At.label(V.Failed{}, 7n, [St.Gauge{St.Needs{80n}, St.Measured{23n, 24n, 24n, 7n}}], [At.Clean{}, At.Clean{}])] == [St.Passed{}, St.Uncertified{}, St.Uncertified{}, St.Passed{}, St.Uncertified{}, St.Uncertified{}, St.Failed{}] : List<&2, St.Label>} &
-  {[At.exit(0n, 7n, [V.Judged{V.Confirmed{}, 7n}], [St.Gauge{St.Needs{80n}, St.Measured{23n, 24n, 24n, 7n}}], [At.Survived{}]), At.exit(0n, 7n, [V.Judged{V.Confirmed{}, 7n}], [St.Gauge{St.Needs{80n}, St.Measured{23n, 24n, 24n, 7n}}], [At.Clean{}]), At.exit(0n, 7n, [], [], [At.Survived{}]), At.exit(0n, 7n, [V.Judged{V.Refuted{}, 7n}], [St.Gauge{St.Needs{80n}, St.Measured{23n, 24n, 24n, 7n}}], []), At.exit(2n, 7n, [V.Judged{V.Confirmed{}, 7n}], [St.Gauge{St.Needs{80n}, St.Measured{23n, 24n, 24n, 7n}}], [At.Survived{}]), At.exit(0n, 7n, [V.Judged{V.Confirmed{}, 7n}], [St.Gauge{St.Exempt{}, St.Unmeasured{}}], [At.Clean{}, At.Clean{}])] == [3n, 0n, 0n, 1n, 2n, 0n] : List<&2, Nat>}
+  {[At.label(V.Passed{}, 7n, [St.Gauge{St.Needs{80n}, St.Measured{23n, 24n, 24n, 7n}}], []), At.label(V.Passed{}, 7n, [St.Gauge{St.Needs{80n}, St.Measured{23n, 24n, 24n, 7n}}], [At.Clean{}, At.Survived{}]), At.label(V.Passed{}, 7n, [St.Gauge{St.Exempt{}, St.Unmeasured{}}], [At.Clean{}]), At.label(V.Passed{}, 7n, [St.Gauge{St.Exempt{}, St.Unmeasured{}}], [At.Clean{}, At.Unrun{}, At.Clean{}]), At.label(V.Passed{}, 7n, [St.Gauge{St.Needs{80n}, St.Measured{0n, 12n, 12n, 7n}}], [At.Clean{}, At.Clean{}]), At.label(V.Verified{}, 7n, [St.Gauge{St.Waived{}, St.Unmeasured{}}], [At.Clean{}, At.Clean{}, At.Survived{}]), At.label(V.Failed{}, 7n, [St.Gauge{St.Needs{80n}, St.Measured{23n, 24n, 24n, 7n}}], [At.Clean{}, At.Clean{}])] == [St.Passed{}, St.Uncertified{}, St.Uncertified{}, St.Uncertified{}, St.Uncertified{}, St.Uncertified{}, St.Failed{}] : List<&2, St.Label>} &
+  {[At.exit(0n, 7n, [V.Judged{V.Confirmed{}, 7n}], [St.Gauge{St.Needs{80n}, St.Measured{23n, 24n, 24n, 7n}}], [At.Survived{}]), At.exit(0n, 7n, [V.Judged{V.Confirmed{}, 7n}], [St.Gauge{St.Needs{80n}, St.Measured{23n, 24n, 24n, 7n}}], [At.Clean{}]), At.exit(0n, 7n, [], [], [At.Survived{}]), At.exit(0n, 7n, [V.Judged{V.Refuted{}, 7n}], [St.Gauge{St.Needs{80n}, St.Measured{23n, 24n, 24n, 7n}}], []), At.exit(2n, 7n, [V.Judged{V.Confirmed{}, 7n}], [St.Gauge{St.Needs{80n}, St.Measured{23n, 24n, 24n, 7n}}], [At.Survived{}]), At.exit(0n, 7n, [V.Judged{V.Confirmed{}, 7n}], [St.Gauge{St.Exempt{}, St.Unmeasured{}}], [At.Clean{}, At.Clean{}])] == [3n, 0n, 0n, 1n, 2n, 3n] : List<&2, Nat>}
 
 law attack_entry_answers:
   for +q: FA.Req
@@ -247,4 +219,4 @@ law attack_entry_leftover_refused:
   {FA.ffi(SAW.w_req(q, SCon{c, r})) == Wr.err("attack: malformed request") : String}
 
 law attack_entry_example:
-  {[FA.ffi("0,TTT1,T"), FA.ffi("0,TTT0,"), FA.ffi("0,TFT1,T"), FA.ffi("0,FTT1,T"), FA.ffi("1,3,7,1,2,80,1,23,24,24,7,1,0,"), FA.ffi("1,3,7,1,2,80,1,23,24,24,7,0,"), FA.ffi("1,3,7,1,0,0,2,1,1,"), FA.ffi("1,3,7,1,0,0,1,1,"), FA.ffi("2,0,7,1,1,0,7,1,2,80,1,23,24,24,7,1,0,"), FA.ffi("2,0,7,1,1,0,7,1,2,80,1,23,24,24,7,0,"), FA.ffi("3,"), FA.ffi("0,TTX0,"), FA.ffi("1,3,7,0,1,3,"), FA.ffi("0,TTT0,x")] == ["0,", "2,", "1,", "2,", "4,", "3,", "3,", "4,", "3,", "0,", Wr.err("attack: malformed request"), Wr.err("attack: malformed request"), Wr.err("attack: malformed request"), Wr.err("attack: malformed request")] : List<&2, String>}
+  {[FA.ffi("0,TTT1,T"), FA.ffi("0,TTT0,"), FA.ffi("0,TFT1,T"), FA.ffi("0,FTT1,T"), FA.ffi("1,3,7,1,2,80,1,23,24,24,7,1,0,"), FA.ffi("1,3,7,1,2,80,1,23,24,24,7,0,"), FA.ffi("1,3,7,1,0,0,2,1,1,"), FA.ffi("1,3,7,1,0,0,1,1,"), FA.ffi("2,0,7,1,1,0,7,1,2,80,1,23,24,24,7,1,0,"), FA.ffi("2,0,7,1,1,0,7,1,2,80,1,23,24,24,7,0,"), FA.ffi("3,"), FA.ffi("0,TTX0,"), FA.ffi("1,3,7,0,1,3,"), FA.ffi("0,TTT0,x")] == ["0,", "2,", "1,", "2,", "4,", "3,", "4,", "4,", "3,", "0,", Wr.err("attack: malformed request"), Wr.err("attack: malformed request"), Wr.err("attack: malformed request"), Wr.err("attack: malformed request")] : List<&2, String>}

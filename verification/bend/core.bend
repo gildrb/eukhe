@@ -25,6 +25,7 @@ import ./ffi_child_env.bend as ffi_child_env
 import ./ffi_codemode_id.bend as ffi_codemode_id
 import ./ffi_color.bend as ffi_color
 import ./ffi_command.bend as ffi_command
+import ./ffi_compact_deadline.bend as ffi_compact_deadline
 import ./ffi_compactor.bend as ffi_compactor
 import ./ffi_config.bend as ffi_config
 import ./ffi_cron.bend as ffi_cron
@@ -35,6 +36,7 @@ import ./ffi_dash.bend as ffi_dash
 import ./ffi_dash_access.bend as ffi_dash_access
 import ./ffi_dash_policy.bend as ffi_dash_policy
 import ./ffi_default_model.bend as ffi_default_model
+import ./ffi_delivery.bend as ffi_delivery
 import ./ffi_director.bend as ffi_director
 import ./ffi_doc_commit.bend as ffi_doc_commit
 import ./ffi_doc_glob.bend as ffi_doc_glob
@@ -90,9 +92,13 @@ import ./ffi_overflow.bend as ffi_overflow
 import ./ffi_package_source.bend as ffi_package_source
 import ./ffi_path_own.bend as ffi_path_own
 import ./ffi_path_policy.bend as ffi_path_policy
+import ./ffi_prediction.bend as ffi_prediction
+import ./ffi_prediction_order.bend as ffi_prediction_order
 import ./ffi_privacy.bend as ffi_privacy
+import ./ffi_probe_schedule.bend as ffi_probe_schedule
 import ./ffi_progress.bend as ffi_progress
 import ./ffi_quirks.bend as ffi_quirks
+import ./ffi_read_tool.bend as ffi_read_tool
 import ./ffi_rebase.bend as ffi_rebase
 import ./ffi_redirect_input.bend as ffi_redirect_input
 import ./ffi_refine_plan.bend as ffi_refine_plan
@@ -101,6 +107,7 @@ import ./ffi_restart_turn.bend as ffi_restart_turn
 import ./ffi_retry.bend as ffi_retry
 import ./ffi_retry_idle.bend as ffi_retry_idle
 import ./ffi_retry_note.bend as ffi_retry_note
+import ./ffi_review.bend as ffi_review
 import ./ffi_revive.bend as ffi_revive
 import ./ffi_rlm_query.bend as ffi_rlm_query
 import ./ffi_run.bend as ffi_run
@@ -123,6 +130,7 @@ import ./ffi_strength.bend as ffi_strength
 import ./ffi_submission.bend as ffi_submission
 import ./ffi_supervise.bend as ffi_supervise
 import ./ffi_task_life.bend as ffi_task_life
+import ./ffi_text_match.bend as ffi_text_match
 import ./ffi_theme.bend as ffi_theme
 import ./ffi_thread.bend as ffi_thread
 import ./ffi_timeouts.bend as ffi_timeouts
@@ -133,12 +141,15 @@ import ./ffi_tool_call.bend as ffi_tool_call
 import ./ffi_tool_result.bend as ffi_tool_result
 import ./ffi_tool_surface.bend as ffi_tool_surface
 import ./ffi_tools.bend as ffi_tools
+import ./ffi_transmission.bend as ffi_transmission
 import ./ffi_tree.bend as ffi_tree
 import ./ffi_trial_gate.bend as ffi_trial_gate
+import ./ffi_trial_winner.bend as ffi_trial_winner
 import ./ffi_tui_color.bend as ffi_tui_color
 import ./ffi_undo.bend as ffi_undo
 import ./ffi_verify.bend as ffi_verify
 import ./ffi_verify_defaults.bend as ffi_verify_defaults
+import ./ffi_vim.bend as ffi_vim
 import ./ffi_wait_any.bend as ffi_wait_any
 import ./ffi_wait_race.bend as ffi_wait_race
 import ./ffi_wire.bend as ffi_wire
@@ -423,6 +434,28 @@ def ffi.go(+entry: U32, input: String) -> String:
       ffi_doc_page.ffi(input)
     case 485:
       ffi_trial_gate.ffi(input)
+    case 486:
+      ffi_prediction.ffi(input)
+    case 487:
+      ffi_prediction_order.ffi(input)
+    case 488:
+      ffi_text_match.ffi(input)
+    case 489:
+      ffi_review.ffi(input)
+    case 490:
+      ffi_delivery.ffi(input)
+    case 491:
+      ffi_read_tool.ffi(input)
+    case 492:
+      ffi_transmission.ffi(input)
+    case 493:
+      ffi_trial_winner.ffi(input)
+    case 494:
+      ffi_probe_schedule.ffi(input)
+    case 495:
+      ffi_compact_deadline.ffi(input)
+    case 496:
+      ffi_vim.ffi(input)
     case _:
       W.err("unknown entry")
 
