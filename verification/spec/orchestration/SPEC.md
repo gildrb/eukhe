@@ -1,7 +1,6 @@
 # orchestration (spec): orchestration at scale
 
-Status: spec only. Nothing below is implemented; no law named in section 4
-exists yet. Ids `O1..O14` are provisional.
+Status: spec-only pillar; not built as specified. Last reconciled against the current tree on 2027-01-02. Existing pieces are listed in section 3; per-requirement coverage is in section 10. None of the proposed law names in section 4 exists yet. Ids `O1..O14` are provisional: `O1..O13` already name the landed once/effects requirements in `verification/spec/README.md`, so this pillar needs fresh ids before it lands.
 
 Many agents, loops and workflows run at once and nobody watches them. Each
 gets its turn; none waits forever; no two wait on each other; no message is
@@ -36,7 +35,7 @@ bounded mailbox with returns.
   **returned**: the sender is told it could not be delivered, and why.
 - **wait-for**: a waits for b when a cannot go on until b does something.
 - **act**: a tool call with its result, or an accepted progress note (the
-  work ledger of `bend/progress.bend`).
+  work ledger of `verification/bend/progress.bend`).
 
 ## 2. Requirements
 
@@ -59,51 +58,87 @@ bounded mailbox with returns.
 
 ## 3. What exists in eukhe
 
-### eukhe (origin/merge/main-into-client-sdk)
+### Current tree
 
 |Area|What it decides today|Where|
 |---|---|---|
-|provider admission|Per provider: at most `providerMaxInFlight` requests; FIFO per class; a background request only while no interactive one holds or waits; on a capped provider an interactive request preempts background holders; past `providerMaxQueued` (64) the next request fails at once.|`bend/admission.bend`, `laws/admission.bend` (`admission_capacity`, `admission_fifo`, `admission_no_lost_wakeup`, `admission_preempts`, `admission_every_ticket_ends`), `crates/eukhe-core/src/admission.rs`|
-|agent tree|An agent works alone or splits into exactly two children, each owning a scope; a running child holds its whole limit and a settled one charges its parent what its subtree spent.|`bend/agent_tree.bend`, `laws/agent_tree.bend` (R1)|
-|workflow|A run's concurrency semaphore, agent budget, resume cache; a failure spares siblings.|`bend/workflow.bend`, `laws/workflow/` (56)|
-|sub-model calls|`rlm.query` batches: budget, then concurrency cap, then waves covering every call once, in order.|`bend/rlm_query.bend` (R3)|
-|messages|An agent messages only its parent and its children; an admitted message is queued, taken or wakes a parked target, never dropped.|`bend/kin.bend`, `spec/agents/kin.bend` (A3)|
-|reports|Each subagent reports exactly once; the report is resubmitted under a new id when withdrawn; a stalled or unreachable child is detected.|`bend/child.bend`, `laws/child/` (R2)|
-|submissions|A submission is queued, placed, then done or unanswered, and never moves back.|`bend/submission.bend`|
-|waits|A wait ends once, by its event, its deadline or a cancel; a wait-any is refused when nothing runs, capped at 30 minutes; a settled job's result is delivered once.|`bend/wait.bend`, `bend/wait_any.bend`, `spec/durable/wait_any.bend` (D4)|
-|tasks|Joins follow failFast or allSettled; an abort marks exactly the owned live tasks; the durable scheduler keeps its wait-for graph acyclic (Rust).|`spec/durable/task_life.bend` (D3), `crates/eukhe-durable/src/harness/scheduler/execution.rs:497-578`|
-|jobs|A job's feed, kill and blocking wait; whether its end wakes the session.|`bend/job.bend`, `bend/job_notice.bend` (D6)|
-|supervisor|Restart budget with backoff; an orphaned worker hands its work over; busy evidence and boot revival; idle shutdown commits only when every gate is closed.|`bend/supervise.bend`, `bend/orphan.bend`, `bend/revive.bend`, `bend/launcher.bend`|
-|daemon back-pressure|One worker accepts 128 in-flight requests, then answers `worker_overloaded`; a client connection runs 64 commands and holds 32768 outbound frames; the event ring holds 4096 and drops for a reader that lags; control routes and watches take no permit.|`crates/eukhe-daemon/src/backpressure.rs` (Rust only, no law)|
+|provider admission|Per provider: at most `providerMaxInFlight` requests (unlimited when unset); FIFO per class; a background request only while no interactive request holds or waits; on a capped provider an interactive request preempts background holders; past `providerMaxQueued` (default 64) the next offer is refused at once (`AdmissionRejected`, queue full). Laws: `admission_capacity`, `admission_fifo`, `admission_no_lost_wakeup`, `admission_preempts`, `admission_every_ticket_ends`, `admission_background_yields`.|`verification/bend/admission.bend`, `verification/bend/ffi_admission.bend`, `verification/laws/admission.bend`, `src/engine/src/session/admission.rs`, `src/engine/src/session/admission/live.rs`, `src/engine/src/session/admission/offer.rs`, `src/runtime/daemon/src/models/provider_admission.rs`|
+|agent tree|An agent works alone or splits into exactly two children, each owning a scope; configured `max_depth`, `max_nodes`, budget room and deadline bound splits and child halves; a settled child charges its parent its subtree spend; cancel/fail quiet the subtree; read-only help leaves crown the tree without a write scope.|`verification/bend/agent_tree.bend`, `verification/bend/ffi_agent_tree.bend`, `verification/spec/agents/agent_tree.bend`, `verification/laws/agent_tree.bend`, `src/engine/src/orchestration/children/tree/mod.rs`, `src/engine/src/orchestration/children/task.rs`|
+|workflow|A workflow run's concurrency is its size's limit (3, 6 or 12) capped by `subagentMaxConcurrency`; ended calls replay, live calls reattach, cached answered calls reuse, uncached calls spawn within the pool; a failure spares siblings. The Bend model keeps a finite call pool, while current `WorkflowLimits` exposes only `concurrency`.|`verification/bend/workflow.bend`, `verification/bend/workflow_admission.bend`, `verification/laws/workflow/model.bend`, `verification/laws/workflow_admission.bend`, `src/engine/src/orchestration/workflow/mod.rs`, `src/engine/src/orchestration/workflow/size.rs`, `src/engine/src/orchestration/workflow/run_task.rs`, `src/protocol/types/src/workflow.rs`|
+|sub-model calls|`rlm.query`/`query_batch`: query budget first, then the concurrency cap and width cap, then waves covering every call once, in order; a result cut stays UTF-8 safe and within `max_bytes`.|`verification/bend/rlm_query.bend`, `verification/bend/ffi_rlm_query.bend`, `verification/laws/rlm_query.bend`, `verification/spec/rlm/query.bend`, `src/engine/src/execution/rlm/query.rs`|
+|messages|Family messages go only to a parent or an own child (not self or across trees); an admitted message is queued while the target is busy, delivered when idle, and wakes a parked target (the compiled kin landing). Rust also has direct peer sends (`agent_message.send_peer`) and a children-only `target="all"` broadcast outside the kin relation laws, caps pending messages per target at 20 and message size at 16,384 chars, but has no duplicate-id check or return-with-reason rule.|`verification/bend/kin.bend`, `verification/bend/ffi_kin.bend`, `verification/laws/kin.bend`, `verification/spec/agents/kin.bend`, `src/engine/src/orchestration/agent_messaging.rs`, `src/runtime/daemon/src/transport/agent_message_delivery.rs`, `src/runtime/daemon/src/agent_message_ingest.rs`, `src/runtime/daemon/src/agent_messaging/message.rs`|
+|reports|Each subagent reports exactly once; a withdrawn report is resubmitted under a new id; a stalled or unreachable child is detected and reported.|`verification/bend/child.bend`, `verification/laws/child/model.bend`, `verification/laws/child/run.bend`, `verification/laws/child/entry.bend`, `src/engine/src/orchestration/children/task.rs`, `src/engine/src/orchestration/children/watch.rs`, `src/runtime/daemon/src/rlm_children/durable_host.rs`|
+|submissions|A submission is queued, placed, then done or unanswered, and never moves back.|`verification/bend/submission.bend`, `verification/laws/submission.bend`, `verification/spec/durable/task_life.bend`, `src/engine/src/session/submission.rs`, `src/engine/src/session/submission/queue.rs`, `src/engine/storage/src/harness/inbox.rs`|
+|waits|A wait ends once, by its event, its deadline or a cancel; wait-any refuses a wait on nothing and caps at 30 minutes; a settled job's result is delivered once; a child watch ends on a settled child.|`verification/bend/wait.bend`, `verification/bend/wait_any.bend`, `verification/laws/wait.bend`, `verification/laws/wait_any.bend`, `verification/laws/job_wait.bend`, `verification/spec/durable/wait_any.bend`, `src/engine/src/execution/rlm/wait.rs`, `src/engine/src/orchestration/children/watch.rs`|
+|tasks|Joins follow failFast or allSettled; an abort marks exactly the owned live tasks; the durable scheduler keeps checkpoints and outcomes across resume and refuses a join that would form a wait cycle among tasks (Rust).|`verification/spec/durable/task_life.bend`, `verification/laws/task_life.bend`, `src/engine/storage/src/harness/scheduler/execution.rs`, `src/engine/storage/src/harness/scheduler/cascade.rs`, `src/engine/storage/src/harness/scheduler/state.rs`|
+|jobs|A job's feed, kill and blocking wait; an agent-stopped or result-taken job never wakes the session while other ends do; a rewind stops orphaned jobs.|`verification/bend/job.bend`, `verification/bend/job_notice.bend`, `verification/laws/job.bend`, `verification/laws/job_wait.bend`, `verification/laws/job_notice.bend`, `verification/spec/durable/job_notice.bend`, `src/engine/src/orchestration/jobs/mod.rs`, `src/engine/src/execution/rlm/jobs.rs`, `src/runtime/daemon/src/job_notices.rs`|
+|supervisor|Restart budget with backoff; an orphaned worker hands over resumable work and exits when its window is due; stale busy evidence vetoes boot revival; idle shutdown commits only when every gate is closed.|`verification/bend/supervise.bend`, `verification/bend/orphan.bend`, `verification/bend/revive.bend`, `verification/bend/launcher.bend`, `verification/laws/supervise.bend`, `verification/laws/orphan.bend`, `verification/laws/revive.bend`, `verification/laws/launcher.bend`, `src/runtime/daemon/src/supervisor/restart_budget.rs`, `src/runtime/daemon/src/supervisor/revival_gate.rs`, `src/runtime/daemon/src/supervisor/idle_shutdown.rs`, `src/runtime/daemon/src/supervisor/adoption.rs`, `src/runtime/daemon/src/hosting/supervisor_lost.rs`, `src/runtime/daemon/src/hosting/work_gate.rs`|
+|daemon back-pressure|One worker holds 128 in-flight client permits then answers `worker_overloaded`; a client connection dispatches 64 commands and holds 32768 outbound frames; the broadcast event ring and targeted event queue each hold 4096 and drop (logging a lag) for a lagging reader; control and watch routes take no worker permit, though a full worker command channel makes them wait until timeout; no law covers these Rust constants.|`src/runtime/daemon/src/transport/backpressure.rs`, `src/runtime/daemon/src/supervisor/routing.rs`, `src/runtime/daemon/src/supervisor/clients.rs`, `src/runtime/daemon/src/supervisor/subscribers.rs`, `src/runtime/daemon/src/supervisor.rs`, `src/runtime/daemon/src/protocol.rs`, `src/runtime/daemon/src/worker/connection.rs`|
 
 Gaps against the requirements:
 
-1. No limit across trees and no fairness. Provider admission is one FIFO
-   per class for the whole daemon: a tree that queues a hundred requests
-   is served before another tree's first (O4). On a capped provider a steady
-   interactive load keeps every background request waiting
-   (`admission_background_yields`) (O5).
-2. No daemon-wide limit on live agents or workers: each active session is a
-   process, and only the per-family cap bounds them (O1).
-3. Queues without a bound: the session inbox (`pi.inbox`) and the kin
-   queue of a busy target. The daemon's bounds are Rust constants with no
-   law (O3, O12).
-4. A reader that lags loses events: the ring drops them, and a resume
-   cursor that is not at the end answers `event_replay_not_available`
-   (`crates/eukhe-daemon/src/protocol.rs:447`) (O13).
-5. Wait-for is checked inside one session's tasks only. Across agents no
-   rule exists: a parent blocked in a wait on its child while the child's
-   question waits on the parent is not ruled out by a law (O9).
-6. A message to an agent that has ended has no stated fate (O7); order
-   between a child's messages and its report is not stated (O8).
-7. After a restart, queues are rebuilt by each worker alone; no law states
-   the order is kept (O14).
+1. No daemon-wide or tree-aware scheduler: provider admission is one FIFO
+   per class for the whole daemon, with no tree tenant, weights or bounded
+   bypass (O1, O4), and no daemon-wide limit on live agents or workers
+   (O1; the per-tree bounds are the agent-tree `max_depth`/`max_nodes` and
+   the workflow/rlm concurrency caps). No offer is admitted, queued or
+   refused as a whole batch in one step (O1).
+2. Provider priority is strict: background work is admitted only while no
+   interactive work holds or waits and is preempted on a capped provider
+   (`admission_background_yields`, `admission_preempts`), so a steady
+   interactive load can starve background work (O5).
+3. Queues are only partly bounded: the provider queue (64), worker
+   assignment queue (`workerQueueBound`, default 64) and per-target agent
+   message queue (20) have bounds, but the session inbox `pi.inbox` is an
+   unbounded list (`src/engine/storage/src/harness/inbox.rs`), and no law
+   covers the worker/message bounds or conservation of every queue's
+   outcomes (O3).
+4. Messages lack the delivery contract: Rust adds direct peer sends and a
+   children-only broadcast outside `verification/laws/kin.bend`; there is
+   no accepted = queued + delivered + returned conservation law, no true
+   return reason when a target ended, was deleted or refused, no pair FIFO
+   or report ordering, and each delivery prepares a fresh `agentmsg_` id,
+   so a retry after a crash is not deduplicated (O7, O8).
+5. Wait-for acyclicity exists only across durable tasks in
+   `src/engine/storage/src/harness/scheduler/execution.rs` (for joins on
+   owned tasks); there is no wait-for graph across agents, loops and
+   workflows, no rule that a delivered message ends a wait on its sender,
+   and no rule that a blocked unit counts under no limit or re-admits ahead
+   of later arrivals (O9).
+6. Wait exits and stalls are covered only in their own areas (wait,
+   wait-any, job_wait and child watch laws): there is no general rule that
+   an accepted wait needs a live target or deadline across agents and
+   loops, no stall bound for arbitrary running units, and no rule exempting
+   queued or waiting units from stalls (O10).
+7. Stop covers its own scopes (agent-tree cancel/fail, task and child
+   abort) but there is no single stop contract over every unit kind bounded
+   by subtree size, nor the linked returns of undelivered messages and ends
+   of waits on the stopped subtree (O11).
+8. Control routes (Kill, Abort, GetState) and watches skip the worker
+   in-flight permit, but when the worker command channel is full they wait
+   on `cmd_tx.send` until timeout rather than answering in step; there is
+   no scheduler status command or law that saturated control is answered
+   in its step without a slot or queue place (O12).
+9. A lagging reader loses events: the 4096 broadcast ring drops lagged
+   events and only logs them (`src/runtime/daemon/src/supervisor/clients.rs`),
+   the targeted queue drops with a logged flag
+   (`src/runtime/daemon/src/supervisor/subscribers.rs`), and a resume
+   cursor before the end answers `event_replay_not_available`
+   (`src/runtime/daemon/src/protocol.rs`); there is no gap marker with its
+   range and no record backfill (O13).
+10. After a restart, the durable task scheduler resumes checkpoints and
+    outcomes and the worker assignment queue `eukhe.workers` is durable,
+    and the supervisor adopts persisted workers and revives by busy
+    evidence, but provider admission queues are in memory, no law states
+    that scheduler state/order is rebuilt without loss or double counting,
+    and clients cannot read why a waiting unit waits, its place, or the
+    holders of a full limit (O14).
 
 ## 4. Proposed laws (requirement laws only)
 
 All are stated over steppers whose events an adversary orders (arrive,
-end, cancel, crash of a holder, wait, stop, tick), as `laws/admission.bend`
-does.
+end, cancel, crash of a holder, wait, stop, tick), as
+`verification/laws/admission.bend` does.
 
 |Req|Law|States|Rejects|
 |---|---|---|---|
@@ -122,7 +157,7 @@ does.
 |O5|`prio_background_bounded`|The oldest eligible background unit of a scope is passed by at most the bound of interactive admissions.|Strict priority (today's rule on a capped provider).|
 |O6|`sched_work_conserving`|After every step no waiting unit is eligible; this carries `admission_no_lost_wakeup` to every scope.|A release that wakes only its own tree.|
 |O7|`mail_conserved`|In every reachable state, crashes included: accepted = queued + delivered + returned, and each accepted id is in exactly one of them.|A full mailbox that discards; a target's end that forgets its queue.|
-|O7|`mail_idle_delivers`|In the step a target becomes idle with messages queued, its oldest is delivered; a message accepted for a parked target wakes it (`kin_wake`).|A mailbox that queues and never delivers.|
+|O7|`mail_idle_delivers`|In the step a target becomes idle with messages queued, its oldest is delivered; a message accepted for a parked target wakes it (the kin landing rule; `kin_land_table_example` is an anchor, not a law).|A mailbox that queues and never delivers.|
 |O7|`mail_return_reason_true`|A message is returned exactly when it was accepted, not yet delivered, and its target ended, was deleted or refused it; the reason it carries is that one.|Silent success on a dead agent; every return labelled "ended"; a message returned while its target could take it.|
 |O8|`mail_delivered_once`|No id is delivered twice, for any order of redeliveries and crashes.|At-least-once retry without the id check.|
 |O8|`mail_pair_fifo`|For one sender and one target, delivery order is acceptance order, and a report is delivered after every message its sender had accepted before it.|A report on a fast path past queued messages.|
@@ -131,7 +166,7 @@ does.
 |O9|`waitfor_message_ends_wait`|A message delivered to an agent that waits on its sender ends that wait with the message.|A question queued behind the wait it could answer.|
 |O9|`sched_counts_all_or_none`|No unit counts under one limit of its path while it waits for room under another.|Take the tree's slot, then wait for the provider's.|
 |O9|`wait_lends_slots`|A unit blocked in a wait counts under no limit; when its wait ends it is admitted before every unit of its tree and class that arrived after it began to wait.|A parent that holds its tree's last slot while it waits on a child queued for that slot.|
-|O10|`wait_has_exit`|A wait is accepted only with a running target or a deadline; with neither it is refused (carries `wait_any` S2 to agents and loops).|A wait on a child that already reported.|
+|O10|`wait_has_exit`|A wait is accepted only with a running target or a deadline; with neither it is refused (carries `wait_any_refuses_idle` to agents and loops).|A wait on a child that already reported.|
 |O10|`wait_ends_with_target`|In the step the last thing a wait watches ends or dies, the wait ends with that reason.|A wait on a crashed child that never returns.|
 |O10|`stall_ends_only_running`|A running unit that records no act for its stall bound is ended and stops counting; no unit is ended as stalled while it waits in a queue or in a wait.|A stalled child that keeps its slot; a queued unit killed for making no progress.|
 |O11|`stop_exact`|A stop ends exactly the units of the stopped agent's subtree; outside it the only changes are admissions into the freed room, returns of its undelivered messages, and ends of waits on its agents.|A stop that aborts siblings spawned in the same batch.|
@@ -144,16 +179,23 @@ does.
 |O14|`sched_rebuild_same`|The state rebuilt from the durable facts after a crash equals the state before it with the dead holders ended and the admissions that follow made: the same queues in the same order.|A rebuild in directory order.|
 |O14|`sched_status_exact`|For each waiting unit, the limit the status names has no room, the place is the unit's place in the order of O4 and O5, and the holders are exactly the units that count under that limit.|A status that names a limit with room, or yesterday's place.|
 
-Already proven and reused: the admission laws (as the provider scope), R1,
-R3, A3 (`kin_wake`, `kin_admit_iff`), the child's report laws, D3, D4, the
-wait laws.
+Already proven and reused: the provider admission laws in
+`verification/laws/admission.bend` (the provider scope), the `rlm_query`
+laws (R3), the `kin` relation laws (A3; the landing table is the anchor
+`kin_land_table_example`, not a law), the child report laws in
+`verification/laws/child/model.bend` and `verification/laws/child/run.bend`,
+`task_life` laws (D3), the wait and wait-any laws (D4), and the
+worker-queue plan laws in `verification/laws/worker_queue.bend`. The
+agent-tree pillar T1..T16 replaces retired R1.
 
 ## 5. Core sketch
 
 waive L11-phantom: planned files; the orchestration pillar is spec-only
-(spec/PILLARS.md) and none of its Bend files is built yet.
-`bend/sched.bend` (a stepper), `bend/mailbox.bend` (a stepper),
-`bend/waitfor.bend` (plain calls), `bend/stream.bend` (a stepper):
+(`verification/spec/PILLARS.md`) and none of its Bend files is built yet.
+Planned files: `verification/bend/sched.bend` (a stepper),
+`verification/bend/mailbox.bend` (a stepper),
+`verification/bend/waitfor.bend` (plain calls),
+`verification/bend/stream.bend` (a stepper):
 
 ```
 type Scope:  Daemon | Tree{root} | Provider{id}
@@ -181,15 +223,17 @@ become limits of this one scheduler, so one law covers them. The mailbox
 carries kin's rule, the child's report and the session inbox under one
 bound and one id space; exactly-once delivery is shared with the
 exactly-once pillar (one id, one dedup rule). Rust keeps IO only:
-processes, sockets, timers; the constants of `backpressure.rs` become the
-bounds the core is opened with.
+processes, sockets, timers; the constants of
+`src/runtime/daemon/src/transport/backpressure.rs` become the bounds the
+core is opened with.
 
 Shared with other pillars: a budget (budgets pillar) refuses before a limit
 does, and the refusal order is one law; a loop iteration (loop pillar) is a
-unit; a gap is filled from the record (`spec/record/SPEC.md`); limits per
-principal come from the capability set (`spec/security/SPEC.md`).
+unit; a gap is filled from the record
+(`verification/spec/record/SPEC.md`); limits per principal come from the
+capability set (`verification/spec/security/SPEC.md`).
 
-## 6. Surface
+## 6. Planned surface (not built)
 
 - Daemon and SDK: `sched_status {scope}` (limits, running, queued, for each
   waiting unit its reason and place), `sched_set_limit`, events `unit_queued`,
@@ -214,11 +258,20 @@ question, not a hang.
 
 ## 8. Trust
 
-Proven: admission, fairness, bounds, conservation, acyclic waits, over the
-steppers for every order of events. Trusted: the operating system's process
-and socket behaviour, timers. Tested, not proven: that Rust sends every
-event to the stepper (a missed release shows as a leak in the load tests),
-memory per agent, wall-clock bounds.
+Proven today in other pillars: the provider admission laws in
+`verification/laws/admission.bend`, the `rlm_query` laws, the `kin`
+relation laws, the child report laws, `task_life`, the wait/wait-any laws
+and the worker-queue plan laws. None of this pillar's proposed laws in
+section 4 exists, so fairness, cross-scope bounds, mailbox conservation,
+cross-agent acyclicity, stop bounds and stream tiling are unproven.
+Trusted: the operating system's process and socket behaviour, timers.
+Tested, not proven: the Rust task wait-cycle check in
+`src/engine/storage/src/harness/scheduler/execution.rs`, the daemon
+back-pressure constants and control routing in
+`src/runtime/daemon/src/transport/backpressure.rs` and
+`src/runtime/daemon/src/supervisor/routing.rs`, and that Rust sends every
+event to any future stepper (a missed release shows as a leak in the load
+tests); memory per agent, wall-clock bounds.
 
 ## 9. Open questions for the user
 
@@ -237,9 +290,12 @@ memory per agent, wall-clock bounds.
    spawn outright (assumed: yes, a refusal, never a queue)?
 5. A wait that would close a cycle: refuse it with the cycle (assumed), or
    allow it and break it after a timeout?
-6. Who may message whom? Parent and children only (today), or also
-   siblings and a broadcast? It changes the wait-for graph and the mailbox
-   bounds.
+6. Who may message whom? Family messages are parent and children only,
+   while the current tree also has direct peer sends
+   (`agent_message.send_peer`) and a children-only `target="all"` in
+   `src/engine/src/orchestration/agent_messaging.rs`; should peers and
+   broadcast be admitted, and under what kin rule? It changes the wait-for
+   graph and the mailbox bounds.
 7. Scale target: hundreds, thousands, or more agents on one daemon? One
    machine only (assumed), or several daemons sharing limits?
 8. A reader that lags: drop, mark the gap and let it read back (assumed),
@@ -248,3 +304,35 @@ memory per agent, wall-clock bounds.
    its next boundary), beyond today's preemption of compactor requests?
 10. Should the provider's admission laws be kept as they are under the new
     scheduler (assumed), or restated as one instance of it?
+
+## 10. Current coverage
+
+|Id|State|Evidence|
+|---|---|---|
+|O1|partial|`verification/laws/admission.bend`, `verification/bend/admission.bend`, `verification/laws/agent_tree.bend`, `verification/laws/worker_queue.bend`, `src/engine/src/session/admission.rs`, `src/runtime/daemon/src/models/provider_admission.rs`|
+|O2|partial|`verification/laws/admission.bend`, `src/engine/src/session/admission.rs`, `src/runtime/daemon/src/models/provider_admission.rs`|
+|O3|partial|`verification/laws/admission.bend`, `src/engine/src/orchestration/children/worker_queue.rs`, `src/runtime/daemon/src/transport/agent_message_delivery.rs`, `src/runtime/daemon/src/transport/backpressure.rs`|
+|O4|partial|`verification/laws/admission.bend`, `src/engine/src/session/admission.rs`|
+|O5|partial|`verification/laws/admission.bend`, `verification/bend/admission.bend`, `src/engine/src/session/admission.rs`, `src/runtime/daemon/src/models/provider_admission.rs`|
+|O6|partial|`verification/laws/admission.bend`, `verification/laws/worker_queue.bend`, `src/engine/src/session/admission.rs`, `src/engine/src/orchestration/children/worker_queue.rs`|
+|O7|partial|`verification/laws/kin.bend`, `verification/laws/child/model.bend`, `verification/laws/child/run.bend`, `src/runtime/daemon/src/transport/agent_message_delivery.rs`, `src/runtime/daemon/src/agent_message_ingest.rs`|
+|O8|partial|`verification/laws/child/model.bend`, `verification/laws/child/run.bend`, `src/engine/src/orchestration/agent_messaging.rs`, `src/runtime/daemon/src/transport/agent_message_delivery.rs`|
+|O9|partial|`src/engine/storage/src/harness/scheduler/execution.rs`, `verification/laws/task_life.bend`, `verification/spec/durable/task_life.bend`|
+|O10|partial|`verification/laws/wait.bend`, `verification/laws/wait_any.bend`, `verification/laws/job_wait.bend`, `verification/laws/child/model.bend`, `verification/spec/durable/wait_any.bend`|
+|O11|partial|`verification/laws/agent_tree.bend`, `verification/laws/task_life.bend`, `verification/laws/child/run.bend`, `src/engine/storage/src/harness/scheduler/execution.rs`|
+|O12|partial|`src/runtime/daemon/src/supervisor/routing.rs`, `src/runtime/daemon/src/transport/backpressure.rs`, `src/runtime/daemon/src/supervisor/routing_route_class_tests_tests.rs`|
+|O13|partial|`src/runtime/daemon/src/transport/backpressure.rs`, `src/runtime/daemon/src/supervisor/clients.rs`, `src/runtime/daemon/src/supervisor/subscribers.rs`, `src/runtime/daemon/src/protocol.rs`, `src/runtime/daemon/src/worker/connection.rs`|
+|O14|partial|`verification/laws/task_life.bend`, `verification/spec/durable/task_life.bend`, `src/engine/src/orchestration/children/worker_queue.rs`, `src/runtime/daemon/src/supervisor/adoption.rs`, `src/runtime/daemon/src/supervisor/revival_gate.rs`, `src/runtime/daemon/src/supervisor/restart_budget.rs`|
+
+Remaining work: build the unified daemon/tree/provider scheduler with finite
+per-scope limits, bounded per-tree queues with declared modes, weighted-fair
+ordering between trees and bounded background turns (`O1`, `O2`, `O3`,
+`O4`, `O5`, `O6`); carry one bounded mailbox over kin, peer and report
+traffic with message ids, exactly-once delivery, true returns and
+crash-safe order (`O7`, `O8`). Add one wait-for graph over agents, loops,
+workflows and tasks with cycle refusal and message-ends-wait, an exit/stall
+rule for every wait, one subtree-sized stop over all unit kinds, and
+in-step control/status even when saturated (`O9`, `O10`, `O11`, `O12`).
+Mark and backfill reader gaps from the record, and persist/rebuild
+scheduler queues and expose the true reason, place and holders for each
+waiting unit (`O13`, `O14`).

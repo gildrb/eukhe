@@ -1,7 +1,8 @@
 # record (spec): the complete replayable record
 
-Status: spec only. Nothing below is implemented; no law named in section 4
-exists yet. Ids `T1..T12` are provisional.
+Status: spec-only pillar; not built as specified. Last reconciled against the current tree on 2027-01-02. Existing pieces are listed in section 3; per-requirement coverage is in section 10. None of the proposed law names in section 4 exists yet.
+
+Ids `T1..T12` are provisional: `T1..T16` already name the landed agent-tree requirements in `verification/spec/README.md` (and `verification/spec/PILLARS.md`), so the record pillar must take fresh letters before it lands.
 
 Every decision and every effect of every agent is written down with who
 caused it. The record shows when it was changed. A session can be replayed
@@ -48,45 +49,40 @@ chain with anchors, the replay, and the audit across agents.
 |T8|The whole tree. A child's head is anchored in its parent's record at spawn and at each report, and a root's head in the daemon's ledger at each of its anchor points. Verifying a root verifies every record of its tree against its last anchor; a missing child record is reported as missing, a deleted one as deleted.|
 |T9|Audit. One query over a tree answers: for an effect (a write to a path, a program run, a send to a host), which agent did it, by which decision, from which origin; and for an agent, every effect it caused. The answer is exactly the matching effect entries, each once, each with its agent, its decision and its origin, in an order that respects T3.|
 |T10|No credential, and redaction keeps the proof. No credential value is in the record. An entry's content can be redacted to its digest: the content is gone, the record still verifies, every other entry is untouched, and a replay that needs it says it is redacted. Deleting a session writes a tombstone in its parent's record and in the ledger.|
-|T11|Out of an agent's reach. A write or a delete by an agent that targets a record, an anchor or the ledger is refused, whatever the agent holds (`spec/security/SPEC.md` C11: they are part of the store). Reading another agent's record is a read like any other.|
-|T12|Portable. An exported record verifies and replays with the released verifier alone, to the verdicts its source gives: no daemon, no network, no access to the machine it came from. Its format is versioned under `spec/contract/SPEC.md` W9.|
+|T11|Out of an agent's reach. A write or a delete by an agent that targets a record, an anchor or the ledger is refused, whatever the agent holds (`verification/spec/security/SPEC.md` C11: they are part of the store). Reading another agent's record is a read like any other.|
+|T12|Portable. An exported record verifies and replays with the released verifier alone, to the verdicts its source gives: no daemon, no network, no access to the machine it came from. Its format is versioned under `verification/spec/contract/SPEC.md` W9.|
 
 ## 3. What exists in eukhe
 
-### eukhe (origin/merge/main-into-client-sdk)
+### Current tree
 
 |Area|What it gives today|Where|
 |---|---|---|
-|commit log|`main.jsonl`: append only, one commit per line, fsync per commit; an acknowledged commit survives any crash; open reads the complete lines and cuts a torn tail.|`bend/log.bend`, `spec/durable/log.bend`, `laws/log.bend` (D1), `crates/eukhe-durable/src/storage/jsonl/`|
-|session tree|One tree holds a session's state; replaying its journal makes the tree again; a prefix is a snapshot.|`bend/tree.bend`, `laws/tree.bend`|
-|intent before effect|A tool runs only for a call of a committed assistant entry; its intent is recorded before it executes; it settles once; an unsafe call never runs twice across a restart.|`spec/harness/effect.bend`, `laws/tool_call.bend` (H1)|
-|versioned calls|Every stored tool call carries `family@rev`; an older call is lifted to the current rev; replay at the same rev is byte-stable.|`spec/harness/lift.bend`, `laws/call_lift.bend` (H3)|
-|argument repairs|Each repair of a call's arguments is recorded once.|`laws/arg_repair.bend` (H2)|
-|entries|An entry has an id, a kind, its conversation, the task that appended it; a user-role input carries its origin (user, autonomous, director, quota resume, report; goal only in sessions written before goals were removed, still read).|`crates/eukhe-durable/src/types/transcript.rs:95`, `crates/eukhe-types/src/input_origin.rs`|
-|usage|A child's usage is attributed into its parent with the row that spawned it.|`crates/eukhe-core/src/durable/children/registry.rs`|
-|replays in small|The codemode sandbox replays its journal deterministically; the autoresearch store rebuilds its state from its log.|`crates/eukhe-durable/src/codemode/mod.rs`, `crates/eukhe-core/src/autoresearch/store.rs`|
-|pure decisions|Every rule is a pure function of bytes (one C entry, ids never reused), so a decision is replayable once its request bytes are kept.|`bend/core_entries.txt`, `crates/eukhe-bend/WIRE.md`|
+|commit log|`main.jsonl` is an append-only commit log of one JSON commit marker per line plus sidecar files for documents and tasks; `JsonlStorage` flushes when `fsync` is on, acknowledges a commit only after its marker is durable, replays committed records on open, and truncates a torn tail. The compiled `Entry::Log` plans flush, append and ack steps. D1 proves acknowledgment survival, complete-line reads and commit-prefix order.|`src/engine/storage/src/storage/jsonl/storage.rs`, `src/engine/storage/src/storage/jsonl/replay.rs`, `src/engine/storage/src/storage/jsonl/plan.rs`, `verification/spec/durable/log.bend`, `verification/laws/log.bend` (`log_ack_durable`, `log_reads_lines`, `log_only_commits`)|
+|session tree|One tree holds a session's state; `TreeHistory`/`StateTree::from_history` and the compiled `Entry::Tree` journal replay records into the tree, `snapshot_at` returns a prefix snapshot, and `rewind_plan` derives a rewind; laws prove replay soundness and snapshot catch-up.|`src/engine/storage/src/tree/journal.rs`, `src/engine/storage/src/tree/state.rs`, `verification/spec/durable/tree.bend`, `verification/laws/tree.bend` (`tree_replay_sound`, `tree_replay_spec`, `tree_snapshot_catches_up`)|
+|intent before effect|A tool runs only for a call of a committed assistant entry; the compiled tool-call gate and `once` rules decide safe/unsafe recovery across restarts; each call settles once and an unsafe call never runs twice across a restart. H1 proves the gate and effect-once model; the once/effects requirements O1-O8 in `verification/spec/README.md` model the effect life journal, while Rust enforces tool recovery and records unknown effects.|`verification/spec/harness/effect.bend`, `verification/laws/tool_call.bend` (`execute_after_committed`, `effect_once`, `stream_settles_once`), `verification/spec/once/life.bend`, `verification/laws/once.bend`, `src/engine/storage/src/harness/tool.rs`|
+|effects ledger|The session's `eukhe.effects` document records irreversible effects that ran (id `e1`, `e2`, …, command, classes, agent, run; recording the same key changes nothing) and steps cut by a crash (`unknown`), so the end-of-run report and `/effects` read one durable ledger.|`src/engine/storage/src/harness/effects.rs`, `src/engine/src/execution/ran_effects.rs`, `src/protocol/types/src/effects.rs`, `verification/laws/irreversible.bend`, `src/apps/cli/src/daemon_command.rs`|
+|versioned calls|Every stored tool call carries `family@rev`; older calls are lifted along family steps to the current rev, keeping unmapped arguments and recording rename/fill/clash receipts. Laws prove reach-current, op order, idempotence and entry exactness; Rust applies the lift when reading messages and writes the receipt into tool-result details.|`verification/spec/harness/lift.bend`, `verification/laws/call_lift.bend` (`call_lift_reaches_current`, `call_lift_ops_in_order`, `call_lift_idempotent`), `src/engine/storage/src/harness/lift.rs`, `src/engine/storage/src/harness/context.rs`|
+|argument repairs|Each repair of a call's arguments (rename, alias, scalar coercion) is carried in the repaired invocation and recorded once; the compiled arg-repair entry is pure and idempotent, and refuses unknown, ambiguous or aliased keys. Tool results expose repairs as diagnostics.|`verification/spec/harness/arguments.bend`, `verification/laws/arg_repair.bend`, `verification/laws/arg_repair/coerce.bend`, `src/engine/storage/src/harness/tool/arguments.rs`, `src/engine/storage/src/harness/tool.rs`|
+|entries|An entry record has `id`, `kind`, `conversationId`, optional `head`, `byTaskId`, message/data/edits; user-role entries carry `InputOrigin` (user, loop, autonomous, director, quota resume, compaction resume, restart resume, report; goal retained for old sessions).|`src/engine/storage/src/types/transcript.rs`, `src/engine/src/storage/entries.rs`, `src/protocol/types/src/input_origin.rs`, `src/protocol/types/src/session.rs`|
+|usage|A child's usage is attributed into its parent with the row that spawned it: the registry writes `ChildUsageAttributionEntry` deltas against the spawning assistant entry.|`src/engine/src/orchestration/children/registry.rs`, `src/protocol/types/src/session.rs`, `src/engine/src/orchestration/children/tests.rs`|
+|observation ledger|A per-session `semantic-edges.jsonl` records session registration (parent session and spawn request id), model request start/end/fail, compaction begin/end and child returns; opening ignores a torn final line and appending repairs it; no chain or anchor is stored.|`src/engine/src/session/observe/semantic_edges.rs`, `src/engine/src/session/observe/semantic_edges/ledger.rs`|
+|replays in small|The codemode sandbox replays its journal deterministically after a kill without rerunning finished calls; the autoresearch store rebuilds its state from its log and validates journal prefix/offset.|`src/engine/storage/src/codemode/sandbox/mod.rs`, `src/engine/storage/src/codemode/tests/replay.rs`, `src/engine/src/execution/autoresearch/store.rs`|
+|session export and import|`eukhe session export` writes an HTML file carrying session metadata (version `CURRENT_SESSION_VERSION` = 3) and message/custom/compaction rows; legacy JSONL sessions import into durable storage via staging. This is a session view, not a record export with a verifier.|`src/engine/src/storage/export.rs`, `src/engine/src/storage/export_html/mod.rs`, `src/engine/src/storage/import.rs`, `src/apps/cli/src/session_export.rs`, `src/engine/src/storage/history/mod.rs`|
+|pure decisions|The compiled Bend core exposes one byte-in/byte-out entry per area keyed by fixed ids (never reused or changed); a rule call is deterministic on its request bytes, which is what a replay needs once request bytes are kept.|`verification/bend/core_entries.txt`, `verification/bridge/WIRE.md`, `verification/bridge/src/lib.rs`|
 
 Gaps against the requirements:
 
-1. Decisions are not entries. The core's requests and answers are not
-   written, so the record shows what happened, not what was decided (T1, T6).
-2. The request a model received is not recorded: it is rebuilt from the
-   transcript by Rust (prompt assembly, quirks, scrubber) (T7).
-3. An agent's own settings changes are kept (the `eukhe.cvar.agent`
-   document); a user's change of the settings files is not (T1). The
-   irreversible effects that ran are in the `eukhe.effects` ledger
-   (spec/README.md I4); the reversible ones only in their tool results.
-4. No integrity beyond the torn tail: a line changed in the middle of
-   `main.jsonl` reads as valid. No digest, chain or anchor; a search of the
-   storage code for sha256, checksum or a previous-hash field finds none
-   (T4, T8).
-5. Causes are partial: `byTaskId` and the input origin exist; a tool
-   result does not name the decision that allowed it; a child's first entry
-   does not bind to the parent's spawn entry by digest (T2, T3).
-6. No audit across sessions; each storage is read alone (T9).
-7. Clock readings, generated ids and file contents that decisions read are
-   not captured as inputs (T7).
+1. Decisions are not entries. Compiled-core calls (`verification/bridge/src/lib.rs`, `verification/bridge/src/entries.rs`) write no request/answer entries; only their outcomes appear in transcript entries or specialized journals (session tree, codemode, effect ledger) (T1, T6).
+2. Model requests are not recorded: Rust rebuilds each request from the transcript and settings through prompt assembly, quirks and the privacy scrubber (`src/engine/storage/src/harness/generation.rs`, `src/engine/src/session/prompts/system_prompt.rs`, `src/integrations/ai/src/quirks/`, `src/engine/src/session/models/provider.rs`), without storing the bytes sent or a digest of them (T7).
+3. Settings and effects are only partly recorded. Agent settings changes live in `eukhe.cvar.agent` (`src/engine/src/session/cvar_agent.rs`) and `pi.agent` (`src/engine/storage/src/harness/agent.rs`), while user edits of settings files loaded in `src/engine/src/session/settings.rs` are not appended as entries (T1). The irreversible effects that ran are in the per-root `eukhe.effects` document (`src/engine/storage/src/harness/effects.rs`, `src/engine/src/execution/ran_effects.rs`); reversible effects are not recorded as effects: only their tool results (and prompt-level workspace snapshots for undo) remain (T1).
+4. No integrity beyond torn-tail repair: a valid altered line in `main.jsonl` or `semantic-edges.jsonl` still reads; neither file has a digest, chain, head or anchor (`src/engine/storage/src/storage/jsonl/replay.rs`, `src/engine/storage/src/storage/jsonl/storage.rs`, `src/engine/src/session/observe/semantic_edges/ledger.rs`) (T4, T5, T8).
+5. Causes and cross-session links are partial: entries carry `byTaskId`, `ConversationRecord` records parent/owner (`src/engine/storage/src/types/transcript.rs`), user inputs carry `InputOrigin` (`src/protocol/types/src/input_origin.rs`), and `semantic-edges.jsonl` records parent/spawn request and child returns (`src/engine/src/session/observe/semantic_edges.rs`); no entry names the decision that allowed it, causes are not entry references, and a child's first entry is not bound by digest to the parent's spawn entry (T2, T3, T8).
+6. No audit across sessions beyond the per-root irreversible-effects ledger: `/effects` and `eukhe effects [<agent>]` read one session's `eukhe.effects` document (`src/apps/cli/src/daemon_command.rs`, `src/apps/tui/src/interaction/session_ui/effects.rs`, `src/protocol/types/src/effects.rs`), which names the agent and run but no decision or origin and has no tree-wide merged order; session storage is read one directory at a time (T9).
+7. Clock readings, generated ids, file digests and full request bytes that decisions read are not captured as inputs; timestamps and ids are minted at runtime (`src/engine/src/execution/ran_effects.rs`, `src/engine/src/session/observe/semantic_edges.rs`, `src/engine/src/session/prompts/system_prompt.rs`), and workspace snapshot digests (`src/engine/src/storage/workspace_snapshot/mod.rs`) do not feed a decision record (T7).
+8. No redaction, credential-value filter on stored entries or record-level delete tombstone: entry content is stored raw, and session deletion via `src/runtime/daemon/src/workspace/saved_session_commands.rs` removes or trashes storage without writing a tombstone in a parent's record or a ledger; redaction to digest does not exist (T10).
+9. Write protection is partial: own-path rules refuse writes to session records and `sessions-archive` through Eukhe's tools (`src/engine/src/execution/path_policy.rs`, `verification/laws/path_own.bend`), but there are no separate anchors or ledger to protect and programs are unconfined, so an agent's program can still reach these files (T11).
+10. Portable record export does not exist: session HTML export and legacy import (`src/engine/src/storage/export.rs`, `src/engine/src/storage/import.rs`, `src/apps/cli/src/session_export.rs`) carry a versioned session view, but there is no record export, standalone verifier or replay with no daemon or network (T12).
 
 ## 4. Proposed laws (requirement laws only)
 
@@ -126,14 +122,18 @@ Gaps against the requirements:
 
 Already proven and reused: D1 (`log_ack_durable`, `log_reads_lines`,
 `log_only_commits`), H1 (`execute_after_committed`, `effect_once`,
-`effect_settles_once`), H3 (`call_lift_replay_byte_stable`), the tree's
-journal replay laws.
+`stream_settles_once`), H2 (`arg_repair_recorded`, `arg_repair_idempotent`),
+H3 (`call_lift_reaches_current`, `call_lift_ops_in_order`,
+`call_lift_idempotent`), the tree's journal replay laws (`tree_replay_sound`,
+`tree_replay_spec`, `tree_snapshot_catches_up`), and the effect-life laws
+(`verification/laws/once.bend`).
 
 ## 5. Core sketch
 
 waive L11-phantom: planned files; the record pillar is spec-only
-(spec/PILLARS.md) and none of its Bend files is built yet.
-`bend/record.bend`, `bend/replay.bend`, `bend/audit.bend`:
+(`verification/spec/PILLARS.md`) and none of its Bend files is built yet.
+Planned files (none exists yet): `verification/bend/record.bend`,
+`verification/bend/replay.bend`, `verification/bend/audit.bend`:
 
 ```
 type Kind:   Input{origin} | Decision{rule, inputs, answer} | Intent{effect} | Outcome{of, result}
@@ -154,13 +154,15 @@ is the same code that decided. The chain binds each entry to `prev`, the
 digest of the entry before it; content lives in the commit line and in a
 content-addressed blob store when large, so the record holds digests and
 redaction is the removal of a blob. Rust keeps IO only: it writes each
-decision at the one seam every rule call passes (`eukhe_bend::call`),
-captures clock, ids and file digests as inputs, stores the request a model
-received as its parts by reference plus one digest of the bytes sent, and
-publishes anchors (child heads into the parent's commit, root heads into a
-ledger file the daemon owns).
+decision at the one seam every rule call passes (`eukhe_bend::call` in
+`verification/bridge/src/lib.rs`), captures clock, ids and file digests as
+inputs, stores the request a model received as its parts by reference plus
+one digest of the bytes sent, and publishes anchors (child heads into the
+parent's commit, root heads into a ledger file the daemon owns).
 
 ## 6. Surface
+
+Planned surface (none of these commands or views exists yet):
 
 - Daemon and SDK: `record_get {sessionId, from, limit}`, `record_head`,
   `record_verify {sessionId, tree}`, `record_replay`, `audit_query {root,
@@ -221,3 +223,31 @@ and 9.
 9. How often is a root anchored in the ledger: at each turn's end, spawn,
    report and close (assumed), or at every commit? It is the window in
    which a rewrite of the newest entries would not show.
+
+## 10. Current coverage
+
+|Id|State|Evidence|
+|---|---|---|
+|T1|partial|`verification/spec/harness/effect.bend`, `verification/laws/tool_call.bend`, `verification/laws/once.bend`, `src/engine/storage/src/harness/tool.rs`, `src/engine/storage/src/harness/effects.rs`, `src/engine/src/execution/ran_effects.rs`, `src/engine/storage/src/types/transcript.rs`|
+|T2|partial|`src/engine/storage/src/types/transcript.rs`, `src/engine/src/storage/entries.rs`, `src/protocol/types/src/input_origin.rs`, `src/engine/src/session/observe/semantic_edges.rs`|
+|T3|partial|`src/engine/storage/src/storage/jsonl/replay.rs`, `src/engine/storage/src/types/transcript.rs`, `src/engine/src/session/observe/semantic_edges.rs`|
+|T4|planned|—|
+|T5|partial|`src/engine/storage/src/storage/jsonl/storage.rs`, `src/engine/storage/src/storage/jsonl/replay.rs`, `src/engine/storage/src/storage/jsonl/crash.rs`, `verification/spec/durable/log.bend`, `verification/laws/log.bend`, `verification/laws/once.bend`|
+|T6|partial|`verification/spec/harness/lift.bend`, `verification/laws/call_lift.bend`, `src/engine/storage/src/harness/lift.rs`, `src/engine/storage/src/tree/journal.rs`, `src/engine/storage/src/codemode/tests/replay.rs`, `src/engine/src/execution/autoresearch/store.rs`|
+|T7|partial|`src/engine/storage/src/types/transcript.rs`, `src/engine/src/storage/entries.rs`, `verification/spec/harness/arguments.bend`, `verification/laws/arg_repair.bend`, `src/engine/storage/src/harness/generation.rs`, `src/engine/src/session/prompts/system_prompt.rs`|
+|T8|planned|—|
+|T9|partial|`src/engine/storage/src/harness/effects.rs`, `src/engine/src/execution/ran_effects.rs`, `src/protocol/types/src/effects.rs`, `src/apps/cli/src/daemon_command.rs`, `verification/laws/irreversible.bend`|
+|T10|planned|—|
+|T11|partial|`src/engine/src/execution/path_policy.rs`, `verification/laws/path_own.bend`, `verification/laws/path_policy/policy.bend`|
+|T12|partial|`src/engine/src/storage/export.rs`, `src/engine/src/storage/import.rs`, `src/engine/src/storage/history/mod.rs`, `src/apps/cli/src/session_export.rs`, `verification/spec/contract/SPEC.md`|
+
+Concrete remaining work: record decision requests and answers, complete
+decision inputs (clock, ids, file digests and exact model-request bytes),
+and add cause links from user, schedule or harness-start origins. Add a hash
+chain with heads and anchors (child heads in the parent record, root heads in
+a daemon ledger), record each effect's intent before it runs and exactly one
+outcome, and implement verify, replay with missing/redacted inputs, and a
+tree-wide audit query with per-effect agent, decision and origin. Also add
+redaction to digest, credential exclusion and delete tombstones, extend
+write protection beyond tool own-path rules to anchors and ledgers under
+confinement, and build a standalone versioned record export and verifier.

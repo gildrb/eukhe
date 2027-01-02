@@ -6,11 +6,13 @@ gate; releases are explicit via `ci_nightly.py release`.
 
   ci_local.py fast      `make ci-fast`, the pre-commit gate (< 1 min):
                         Rustfmt and Ruff formatting/lint, the crate layering
-                        (tools/ci/check_crate_layers.py), the secrets
-                        scan of the staged diff, the embedded JavaScript
-                        against its TypeScript sources (when the staged
-                        change touches embedded .ts or .js sources), and
-                        clippy on the crates the staged change touches.
+                        (tools/ci/check_crate_layers.py), the planned pillar
+                        specs against the current tree
+                        (tools/ci/check_spec_docs.py), the secrets scan of the
+                        staged diff, the embedded JavaScript against its
+                        TypeScript sources (when the staged change touches
+                        embedded .ts or .js sources), and clippy on the crates
+                        the staged change touches.
   ci_local.py pre-push  the pre-push gate (< 5 min), on the pushed commits
                         (PRE_COMMIT_FROM_REF..PRE_COMMIT_TO_REF, from prek),
                         in this worktree: Rustfmt and Ruff formatting/lint, their secrets scan, clippy
@@ -192,6 +194,8 @@ GATE_TOOLING = (
   "tools/ci/test_ci_*",
   "tools/ci/bend_proofs.py",
   "tools/ci/test_bend_proofs.py",
+  "tools/ci/check_spec_docs.py",
+  "tools/ci/test_check_spec_docs.py",
 )
 OUTSIDE_CRATES = (
   ".github/*",
@@ -821,6 +825,7 @@ def full() -> int:
   gate("fmt", make, "fmt")
   gate("provider budget paths", budget_paths)
   gate("crate layers", run, "python3", "tools/ci/check_crate_layers.py", ".")
+  gate("spec docs", run, "python3", "tools/ci/check_spec_docs.py", ".")
   log = tempfile.TemporaryFile(mode="w+", errors="replace")
   sys.stdout.flush()
   sys.stderr.flush()
@@ -938,6 +943,7 @@ def pre_push() -> int:
     return 0
   gate("provider budget paths", budget_paths)
   gate("crate layers", run, "python3", "tools/ci/check_crate_layers.py", ".")
+  gate("spec docs", run, "python3", "tools/ci/check_spec_docs.py", ".")
   gate("clippy (touched crates)", clippy_touched, rows)
   gate("proofs", proofs, rows, base)
   gate("embedded js", embedded_js, rows)
@@ -953,6 +959,7 @@ def fast() -> int:
   gate("bend version", check_bend)
   gate("fmt", make, "fmt")
   gate("crate layers", run, "python3", "tools/ci/check_crate_layers.py", ".")
+  gate("spec docs", run, "python3", "tools/ci/check_spec_docs.py", ".")
   gate("secrets", secrets_staged)
   gate("embedded js", embedded_js, rows)
   gate("clippy (touched crates)", clippy_touched, rows)

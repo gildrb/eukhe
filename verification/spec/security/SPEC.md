@@ -1,10 +1,6 @@
 # security (spec): capability security
 
-Status: spec only. Nothing below is implemented; no law named in section 4
-exists yet. Ids `C1..C14` are provisional. Written to the owner's decision
-of 2026-11-17 (spec/README.md I1-I13): nothing asks a user mid-run. A
-decision allows or refuses; a refused effect is told to the agent, which
-keeps working; a write to the store's files is refused (I3).
+Status: spec-only pillar; not built as specified. Last reconciled against the current tree on 2027-01-02. Existing pieces are listed in section 3; per-requirement coverage is in section 10. None of the proposed law names in section 4 exists yet. Ids `C1..C14` are provisional. Written to the owner's decision of 2026-11-17 (`verification/spec/README.md` I1-I13): nothing asks a user mid-run. A decision allows or refuses; a refused effect is told to the agent, which keeps working; a write to the store's files is refused (I3).
 
 What an agent may read, write, run and send is one proven policy. A subagent
 never holds more rights than its parent granted. Secrets and private data
@@ -67,42 +63,56 @@ labels on data, and confinement of the programs an agent runs.
 |C11|The policy protects itself. Nothing an agent does changes the store: no effect of any action, no message, no command it sends to the daemon or through the CLI. A write to the store's files is refused whatever the set holds.|
 |C12|Safe on doubt. A target that cannot be judged (links that loop, a URL that does not parse, an effect of an unknown kind, a program that cannot be identified) is allowed by no capability and is not grantable. A failure of the decision itself refuses.|
 |C13|Declassification is explicit. Only a user's release, set in the configuration or given through a client and never asked for mid-run, releases one labelled value to one destination, once. Any other value, destination or time stays refused.|
-|C14|Visible. A client can read every agent's set and denials with each capability's origin; every decision reaches the clients once, naming the capability that allowed it or the reason it was refused; a client can grant and take away. Every decision is in the record (`spec/record/SPEC.md` T1).|
+|C14|Visible. A client can read every agent's set and denials with each capability's origin; every decision reaches the clients once, naming the capability that allowed it or the reason it was refused; a client can grant and take away. Every decision is in the record (`verification/spec/record/SPEC.md` T1).|
 
 ## 3. What exists in eukhe
 
-### eukhe (origin/merge/main-into-client-sdk)
+### Current tree
 
 |Area|What it decides today|Where|
 |---|---|---|
-|effects|A `bash` step, a document access, a `python` cell and an MCP call have a set of effects (read, write, exec, net, outside, protected, secret, unknown); every one runs unasked (spec/README.md I2). An irreversible one (any class but read, write, exec) is recorded once in the session's `eukhe.effects` ledger after it ran and listed at the end of its run (I4-I6).|`bend/tools.bend` §4, `bend/irreversible.bend`, `crates/eukhe-types/src/shell.rs`, `crates/eukhe-types/src/effects.rs`|
-|path policy|A path is judged at its real location: Own, Secret, Protected, Inside, Outside; a loop is never Inside. A write to an Own path (Eukhe's config and credentials, the session record, a set check's protected files) is refused, never asked (I3). Shell and document tools share it. Its Own, Protected and Secret classes come from the state list (below), not a hand list.|`bend/path_policy.bend`, `laws/path_policy/`, `crates/eukhe-types/src/path_policy.rs`, `crates/eukhe-core/src/durable/path_policy.rs`|
-|questions|None: no step asks or waits on a client; the phone gateway and every other client get no question. An editor attached through ACP is asked before an irreversible effect (I12).|`crates/eukhe-daemon/src/acp/`|
-|runners|Every tool that runs code goes through the effect classification (`gate_covers_every_runner`); main's roster is read-only tools plus worker tools.|`bend/runners.bend`, `laws/runners.bend`|
-|child environment|No credential variable reaches a child process; a local kernel keeps only the names the user's MCP config lists.|`bend/child_env.bend`, `laws/child_env.bend` (`env_drops_credentials`)|
-|outbound scrubber|With `privacy.anonymizeRemote`: personal values leave as tokens that map back; credentials leave as one-way tokens; a local model gets the raw text.|`bend/privacy/`, `spec/harness/privacy.bend`, `laws/privacy/` (H7)|
-|child workspace|A subagent spawned with `isolate` works on a copy; changes merge back path by path, conflicts reported. A protocol model of host and sandbox frames. No operating-system sandbox: a search for landlock, seatbelt, bwrap, seccomp finds nothing. Every copy and snapshot of agents' work (child workspaces, kernel snapshots) lives in the work root `<agent dir>-work` (`~/.eukhe-work`, 0700), beside the agent dir and outside it; copies an earlier release left under `<agent dir>/workspaces` move there on first use.|`bend/sandbox.bend`, `laws/sandbox.bend`, `crates/eukhe-core/src/child_workspace/`, `eukhe_types::platform::dirs::work_root`, `crates/eukhe-core/src/platform/dir_move.rs`|
-|who spawns, who messages|An agent works alone or splits into exactly two children, each owning a scope of the repository and a share of its parent's budget and deadline; an agent messages only its parent and children.|`bend/agent_tree.bend`, `bend/kin.bend`|
-|project trust|Keys of `<project>/.eukhe/settings.json` that run code, redirect credentials or raise a limit apply only under `trustedProjects`.|`crates/eukhe-core/src/settings/trust.rs`, `laws/config.bend` (`untrusted_changes_nothing_guarded`)|
-|state list|Every part of Eukhe's state as paths of this install, in one place: the agent dir, its run dir, the credentials files (`auth.json`, `dashboard-token`, the AWS shared files), the work root, the executables' dir, the auto-start dirs (launchd agents, systemd user units, XDG autostart).|`crates/eukhe-core/src/state_list.rs`|
-|local access|The daemon's and workers' sockets live in `<agent dir>/run` (`~/.eukhe/run`, mode 0700, owned by the user), never in `$TMPDIR`; `EUKHE_DAEMON_SOCKET` and `--daemon-socket` still name another path. A socket (or chat lock) path past the endpoint name limit (107 bytes on Linux, 103 on macOS: a deep agent dir) is a symbolic link to a short endpoint, `sock/<hash of its path>` in the run dir, else in `/tmp/eukhe-<uid>` when even that is too long, the one short dir left (the same dir check); clients connect through the link. macOS: socket files there. Linux: abstract sockets named by that path (no file; a Landlock scope can keep confined programs from them); the listener records its pid beside the path (`<name>.pid`) once bound. Both ends check the other: a listener serves only a peer of its uid; a client talks to a socket file's listener only of its uid, and to an abstract endpoint's only when it runs as its uid and is the recorded process (any user can bind a free abstract name first). A worker spawns only once nothing holds its socket: a live holder (a worker whose stop failed) is stopped first, and one that survives the stop keeps the new worker down, so two workers never serve one socket. An interactive start stops an idle daemon of an earlier release left on the old default socket (`$TMPDIR/eukhe-<uid>/daemon.sock`). Private file modes; dashboard Host/Origin checks and command allow list; MCP catalog refuses loopback and private hosts; `ssh://` reads only to `ssh.hosts`.|`bend/fsmode.bend` (listener), `bend/server_peer.bend`, `laws/server_peer.bend` (client), `crates/eukhe-types/src/platform/transport.rs`, `crates/eukhe-types/src/platform/daemon_socket.rs`, `crates/eukhe-core/src/platform/endpoint.rs`, `crates/eukhe-daemon/src/supervisor/supervision.rs`, `bend/dash_access.bend`, `bend/dash_policy.bend`, `bend/mcp_url.bend`, `crates/eukhe-core/src/durable/documents/ssh.rs`|
+|effects|A `bash` step, a document access, a `python` cell and an MCP call are classified with the classes read, write, exec, net, outside, protected, secret and unknown; every effect runs unasked (I2) except an own-path write, which is refused, and irreversible effects under an attached ACP editor, which may be asked (I12). An irreversible effect (any class but read, write or exec) that ran is recorded in the session's `eukhe.effects` ledger and listed at the end of its run (I4-I6); an MCP call is recorded as `unknown`.|`verification/bend/tools.bend`, `verification/bend/irreversible.bend`, `verification/laws/irreversible.bend`, `src/protocol/types/src/shell.rs`, `src/protocol/types/src/effects.rs`, `src/runtime/shell/src/effect.rs`, `src/engine/src/execution/shell.rs`, `src/engine/src/execution/ran_effects.rs`, `src/runtime/kernel/src/rlm/mcp.py`|
+|path policy|A path is judged at its real location: Own, Secret, Protected, Inside or Outside; a loop is never Inside. Reads are classified (a Secret read carries `secret`, a search over a secret ancestor too); a write to an Own path (Eukhe's config and credentials, the session record, a check's protected files) is refused, never asked (I3). Paths match by segments; named rules mark `.git` and `.eukhe` protected. Shell and document tools share the policy; its Own, Protected and Secret classes come from the state list and settings, not a hand list.|`verification/bend/path_policy.bend`, `verification/bend/path_own.bend`, `verification/laws/path_policy/spec.bend`, `verification/laws/path_policy/policy.bend`, `verification/laws/path_policy/gate.bend`, `verification/laws/path_own.bend`, `src/protocol/types/src/path_policy.rs`, `src/runtime/platform/src/path_policy.rs`, `src/runtime/shell/src/paths.rs`, `src/engine/src/execution/path_policy.rs`|
+|questions|None on ordinary surfaces: no step asks or waits on a client (I2). An editor attached through ACP is asked before an irreversible effect (I12); a rejection refuses the effect, and with no ACP editor nothing asks.|`src/runtime/daemon/src/acp/permission.rs`, `src/engine/src/execution/editor_permission.rs`, `src/engine/src/execution/path_policy.rs`, `src/engine/src/execution/shell.rs`, `src/engine/src/execution/tool_surface/mod.rs`, `src/apps/cli/tests/acp_mode_e2e/editor_permission.rs`|
+|runners|Every tool that runs code goes through the effect classification (`gate_covers_every_runner`): `bash` is gated at each step and `python` at each call; the main roster is read-only tools, chat tools and worker tools, and worker tools are main-only.|`verification/bend/runners.bend`, `verification/laws/runners.bend`, `src/engine/src/execution/runner.rs`, `src/engine/src/execution/shell.rs`, `src/engine/src/execution/rlm/tool.rs`, `src/runtime/shell/src/effect.rs`|
+|child environment|The shell and Python kernel drop credential environment variables by default (provider credential names even when listed); the kernel keeps only names the user's MCP config references or MCP credential keys, and MCP stdio servers start from a safe base env plus explicit references. The compiled-core child-env entry implements the filter (`env_drops_credentials`).|`verification/bend/child_env.bend`, `verification/bend/ffi_child_env.bend`, `verification/laws/child_env.bend`, `src/integrations/ai/src/env_api_keys.rs`, `src/engine/src/execution/kernel/manager/startup.rs`, `src/engine/src/execution/rlm/kernels.rs`, `src/runtime/kernel/src/rlm/mcp.py`|
+|outbound scrubber|With `privacy.anonymizeRemote` on, a request to a remote model scrubs configured terms, IPs and credential patterns: personal values and IPs leave as tokens that map back, credentials leave as one-way tokens; a local model gets the raw text. It rewrites no code (H7).|`src/integrations/ai/src/privacy/mod.rs`, `src/integrations/ai/src/privacy/detect.rs`, `src/engine/src/session/models/provider.rs`, `verification/bend/privacy/`, `verification/laws/privacy/`, `verification/spec/harness/privacy.bend`, `verification/spec/harness/privacy_context.bend`|
+|child workspace|A subagent spawned with an isolated workspace works on a copy; its changes hand back within its scope, conflicts are reported and the parent's content stays. Child workspaces, kernel snapshots and undo snapshots live in the work root `<agent dir>-work` (default `~/.eukhe-work`), created private; a workspace left under `<agent dir>/workspaces` moves there on first use. The Bend model covers the sandbox frame protocol and copy-on-write handback. Agent programs are not OS-confined in general; only autoresearch benchmark samples run under `bwrap` with read-only system mounts, a temp `/tmp`, a cleared environment and a launcher required outside workspace roots.|`verification/bend/sandbox.bend`, `verification/laws/sandbox.bend`, `src/engine/src/orchestration/child_workspace/mod.rs`, `src/runtime/daemon/src/rlm_children.rs`, `src/engine/src/execution/kernel/state_snapshot.rs`, `src/engine/src/storage/undo/mod.rs`, `src/runtime/platform/src/dirs.rs`, `src/runtime/platform/src/dir_move.rs`, `src/engine/src/execution/autoresearch/trials/sandbox.rs`|
+|who spawns, who messages|In the agent tree a node works alone or splits its scope into exactly two children with disjoint scopes and budget shares; read-only help leaves come from `rlm.spawn`. Family messages go only to a parent or a child (`kin`); a separately authenticated peer audience lets a worker session message another live session. Spawns and messages carry no capability set.|`verification/bend/agent_tree.bend`, `verification/bend/kin.bend`, `verification/laws/kin.bend`, `verification/spec/agents/agent_tree.bend`, `verification/spec/agents/kin.bend`, `src/engine/src/orchestration/children/`, `src/engine/src/orchestration/agent_messaging.rs`, `src/runtime/daemon/src/transport/messaging.rs`|
+|project trust|A project's `.eukhe/settings.json` applies under `trustedProjects` in global settings: in a trusted project project-scoped keys apply as configured, in an untrusted project only preference keys apply (code, prompt, credential and limit keys are withheld), and global-only keys never apply from a project.|`src/engine/src/resources/settings/trust.rs`, `verification/bend/config.bend`, `verification/spec/settings/config_rules.bend`, `verification/laws/config.bend`|
+|state list|Every part of Eukhe's state as paths of this install, in one place: the agent dir, its run dir, the credentials files (`auth.json`, `dashboard-token`, the AWS shared files), the work root, the executables' dir, the auto-start dirs (launchd agents, systemd user units, XDG autostart).|`src/engine/src/session/state_list.rs`, `src/engine/src/session/state_list/tests.rs`|
+|local access|The daemon's and workers' sockets live in `<agent dir>/run` (default `~/.eukhe/run`), never in `$TMPDIR`; `EUKHE_DAEMON_SOCKET` and `--daemon-socket` still name another path. The socket directory must be a real directory owned by this user and not writable by group or other (created 0700; loose write bits are stripped; symlink, non-directory or other owner refused). A path past the endpoint name limit (107 bytes on Linux abstract sockets, 103 on macOS files) is a symbolic link to a short endpoint `sock/<hash>` in the socket dir or `/tmp/eukhe-<uid>/sock`, with its pid recorded beside it (`<name>.pid`). The Linux listener accepts only the same uid, and a client of an abstract endpoint accepts only the recorded pid of the same user; on macOS socket files are mode 0600. The dashboard requires pairing, accepts loopback or user-allowed hosts and runs only its listed commands; MCP catalog URLs refuse literal loopback, private, link-local or unspecified hosts; `ssh://` reads only to `ssh.hosts`.|`src/runtime/platform/src/transport.rs`, `src/runtime/platform/src/endpoints.rs`, `src/runtime/platform/src/daemon_socket.rs`, `src/engine/src/providers/local_transport/endpoint.rs`, `src/engine/src/providers/local_transport/socket_dir.rs`, `src/runtime/daemon/src/socket.rs`, `verification/bend/fsmode.bend`, `verification/bend/server_peer.bend`, `verification/bend/dash.bend`, `verification/bend/dash_access.bend`, `verification/bend/dash_policy.bend`, `verification/bend/mcp_url.bend`, `verification/laws/fsmode.bend`, `verification/laws/server_peer.bend`, `verification/laws/dash.bend`, `verification/laws/dash_access.bend`, `verification/laws/dash_policy.bend`, `verification/laws/mcp_url.bend`, `src/engine/src/execution/documents/ssh.rs`|
 
 Gaps against the requirements:
 
-1. No capability or grant exists. Rights are spread over settings
-   (`ssh.hosts`, `mcpServers`, `trustedProjects`) and the own-path refusal
-   (I3), and each gate reads its own (C1, C2, C14).
-2. No attenuation. A subagent starts from its parent's setting values and
-   its own profile (`subagent.cfg`, `agents/<name>.cfg`), which may widen
-   a Local setting (`crates/eukhe-core/src/settings/cvar.rs`). No law relates a child's
-   rights to its parent's (C4, C5).
-3. The gate judges what a step names. A program the agent runs (effect
-   `exec`) then reads and sends what the operating system lets the user do:
-   no confinement (C9). `net` is one effect with no destination (C2, C7).
-4. No label on data. A secret read enters the
-   context and goes to the provider in the next request; the scrubber's
-   credential patterns are the only stop, and only when it is on (C6, C7).
-5. Nothing is taken away (C5).
+1. No capability, grant, denial, policy store or single decision exists.
+   Rights remain ambient settings and tool access, with separate gates for
+   own-path writes, project trust, `ssh.hosts`, the outbound scrubber,
+   child env stripping and ACP editor permission; no decision names a
+   capability that would allow a refused effect (C1, C2, C3, C10, C11, C14).
+2. No attenuation or revocation. A subagent inherits its parent's Local cvar
+   family and may override Local values from `subagent.cfg` and
+   `<agent dir>/agents/<name>.cfg`; no law relates a child's rights to its
+   parent's, and nothing can be taken away (C4, C5).
+3. The gate judges what a step names. A program the agent runs (`exec`)
+   then reads, writes and sends what the operating system lets the user do:
+   no confinement except the limited `bwrap` trial sampler (C9). `net` is
+   one shell effect with no destination, and sends to model providers, MCP
+   servers, ssh hosts or other agents are not one destination capability
+   (C2, C7).
+4. No label on data. A Secret read is classified but enters the context and
+   goes to the provider in the next request; the scrubber's configured
+   terms, IP and credential patterns are the only outbound stop, and only
+   when `privacy.anonymizeRemote` is on. `auth.json` is marked Secret and
+   its write is refused, but its read is not refused and no credential
+   registry keeps values out of context or records (C6, C7, C8, C13).
+5. Nothing shows policy decisions: the `eukhe.effects` ledger and end-of-run
+   report show irreversible effects that ran, not capability sets, denials,
+   origins or allow/refuse decisions, and the record pillar is not built
+   (C14).
+6. Unjudgeable effects are only partly held back: a symlink loop is Outside
+   and malformed compiled-core entries refuse, but an MCP call is classified
+   `unknown`, still runs, and is recorded after the fact (C12).
 
 ## 4. Proposed laws (requirement laws only)
 
@@ -156,17 +166,26 @@ crashes) and the actions the host emits.
 `cap_allow_iff_allowed` at the empty set is C3's first sentence: nothing
 covers, so nothing is allowed.
 
-Already proven and reused as they stand: `path_real_*`, `path_judge_*`,
-the own-path class (I3: `path_own_*`); `env_drops_credentials`; the privacy
-token laws (a credential leaves one way);
-`untrusted_changes_nothing_guarded`.
+Already proven and reused as they stand: the path real-resolution and
+classification laws (`verification/laws/path_policy/spec.bend`,
+`verification/laws/path_policy/policy.bend`,
+`verification/laws/path_policy/gate.bend`), the own-path class (I3:
+`verification/laws/path_own.bend`); the child-environment law
+(`env_drops_credentials` in `verification/laws/child_env.bend`); the privacy
+token laws (a credential leaves one way; `verification/laws/privacy/`);
+project trust (`untrusted_changes_nothing_guarded` in
+`verification/laws/config.bend`); the shell gate
+(`verification/laws/shell.bend`); the irreversible ledger
+(`verification/laws/irreversible.bend`); and local endpoint/mode laws
+(`verification/laws/fsmode.bend`, `verification/laws/server_peer.bend`).
 
 ## 5. Core sketch
 
 waive L11-phantom: planned files; the security pillar is spec-only
-(spec/PILLARS.md) and none of its Bend files is built yet.
-`bend/cap.bend` (plain calls) and `bend/cap_tree.bend` (a stepper; its state
-is a durable document so sets survive a restart):
+(`verification/spec/PILLARS.md`) and none of its Bend files is built yet.
+The planned files are `verification/bend/cap.bend` (plain calls; planned)
+and `verification/bend/cap_tree.bend` (a stepper; planned, with state as a
+durable document so sets survive a restart):
 
 ```
 type Action:  Read | Write | Run | Send
@@ -263,3 +282,37 @@ the tool registry) and that Rust sends the host model's events faithfully.
     (I2) and is never asked.
 12. Other programs' key files (ssh, cloud): secret data an agent may be
     allowed to read and use (assumed), or credentials no agent ever reads?
+
+## 10. Current coverage
+
+|Id|State|Evidence|
+|---|---|---|
+|C1|partial|`src/protocol/types/src/effects.rs`, `src/runtime/shell/src/effect.rs`, `src/engine/src/execution/shell.rs`, `src/engine/src/execution/path_policy.rs`, `verification/laws/runners.bend`, `verification/laws/irreversible.bend`|
+|C2|partial|`src/protocol/types/src/path_policy.rs`, `src/engine/src/execution/path_policy.rs`, `src/engine/src/execution/documents/ssh.rs`, `verification/laws/path_policy/policy.bend`, `verification/laws/path_policy/spec.bend`|
+|C3|partial|`src/engine/src/resources/settings/trust.rs`, `verification/laws/config.bend`, `verification/spec/settings/config_rules.bend`|
+|C4|planned|—|
+|C5|planned|—|
+|C6|partial|`src/integrations/ai/src/privacy/mod.rs`, `src/integrations/ai/src/privacy/detect.rs`, `src/engine/src/execution/path_policy.rs`, `verification/laws/privacy/token.bend`, `verification/laws/path_policy/policy.bend`|
+|C7|partial|`src/engine/src/session/models/provider.rs`, `src/integrations/ai/src/privacy/mod.rs`, `src/engine/src/execution/documents/ssh.rs`, `verification/laws/privacy/token.bend`, `verification/laws/mcp_url.bend`|
+|C8|partial|`src/engine/src/execution/kernel/manager/startup.rs`, `src/integrations/ai/src/env_api_keys.rs`, `src/engine/src/providers/mcp/oauth.rs`, `verification/laws/child_env.bend`, `src/engine/src/providers/auth/storage.rs`|
+|C9|partial|`src/engine/src/execution/autoresearch/trials/sandbox.rs`, `verification/bend/sandbox.bend`, `verification/laws/sandbox.bend`|
+|C10|partial|`src/engine/src/execution/path_policy.rs`, `src/runtime/shell/src/run.rs`, `src/runtime/daemon/src/acp/permission.rs`, `src/engine/src/execution/editor_permission.rs`, `src/apps/cli/tests/acp_mode_e2e/editor_permission.rs`|
+|C11|partial|`src/engine/src/execution/path_policy.rs`, `src/runtime/shell/src/run.rs`, `verification/laws/path_own.bend`, `verification/bend/path_own.bend`, `src/engine/src/session/state_list.rs`|
+|C12|partial|`verification/laws/path_policy/policy.bend`, `verification/laws/path_policy/spec.bend`, `verification/laws/mcp_url.bend`, `src/protocol/types/src/effects.rs`|
+|C13|planned|—|
+|C14|planned|—|
+
+Remaining work: build the capability policy core and durable store so one
+`decide` call mediates every effect (tools, runners, kernels, MCP servers,
+extensions, hooks, subagents), matches by real segment, executable and exact
+host, refuses unjudgeable targets, names the missing capability, and changes
+sets only by user configuration or act (C1-C3, C10-C12, C14). Add child
+attenuation, all-or-none spawns with origins reaching a user, and
+subtree-wide revocation (C4, C5). Add labels that follow reads, outputs,
+storage and children, destination-and-ceiling send checks including remote
+providers, credential read refusal and destination binding, and explicit
+one-shot user release (C6-C8, C13). Confine every program an agent runs with
+the operating system (Landlock/seccomp on Linux, Seatbelt on macOS, a host
+proxy), add `run unconfined` with no default or spawn inheritance, protect
+the policy store from direct OS writes, and expose sets, denials and decision
+events to clients and the record (C9, C11, C14).
