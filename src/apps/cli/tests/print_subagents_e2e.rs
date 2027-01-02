@@ -52,21 +52,17 @@ fn ended_messages(stdout: &str) -> Vec<Value> {
     .collect()
 }
 
-fn run_json(
-  home: &Path,
-  socket: &Path,
-  script: &Value,
-  child_script: &Path,
-) -> (String, String, i32) {
+fn run_json(home: &Path, socket: &Path, script: &Value, child_script: &Path) -> (String, String) {
   let output = headless_command(home, socket, script, child_script)
     .args(["--mode", "json", "-p", "spawn the kid"])
     .stdin(Stdio::null())
     .output()
     .expect("binary present");
+  let stderr = String::from_utf8_lossy(&output.stderr);
+  eukhe::assert_unjudged(output.status.code(), &stderr);
   (
-    String::from_utf8_lossy(&output.stdout).to_string(),
-    String::from_utf8_lossy(&output.stderr).to_string(),
-    output.status.code().unwrap_or(-1),
+    String::from_utf8_lossy(&output.stdout).into_owned(),
+    stderr.into_owned(),
   )
 }
 
@@ -174,9 +170,7 @@ fn print_json_spawn_reports_back_and_wakes_the_parent() {
   );
   let script = spawn_script(SPAWN_CELL, &["report seen"]);
 
-  let (stdout, stderr, code) = run_json(home.path(), &socket, &script, &child_script);
-
-  assert_eq!(code, 0, "stdout: {stdout}\nstderr: {stderr}");
+  let (stdout, stderr) = run_json(home.path(), &socket, &script, &child_script);
   let messages = ended_messages(&stdout);
   let spawn_result = messages
     .iter()
@@ -250,9 +244,7 @@ fn print_json_the_project_agents_md_reaches_the_root_and_its_isolated_child() {
         { "text": "woken twice" },
     ] });
 
-  let (stdout, stderr, code) = run_json(home.path(), &socket, &script, &child_script);
-
-  assert_eq!(code, 0, "stdout: {stdout}\nstderr: {stderr}");
+  let (stdout, stderr) = run_json(home.path(), &socket, &script, &child_script);
   let agents_md = home.path().canonicalize().unwrap().join("AGENTS.md");
   let root_heading = format!("## {}\n\n# Rules\n\n{PROJECT_RULE}", agents_md.display());
   assert!(
@@ -294,9 +286,7 @@ fn print_json_child_messages_its_headless_parent() {
   let child_script = write_child_script(home.path(), &messaging_child_script());
   let script = spawn_script(SPLIT_CELL, &["woken once", "woken twice", "woken thrice"]);
 
-  let (stdout, stderr, code) = run_json(home.path(), &socket, &script, &child_script);
-
-  assert_eq!(code, 0, "stdout: {stdout}\nstderr: {stderr}");
+  let (stdout, stderr) = run_json(home.path(), &socket, &script, &child_script);
   let messages = ended_messages(&stdout);
   let delivered = messages
     .iter()
@@ -348,9 +338,7 @@ fn print_json_parent_messages_and_observes_its_child() {
     .extend(["woken once", "woken twice", "woken thrice"].map(|text| json!({ "text": text })));
   let script = json!({ "responses": responses });
 
-  let (stdout, stderr, code) = run_json(home.path(), &socket, &script, &child_script);
-
-  assert_eq!(code, 0, "stdout: {stdout}\nstderr: {stderr}");
+  let (stdout, stderr) = run_json(home.path(), &socket, &script, &child_script);
   let messages = ended_messages(&stdout);
   let result = messages
     .iter()
@@ -377,9 +365,7 @@ fn print_run_leaves_no_process_behind() {
   let child_script = write_child_script(home.path(), &messaging_child_script());
   let script = spawn_script(SPLIT_CELL, &["woken once", "woken twice", "woken thrice"]);
 
-  let (stdout, stderr, code) = run_json(home.path(), &socket, &script, &child_script);
-
-  assert_eq!(code, 0, "stdout: {stdout}\nstderr: {stderr}");
+  run_json(home.path(), &socket, &script, &child_script);
   let left = wait_sandbox_processes(home.path(), &socket, &[]);
   assert!(left.is_empty(), "processes outlived the run: {left:#?}");
 }
@@ -468,9 +454,7 @@ fn print_run_keeps_a_running_daemon_and_stops_its_children() {
   );
   let script = spawn_script(SPAWN_CELL, &["report seen"]);
 
-  let (stdout, stderr, code) = run_json(home.path(), &socket, &script, &child_script);
-
-  assert_eq!(code, 0, "stdout: {stdout}\nstderr: {stderr}");
+  run_json(home.path(), &socket, &script, &child_script);
   let left = wait_sandbox_processes(home.path(), &socket, &[daemon.id()]);
   assert_eq!(
     left.keys().copied().collect::<Vec<_>>(),

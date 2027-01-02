@@ -25,7 +25,7 @@ use crate::sessions::{SavedSession, Selection, SessionRef, LISTED_SESSIONS};
 use crate::signal::{Inbound, Peer, SignalCli, Typing};
 use crate::style::StyledText;
 use crate::{GatewayConfig, GatewayExit, RestartSupport};
-use eukhe_client::saved_sessions::{strip_signal_reply_rules, DaemonLauncher, SIGNAL_REPLY_RULES};
+use eukhe_client::saved_sessions::{strip_signal_reply_rules, DaemonLauncher};
 
 mod conversation;
 mod effects;
@@ -764,7 +764,7 @@ impl<L: DaemonLauncher> Gateway<L> {
             });
       prompt_command(
         active_session_id,
-        format!("{SIGNAL_REPLY_RULES}\n\n{}", inbound.text),
+        inbound.text.clone(),
         images,
         Some(Self::signal_message(inbound, &prompt_id)),
       )

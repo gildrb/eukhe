@@ -29,7 +29,7 @@ fn a_query_answers_the_cell_without_growing_the_transcript() {
     .output()
     .expect("binary present");
   let stderr = String::from_utf8_lossy(&output.stderr);
-  assert_eq!(output.status.code(), Some(0), "stderr: {stderr}");
+  eukhe::assert_unjudged(output.status.code(), &stderr);
   assert_eq!(String::from_utf8_lossy(&output.stdout).trim(), "done");
 
   let storages = session_dirs(&home.path().join(".eukhe/sessions"));

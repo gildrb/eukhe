@@ -13,8 +13,6 @@ pub(crate) use eukhe_client::saved_sessions::SavedSession;
 
 pub(crate) const LISTED_SESSIONS: usize = 9;
 
-const TITLE_CHARS: usize = 40;
-
 pub(crate) const ROOT_SESSION_NAME: &str = "root";
 
 pub(crate) fn root_session(sessions: &[SavedSession]) -> Option<&SavedSession> {
@@ -95,13 +93,14 @@ impl Selection {
 }
 
 pub(crate) fn short_title(title: &str) -> String {
-  let flat = title.split_whitespace().collect::<Vec<_>>().join(" ");
-  if flat.chars().count() > TITLE_CHARS {
-    let cut: String = flat.chars().take(TITLE_CHARS - 1).collect();
-    format!("{cut}…")
-  } else {
-    flat
+  let mut line = String::with_capacity(title.len());
+  for word in title.split_whitespace() {
+    if !line.is_empty() {
+      line.push(' ');
+    }
+    line.push_str(word);
   }
+  line
 }
 
 pub(crate) fn session_line(

@@ -39,3 +39,16 @@ eukhe_rust_binary(
         "//src/apps/tui:eukhe_tui",
     ],
 )
+
+eukhe_rust_binary(
+    name = "eukhe-delivery",
+    srcs = ["src/delivery.rs", "src/delivery/publish.rs"],
+    crate_root = "src/delivery.rs",
+    crate_name = "eukhe_delivery",
+    deps = [
+        "//src/engine:eukhe_core",
+        "//src/protocol/types:eukhe_types",
+        "//src/runtime/platform:eukhe_platform",
+        "//verification/bridge:eukhe_bend",
+    ],
+)

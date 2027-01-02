@@ -236,19 +236,16 @@ pub(crate) fn async_runtime() -> Option<tokio::runtime::Runtime> {
   )
 }
 
-#[derive(Debug, Clone)]
-pub(crate) struct UsageError(pub String);
-
-impl std::fmt::Display for UsageError {
-  fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-    f.write_str(&self.0)
-  }
+#[derive(Debug, thiserror::Error)]
+pub(crate) enum UsageError {
+  #[error("{0}")]
+  InvalidArguments(String),
+  #[error("Unknown {parent} command: {word}")]
+  UnknownCommand { parent: &'static str, word: String },
 }
 
-impl std::error::Error for UsageError {}
-
-pub(crate) fn usage_error(message: impl std::fmt::Display) -> anyhow::Error {
-  anyhow::Error::new(UsageError(message.to_string()))
+pub(crate) fn usage_error(message: impl Into<String>) -> anyhow::Error {
+  UsageError::InvalidArguments(message.into()).into()
 }
 
 pub(crate) fn exit_code_for(error: &anyhow::Error) -> i32 {

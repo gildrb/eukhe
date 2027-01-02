@@ -19,7 +19,9 @@ const LIVE_RATE_AFTER_MS = 250;
 const BASH_TAIL_CHARS = 64_000;
 const NOTE_LIMIT = 200;
 const LOG_LIMIT = 400;
-const SIGNAL_RULES = "[Signal reply rules:";
+const LEGACY_SIGNAL_HEADER =
+  "[Signal reply rules: ASD-STE100 Simplified Technical English. Lead with the answer. Max 8 short lines. Max 20 words per sentence. No filler, no prose, no tables. Markdown bold/code only.]";
+const LEGACY_SIGNAL_PREFIX = `${LEGACY_SIGNAL_HEADER}\n\n`;
 
 export type ToolStatus = "running" | "done" | "failed" | "stopped" | "waiting";
 
@@ -128,9 +130,8 @@ export function contentText(content: unknown): string {
 }
 
 export function withoutSignalRules(text: string): string {
-  if (!text.startsWith(SIGNAL_RULES)) return text;
-  const end = text.indexOf("]");
-  return end < 0 ? text : text.slice(end + 1).trimStart();
+  if (text === LEGACY_SIGNAL_HEADER) return "";
+  return text.startsWith(LEGACY_SIGNAL_PREFIX) ? text.slice(LEGACY_SIGNAL_PREFIX.length) : text;
 }
 
 function freshTurn(now: number): Turn {
@@ -212,8 +213,8 @@ export function sessionTitle(
   if (name) return name;
   if (session.summary?.sessionName) return session.summary.sessionName;
   const first = session.messages.find((message) => message.role === "user");
-  const text = first ? withoutSignalRules(contentText(first.content)).trim() : "";
-  return text ? (text.split("\n")[0] ?? "").slice(0, 80) : fallback;
+  const text = first ? withoutSignalRules(contentText(first.content)).trimStart() : "";
+  return text.match(/^.+/u)?.[0].trimEnd() ?? fallback;
 }
 
 function log(turn: Turn, entry: LogEntry): LogEntry[] {

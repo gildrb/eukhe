@@ -360,6 +360,25 @@ fn rust_daemon_cli_commands_end_to_end() {
   assert_eq!(bogus.status.code(), Some(2));
   assert_eq!(stderr(&bogus), "Error: Unknown list option: --bogus\n");
 
+  let bad_operand = run_cli(
+    &cli,
+    dir.path(),
+    &agent_dir,
+    &list_args(&socket_str, &["state", "--json", "--bogus"]),
+  );
+  assert_eq!(
+    bad_operand.status.code(),
+    Some(2),
+    "{}",
+    stderr(&bad_operand)
+  );
+  assert_eq!(bad_operand.stdout.as_slice(), b"");
+  assert_eq!(stderr(&bad_operand).lines().count(), 1);
+  let document: Value = serde_json::from_slice(&bad_operand.stderr).expect("one JSON error");
+  assert_eq!(document["status"], "error");
+  assert_eq!(document["reason"], "invalid_arguments");
+  assert_eq!(document["message"], "Unknown state operand: --bogus");
+
   let sessions_empty = run_cli(
     &cli,
     dir.path(),

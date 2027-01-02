@@ -174,32 +174,28 @@ fn each_signal_conversation_resumes_its_own_history_across_gateway_restarts() {
     { "userText": true },
   ]));
   setup.cli_session("unrelated cli history");
-  for (sender, text) in [(PHONE, "amber"), (OTHER, "indigo"), (ACCOUNT, "crimson")] {
+  let histories = [
+    (PHONE, "amber"),
+    (OTHER, "[Signal reply rules: minhas] índigo"),
+    (ACCOUNT, "crimson"),
+  ];
+  for (sender, text) in histories {
     let status = setup.phone.exchange(sender, "/status");
     assert!(status.contains("none open"), "{status}");
-    let reply = setup.phone.exchange(sender, text);
-    assert!(
-      reply.contains(text) && !reply.contains("unrelated"),
-      "{reply}"
-    );
+    assert_eq!(setup.phone.exchange(sender, text), text);
   }
   setup.cli_session("unrelated newer work");
   setup.restart_gateway();
-  let histories = [(PHONE, "amber"), (OTHER, "indigo"), (ACCOUNT, "crimson")];
   for (sender, own) in histories {
     let status = setup.phone.exchange(sender, "/status");
     assert!(
       status.contains(&format!("Folder: {}", setup.work.display())),
       "{status}"
     );
-    let reply = setup.phone.exchange(sender, "continue here");
-    assert!(
-      reply.contains("continue here") && !reply.contains("unrelated"),
-      "{reply}"
+    assert_eq!(
+      setup.phone.exchange(sender, "continue here"),
+      format!("{own}\n\ncontinue here")
     );
-    for (_, text) in histories {
-      assert_eq!(reply.contains(text), text == own, "{reply}");
-    }
   }
 }
 

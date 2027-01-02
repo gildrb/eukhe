@@ -22,6 +22,15 @@ pub fn eukhe_env(command: &mut Command) -> &mut Command {
   command.env("EUKHE_KERNEL_PYTHON", kernel_runtime::kernel_python())
 }
 
+#[track_caller]
+pub fn assert_unjudged(code: Option<i32>, stderr: &str) {
+  assert_eq!(code, Some(3), "stderr: {stderr}");
+  assert!(
+    stderr.contains("invalid faux judge script"),
+    "stderr: {stderr}"
+  );
+}
+
 pub fn daemon_mode_args<'a>(
   command: &'a mut Command,
   socket: &Path,

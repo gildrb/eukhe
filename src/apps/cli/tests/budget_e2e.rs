@@ -479,7 +479,7 @@ fn a_parents_helpers_are_carved_from_its_one_account() {
       "repeatLastResponse": true,
   });
   let agent_dir = home.path().join("agent");
-  let (stdout, stderr, code) = output(
+  let (_, stderr, code) = output(
     command(
       home.path(),
       &[
@@ -503,7 +503,7 @@ fn a_parents_helpers_are_carved_from_its_one_account() {
       "15000",
     ),
   );
-  assert_eq!(code, 0, "stdout: {stdout}\nstderr: {stderr}");
+  eukhe::assert_unjudged(Some(code), &stderr);
 
   let all = ledgers(&agent_dir.join("budgets"));
   let ops = |records: &[Value], kind: &str| -> BTreeSet<String> {

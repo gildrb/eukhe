@@ -1,23 +1,31 @@
 use super::*;
 
 #[tokio::test]
-async fn login_options_list_providers_only() {
-  let dir = tempfile::tempdir().expect("temp dir");
+async fn login_options_list_providers_only() -> anyhow::Result<()> {
+  let dir = tempfile::tempdir()?;
   let agent = dir.path().join("agent");
-  std::fs::create_dir_all(&agent).expect("agent dir");
-  let auth = ProviderAuth::new(dir.path(), agent.clone());
+  std::fs::create_dir_all(&agent)?;
+  let mut storage = eukhe_core::providers::auth::AuthStorage::create(&agent);
+  storage.set(
+    "mcp:fixture",
+    AuthCredential::McpStaticToken {
+      bearer: "fixture-token".to_owned(),
+      endpoint: Some("https://fixture.invalid/mcp".to_owned()),
+    },
+  )?;
+  storage.set(
+    "openai",
+    AuthCredential::ApiKey {
+      key: "sk-test".to_owned(),
+    },
+  )?;
+  let auth = ProviderAuth::new(dir.path(), agent);
   let rows = auth.login_options().await;
-  for (id, name) in SUBSCRIPTION_PROVIDERS {
-    let row = rows
-      .iter()
-      .find(|row| row.id == id && row.name == name)
-      .unwrap_or_else(|| panic!("the {id} subscription row renders"));
-    assert!(
-      row.available,
-      "the {id} row's flow is ported and selectable"
-    );
-  }
+  assert!(rows
+    .iter()
+    .any(|row| row.id == "openai" && row.auth_type == AuthType::ApiKey && row.configured));
   assert!(!rows.iter().any(|row| row.id.starts_with("mcp:")));
+  Ok(())
 }
 
 #[tokio::test]

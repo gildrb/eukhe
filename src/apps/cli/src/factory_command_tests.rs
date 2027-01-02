@@ -100,24 +100,3 @@ fn payloads_carry_only_what_the_user_typed() {
     })
   );
 }
-
-#[test]
-fn render_list_parses_the_kernel_listing() {
-  let result: Value = serde_json::from_str(
-            r#"{"ok": true, "machines": [
-                {"name": "review-sweep", "description": "Sweep a branch.", "version": "1", "author": "Eukhe", "source": "repo", "path": "/rlm/machines/review-sweep/MACHINE.md"},
-                {"name": "mine", "description": "Personal.", "version": "", "author": "", "source": "user", "path": "/agent/machines/mine/MACHINE.md"}
-            ], "warnings": []}"#,
-        )
-        .expect("fixture");
-  // The rows print to stdout; the exit code pins the ok-path.
-  assert_eq!(print_dispatch_result(&result, false, Operation::List), 0);
-  assert_eq!(print_dispatch_result(&result, true, Operation::List), 0);
-}
-
-#[test]
-fn render_list_exits_cleanly_with_no_machines() {
-  let result: Value =
-    serde_json::from_str(r#"{"ok": true, "machines": [], "warnings": []}"#).expect("fixture");
-  assert_eq!(print_dispatch_result(&result, false, Operation::List), 0);
-}

@@ -9,7 +9,8 @@ use eukhe_core::providers::tiny::{
 };
 use eukhe_core::resources::settings::SettingsManager;
 use eukhe_tiny::{
-  CatalogModel, ChatMessage, ChatRequest, ChatRole, SpeakRequest, TranscribeRequest,
+  CatalogModel, ChatMessage, ChatReply, ChatRequest, ChatRole, SpeakRequest, StopReason,
+  TranscribeRequest,
 };
 use eukhe_types::pi_ai::Model;
 
@@ -413,28 +414,27 @@ pub(crate) async fn predict_follow_up(
       },
       ChatMessage {
         role: ChatRole::User,
-        content: format!("User: {user}\nAssistant: {answer}"),
+        content: serde_json::to_string(&serde_json::json!({ "user": user, "assistant": answer }))?,
       },
     ],
     prefill: "<next>".to_owned(),
-    stop: vec!["</next>".to_owned(), "\n".to_owned()],
+    stop: vec!["</next>".to_owned()],
     max_tokens: 64,
   };
-  let reply = client.chat(model, request).await?;
-  Ok(parse_prediction(&reply.text))
+  Ok(parse_prediction(&client.chat(model, request).await?))
 }
 
-fn parse_prediction(raw: &str) -> Option<String> {
-  let trimmed = raw.trim();
-  let candidate = trimmed
-    .strip_prefix("<next>")
-    .unwrap_or(trimmed)
-    .split("</next>")
-    .next()?
-    .lines()
-    .next()?
-    .trim();
-  (!candidate.is_empty()).then(|| candidate.to_owned())
+fn parse_prediction(reply: &ChatReply) -> Option<String> {
+  let trimmed = reply.text.trim();
+  let body = trimmed.strip_prefix("<next>").unwrap_or(trimmed);
+  let candidate = match reply.stop {
+    StopReason::Length => return None,
+    StopReason::Stop => body.strip_suffix("</next>").unwrap_or(body),
+    StopReason::Eos => body.strip_suffix("</next>")?,
+  }
+  .trim();
+  (!candidate.is_empty() && !candidate.contains(['\n', '\r', '<', '>']))
+    .then(|| candidate.to_owned())
 }
 
 #[cfg(test)]

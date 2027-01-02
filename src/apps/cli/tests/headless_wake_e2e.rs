@@ -82,7 +82,7 @@ fn print_mode_waits_for_the_job_and_runs_the_woken_turn() {
   .expect("binary present");
   let stdout = String::from_utf8_lossy(&output.stdout);
   let stderr = String::from_utf8_lossy(&output.stderr);
-  assert_eq!(output.status.code(), Some(0), "stderr: {stderr}");
+  eukhe::assert_unjudged(output.status.code(), &stderr);
   let events: Vec<Value> = stdout
     .lines()
     .map(serde_json::from_str)

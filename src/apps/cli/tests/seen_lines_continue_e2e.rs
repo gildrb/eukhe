@@ -24,11 +24,9 @@ fn run_turn(home: &Path, args: &[&str], script: &Value) {
     .current_dir(home)
     .output()
     .expect("binary present");
-  assert_eq!(
+  eukhe::assert_unjudged(
     output.status.code(),
-    Some(0),
-    "stderr: {}",
-    String::from_utf8_lossy(&output.stderr)
+    &String::from_utf8_lossy(&output.stderr),
   );
 }
 

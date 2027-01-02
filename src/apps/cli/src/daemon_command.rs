@@ -65,7 +65,13 @@ pub(crate) fn run_daemon_command(command: &str, args: &[String]) -> Result<Optio
       return run_list(Some(&mut client), command, &parsed);
     }
     let Some(&(_, handler)) = DAEMON_HANDLERS.iter().find(|(name, _)| *name == command) else {
-      bail!("Unknown daemon command: {command}");
+      return Err(
+        crate::public_command::UsageError::UnknownCommand {
+          parent: "daemon",
+          word: command.to_owned(),
+        }
+        .into(),
+      );
     };
     handler(&mut client, args, json)
   });
@@ -160,10 +166,11 @@ impl Daemon {
 
 pub(crate) fn connect_error(error: anyhow::Error, socket_path: &Path) -> anyhow::Error {
   if is_daemon_timeout(&error) {
-    return anyhow!(
+    let message = format!(
       "{error} Daemon log: {}.",
       daemon_log_path(socket_path).display()
     );
+    return error.context(message);
   }
   if is_connect_failure(&error) {
     let detail = error
@@ -173,10 +180,10 @@ pub(crate) fn connect_error(error: anyhow::Error, socket_path: &Path) -> anyhow:
         || error.root_cause().to_string(),
         |io_error| node_connect_error(io_error, socket_path),
       );
-    return anyhow!(
+    return error.context(format!(
             "Failed to connect to the Eukhe daemon: {detail}. {}\n\nStart a session so a daemon is running, or point --daemon-socket at the running one:\n    eukhe",
             endpoint_details(socket_path)
-        );
+        ));
   }
   if is_foreign_daemon(&error) {
     return error;
@@ -207,11 +214,11 @@ pub(crate) async fn request(
         .await
         .map_err(|error| {
             if is_daemon_timeout(&error) {
-                anyhow!(
+                error.context(format!(
                     "Timed out after {} waiting for the Eukhe daemon response to \"{command_type}\". {}\n\nCheck the daemon:\n    eukhe status",
                     crate::util_time::compact_duration(timeout_ms),
                     endpoint_details(socket_path)
-                )
+                ))
             } else if *client.reader_dead().borrow() {
                 let mut reason = None;
                 while let Ok(event) = events.try_recv() {
@@ -226,12 +233,17 @@ pub(crate) async fn request(
         })
 }
 
+#[derive(Debug, thiserror::Error)]
+#[error("{0}")]
+pub(crate) struct DaemonClosed(String);
+
 fn closed_error(reason: Option<&str>, socket_path: &Path) -> anyhow::Error {
   let reason = reason.map_or_default(|reason| format!(" Reason: {reason}."));
-  anyhow!(
+  DaemonClosed(format!(
     "Connection to the Eukhe daemon closed.{reason} {}",
     endpoint_details(socket_path)
-  )
+  ))
+  .into()
 }
 
 fn daemon_log_path(socket_path: &Path) -> PathBuf {
@@ -993,9 +1005,13 @@ fn run_cron(client: &mut Daemon, args: &[String], json: bool) -> Result<()> {
   ];
   let subcommand = args.first().map_or("list", String::as_str);
   let Some(&(_, run)) = CRON_COMMANDS.iter().find(|(name, _)| *name == subcommand) else {
-    return Err(usage_error(format!(
-      "Unknown schedule command: {subcommand}"
-    )));
+    return Err(
+      crate::public_command::UsageError::UnknownCommand {
+        parent: "schedule",
+        word: subcommand.to_owned(),
+      }
+      .into(),
+    );
   };
   run(client, args, json)
 }

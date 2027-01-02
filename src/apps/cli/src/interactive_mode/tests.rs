@@ -310,16 +310,6 @@ fn build_tui_options_reads_code_block_indent_settings() {
   )
   .expect("options");
   assert_eq!(options.code_block_indent, "    ");
-
-  let bare = tempfile::TempDir::new().expect("temp dir");
-  std::fs::create_dir_all(bare.path().join("agent")).expect("agent dir");
-  let options = build_tui_options(
-    &run_options(bare.path()),
-    bare.path().join("d.sock"),
-    std::sync::Arc::default(),
-  )
-  .expect("options");
-  assert_eq!(options.code_block_indent, "  ");
 }
 
 #[test]

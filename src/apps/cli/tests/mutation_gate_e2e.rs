@@ -10,6 +10,7 @@ use eukhe::eukhe_command;
 const STUB: &str = "def total(price, count, fee):\n    return 0\n";
 const FIX: &str = "def total(price, count, fee):\n    return price * count + fee\n";
 const TEST: &str = "from lib import total\n\n\ndef test_total():\n    assert total(3, 4, 2) == 14\n    assert total(5, 1, 0) == 5\n";
+const TOTAL_REPORT: [&str; 1] = ["PASS\nThe answer reports total implemented with no work left."];
 
 fn git(dir: &Path, args: &[&str]) {
   let status = Command::new("git")
@@ -129,7 +130,7 @@ fn ordinary_code_changes_review_intent_without_running_untrusted_tests() {
   let dir = workspace(&[("lib.py", STUB), ("Makefile", "test:\n\ttouch launched\n")]);
   let script = serde_json::json!({
     "responses": [write("lib.py", FIX), {"text": "Implemented total."}, {"text": "PASS\nThe code computes the requested total."}],
-    "judge": ["PASS"]
+    "judge": TOTAL_REPORT
   });
   let (_, err, code) = run(dir.path(), &["-p", "implement total in lib.py"], &script);
   assert_eq!(code, 3, "{err}");
@@ -137,6 +138,7 @@ fn ordinary_code_changes_review_intent_without_running_untrusted_tests() {
     err.contains("intent:") && err.contains("not certified"),
     "{err}"
   );
+  assert!(!err.contains("Blind attack"), "{err}");
   assert!(!dir.path().join("launched").exists());
 }
 
@@ -146,7 +148,7 @@ fn trusted_project_uses_its_preexisting_test_without_accept_flags() {
   let dir = workspace(&[("lib.py", STUB), ("Makefile", makefile)]);
   let script = serde_json::json!({
     "responses": [write("lib.py", FIX), {"text": "Implemented total."}, {"text": "PASS\nMultiplies and adds the fee."}],
-    "judge": ["PASS"]
+    "judge": TOTAL_REPORT
   });
   let (_, err, code) = run_project(
     dir.path(),
@@ -195,6 +197,7 @@ fn a_check_that_catches_nothing_is_weak_and_exits_three() {
   let dir = workspace(&[("lib.py", STUB)]);
   let script = serde_json::json!({
       "responses": [write("lib.py", FIX), { "text": "Implemented total." }],
+      "judge": TOTAL_REPORT,
   });
   let (stdout, stderr, code) = run(
     dir.path(),
@@ -228,11 +231,69 @@ fn a_check_that_catches_nothing_is_weak_and_exits_three() {
   let last: serde_json::Value =
     serde_json::from_str(stdout.lines().last().expect("a record")).expect("json");
   assert_eq!(last["type"], "task_uncertified", "last record: {last}");
-  assert!(last["acceptance"].get("attacks").is_none());
+  let attacks = last["acceptance"]["attacks"].as_array().expect("attacks");
+  assert_eq!(attacks.len(), 2, "{last}");
+  assert!(
+    attacks.iter().all(|mark| mark["outcome"] == "unrun"),
+    "{last}"
+  );
   assert_eq!(
     std::fs::read_to_string(dir.path().join("lib.py")).unwrap(),
     FIX
   );
+}
+
+#[test]
+fn a_measured_weak_check_does_not_hide_a_counterexample() {
+  const WRONG: &str = "def total(price, count, fee):\n    return price * count\n";
+  let dir = workspace(&[("lib.py", STUB)]);
+  let attack = serde_json::json!({
+    "path": "lib.py",
+    "content": STUB,
+    "witness": "python3 -c 'from lib import total; print(total(3, 4, 2))'",
+    "required": "14",
+  });
+  let script = serde_json::json!({
+    "responses": [
+      write("lib.py", WRONG),
+      { "text": "Implemented total." },
+      { "text": attack.to_string() },
+      { "text": "PASS\n3 times 4 plus the fee of 2 is 14." },
+    ],
+    "judge": TOTAL_REPORT,
+  });
+  let (stdout, stderr, code) = run(
+    dir.path(),
+    &[
+      "--mode",
+      "json",
+      "--accept-cmd",
+      "true",
+      "--accept-no-intent",
+      "--accept-returns",
+      "0",
+      "-p",
+      "implement total in lib.py: price times count plus fee",
+    ],
+    &script,
+  );
+  assert_eq!(code, 1, "{stderr}");
+  let last: serde_json::Value =
+    serde_json::from_str(stdout.lines().last().expect("a record")).expect("json");
+  assert_eq!(last["type"], "task_incomplete", "{last}");
+  let acceptance = &last["acceptance"];
+  assert_eq!(acceptance["label"], "failed");
+  let check = &acceptance["checks"][0];
+  assert_eq!(check["result"]["verdict"], "confirmed");
+  assert_eq!(check["strength"]["at"], acceptance["state"]);
+  assert_eq!(check["strength"]["caught"], 0);
+  assert!(check["strength"]["ran"].as_u64().is_some_and(|ran| ran > 0));
+  let attacks = acceptance["attacks"].as_array().expect("attacks");
+  assert_eq!(attacks.len(), 1, "{last}");
+  assert_eq!(attacks[0]["outcome"], "fails");
+  assert_eq!(attacks[0]["got"], "12");
+  assert_eq!(attacks[0]["required"], "14");
+  assert_eq!(last["remaining"][0], attacks[0]["note"]);
 }
 
 #[test]
@@ -274,6 +335,7 @@ fn the_intent_judge_alone_ends_done_not_certified() {
           { "text": "Implemented total." },
           { "text": "PASS\nlib.py implements total" },
       ],
+      "judge": TOTAL_REPORT,
   });
   let (_, stderr, code) = run(
     dir.path(),
@@ -296,6 +358,7 @@ fn a_real_test_that_catches_the_breaks_certifies_done() {
   let dir = workspace(&[("lib.py", STUB), ("test_lib.py", TEST)]);
   let script = serde_json::json!({
       "responses": [write("lib.py", FIX), { "text": "Implemented total." }],
+      "judge": TOTAL_REPORT,
   });
   let (_, stderr, code) = run(
     dir.path(),
@@ -411,6 +474,7 @@ fn a_witness_against_the_code_under_test_refutes_completion_despite_passing_chec
   const EXIT_ONE: &str = "python3 -c 'from func import count_sequences_without_subsequence as f; print(f(2, 1, 2, [1]))'; exit 1";
   for (replacement, witness, judge, expected_exit) in [
     (TABLE.to_owned(), WITNESS, &["PASS"][..], 1),
+    (FUNC.to_owned(), WITNESS, &["PASS"][..], 1),
     (
       TABLE.replace("known = {", "known = {\n        (2, 1, 2, (1,)): 9,"),
       WITNESS,
@@ -513,6 +577,7 @@ fn repairing_a_returned_counterexample_clears_the_failure() {
       write("lib.py", FIX),
       { "text": "Fixed negative fees." },
     ],
+    "judge": ["PASS\nThe final answer reports the negative fee issue fixed."],
   });
   let (stdout, stderr, code) = run(
     dir.path(),
@@ -561,6 +626,7 @@ fn a_lookup_table_that_passes_the_test_of_a_general_fix_survives() {
           { "text": format!("```json\n{attack}\n```") },
           { "text": "PASS\n2 times 3 plus 1 is 7" },
       ],
+      "judge": TOTAL_REPORT,
   });
   let (stdout, stderr, code) = run(
     dir.path(),
@@ -609,17 +675,59 @@ fn a_lookup_table_that_passes_the_test_of_a_general_fix_survives() {
   );
 }
 
+fn empty_output_attack(witness: &str) -> serde_json::Value {
+  let reply = serde_json::json!({
+    "path": "lib.py",
+    "content": STUB,
+    "witness": witness,
+    "required": "",
+  });
+  serde_json::json!({ "text": reply.to_string() })
+}
+
+#[test]
+fn an_empty_witness_and_a_rejected_requirement_cannot_certify_intent() {
+  let dir = workspace(&[("lib.py", STUB)]);
+  let script = serde_json::json!({
+    "responses": [
+      write("lib.py", FIX),
+      { "text": "Implemented total." },
+      { "text": "PASS\nlib.py implements total" },
+      empty_output_attack("printf ''"),
+      empty_output_attack("python3 -c 'from lib import total; print(total(2, 3, 1))'"),
+      { "text": "FAIL\nThe task requires 7, not empty output." },
+    ],
+    "judge": TOTAL_REPORT,
+  });
+  let (stdout, stderr, code) = run(
+    dir.path(),
+    &[
+      "--mode",
+      "json",
+      "--accept-intent",
+      "-p",
+      "implement total in lib.py",
+    ],
+    &script,
+  );
+  assert_eq!(code, 3, "{stderr}");
+  let last: serde_json::Value =
+    serde_json::from_str(stdout.lines().last().expect("a record")).expect("json");
+  assert_eq!(last["type"], "task_uncertified", "{last}");
+  let acceptance = &last["acceptance"];
+  assert_eq!(acceptance["label"], "checks_passed_not_certified");
+  assert_eq!(acceptance["lastEnd"]["label"], acceptance["label"]);
+  let attacks = &acceptance["attacks"];
+  assert_eq!(attacks[0]["outcome"], "clean", "{last}");
+  assert_eq!(attacks[1]["outcome"], "clean", "{last}");
+  assert!(
+    stderr.contains("the judge did not agree the required output"),
+    "{stderr}"
+  );
+}
+
 #[test]
 fn two_missing_witnesses_cannot_certify_an_intent_only_run() {
-  let attack = |witness: &str| {
-    let reply = serde_json::json!({
-      "path": "lib.py",
-      "content": STUB,
-      "witness": witness,
-      "required": "",
-    });
-    serde_json::json!({ "text": reply.to_string() })
-  };
   for (first, second, first_note, second_note) in [
     (
       "./missing-witness",
@@ -643,8 +751,8 @@ fn two_missing_witnesses_cannot_certify_an_intent_only_run() {
         write("lib.py", FIX),
         { "text": "Implemented total." },
         { "text": "PASS" },
-        attack(first),
-        attack(second),
+        empty_output_attack(first),
+        empty_output_attack(second),
       ],
     });
     let (stdout, stderr, code) = run(
@@ -811,6 +919,7 @@ if __name__ == "__main__":
           attack(WITNESS),
           attack(&leaving),
       ],
+      "judge": ["PASS\nThe answer reports priorities added and tests passing."],
   });
   let (_, stderr, code) = run(
     dir.path(),
